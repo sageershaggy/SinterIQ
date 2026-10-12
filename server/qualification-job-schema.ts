@@ -45,4 +45,17 @@ export function installQualificationJobSchema(db: DB) {
       ON qualification_job_items(job_id, status, id);
     CREATE INDEX IF NOT EXISTS qualification_job_items_lead ON qualification_job_items(lead_id);
   `);
+  /*
+   * attempts: how many times this lead has been started and not finished. A qualification that
+   * runs past its deadline is abandoned so the slot is freed, which is a fact about that minute
+   * rather than a verdict on the lead; such a lead is put back in the queue and tried once more
+   * instead of being written off. The column counts those goes, so a lead that keeps timing out
+   * is recorded as failed rather than retried for ever.
+   */
+  const has = (table: string, column: string) =>
+    (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
+      (info) => info.name === column,
+    );
+  if (!has('qualification_job_items', 'attempts'))
+    db.exec('ALTER TABLE qualification_job_items ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
 }

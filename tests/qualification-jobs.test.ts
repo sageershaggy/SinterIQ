@@ -128,7 +128,7 @@ function model() {
   return ai;
 }
 
-async function fixture(options: { provider?: boolean } = {}) {
+async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-jobs-'));
   const ai = model();
   const config = (runJobs: boolean): Parameters<typeof createApp>[0] => ({
@@ -140,6 +140,8 @@ async function fixture(options: { provider?: boolean } = {}) {
     // stop is still finished and kept (production: 2s poll, 30s grace).
     haltPollMs: 20,
     stopGraceMs: 2000,
+    // Production is 15 minutes; a test that is about the deadline sets its own.
+    ...(options.poolDeadlineMs === undefined ? {} : { poolDeadlineMs: options.poolDeadlineMs }),
     fetchWebsite: async (url) => ({
       url,
       content:
@@ -268,7 +270,7 @@ async function fixture(options: { provider?: boolean } = {}) {
     items(jobId: number) {
       return instance.db
         .prepare(
-          'SELECT i.lead_id,l.name,i.status,i.decision,i.error FROM qualification_job_items i JOIN leads l ON l.id=i.lead_id WHERE i.job_id=? ORDER BY i.id',
+          'SELECT i.lead_id,l.name,i.status,i.decision,i.error,i.attempts FROM qualification_job_items i JOIN leads l ON l.id=i.lead_id WHERE i.job_id=? ORDER BY i.id',
         )
         .all(jobId) as Array<{
         lead_id: number;
@@ -276,6 +278,7 @@ async function fixture(options: { provider?: boolean } = {}) {
         status: string;
         decision: string | null;
         error: string;
+        attempts: number;
       }>;
     },
     status(lead: Lead) {
@@ -952,6 +955,62 @@ test('a research pass says when the lead is ready for qualification, and qualify
     assert.equal((await research()).status, 200);
     assert.equal(titles().at(-1), 'Raw Pumps: research completed — nothing new found');
   } finally {
+    f.dispose();
+  }
+});
+
+test('a lead abandoned on the deadline is tried again, not written off', async () => {
+  /*
+   * Production, job 12 on 9 October: 78 leads, of which 14 were recorded as failed and left
+   * unqualified while the job reported itself finished. The timings showed the cause — leads
+   * took 20 to 90 seconds each, and every failure sat at almost exactly 300 seconds, the pool
+   * deadline. Nothing was wrong with those leads; the slowest honest runs simply outlasted a
+   * ceiling set too low. The deadline now allows for the work, and a lead that still reaches it
+   * is put back once rather than written off.
+   */
+  const f = await fixture({ poolDeadlineMs: 150 });
+  let held: { entered: Promise<void>; release: () => void } | undefined;
+  try {
+    const project = await f.project();
+    for (const name of ['Alpha Pumps', 'Beta Pumps']) await f.lead(project, name);
+    const job = ((await f.start(project, { scope: 'raw' })).body as QualificationJobState).job!;
+    const first = f.items(job.id)[0].name;
+
+    // The first lead outlasts the deadline and is abandoned to free the slot.
+    held = f.ai.hold(first);
+    const step = f.jobs.runNext(project.id);
+    await held.entered;
+    await step;
+    // Deliberately left hanging: the abandoned attempt is one that never comes back. (Where it
+    // does come back the lead is qualified by it, and the retry skips it as already current.)
+
+    // Put back, not failed: still queued, counted as one go, and nothing recorded against it.
+    const after = f.items(job.id).find((item) => item.name === first)!;
+    assert.equal(after.status, 'PENDING');
+    assert.equal(after.attempts, 1);
+    assert.match(after.error, /Trying once more/);
+    const progress = (await f.state(project)).job!;
+    assert.equal(progress.failed, 0, 'an abandoned lead is not a failure');
+    assert.equal(progress.done, 0);
+
+    // The queue moves on to the untried lead rather than retrying the slow one straight away.
+    assert.equal(await f.jobs.runNext(project.id), 'next');
+    assert.equal(f.items(job.id).find((item) => item.name !== first)!.status, 'DONE');
+
+    // Then it comes back to it, and this time it finishes.
+    assert.equal(await f.jobs.drain(project.id), 'finished');
+    const items = f.items(job.id);
+    assert.deepEqual(
+      items.map((item) => item.status).sort(),
+      ['DONE', 'DONE'],
+      'both leads end up qualified',
+    );
+    const finished = (await f.state(project)).job!;
+    assert.equal(finished.status, 'DONE');
+    assert.equal(finished.done, 2);
+    assert.equal(finished.failed, 0);
+  } finally {
+    held?.release();
     f.dispose();
   }
 });

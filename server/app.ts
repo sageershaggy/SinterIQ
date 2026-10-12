@@ -583,13 +583,24 @@ export function createApp(options: {
       }
     };
   }
-  // A qualification is research, crawling and then the model: around a minute in practice, so
-  // five is a ceiling for something that has gone wrong rather than a limit on honest work.
+  /*
+   * A qualification is research, crawling and then the model. Most take 20 to 90 seconds, and
+   * five minutes was set as a ceiling on that basis. It was too low: on a run of 78 leads, 14 of
+   * them — about one in six — were abandoned at exactly five minutes, counted as failures and
+   * left unqualified while the job reported itself finished.
+   *
+   * The honest ceiling is the sum of what a lead may legitimately do, and every part of it is
+   * already bounded: up to six model calls at 90 seconds each (website discovery, facts,
+   * opportunity, the person record, the qualification itself and one repair pass) and up to
+   * eight page fetches at 12 seconds. That is about eleven minutes in the worst case, so fifteen
+   * is a ceiling that catches work which has genuinely stopped and never interrupts work that
+   * has not. A lead that reaches it is now put back and tried again rather than written off.
+   */
   const single = pool(
     3,
     'Analysis is already running for this item.',
     'Three analyses are already running. Please retry when one finishes.',
-    options.poolDeadlineMs ?? 5 * 60_000,
+    options.poolDeadlineMs ?? 15 * 60_000,
   );
   const readUpload = pool(
     3,

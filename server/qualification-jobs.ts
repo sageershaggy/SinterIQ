@@ -124,6 +124,18 @@ function isSystemic(error: unknown) {
   );
 }
 /**
+ * A failure that is about this minute rather than about this lead: the work ran past the
+ * deadline that frees a busy slot, or the provider did not answer in time. Running the same lead
+ * again is a fair thing to do, and usually works. Anything else — a refused key, no credits, a
+ * model that does not exist, an answer that would not validate — would fail the same way twice.
+ */
+function retryable(error: unknown) {
+  if (!(error instanceof HttpError)) return false;
+  if (error.status === 504) return true;
+  return /timed out|took longer than|could not connect|was abandoned/i.test(error.message);
+}
+
+/**
  * What the progress panel says about a failed lead. Provider messages can quote the provider's
  * own error text, so they are reduced to what happened; our own refusals are already plain.
  */
@@ -177,9 +189,11 @@ export function createQualificationJobs(deps: {
   const nextItem = (jobId: number) =>
     db
       .prepare(
-        "SELECT id,lead_id FROM qualification_job_items WHERE job_id=? AND status='PENDING' ORDER BY id LIMIT 1",
+        // Untried leads first: a lead put back after running past its deadline goes behind
+        // them, so one slow lead cannot hold up the rest by being retried straight away.
+        "SELECT id,lead_id,attempts FROM qualification_job_items WHERE job_id=? AND status='PENDING' ORDER BY attempts, id LIMIT 1",
       )
-      .get(jobId) as { id: number; lead_id: number } | undefined;
+      .get(jobId) as { id: number; lead_id: number; attempts: number } | undefined;
   const count = (sql: string, ...params: unknown[]) =>
     (db.prepare(sql).get(...params) as { n: number }).n;
 
@@ -319,6 +333,11 @@ export function createQualificationJobs(deps: {
       job.failed ? job.failed + ' failed' : '',
       job.skipped ? job.skipped + ' skipped' : '',
     ].filter(Boolean);
+    // A job that reached the end with leads it could not judge has not qualified them, and
+    // saying only "finished" invites the reader to think it has. The number that got no verdict
+    // is said plainly, with what to do about it. Only failures count: a skipped lead was passed
+    // over because it already had a current verdict, or had gone, and neither is left waiting.
+    const unjudged = job.failed;
     return status === 'DONE'
       ? 'Qualification finished on training v' +
           job.training_version +
@@ -326,7 +345,16 @@ export function createQualificationJobs(deps: {
           results +
           ' (' +
           [plural(processed, 'lead'), ...extra].join(', ') +
-          ')'
+          ')' +
+          (unjudged
+            ? '. ' +
+              plural(unjudged, 'lead') +
+              ' got no verdict and ' +
+              (unjudged === 1 ? 'is' : 'are') +
+              ' still waiting — run the job again to pick ' +
+              (unjudged === 1 ? 'it' : 'them') +
+              ' up.'
+            : '')
       : 'Qualification stopped on training v' +
           job.training_version +
           ' after ' +
@@ -452,7 +480,10 @@ export function createQualificationJobs(deps: {
     return Boolean(run && run.created_at >= job.created_at);
   }
 
-  async function processItem(job: JobRow, item: { id: number; lead_id: number }) {
+  async function processItem(
+    job: JobRow,
+    item: { id: number; lead_id: number; attempts: number },
+  ) {
     const lead = db
       .prepare(
         'SELECT id,name,archived_at,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
@@ -492,6 +523,27 @@ export function createQualificationJobs(deps: {
             (error as { name?: string })?.name ||
             'UnknownError',
         );
+      /*
+       * A lead abandoned for running past its deadline, or whose provider call timed out, is put
+       * back for one more go rather than written off. Neither says anything about the lead: a
+       * qualification researches, crawls the company's site and calls the model several times,
+       * and on a slow run that work can outlast the deadline meant to catch a wedged one. Before
+       * this, such a lead was recorded as failed, the job still finished as done, and the lead
+       * was left unqualified with nothing asking anyone to run it again.
+       */
+      if (retryable(error) && item.attempts < 1) {
+        db.prepare(
+          'UPDATE qualification_job_items SET attempts=attempts+1,error=?,updated_at=? WHERE id=? AND job_id=?',
+        ).run(shortReason(error) + ' Trying once more.', now(), item.id, job.id);
+        db.prepare('UPDATE qualification_jobs SET current_lead_id=NULL,updated_at=? WHERE id=?').run(
+          now(),
+          job.id,
+        );
+        console.error(
+          '[qualification] Lead ' + lead.id + ' will be tried again: ' + shortReason(error),
+        );
+        return;
+      }
       settle(job, item.id, 'FAILED', { error: shortReason(error), systemic: isSystemic(error) });
     }
   }
