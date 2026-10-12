@@ -417,6 +417,8 @@ export async function qualify(
     unreadable?: string[];
     /** What research searched and checked, for the blocker when nothing at all was found. */
     searched?: string;
+    /** Research was still going when its time ran out, so the evidence here may be short of it. */
+    researchRanOut?: boolean;
   } = {},
 ): Promise<Qualification> {
   const system = qualifySystem(snapshot.project.name);
@@ -501,13 +503,20 @@ export async function qualify(
       industry: lead.industry,
       employee_count: lead.employee_count,
     },
-    blockers: unread
-      ? [
-          'The website on record (' +
-            lead.website +
-            ') could not be read, so the company could not be researched.',
-        ]
-      : [],
+    blockers: [
+      ...(unread
+        ? [
+            'The website on record (' +
+              lead.website +
+              ') could not be read, so the company could not be researched.',
+          ]
+        : []),
+      // Said plainly: this verdict was reached on less than research would have found. It is a
+      // blocker so the lead is not quietly filed on thin evidence somebody never chose to accept.
+      ...(context.researchRanOut
+        ? ['Research was still running when its time ran out, so this was judged without it.']
+        : []),
+    ],
     searched: context.searched,
   });
 }

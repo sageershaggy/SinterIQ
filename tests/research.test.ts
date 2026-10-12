@@ -84,7 +84,11 @@ function complete(input: {
     next_steps: [],
   };
 }
-function fixture(model: Model, pages: Record<string, string | WebsitePage>) {
+function fixture(
+  model: Model,
+  pages: Record<string, string | WebsitePage>,
+  settings: { researchDeadlineMs?: number } = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-research-'));
   const calls: Calls = { discover: [], extract: [], qualify: [], systems: [] };
   const generate: Generate = async (_config, system, input) => {
@@ -108,6 +112,7 @@ function fixture(model: Model, pages: Record<string, string | WebsitePage>) {
   const { app, db } = createApp({
     dataDir: dir,
     generate,
+    ...settings,
     fetchWebsite: async (url) => {
       fetched.push(url);
       const page = pages[url];
@@ -1535,4 +1540,56 @@ test('a domain that cannot be looked up never costs a contact its address', asyn
   const answers = await mailDomains(['Example.com', 'example.com', '', '  ']);
   assert.deepEqual([...answers.keys()], ['example.com']);
   assert.ok(['mx', 'none', 'unknown'].includes(answers.get('example.com')!));
+});
+
+test('research that outruns its budget does not take the qualification down with it', async () => {
+  /*
+   * Production, 12 October: three leads that were bare personal names — no website, no country,
+   * no industry — each ran the whole fifteen-minute ceiling and were abandoned. Nothing was
+   * stuck. Such a lead runs the longest chain research has: a search, candidate pages, a model
+   * call to propose a domain, more pages, a crawl, then extraction and the rest, each bounded
+   * but adding up past the ceiling. Because they held every slot in the pool of three, every
+   * other lead failed at once with "three analyses are already running" — which is what the
+   * lead list was showing as failures.
+   *
+   * Research now gets a share of the time. Past it the lead is still qualified, on the record as
+   * it stands, and the result says research did not finish rather than implying it found nothing.
+   */
+  let release!: () => void;
+  const stuck = new Promise<void>((resolve) => (release = resolve));
+  const f = fixture(
+    {
+      // The lead has no website, so research asks the model to propose one — and never returns.
+      discover: async () => {
+        await stuck;
+        return { domains: [] };
+      },
+    },
+    { 'https://example.org': trainingSite },
+    { researchDeadlineMs: 150 },
+  );
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Christina Domser' });
+
+    const started = Date.now();
+    const qualified = await f.post(base + '/qualify');
+    const took = Date.now() - started;
+    assert.equal(qualified.status, 200, JSON.stringify(qualified.body));
+    assert.ok(took < 5000, 'the qualification did not wait for research: ' + took + 'ms');
+
+    // Judged, not abandoned — and honest about what it was judged on.
+    const result = qualified.body.result as Qualification;
+    assert.ok(result.decision);
+    assert.match(
+      (result.blockers ?? []).join(' '),
+      /Research was still running when its time ran out/,
+    );
+    // Nothing was invented in its place: a lead judged without research is one for a person.
+    assert.equal(result.decision, 'NEEDS_REVIEW');
+  } finally {
+    release();
+    f.dispose();
+  }
 });

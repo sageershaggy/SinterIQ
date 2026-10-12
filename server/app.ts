@@ -333,6 +333,8 @@ export function createApp(options: {
   runJobs?: boolean;
   /** Overrides both concurrency-pool deadlines, so a test need not wait minutes for one. */
   poolDeadlineMs?: number;
+  /** How long the research pass gets before qualification goes ahead without it. */
+  researchDeadlineMs?: number;
   /** How often a lead in progress re-reads the job's stop flag. Tests shorten it. */
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
@@ -1456,14 +1458,42 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       const config = getAiConfig(db, secrets);
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
-      // Research before judging: a blank field is a reason to look, never evidence that the
-      // fact does not exist. The pass writes only what it proves, so the record is re-read.
-      const { research, facts, opportunities, pages } = await leadResearch.beforeQualification({
-        project,
-        lead: before,
-        actor,
-        config,
-      });
+      /*
+       * Research before judging: a blank field is a reason to look, never evidence that the fact
+       * does not exist. The pass writes only what it proves, so the record is re-read.
+       *
+       * It gets its own budget, because it is the open-ended half. Every step inside it is
+       * bounded — a 45s search, 12s a page, 90s a model call — but a lead with nothing on it
+       * runs a long chain of them: search, candidate pages, a model call to propose a domain,
+       * more pages, a crawl, then extraction, opportunity and person passes. In production three
+       * such leads (bare personal names, no website, no country) each ran past the whole
+       * fifteen-minute ceiling, and because they held every slot in the pool, every other lead
+       * failed at once with "three analyses are already running".
+       *
+       * So research is given a share of the time and no more. Past it, qualification goes ahead
+       * on the record as it stands and says that research ran out of time, which is a fair
+       * account: research adds evidence, it is not the judgement. The pass itself is left to
+       * finish in the background — its writes are transactional and additive — so the next run
+       * on this lead starts from what it found.
+       */
+      const researched = await Promise.race([
+        leadResearch
+          .beforeQualification({ project, lead: before, actor, config })
+          .then((outcome) => ({ outcome, ranOut: false })),
+        new Promise<{ outcome: null; ranOut: true }>((resolve) => {
+          const timer = setTimeout(
+            () => resolve({ outcome: null, ranOut: true }),
+            options.researchDeadlineMs ?? 5 * 60_000,
+          );
+          timer.unref?.();
+        }),
+      ]);
+      const { research, facts, opportunities, pages } = researched.outcome ?? {
+        research: null,
+        facts: [],
+        opportunities: [],
+        pages: [],
+      };
       const lead = getLead(db, project, before.id);
       const found = leadResearch.qualificationContext(
         project,
@@ -1555,6 +1585,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
         unreadable: fetchFailures,
         // Nothing found at all is a blocker too; it says what research searched and checked.
         searched: leadResearch.searchedSummary(research),
+        researchRanOut: researched.ranOut,
       });
       if (fetchFailures.length)
         qualified.next_steps.push('Some pages were unavailable: ' + fetchFailures.join(', '));
