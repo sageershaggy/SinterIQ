@@ -1106,11 +1106,50 @@ export function createApp(options: {
       });
     },
   );
+/**
+ * The people research found for a lead, as five aligned columns: names, roles, addresses, phone
+ * numbers and profile links, each a semicolon-separated list in the same order. A contact with no
+ * address still takes its place in the email column, so the lists line up and the third name is
+ * always the third email. Empty strings where nothing was found.
+ */
+function contactColumns(db: DB, projectId: number, leadId: number) {
+  const rows = db
+    .prepare(
+      'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+    )
+    .all(projectId, leadId) as Array<{
+    name: string;
+    role: string;
+    email: string;
+    phone: string;
+    profile_url: string;
+  }>;
+  const column = (pick: (row: (typeof rows)[number]) => string) =>
+    rows.length ? rows.map((row) => (pick(row) || '').replace(/;/g, ',')).join('; ') : '';
+  return [
+    column((row) => row.name),
+    column((row) => row.role),
+    column((row) => row.email),
+    column((row) => row.phone),
+    column((row) => row.profile_url),
+  ];
+}
+
   app.get('/api/projects/:projectId/leads/export', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     // Export follows the same filter as the table, so "export what I am looking at" holds.
-    const input = leadQuerySchema.parse(req.query);
-    const { where, params } = leadFilter(project, input, req.user.id);
+    // ?lead=<id> narrows it to one, which is the lead page's own Export: the same columns and
+    // the same code, so a single lead's file and the list's file can never disagree.
+    const { lead: one, ...query } = req.query as Record<string, unknown>;
+    const single = one === undefined ? null : positiveId(one);
+    const input = leadQuerySchema.parse(query);
+    // One lead is asked for by id and nothing else: the page it is exported from has no filters,
+    // and an archived lead must still export from its own page rather than come back empty.
+    const filter =
+      single === null
+        ? leadFilter(project, input, req.user.id)
+        : { where: 'l.project_id=? AND l.id=?', params: [project.id, getLead(db, project, single).id] };
+    const { where, params } = filter;
     const rows = db
       .prepare(
         'SELECT l.*,a.name assigned_to_name FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -1153,6 +1192,15 @@ export function createApp(options: {
         'human_review_reasoning',
         'reviewer',
         'reviewed_at',
+        // Everyone research found on the company's own site, so the file a researcher works from
+        // carries the people as well as the company. One row per lead still: the contacts are
+        // listed in one cell each, in the same order, so the n-th name goes with the n-th email.
+        'researched_contacts',
+        'researched_contact_roles',
+        'researched_contact_emails',
+        'researched_contact_phones',
+        'researched_contact_profiles',
+        'research_summary',
       ] as unknown[],
       ...rows.map((row) => {
         const run = row.latest_run_id
@@ -1220,14 +1268,23 @@ export function createApp(options: {
           review?.notes || '',
           review?.created_by || '',
           review?.created_at || '',
+          ...contactColumns(db, project.id, row.id),
+          // What the research pass itself concluded, as the lead page shows it.
+          result?.summary || '',
         ];
       }),
     ]
       .map((row) => row.map(cell).join(','))
       .join('\r\n');
+    const slug = (value: string) =>
+      value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="innovista-' + input.status.toLowerCase() + '-leads.csv"',
+      'attachment; filename="innovista-' +
+        (single === null
+          ? input.status.toLowerCase() + '-leads'
+          : slug(rows[0]?.name || 'lead') || 'lead') +
+        '.csv"',
     );
     res.type('text/csv').send('\uFEFF' + csv);
   });

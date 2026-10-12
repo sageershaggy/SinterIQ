@@ -87,6 +87,7 @@ const extractionSchema = z
           role: loose(200),
           email: loose(200),
           phone: loose(60),
+          profile_url: loose(2000),
           evidence: z.string().trim().max(800),
           page_url: loose(2000),
         }),
@@ -564,6 +565,9 @@ const extractSystem = [
   'email and phone only when the page prints them for that person, and the verbatim sentence that names them.',
   'Look first for the roles in contact_roles_sought. Never build an email address from a name pattern, and never',
   'list customers, quoted third parties or people from other companies.',
+  'profile_url: that person’s own profile page where the page links one for them (a professional network, or',
+  'their page on this site). Copy the address exactly as the page gives it; leave it empty when the page links none,',
+  'and never guess one from their name.',
   'In "facts", quote up to eight sentences that bear on the qualification_criteria or exclusion_rules, each with',
   'the rule it concerns, whether the sentence supports the rule or counts against it. Company statements only.',
   'In "opportunities", quote up to six sentences — usually from the services, products, industries, careers, news',
@@ -573,9 +577,33 @@ const extractSystem = [
   'leave it empty when no page shows one.',
   'When person_in_record is given, the lead record names that person rather than the company: if a page names them,',
   'return their name as contact_name and their role as contact_role with the sentence that names them.',
-  'Return {"fields":[{"field","value","evidence","page_url"}],"contacts":[{"name","role","email","phone","evidence","page_url"}],',
+  'Return {"fields":[{"field","value","evidence","page_url"}],',
+  '"contacts":[{"name","role","email","phone","profile_url","evidence","page_url"}],',
   '"facts":[{"rule","quote","page_url"}],"opportunities":[{"rule","quote","page_url"}],"notes":[string]}.',
 ].join(' ');
+
+/**
+ * A person's profile address, kept only when the page that named them carries it. http(s) only,
+ * and the page's own text or links must contain it: that is what separates an address the company
+ * published from one the model composed out of the person's name.
+ */
+export function keptProfileUrl(
+  offered: string,
+  source: { url: string; content: string; links?: string[] },
+) {
+  const value = offered.trim();
+  if (!value || value.length > 500) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+  const needle = value.replace(/\/+$/, '').toLowerCase();
+  const haystack = (source.content + ' ' + (source.links || []).join(' ')).toLowerCase();
+  return haystack.includes(needle) ? value : '';
+}
 
 /** The hostname a page was served from, for keeping linked pages on the same site. */
 function hostOf(url: string) {
@@ -1092,6 +1120,15 @@ export async function researchMissing(options: {
           phone && shapes.contact_phone!.test(phone) && citationSupports('contact_phone', phone, quote)
             ? phone
             : '';
+        /*
+         * A profile link is kept only when the page it was read from actually contains it. The
+         * model is as able to write a plausible profile address as a plausible email, and a wrong
+         * one points a researcher at the wrong person, so the page itself has to have published
+         * it. Nothing here visits the link: those sites cannot be read, and this is the address
+         * as the company gave it, no more.
+         */
+        const profile = keptProfileUrl(offered.profile_url, source);
+        if (offered.profile_url.trim() && !profile) trimmed++;
         if ((role && !keptRole) || (email && !keptEmail) || (phone && !keptPhone)) trimmed++;
         outcome.contacts!.push({
           name,
@@ -1099,6 +1136,7 @@ export async function researchMissing(options: {
           role_category: classifyRole(keptRole),
           email: keptEmail,
           phone: keptPhone,
+          profile_url: profile,
           source_url: source.url,
           evidence: quote.slice(0, 600),
         });

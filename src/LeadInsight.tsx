@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
+  ArrowDownToLine,
   ArrowUpRight,
   Factory,
   Globe,
@@ -355,6 +356,21 @@ export function LeadHeader({
               <Pencil size={15} />
               Edit
             </button>
+            {/*
+              This lead on its own, in the columns the list's export uses — the company, the
+              qualification and its reasoning, and everyone research found, so one lead can be
+              handed on without exporting the list around it.
+            */}
+            {lead && (
+              <a
+                className="button secondary"
+                href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
+                title="Download this lead's details, analysis and researched contacts as a CSV."
+              >
+                <ArrowDownToLine size={15} />
+                Export
+              </a>
+            )}
           </div>
         </div>
         {lead && <FitScore lead={lead} />}

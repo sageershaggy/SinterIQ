@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkEmail, checkPhone } from '../shared/contact-check';
+import { mailDomains, mailDomainStatus } from '../server/mail-domain';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1087,13 +1088,15 @@ test('the lead list’s own columns reach qualification as a source of their own
     assert.equal(result.score, 100);
     assert.equal(result.decision, 'QUALIFIED');
 
-    // An unreadable website is still a blocker: the list says nothing about the site.
+    // An unreadable website is still a blocker: the list says nothing about the site. The lead
+    // was judged on the list, though, and half the rules went unmet, so the score means
+    // something and it is at the floor — a blocker does not send that to a person to confirm.
     const blocked = await f.post(base + '/' + unreadId + '/qualify');
     assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
     const held = blocked.body.result as Qualification;
     assert.equal(held.criteria[1].outcome, 'MATCH');
     assert.equal(held.score, 50);
-    assert.equal(held.decision, 'NEEDS_REVIEW');
+    assert.equal(held.decision, 'NOT_A_TARGET');
     assert.deepEqual(held.blockers, [
       'The website on record (' +
         unread +
@@ -1472,4 +1475,64 @@ test('a contact’s address and number are checked before either is stored', () 
   assert.equal(checkPhone('').ok, true);
   // The reason is always said, so a refusal can be shown rather than silently applied.
   assert.match(checkPhone('2026').reason, /too few digits/);
+});
+
+test('a blocker reaches review only on a lead that scored above the floor', () => {
+  /*
+   * Suggestions 3, line 10: only leads scoring above 50 belong in Needs review; at or below it
+   * they are Not a target. The score has to mean something first — a lead nothing could be found
+   * for scores zero because nothing was checked, and that must never read as a rejection
+   * (Suggestions 1, line 14: a name and a country is researched, then put to a person).
+   */
+  const snapshot = {
+    rubric: { summary: '', criteria: ['Makes pumps', 'Has engineers'], exclusions: [], questions: [], categories: [] },
+  } as unknown as TrainingSnapshot;
+  const page: Evidence = {
+    id: 'E2', kind: 'website', title: 'site', url: 'https://pumps.example.com',
+    captured_at: new Date().toISOString(), content: 'We manufacture pumps.',
+  };
+  const answer = (met: number) => ({
+    decision: 'QUALIFIED', score: 0, confidence: 50, summary: 'Read from the site.',
+    criteria: snapshot.rubric.criteria.map((criterion, i) => ({
+      criterion,
+      outcome: i < met ? 'MATCH' : 'NO_MATCH',
+      evidence: 'The site says so.',
+      source_ids: ['E2'],
+    })),
+    exclusions: [], service_fit: [], conflicts: [], gaps: [], next_steps: [],
+    outreach: { contact_name: '', contact_role: '', contact_source_ids: [], why_qualified: '', call_script: '' },
+  });
+  const blocker = { blockers: ['The contact page could not be read.'] };
+
+  // Judged on a page, both rules met: 100, above the floor, so the blocker sends it to a person.
+  const high = validateQualification(answer(2), snapshot, [page], blocker);
+  assert.equal(high.score, 100);
+  assert.equal(high.decision, 'NEEDS_REVIEW');
+
+  // Judged on the same page, one rule of two met: 50 is not above the floor, so it is rejected
+  // — and the blocker stays on the record, which is the whole reason it is still reported.
+  const low = validateQualification(answer(1), snapshot, [page], blocker);
+  assert.equal(low.score, 50);
+  assert.equal(low.decision, 'NOT_A_TARGET');
+  assert.deepEqual(low.blockers ?? [], ['The contact page could not be read.']);
+
+  // Nothing found at all: the zero says nothing was checked, so it goes to a person regardless.
+  const unknown = validateQualification(answer(0), snapshot, [], {});
+  assert.equal(unknown.score, 0);
+  assert.equal(unknown.decision, 'NEEDS_REVIEW');
+  assert.match((unknown.blockers ?? []).join(' '), /Not enough found to judge/);
+});
+
+test('a domain that cannot be looked up never costs a contact its address', async () => {
+  // DNS answers what it can. A domain that fails to resolve, times out, or is not a domain at
+  // all is "unknown", never "none": research must not throw away an address a page published
+  // because a name server was having a bad minute.
+  assert.equal(await mailDomainStatus('logo.png'), 'unknown');
+  assert.equal(await mailDomainStatus(''), 'unknown');
+  assert.equal(await mailDomainStatus('no-dots'), 'unknown');
+  assert.equal(await mailDomainStatus('bad_underscore.example', 50), 'unknown');
+  // Asked once per distinct domain, blanks dropped, and every answer accounted for.
+  const answers = await mailDomains(['Example.com', 'example.com', '', '  ']);
+  assert.deepEqual([...answers.keys()], ['example.com']);
+  assert.ok(['mx', 'none', 'unknown'].includes(answers.get('example.com')!));
 });

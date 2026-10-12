@@ -683,12 +683,14 @@ export const organisationTypeExclusion = (rule: string) => organisationType.test
 /**
  * Checks the model's answer and sets the final status; the model's own decision is advisory.
  * In order: an exclusion met with a retrieved source (or the team's own list data) is Not a
- * target at score 0; otherwise any research or verification blocker is Needs review (the score
- * stays visible); otherwise the score alone decides, Qualified from qualifiedFloor and Not a
- * target below it. Missing information lowers the score and stays visible as a gap; on its own
- * it never causes review. Nothing to judge at all — no page read from the web and no list data,
- * after research has looked — is a research blocker ("Not enough found to judge"), never Not a
- * target.
+ * target at score 0; otherwise a research or verification blocker is Needs review, but only on a
+ * lead scoring above qualifiedFloor — a blocked lead at or below it is Not a target, because
+ * asking a person to look at a lead the rules already failed is asking them to confirm a no;
+ * otherwise the score alone decides, Qualified from qualifiedFloor and Not a target below it.
+ * Missing information lowers the score and stays visible as a gap; on its own it never causes
+ * review. Nothing to judge at all — no page read from the web and no list data, after research
+ * has looked — is a research blocker ("Not enough found to judge"), and that too now reaches
+ * review only on a lead that scored above the floor.
  */
 export function validateQualification(
   raw: unknown,
@@ -805,10 +807,26 @@ export function validateQualification(
       if (item.outcome === 'UNKNOWN')
         blockers.push('Could not verify the exclusion: ' + item.criterion);
   result.blockers = blockers;
+  /*
+   * A blocker sends the lead to a person only if the score it carries means something and is
+   * above the floor. Below the floor the lead failed on rules that were actually checked, and
+   * what could not be checked would have to carry it the whole way for the answer to change:
+   * sending it to review asks somebody to confirm a no. Those are Not a target, with their
+   * blockers kept on the record for anyone who looks.
+   *
+   * Unless nothing was found at all. A lead no page and no list could speak to scores zero
+   * because nothing was checked, not because it failed — judging it on that zero would turn
+   * "we could not look it up" into "not a target", which is the one thing this must never do
+   * (a lead with only a name and a country is researched and then put to a person, never
+   * rejected unseen). So the score only decides where there was evidence to score against.
+   */
+  const worthReviewing = !shown.size || result.score > qualifiedFloor;
   result.decision = excluded
     ? 'NOT_A_TARGET'
     : blockers.length
-      ? 'NEEDS_REVIEW'
+      ? worthReviewing
+        ? 'NEEDS_REVIEW'
+        : 'NOT_A_TARGET'
       : result.score >= qualifiedFloor
         ? 'QUALIFIED'
         : 'NOT_A_TARGET';

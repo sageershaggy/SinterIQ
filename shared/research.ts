@@ -85,6 +85,8 @@ export interface LeadContact {
   role_category: RoleCategory;
   email: string;
   phone: string;
+  /** The person's own profile page, where the company's site links one. '' otherwise. */
+  profile_url: string;
   source_url: string;
   evidence: string;
   created_at: string;
@@ -99,6 +101,7 @@ export interface ContactFinding {
   role_category: RoleCategory;
   email: string;
   phone: string;
+  profile_url: string;
   source_url: string;
   evidence: string;
 }

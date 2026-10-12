@@ -7,7 +7,8 @@ import type { WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
 import { HttpError, leadSchema, positiveId } from './validation';
-import { checkEmail, checkPhone } from '../shared/contact-check';
+import { checkEmail, checkPhone, emailDomain, type ContactCheck } from '../shared/contact-check';
+import { mailDomains, type MailDomain } from './mail-domain';
 import { recordResearchPass } from './research-log';
 import { stopContactSequences } from './funnels';
 import { currentOrigin, leadFieldHistory, recordFieldChanges } from './field-history';
@@ -46,6 +47,27 @@ const blank = (lead: Lead) =>
  * of what it proved, the people it found, and the research log. Used by the manual "Research
  * missing details" action and by qualification, which researches a record before judging it.
  */
+/**
+ * What is known about an address, in a sentence kept with the contact. Three separate facts, each
+ * worth a researcher's attention: whether it is the company's own domain (the best sign short of
+ * writing that this is the right person at the right company), and whether that domain can
+ * receive mail at all. Nothing here has written to the address, and the note never pretends it.
+ */
+function addressNote(email: string, check: ContactCheck, mail: Map<string, MailDomain>) {
+  if (!email || !check.ok) return '';
+  const own = check.ownDomain
+    ? ' The address is on the company’s own domain.'
+    : ' The address is not on the company’s own domain.';
+  const status = mail.get(emailDomain(email));
+  const deliverable =
+    status === 'mx'
+      ? ' Its domain publishes a mail server.'
+      : status === 'none'
+        ? ' Its domain publishes no mail server, so mail to it cannot be delivered.'
+        : '';
+  return own + deliverable;
+}
+
 export function createLeadResearch(deps: {
   db: DB;
   getProject: (db: DB, id: number, user?: User) => Project;
@@ -139,6 +161,16 @@ export function createLeadResearch(deps: {
     const replaced: string[] = [];
     let contactsAdded = 0;
     const fieldSchemas = leadSchema.shape as Record<string, z.ZodTypeAny>;
+    /*
+     * Can the addresses found actually receive mail? One DNS question per distinct domain, asked
+     * here because the write below is a single synchronous transaction, and asked for all of them
+     * at once so a lead costs one short wait however many people were found. A domain that
+     * publishes no mail server cannot be written to whoever it names; a lookup that fails tells
+     * us nothing and says so. Nothing is dropped on this answer — it is recorded with the contact.
+     */
+    const mail = await mailDomains(
+      (outcome.contacts || []).map((contact) => emailDomain(contact.email)).filter(Boolean),
+    );
     db.transaction(() => {
       // Re-read inside the transaction. The pass spends real time on the network, and
       // someone may have typed the very value we are about to write: research fills gaps,
@@ -285,8 +317,8 @@ export function createLeadResearch(deps: {
             const inserted = db
               .prepare(
                 `INSERT OR IGNORE INTO lead_contacts
-                  (project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+                  (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,evidence,created_at,created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
               )
               .run(
                 project.id,
@@ -297,13 +329,9 @@ export function createLeadResearch(deps: {
                 contact.role_category,
                 email.ok ? contact.email : '',
                 phone.ok ? contact.phone : '',
+                contact.profile_url,
                 contact.source_url,
-                contact.evidence +
-                  (email.ok && contact.email
-                    ? email.ownDomain
-                      ? ' The address is on the company’s own domain.'
-                      : ' The address is not on the company’s own domain.'
-                    : ''),
+                contact.evidence + addressNote(contact.email, email, mail),
                 now(),
                 actor,
               );
@@ -621,7 +649,7 @@ export function createLeadResearch(deps: {
     return (
       db
         .prepare(
-          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,source_url,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,profile_url,source_url,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
         )
         .all(project.id, leadId) as LeadContact[]
     )

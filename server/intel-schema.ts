@@ -47,4 +47,16 @@ export function installIntelSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS source_uploads_project ON source_uploads(project_id, id DESC);
   `);
+  /*
+   * profile_url: the person's own profile page, where the company's site links one from the page
+   * that names them. It is how a researcher gets from "Purchasing Manager" to the person, and it
+   * goes out with the contact in an export. Only ever a link the site itself published: nothing
+   * here searches a social network, and none of them can be read.
+   */
+  const has = (table: string, column: string) =>
+    (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
+      (info) => info.name === column,
+    );
+  if (!has('lead_contacts', 'profile_url'))
+    db.exec("ALTER TABLE lead_contacts ADD COLUMN profile_url TEXT NOT NULL DEFAULT ''");
 }

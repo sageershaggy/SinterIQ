@@ -399,6 +399,27 @@ export default function Leads({
       }
     }
   }
+  /**
+   * One lead, with a second go if the first did not get an answer back. A qualification is a long
+   * request — research, a crawl and several model calls — and a gateway that gives up on it, or a
+   * connection that drops, says nothing about the lead. Those leads were being counted as failed,
+   * which is what the lead list showed. Anything the server actually decided (a refused key, no
+   * credits, training not published, the rate limit) comes back as a plain message and stands.
+   */
+  async function qualifyOnce(id: number) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await api(base + '/leads/' + id + '/qualify', { method: 'POST', body: json({}) });
+      } catch (e) {
+        const message = (e as Error).message;
+        const worthRetrying =
+          /took longer than|timed out|gateway|unreadable response|failed to fetch|network/i.test(
+            message,
+          );
+        if (attempt > 1 || !worthRetrying || stopBatch.current) throw e;
+      }
+    }
+  }
   async function bulkQualify() {
     setError('');
     stopBatch.current = false;
@@ -422,10 +443,7 @@ export default function Leads({
       tracked.progress(started, completed);
       setBusy('Qualifying ' + (index + 1) + ' of ' + selected.length + '…');
       try {
-        await api(base + '/leads/' + id + '/qualify', {
-          method: 'POST',
-          body: json({}),
-        });
+        await qualifyOnce(id);
         completed++;
       } catch (e) {
         const message = (e as Error).message;
