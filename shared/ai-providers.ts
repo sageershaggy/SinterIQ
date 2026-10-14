@@ -128,7 +128,7 @@ export const providerPresets: ProviderPresetInfo[] = [
     base_url: 'https://api.moonshot.ai/v1',
     open_models: true,
     key_url: 'https://platform.kimi.ai/console/api-keys',
-    recommended: ['kimi-k3', 'kimi-k2.6', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
+    recommended: ['kimi-k2.6', 'kimi-k3', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
   },
   {
     id: 'moonshot_cn',
@@ -137,7 +137,7 @@ export const providerPresets: ProviderPresetInfo[] = [
     base_url: 'https://api.moonshot.cn/v1',
     open_models: true,
     key_url: 'https://platform.moonshot.cn/console/api-keys',
-    recommended: ['kimi-k3', 'kimi-k2.6', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
+    recommended: ['kimi-k2.6', 'kimi-k3', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
   },
   {
     id: 'mistral',
@@ -225,6 +225,23 @@ export function unrecognisedKeyMessage(raw: string) {
   if (cleanKey(raw).startsWith('sk-ant-'))
     return 'Anthropic (Claude) keys cannot be used here yet. Use Google Gemini, OpenAI, OpenRouter or another listed provider — OpenRouter also offers Claude models.';
   return 'This key’s format is not one we recognise. Choose the provider from the list, then check the connection.';
+}
+
+/**
+ * Kimi reasons before it answers, and kimi-k3 does so at its highest setting unless told
+ * otherwise, which costs minutes on a qualification prompt carrying a training document and a
+ * crawled website. Analysis wants a structured answer rather than deliberation, so thinking is
+ * turned off where Moonshot allows it and turned down where it does not. Only Moonshot is sent
+ * these fields; a provider that rejects them has the request retried without them.
+ */
+export function thinkingFields(
+  preset: ProviderPreset,
+  model: string,
+): Record<string, unknown> | null {
+  if (preset !== 'moonshot' && preset !== 'moonshot_cn') return null;
+  if (/^kimi-k3/i.test(model)) return { reasoning_effort: 'low' };
+  if (/^kimi-k2/i.test(model)) return { thinking: { type: 'disabled' } };
+  return null;
 }
 
 /** Models that cannot answer a chat request (embeddings, speech, images, moderation…). */

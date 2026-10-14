@@ -28,6 +28,7 @@ import { citationSupports } from './enrich';
 import {
   providerPresetIds,
   providerPresets,
+  thinkingFields,
   type ProviderPreset,
 } from '../shared/ai-providers';
 
@@ -166,6 +167,7 @@ export const generate: Generate = async (config, system, input, options = {}) =>
       // temperature is dropped the same way when the model only accepts its default.
       let jsonMode = true;
       let withTemperature = options.temperature !== undefined;
+      let thinking = thinkingFields(config.preset, config.model);
       const post = () =>
         publicRequest(endpoint, {
           method: 'POST',
@@ -176,12 +178,14 @@ export const generate: Generate = async (config, system, input, options = {}) =>
             model: config.model,
             ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
             ...(withTemperature ? { temperature: options.temperature } : {}),
+            ...(thinking || {}),
             messages,
           }),
         });
       let response = await post();
-      for (let retry = 0; retry < 2 && response.status === 400; retry++) {
+      for (let retry = 0; retry < 3 && response.status === 400; retry++) {
         if (withTemperature && /temperature/i.test(response.text)) withTemperature = false;
+        else if (thinking && /reasoning_effort|thinking/i.test(response.text)) thinking = null;
         else if (jsonMode && /response_format|json_object|unknown parameter/i.test(response.text))
           jsonMode = false;
         else break;

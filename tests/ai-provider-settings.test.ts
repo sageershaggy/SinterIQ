@@ -7,7 +7,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import type { AiConfig } from '../server/ai';
 import type { ListModels, ModelListing } from '../server/ai-settings';
-import { presetsForKey, type ProviderDetection } from '../shared/ai-providers';
+import { presetsForKey, thinkingFields, type ProviderDetection } from '../shared/ai-providers';
 import type { Settings } from '../shared/types';
 
 process.env.GEMINI_API_KEY = '';
@@ -87,6 +87,18 @@ test('a key format points to its provider, and an ambiguous sk- key to both cand
   ]);
   assert.deepEqual(presetsForKey('sk-ant-api03-' + 'g'.repeat(40)), []);
   assert.deepEqual(presetsForKey('not a key'), []);
+});
+
+test('Kimi is asked not to deliberate, and no other provider is sent those fields', () => {
+  // kimi-k3 always reasons and defaults to its highest effort, so it is turned down, not off.
+  assert.deepEqual(thinkingFields('moonshot', 'kimi-k3'), { reasoning_effort: 'low' });
+  assert.deepEqual(thinkingFields('moonshot_cn', 'kimi-k2.6'), {
+    thinking: { type: 'disabled' },
+  });
+  assert.deepEqual(thinkingFields('moonshot', 'moonshot-v1-32k'), null);
+  // The fields are Moonshot's own; sending them anywhere else would be a 400.
+  assert.equal(thinkingFields('openai', 'gpt-4.1-mini'), null);
+  assert.equal(thinkingFields('openrouter', 'moonshotai/kimi-k2.6'), null);
 });
 
 test('a pasted key is saved without the spaces and line breaks the paste added', async () => {
@@ -260,14 +272,15 @@ test('a Kimi key refused by the other sk- providers is recognised as Moonshot', 
     const detection = found.body as ProviderDetection;
     assert.equal(detection.preset, 'moonshot');
     assert.equal(detection.base_url, 'https://api.moonshot.ai/v1');
-    assert.equal(detection.recommended, 'kimi-k3');
+    // K2.6 is preferred over the flagship: it is the one that can answer without reasoning first.
+    assert.equal(detection.recommended, 'kimi-k2.6');
     assert.equal(detection.verified, true);
     // The K2 weights are published, so those models carry the open-model mark.
     assert.deepEqual(
       detection.models.map((model) => [model.id, model.open]),
       [
-        ['kimi-k3', false],
         ['kimi-k2.6', true],
+        ['kimi-k3', false],
         ['moonshot-v1-32k', false],
       ],
     );
