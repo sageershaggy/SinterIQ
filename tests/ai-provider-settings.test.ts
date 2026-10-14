@@ -78,6 +78,13 @@ test('a key format points to its provider, and an ambiguous sk- key to both cand
   assert.deepEqual(presetsForKey('hf_' + 'e'.repeat(30)), ['huggingface']);
   assert.deepEqual(presetsForKey('sk-proj-' + 'f'.repeat(40)), ['openai']);
   assert.deepEqual(presetsForKey(plainSk), ['deepseek', 'openai']);
+  // Moonshot issues the same sk- shape as OpenAI, so Kimi joins the candidates to try.
+  assert.deepEqual(presetsForKey('sk-' + 'K'.repeat(48)), [
+    'openai',
+    'deepseek',
+    'moonshot',
+    'moonshot_cn',
+  ]);
   assert.deepEqual(presetsForKey('sk-ant-api03-' + 'g'.repeat(40)), []);
   assert.deepEqual(presetsForKey('not a key'), []);
 });
@@ -234,6 +241,41 @@ test('a pasted key is recognised, its models listed and a recommended one chosen
     const refused = await f.post('/settings/llm/detect', { api_key: 'gsk_' + 'i'.repeat(40) });
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, /Groq refused this key/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a Kimi key refused by the other sk- providers is recognised as Moonshot', async () => {
+  const f = fixture({
+    'https://api.moonshot.ai/v1': {
+      ok: true,
+      models: ['moonshot-v1-32k', 'kimi-k2.6', 'kimi-k3', 'moonshot-v1-8k-embedding'],
+    },
+  });
+  try {
+    await f.setup();
+    const found = await f.post('/settings/llm/detect', { api_key: 'sk-' + 'k'.repeat(48) });
+    assert.equal(found.status, 200, found.text);
+    const detection = found.body as ProviderDetection;
+    assert.equal(detection.preset, 'moonshot');
+    assert.equal(detection.base_url, 'https://api.moonshot.ai/v1');
+    assert.equal(detection.recommended, 'kimi-k3');
+    assert.equal(detection.verified, true);
+    // The K2 weights are published, so those models carry the open-model mark.
+    assert.deepEqual(
+      detection.models.map((model) => [model.id, model.open]),
+      [
+        ['kimi-k3', false],
+        ['kimi-k2.6', true],
+        ['moonshot-v1-32k', false],
+      ],
+    );
+    // OpenAI and DeepSeek were tried first and refused; the key never went anywhere else.
+    assert.deepEqual(
+      f.calls.map((call) => call.base_url),
+      ['https://api.openai.com/v1', 'https://api.deepseek.com/v1', 'https://api.moonshot.ai/v1'],
+    );
   } finally {
     f.dispose();
   }

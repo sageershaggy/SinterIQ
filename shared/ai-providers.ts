@@ -3,8 +3,8 @@
  * Gemini speaks the OpenAI chat-completions protocol, so qualification only needs a base URL,
  * a model and a key; the preset is what the person picked or what their key identified.
  *
- * Several of these host open models (Llama, Qwen, DeepSeek, Gemma, gpt-oss, Mistral…), which is
- * how an account with an open-model provider is used here.
+ * Several of these host open models (Llama, Qwen, DeepSeek, Kimi, Gemma, gpt-oss, Mistral…), which
+ * is how an account with an open-model provider is used here.
  */
 export const providerPresetIds = [
   'gemini',
@@ -14,6 +14,8 @@ export const providerPresetIds = [
   'together',
   'huggingface',
   'deepseek',
+  'moonshot',
+  'moonshot_cn',
   'mistral',
   'cerebras',
   'fireworks',
@@ -120,6 +122,24 @@ export const providerPresets: ProviderPresetInfo[] = [
     recommended: ['deepseek-chat'],
   },
   {
+    id: 'moonshot',
+    label: 'Kimi (Moonshot AI)',
+    provider: 'openai_compatible',
+    base_url: 'https://api.moonshot.ai/v1',
+    open_models: true,
+    key_url: 'https://platform.kimi.ai/console/api-keys',
+    recommended: ['kimi-k3', 'kimi-k2.6', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
+  },
+  {
+    id: 'moonshot_cn',
+    label: 'Kimi (Moonshot AI, China)',
+    provider: 'openai_compatible',
+    base_url: 'https://api.moonshot.cn/v1',
+    open_models: true,
+    key_url: 'https://platform.moonshot.cn/console/api-keys',
+    recommended: ['kimi-k3', 'kimi-k2.6', 'kimi-k2.5', 'kimi-k2-0905-preview', 'moonshot-v1-32k'],
+  },
+  {
     id: 'mistral',
     label: 'Mistral AI',
     provider: 'openai_compatible',
@@ -194,7 +214,7 @@ export function presetsForKey(raw: string): ProviderPreset[] {
   if (key.startsWith('tgp_')) return ['together'];
   if (/^sk-(proj|svcacct|admin)-/.test(key)) return ['openai'];
   if (/^sk-[0-9a-f]{32}$/.test(key)) return ['deepseek', 'openai'];
-  if (key.startsWith('sk-')) return ['openai', 'deepseek'];
+  if (key.startsWith('sk-')) return ['openai', 'deepseek', 'moonshot', 'moonshot_cn'];
   if (/^[0-9a-f]{64}$/.test(key)) return ['together'];
   if (/^[A-Za-z0-9]{32}$/.test(key)) return ['mistral'];
   return [];
@@ -214,7 +234,7 @@ export const isChatModel = (id: string) => !notChat.test(id);
 
 /** Families published with open weights, marked so an open-model account is easy to use. */
 const openFamilies =
-  /(llama|qwen|deepseek|gemma|gpt-oss|mixtral|open-mistral|mistral-nemo|mistral-7b|phi-?[34]|olmo|falcon|nemotron|hermes)/i;
+  /(llama|qwen|deepseek|gemma|gpt-oss|mixtral|open-mistral|mistral-nemo|mistral-7b|kimi-k2|phi-?[34]|olmo|falcon|nemotron|hermes)/i;
 export const isOpenModel = (id: string) => openFamilies.test(id);
 
 /** The first recommended model the account offers, else its first chat model. */
