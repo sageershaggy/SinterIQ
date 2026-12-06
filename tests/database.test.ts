@@ -20,6 +20,7 @@ test('health checks the actual database and returns an unavailable status withou
       ok: false,
       application: 'Innovista Research AI',
       database: 'unavailable',
+      build: ready.body.build,
     });
     assert.ok(!unavailable.text.includes(directory));
   } finally {
