@@ -146,11 +146,11 @@ Open **Signals** in a project to review posts that suggest a company needs a ser
 
 ### Capture a job post in Chrome
 
-1. Open **Settings → Chrome extension**. Use the configured Chrome Web Store link or download and extract the ZIP. To load the extracted folder, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**.
-2. Return to Innovista and select **Connect extension**. The connection belongs to your account, expires after 90 days and can be revoked in Settings.
-3. On a public job-post tab, open the extension, pick your project and select **Send to Innovista**. The post appears in that project's Signals inbox for review.
+1. Open **Settings → Chrome extension**. Select **Open Chrome Web Store** if configured, or **Download Chrome extension** and extract the ZIP. To load the folder containing `manifest.json`, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**.
+2. Open a public job post, click the extension in the Chrome toolbar and select **Send to Innovista**. If prompted, sign in to Innovista.
+3. In **Review captured post**, choose a project, review the URL, title and text, then select **Save post**. Select **Open Signals** to see the project's inbox.
 
-Administrators can see extension usage by member and project. The [Chrome Web Store guide](docs/chrome-web-store.md) covers the build and distribution.
+Administrators can see **Chrome capture usage** by member and project. The [Chrome Web Store guide](docs/chrome-web-store.md) covers the build and distribution.
 
 ### Pull signals automatically
 

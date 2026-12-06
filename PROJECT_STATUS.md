@@ -19,7 +19,7 @@ Innovista Research AI replaces the previous sales CRM with project-specific trai
 
 ### Phase 3 — Chrome extension
 
-- Members can connect Chrome to send a public job post to one of their projects. Users control their personal connections and administrators can inspect usage. CI packages the extension ZIP for distribution.
+- The Chrome extension opens a review tab in Innovista. Signed-in members choose a project and save the post deliberately. Administrators can inspect capture usage, and CI packages the extension ZIP for distribution.
 
 ### Phase 4 — Automated sources
 
