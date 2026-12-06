@@ -36,8 +36,7 @@ data
 .sinteriq-encryption-key
 .sinteriq-auth-secret
 
-# Tests and generated fixtures (vite build does not need them)
-tests
+# Generated test output
 test-results
 playwright-report
 .tmp-*
@@ -72,6 +71,11 @@ deploy
 .claude-flow
 .swarm
 .agents
+.superpowers
+.codex*
+CODEX-HANDOFF.md
+Innovista
+**/*.pem
 .mcp.json
 
 # Logs, editor and OS cruft
