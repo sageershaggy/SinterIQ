@@ -1,6 +1,9 @@
 export const newWindowDays = 45;
 
 export const whatsNew = {
+  signals: { label: 'Signals', since: '2026-12-06' },
+  'signal-merge-fields': { label: 'Signal merge fields', since: '2026-12-06' },
+  'signal-sources': { label: 'Signal sources', since: '2026-12-06' },
   'derived-names': { label: 'Name from email domain', since: '2026-12-06' },
   'build-identity': { label: 'Build identity', since: '2026-12-06' },
   'ai-usage': { label: 'AI usage', since: '2026-12-06' },

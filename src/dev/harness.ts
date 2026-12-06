@@ -21,6 +21,7 @@ import { importWrite } from './importFixtures';
 import { analysisRoutes, analysisWrite } from './analysisFixtures';
 import { libraryRoutes } from './libraryFixtures';
 import { fieldHistoryRoutes, lead8History } from './fieldHistoryFixtures';
+import { signalsFixture } from './signalsFixtures';
 
 const now = Date.now();
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -696,6 +697,7 @@ const signedInAs = {
 };
 
 const routes: Array<[RegExp, (route: string) => unknown]> = [
+  [/^\/projects\/2\/signals\?/, signalsFixture],
   // The training library's copies and reads; ?library-copies swaps in the duplicated library.
   ...libraryRoutes({ project, sources, versions, uploads }),
   ...shellRoutes,
@@ -805,6 +807,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = (init?.method || 'GET').toUpperCase();
   const match = routes.find(([pattern]) => pattern.test(route));
   const headers = { 'Content-Type': 'application/json' };
+  if (method === 'GET' && route.startsWith('/projects/2/signals?') &&
+      new URLSearchParams(location.search).get('signals') === 'error')
+    return new Response(JSON.stringify({ error: 'Signals could not be loaded.' }), {
+      status: 500,
+      headers,
+    });
+  if (method === 'POST' && route === '/projects/2/signals/1/accept')
+    return new Response(JSON.stringify({ lead_id: 7 }), { status: 200, headers });
   if (method === 'POST' && /^\/projects\/2\/training\/analyze$/.test(route))
     return new Response(JSON.stringify(proposal), { status: 200, headers });
   // Sign-in: the Guest tab refuses the administrator fixture the way the server does.

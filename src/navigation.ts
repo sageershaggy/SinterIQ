@@ -15,6 +15,7 @@ export type View =
   | 'overview'
   | 'training'
   | 'leads'
+  | 'signals'
   | 'review'
   | 'funnels'
   | 'activity'
@@ -26,6 +27,7 @@ const views: View[] = [
   'overview',
   'training',
   'leads',
+  'signals',
   'review',
   'funnels',
   'activity',
