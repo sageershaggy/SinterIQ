@@ -128,10 +128,11 @@ const signalInput = z
 
 /** The caller supplies project access checks for its authentication method. */
 export async function handleCreateSignal(
-  deps: { db: DB; generate: Generate; config: AiConfig },
+  deps: { db: DB; generate: Generate; config: () => AiConfig },
   getProject: () => Project,
   actor: string,
   body: unknown,
+  onResult?: (result: { signal: Signal; duplicate: boolean }) => void,
 ) {
   const project = getProject();
   const input = signalInput.parse(body);
@@ -140,15 +141,26 @@ export async function handleCreateSignal(
     body: { signal, duplicate: true as const, message: 'Already saved' },
   });
   const existing = signalByUrl(deps.db, project.id, input.url);
-  if (existing) return duplicateResponse(existing);
+  if (existing) {
+    onResult?.({ signal: existing, duplicate: true });
+    return duplicateResponse(existing);
+  }
 
   const version = deps.db
     .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
     .get(project.id, project.active_version) as { snapshot_json: string } | undefined;
   const snapshot = version ? (JSON.parse(version.snapshot_json) as TrainingSnapshot) : undefined;
   const categories = snapshot?.rubric.categories?.map(({ name }) => name) ?? [];
-  const extracted = await extractSignal(deps, { text: input.text, categories });
-  const result = createSignal(deps.db, getProject(), actor, input, extracted);
+  const extracted = await extractSignal(
+    { config: deps.config(), generate: deps.generate },
+    { text: input.text, categories },
+  );
+  const latestProject = getProject();
+  const result = deps.db.transaction(() => {
+    const saved = createSignal(deps.db, latestProject, actor, input, extracted);
+    onResult?.(saved);
+    return saved;
+  })();
   return result.duplicate
     ? duplicateResponse(result.signal)
     : { status: 201, body: { signal: result.signal } };

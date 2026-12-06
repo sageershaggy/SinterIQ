@@ -10,8 +10,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'extension');
 const target = resolve(process.argv[2] ?? root);
 const output = join(target, 'dist-extension');
-const scripts = ['popup', 'options', 'background'];
-const pages = ['popup.html', 'options.html'];
+const scripts = ['popup', 'background'];
+const pages = ['popup.html'];
 
 // ZIP store format with a fixed date and flat, explicitly listed entries.
 async function zipFiles(files: string[]) {
@@ -88,7 +88,6 @@ await writeFile(
   JSON.stringify({
     ...manifest,
     version: pkg.version,
-    host_permissions: [pattern],
     externally_connectable: { matches: [pattern] },
   }, null, 2) + '\n',
 );

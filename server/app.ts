@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { existsSync } from 'node:fs';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
@@ -64,6 +65,7 @@ import {
   DEFAULT_JEV_MODEL,
 } from './decisions';
 import { installCalls, recordCall } from './calls';
+import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installCrm, leadCrm } from './crm';
 import {
   acceptSignal,
@@ -403,7 +405,7 @@ export function createApp(options: {
         : !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host)
     )
       return res.status(403).json({ error: 'Unrecognized host.' });
-    if (req.path.startsWith('/api')) {
+    if (/^\/api(?:\/|$)/i.test(req.path)) {
       res.setHeader('Cache-Control', 'no-store');
       const expectedOrigin = origin || 'http://' + host;
       if (req.headers.origin && req.headers.origin !== expectedOrigin)
@@ -444,15 +446,47 @@ export function createApp(options: {
   mailbox.install(app);
   installCalls(app, db, getProject);
   installCrm(app, db, getProject);
+  app.get('/api/account/extension', (_req, res) => {
+    res.json({
+      store_url: extensionStoreUrl(),
+      download_url: production && existsSync('dist/dist-extension.zip') ? '/dist-extension.zip' : '',
+    });
+  });
+  app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
+    res.json({ rows: extensionUsage(db, req.query) });
+  });
   app.post('/api/projects/:projectId/signals', async (req, res) => {
-    const projectId = positiveId(req.params.projectId);
-    const result = await handleCreateSignal(
-      { db, generate: callAi, config: getAiConfig(db, secrets) },
-      () => getProject(db, projectId, req.user),
-      req.user.name,
-      req.body,
-    );
-    res.status(result.status).json(result.body);
+    const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
+    let scopedProject: number | null = null;
+    try {
+      const projectId = positiveId(req.params.projectId);
+      const getScopedProject = () => {
+        scopedProject = null;
+        const project = getProject(db, projectId, req.user);
+        scopedProject = project.id;
+        return project;
+      };
+      const result = await handleCreateSignal(
+        { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+        getScopedProject,
+        req.user.name,
+        req.body,
+        chromeCapture
+          ? ({ signal, duplicate }) =>
+              recordExtensionCapture(
+                db,
+                req.user.id,
+                signal.project_id,
+                duplicate ? 'duplicate' : 'saved',
+                signal.id,
+              )
+          : undefined,
+      );
+      res.status(result.status).json(result.body);
+    } catch (error) {
+      if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
+      throw error;
+    }
   });
   app.get('/api/projects/:projectId/signals', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);

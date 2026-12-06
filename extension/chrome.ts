@@ -1,26 +1,40 @@
 declare const __INNOVISTA_ORIGIN__: string;
+
+interface MessageSender {
+  id?: string;
+  origin?: string;
+  url?: string;
+  frameId?: number;
+  tab?: { id?: number };
+}
+
+type Listener = (
+  message: unknown,
+  sender: MessageSender,
+  reply: (response: object) => void,
+) => true | undefined;
+
 declare const chrome: {
   storage: {
-    local: {
-      get(key: string): Promise<Record<string, unknown>>;
-      set(values: Record<string, string>): Promise<void>;
-      remove(key: string): Promise<void>;
+    session: {
+      get(key?: string): Promise<Record<string, unknown>>;
+      set(values: Record<string, unknown>): Promise<void>;
+      remove(keys: string | string[]): Promise<void>;
     };
   };
   runtime: {
-    openOptionsPage(): Promise<void>;
-    onMessageExternal: {
-      addListener(
-        listener: (
-          message: unknown,
-          sender: { origin?: string },
-          reply: (response: object) => void,
-        ) => true | undefined,
-      ): void;
-    };
+    id: string;
+    getURL(path: string): string;
+    sendMessage(message: object): Promise<{ ok: boolean }>;
+    onMessage: { addListener(listener: Listener): void };
+    onMessageExternal: { addListener(listener: Listener): void };
   };
   tabs: {
     query(query: { active: true; currentWindow: true }): Promise<{ id?: number }[]>;
+    create(options: { url: string; active: boolean }): Promise<{ id?: number }>;
+    update(tabId: number, options: { url: string; active: boolean }): Promise<unknown>;
+    remove(tabId: number): Promise<void>;
+    onRemoved: { addListener(listener: (tabId: number) => void): void };
   };
   scripting: {
     executeScript<T>(request: {
@@ -32,16 +46,3 @@ declare const chrome: {
 
 export const browser = chrome;
 export const appOrigin = __INNOVISTA_ORIGIN__;
-const tokenKey = `token:${appOrigin}`;
-
-export async function readToken() {
-  const token = (await browser.storage.local.get(tokenKey))[tokenKey];
-  return typeof token === 'string' ? token : '';
-}
-
-export const saveToken = (token: string) => browser.storage.local.set({ [tokenKey]: token });
-export const clearToken = () => browser.storage.local.remove(tokenKey);
-
-export function isToken(value: unknown): value is string {
-  return typeof value === 'string' && /^[\x21-\x7e]+$/.test(value);
-}

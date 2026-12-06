@@ -9,9 +9,6 @@
     "scripting",
     "storage"
   ],
-  "host_permissions": [
-    "https://innovista-research-ai.zengineeringapp.com/*"
-  ],
   "externally_connectable": {
     "matches": [
       "https://innovista-research-ai.zengineeringapp.com/*"
@@ -22,9 +19,5 @@
   },
   "action": {
     "default_popup": "popup.html"
-  },
-  "options_ui": {
-    "page": "options.html",
-    "open_in_tab": true
   }
 }

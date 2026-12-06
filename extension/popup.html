@@ -4,21 +4,18 @@
     <meta charset="utf-8" />
     <title>Send to Innovista</title>
     <style>
-      body { min-width: 280px; padding: 12px; font: 14px system-ui, sans-serif; }
-      select, button { display: block; margin-top: 8px; max-width: 100%; }
-      [hidden] { display: none; }
+      body {
+        min-width: 265px;
+        padding: 12px;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
     </style>
   </head>
   <body>
-    <p id="connect" hidden>
-      <a id="app" target="_blank" rel="noopener noreferrer">Open Innovista</a> → Settings → Chrome extension → Connect
-    </p>
-    <button id="options" hidden type="button">Paste a token instead</button>
-    <form id="capture" hidden>
-      <label for="project">Project</label>
-      <select id="project" required></select>
-      <button id="send" type="submit">Send to Innovista</button>
-    </form>
+    <p>Review this page in Innovista before saving it to a project.</p>
+    <button id="send" type="button">Send to Innovista</button>
     <p id="status" role="status"></p>
     <script src="popup.js"></script>
   </body>

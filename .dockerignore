@@ -8,6 +8,7 @@
 # Rebuilt inside the image
 node_modules
 dist
+dist-extension*
 build
 coverage
 
