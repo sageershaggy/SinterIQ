@@ -1,0 +1,19 @@
+{
+  "results": {
+    "hits": [
+      { "title": "Ask HN: Who wants to be hired? (December 2026)", "objectID": "10" },
+      { "title": "Ask HN: Who is hiring? (December 2026)", "objectID": "11" }
+    ]
+  },
+  "story": {
+    "children": [
+      {
+        "id": 12,
+        "author": "never-collect-this-author",
+        "text": "<p>Acme needs CRM integration.</p>",
+        "created_at": "2026-12-01T04:05:06Z"
+      },
+      { "id": 13, "text": "Acme needs an accountant.", "created_at": "2026-12-01T04:06:06Z" }
+    ]
+  }
+}
