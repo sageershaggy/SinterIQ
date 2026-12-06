@@ -22,7 +22,7 @@ import {
 import type { Project, User } from '../shared/types';
 import { shortBuild, type BuildInfo } from '../shared/build';
 import { api, date, json } from './api';
-import { Alert, Badge, Brand, Empty, ExternalLink, Modal, Spinner } from './ui';
+import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
 import { HeaderQuote } from './Shell';
@@ -276,7 +276,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           />
           {build && (
             <small className="build-identity" title={fullBuildText}>
-              {shortBuild(build)}
+              {shortBuild(build)} <NewBadge feature="build-identity" />
             </small>
           )}
         </div>
