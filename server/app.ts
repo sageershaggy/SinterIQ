@@ -5,6 +5,7 @@ import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
+import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
@@ -341,6 +342,7 @@ export function createApp(options: {
   stopGraceMs?: number;
 }) {
   const production = options.production || false;
+  const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
   const callAi = options.generate || generate;
   const decide = options.createDecision || createDecision;
@@ -614,11 +616,11 @@ export function createApp(options: {
     try {
       const initialized = db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get();
       if (!initialized) throw new Error('Database is not initialized.');
-      res.json({ ok: true, application: 'Innovista Research AI', database: 'connected' });
+      res.json({ ok: true, application: 'Innovista Research AI', database: 'connected', build });
     } catch {
       res
         .status(503)
-        .json({ ok: false, application: 'Innovista Research AI', database: 'unavailable' });
+        .json({ ok: false, application: 'Innovista Research AI', database: 'unavailable', build });
     }
   });
   app.get('/api/projects', (req, res) =>
