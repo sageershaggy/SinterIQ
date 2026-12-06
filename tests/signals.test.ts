@@ -123,7 +123,7 @@ test('deduplicates by url within project', async (t) => {
     'get',
     f.url + '?status=NEW&source=linkedin&category=CRM%20integration',
   );
-  assert.deepEqual(listed.body, { signals: [saved.body.signal] });
+  assert.deepEqual(listed.body, { signals: [saved.body.signal], source_queries: true });
   assert.equal('text' in listed.body.signals[0], false);
   assert.equal(f.inputs.length, 1);
   const other = await f.project('Another project');
@@ -132,7 +132,10 @@ test('deduplicates by url within project', async (t) => {
   assert.equal((await f.admin('post', other + dismissal)).status, 404);
   const dismissed = await f.admin('post', f.url + dismissal);
   assert.equal(dismissed.body.signal.status, 'DISMISSED');
-  assert.deepEqual((await f.admin('get', f.url + '?status=NEW')).body, { signals: [] });
+  assert.deepEqual((await f.admin('get', f.url + '?status=NEW')).body, {
+    signals: [],
+    source_queries: true,
+  });
 });
 
 test('scopes to the project', async (t) => {
