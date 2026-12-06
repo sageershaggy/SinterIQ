@@ -22,3 +22,22 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --audit-level=high
+  image:
+    if: github.event_name == 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: docker build --build-arg INNOVISTA_BUILD_SHA=${{ github.event.pull_request.head.sha }} -t innovista-ci .
+      - run: docker run -d -p 3000:3000 -e INNOVISTA_ORIGIN=https://localhost innovista-ci
+      - env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          health=$(timeout 60s bash -c '
+            until curl -fsS http://localhost:3000/api/health; do
+              sleep 1
+            done
+          ')
+          jq -e --arg s "$SHA" '.build.sha == $s' <<< "$health"
