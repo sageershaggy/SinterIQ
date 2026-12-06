@@ -193,7 +193,7 @@ export function installCompose(
       inReplyTo = messageIds(incoming.internet_message_id)[0];
     }
     const sender = config.from_name || req.user.name;
-    const context = mergeContext(lead, sender);
+    const context = mergeContext(db, lead, sender);
     // The subject carries merge fields too. A template subject is the most visible place
     // an unresolved {{company}} would surface, so it is merged like the body.
     const mergedSubject = applyMerge(input.subject.replace(/[\r\n]+/g, ' ').trim(), context);
@@ -349,7 +349,7 @@ export function installCompose(
       .strict()
       .parse(req.body);
     const config = getEmailConfig(db, secrets, project.id);
-    const context = mergeContext(lead, config.from_name || req.user.name);
+    const context = mergeContext(db, lead, config.from_name || req.user.name);
     const subject = applyMerge(input.subject, context);
     const frame = {
       context,

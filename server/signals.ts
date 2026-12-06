@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import type { Project, TrainingSnapshot } from '../shared/types';
+import type { Evidence, Project, TrainingSnapshot } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
 import type { AiConfig, Generate } from './ai';
 import { audit, now, type DB } from './database';
 import { personalDetail } from './enrich';
-import { categoryKey, HttpError, requiredText, text, webUrl } from './validation';
+import { findDuplicate, importLeads } from './lead-import';
+import { categoryKey, HttpError, leadSchema, requiredText, text, webUrl } from './validation';
 
 export function stripPersonal(text: string): string {
   return text
@@ -199,4 +200,86 @@ export function dismissSignal(db: DB, project: Project, signalId: number, actor:
     }
     return signal;
   })();
+}
+
+export function acceptSignal(db: DB, project: Project, signalId: number, actor: string) {
+  return db.transaction(() => {
+    const signal = db
+      .prepare(`SELECT ${signalColumns} FROM signals WHERE project_id=? AND id=?`)
+      .get(project.id, signalId) as Signal | undefined;
+    if (!signal) throw new HttpError(404, 'Signal not found.');
+    if (signal.status === 'DISMISSED')
+      throw new HttpError(409, 'This signal has already been dismissed.');
+    if (signal.status === 'ACCEPTED' && signal.lead_id !== null)
+      return { signal, lead_id: signal.lead_id, created: false };
+
+    const company = { name: signal.company_name, website: signal.company_website };
+    const existing = findDuplicate(db, project.id, company);
+    if (!existing && !company.name)
+      throw new HttpError(409, 'This signal does not identify a company to add as a lead.');
+    const leadId =
+      existing?.id ??
+      importLeads(db, {
+        project,
+        actor,
+        leads: [{ ...leadSchema.parse(company), list_data: {} }],
+        onDuplicate: 'skip',
+        notes: [],
+      }).created_ids[0];
+
+    db.prepare("UPDATE signals SET status='ACCEPTED', lead_id=? WHERE project_id=? AND id=?").run(
+      leadId,
+      project.id,
+      signalId,
+    );
+    audit(
+      db,
+      project.id,
+      actor,
+      'signal.accepted',
+      'Signal #' + signalId + ' linked to lead #' + leadId,
+    );
+    signal.status = 'ACCEPTED';
+    signal.lead_id = leadId;
+    return { signal, lead_id: leadId, created: !existing };
+  })();
+}
+
+function acceptedSignals(db: DB, projectId: number, leadId: number, limit: number) {
+  return db
+    .prepare(
+      `
+    SELECT id, title, source, posted_at, captured_at, url, text FROM signals
+    WHERE project_id=? AND lead_id=? AND status='ACCEPTED'
+    ORDER BY captured_at DESC, id DESC LIMIT ?
+  `,
+    )
+    .all(projectId, leadId, limit) as Array<
+    Pick<Signal, 'id' | 'title' | 'source' | 'posted_at' | 'captured_at' | 'url'> & { text: string }
+  >;
+}
+
+export function latestAcceptedSignal(db: DB, projectId: number, leadId: number) {
+  return acceptedSignals(db, projectId, leadId, 1)[0];
+}
+
+export function signalEvidence(db: DB, projectId: number, leadId: number) {
+  const staleBefore = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+  // Bound the prompt while still allowing multiple independent posts to support a rule.
+  return acceptedSignals(db, projectId, leadId, 3).map(
+    ({ id, posted_at, url, text, captured_at }) => ({
+      signalId: id,
+      evidence: {
+        kind: 'job_posting',
+        title:
+          'Job posting (' +
+          (posted_at ?? 'date unknown') +
+          ')' +
+          (posted_at && posted_at < staleBefore ? ' (older than 90 days)' : ''),
+        url,
+        content: text,
+        captured_at,
+      } satisfies Omit<Evidence, 'id'>,
+    }),
+  );
 }
