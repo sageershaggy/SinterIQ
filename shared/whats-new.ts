@@ -1,0 +1,12 @@
+export const newWindowDays = 45;
+
+export const whatsNew = {
+  'build-identity': { label: 'Build identity', since: '2026-12-06' },
+} as const satisfies Record<string, { label: string; since: string }>;
+
+export type NewFeature = keyof typeof whatsNew;
+
+export function isNew(feature: NewFeature, today = new Date()): boolean {
+  const wholeDays = Math.floor((today.getTime() - Date.parse(whatsNew[feature].since)) / 86_400_000);
+  return wholeDays >= 0 && wholeDays < newWindowDays;
+}
