@@ -2,7 +2,34 @@
 
 Innovista Research AI replaces the previous sales CRM with project-specific training analysis, lead research and evidence-based qualification, plus per-lead calling assignment and call logging. The work is merged to main.
 
-## Latest change: Phase 3 — research before judging
+## Buying signals release
+
+### Phase 0 — Build identity and checks
+
+- CI validates the project and starts the built image to check its identity. The sidebar and `/api/health` report the running build. New feature markers expire after 45 days.
+
+### Phase 1 — Qualification reliability and cost
+
+- Qualification runs retain token usage when the provider reports it. The project overview shows 30-day usage.
+- Regression coverage verifies that a slow lead does not hold up the rest of a job. Imports can derive a missing company name from a business email domain.
+
+### Phase 2 — Buying signals
+
+- Each project has a Signals inbox for review, acceptance and qualification. An accepted job post can supply evidence and fill signal fields in outreach.
+
+### Phase 3 — Chrome extension
+
+- The Chrome extension opens a review tab in Innovista. Signed-in members choose a project and save the post deliberately. Administrators can inspect capture usage, and CI packages the extension ZIP for distribution.
+
+### Phase 4 — Automated sources
+
+- Administrators can enable scheduled sources for Hacker News, Greenhouse, Lever, Ashby and web search. Results arrive in Signals for review.
+
+### Phase 5 — Website-health evidence
+
+- Administrators can opt a project into website-health evidence. The server's observations can support web-related criteria and service fit during qualification.
+
+## Earlier release: Phase 3 — research before judging
 
 - **Web search.** Research searches the web for a company's official website through OpenRouter's web plugin, on the Jev / OpenRouter key (`OPENROUTER_API_KEY` or the saved key). Only the addresses the search returns are used, and each is opened and checked like any other candidate before anything is saved. **Settings → Fast decisions → Use web search in research** turns it off (it is charged per result, up to five per search); without a key, research tries likely addresses for the name instead. Every search, what it returned and which site verified are in the research run and the Research history log.
 - **Sparse leads (name + country).** Such a lead is researched first — search, verify, then read the site — and judged on what was found. When research finds nothing at all (no page, no list data), the lead is **Needs review** with "Not enough found to judge: …" naming what was searched, never Not a target. A lead with real evidence that scores low is still Not a target.

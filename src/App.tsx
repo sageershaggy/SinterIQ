@@ -562,6 +562,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       {((newProject && user.role === 'admin') || (editProject && project)) && !deleting && (
         <ProjectForm
           project={editProject ? project : undefined}
+          canEditWebsiteOpportunity={user.role === 'admin'}
           onDelete={
             editProject && project && user.role === 'admin' ? () => setDeleting(project) : undefined
           }
@@ -647,11 +648,13 @@ function Stat({
 }
 function ProjectForm({
   project,
+  canEditWebsiteOpportunity,
   onClose,
   onSaved,
   onDelete,
 }: {
   project?: Project;
+  canEditWebsiteOpportunity: boolean;
   onClose: () => void;
   onSaved: (project: Project) => void;
   /** Administrators only: opens the deletion dialog (src/DeleteProject.tsx). */
@@ -661,7 +664,7 @@ function ProjectForm({
     [error, setError] = useState('');
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const data = Object.fromEntries(new FormData(e.currentTarget));
+    const { weak_site_opportunity, ...data } = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true);
     setError('');
     try {
@@ -669,6 +672,9 @@ function ProjectForm({
         method: project ? 'PUT' : 'POST',
         body: json({
           ...data,
+          ...(canEditWebsiteOpportunity
+            ? { weak_site_opportunity: weak_site_opportunity === 'on' }
+            : {}),
           ...(project ? { revision: project.revision } : {}),
         }),
       });
@@ -716,6 +722,18 @@ function ProjectForm({
             placeholder="What does this business do, and who are you researching?"
           />
         </label>
+        {canEditWebsiteOpportunity && (
+          <label className="checkbox-label">
+            <input
+              name="weak_site_opportunity"
+              type="checkbox"
+              defaultChecked={project?.weak_site_opportunity}
+            />
+            <span>
+              A missing or weak website is an opportunity <NewBadge feature="weak-site" />
+            </span>
+          </label>
+        )}
         {error && <Alert>{error}</Alert>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={onClose}>

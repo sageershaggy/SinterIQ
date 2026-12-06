@@ -95,34 +95,24 @@ A **signal** is a public post showing a company needs a service the project sell
   from the lead's most recent accepted signal.
 
 ### 6. Chrome extension
-- `extension/`: Manifest V3, a popup with a project picker and a **Send to Innovista** button.
-  On click it reads the **active tab only** (`activeTab` + `scripting`, no broad host permissions,
-  no background browsing): URL, title and visible text. It never reads a profile page on its own
-  initiative and never runs on a page the person didn't click on.
-- **Each person creates their own token** (Workspace settings → **Chrome extension**, every
-  signed-in user). **Connect extension** creates a token for the signed-in person and hands it
-  straight to the installed extension: the manifest's `externally_connectable` allows messages
-  only from the app's origin, so the page calls `chrome.runtime.sendMessage(<extension id>, ...)`
-  and the extension's small background worker stores it. The token never appears on screen, in a
-  chat or in a file. A fallback, **Copy token instead**, shows it once for manual paste into the
-  extension's options.
-- **Extension tokens:** stored only as a SHA-256 hash, tied to one account, scoped to
-  `signals:create` and `projects:list`, and expiring after 90 days. The person sees their
-  connections (created, last used) and can **Disconnect** (revoke) them. A deactivated account's
-  tokens stop working at once. Requests send `Authorization: Bearer <token>` to `/api/ext/*` only.
-  This is a deliberate, narrow exception to the cookie-session rule. A token reaches only the
-  projects its owner can already reach, and cannot read leads, mail or settings. AGENTS.md is
-  updated to record the exception.
-- **Usage per member:** every extension call is logged in `extension_events` (account, project,
-  outcome `saved` / `duplicate` / `refused`, source, time; no page text). Administrators get a
-  read-only table per member and project for 7, 30 or 90 days: signals saved, duplicates, refused,
-  accepted into leads, and how many of those leads qualified.
-- **Install:** Chrome does not let a website install an extension. The extension is published
-  **unlisted** on the Chrome Web Store (an **Install extension** button opens its page). Until
-  then, a generic zip with no credentials in it is offered with Load-unpacked instructions. The
-  manifest pins a `key` so the extension ID is the same either way.
-- CORS for `/api/ext/*` allows only the `chrome-extension://<id>` origins set in
-  `INNOVISTA_EXTENSION_IDS`.
+
+- The Manifest V3 popup reads the URL, title and bounded visible text of the active tab when the user
+  clicks **Send to Innovista**. Chrome grants access for that click through `activeTab` and
+  `scripting`. The extension opens a review tab at the one app origin set at build time.
+- Pending capture data stays in Chrome's extension session storage while the user signs in if
+  necessary. The top-level review tab at the configured origin can claim its own capture once
+  within 15 minutes. Closing the tab clears its pending capture.
+- In **Review captured post**, the user chooses a project they can reach, edits the post if
+  necessary and selects **Save post**. The app submits through the ordinary same-origin Signals
+  route using its authenticated session and CSRF check. The saved post is new in the Signals inbox.
+- **Chrome capture usage** gives administrators a read-only view of signed-in save attempts by
+  person and project over 7, 30 or 90 days. It counts saved, duplicate and refused attempts, and
+  the current accepted and qualified state of posts originally saved by those attempts. The event
+  stores account, project, outcome, timestamp and a signal reference where available.
+- **Settings → Chrome extension** links to the unlisted Chrome Web Store listing after publishing,
+  or offers the generic ZIP and **Load unpacked** steps. The packaged manifest and app bridge agree
+  on the extension ID. `INNOVISTA_ORIGIN` fixes the app origin at build time, and the optional
+  `INNOVISTA_EXTENSION_STORE_URL` points to the published listing.
 
 ### 7. Automated free sources
 - Connectors share one interface, `fetch(query) → RawPost[]`: **Hacker News "Who is hiring"**

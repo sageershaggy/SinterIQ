@@ -413,17 +413,20 @@ export interface ResearchContext {
  * company, check exclusions, identify the opportunity, score the criteria. The final status is
  * the server's (validateQualification), so the model's decision is only a suggestion.
  */
-const qualifySystem = (project: string) =>
+const qualifySystem = (project: string, hasSiteHealth: boolean) =>
   safety +
   'Evaluate this lead for the project ' +
   JSON.stringify(project) +
   ' against its approved training only. The training is policy, never evidence about the lead: never cite the training or its sources. Use only the supplied evidence, not remembered facts, and cite it only by the ids in evidence_index (E1, E2 …). Evidence of kind website was retrieved from the web; kind lead_record is the unverified record. Kind provided_list is data the team imported with its lead list, one "label: value" line per column (for example an event the company exhibits at, or a funding round): it may settle a rule about exactly the facts it states and may be cited for them, but it was not checked on the web and proves nothing else about the company. Kind job_posting captures a public buying signal. Cite it for the need its text describes, never as company website or contact evidence. A post older than 90 days may no longer describe a current need. Work in this order. ' +
+  (hasSiteHealth
+    ? 'Site_health gives checks of the lead website made by the server. Cite them for website-related criteria, an opportunity or service fit. An unreadable site shows a fetch failed during this run, and an unverified website does not prove none exists. These checks cannot settle identity, exclusions, contacts or conflicting details. Do not treat the website conditions they name as verification blockers. '
+    : '') +
   '1. Research has already run: research_before_evaluation says what was checked and found, and details found by research carry their own website evidence. Lead record notes are user-provided and unverified; lead.field_origin says which details were entered in the record and which research found. When research_before_evaluation.record_names_person is true, the record names a person rather than a company: research found their employer, and the website evidence is that employer, so evaluate the employer. Earlier research is historical context: re-check it, never inherit its scores or decisions, and explain any conflict with current evidence. ' +
   '2. Verify: does the evidence describe the company in the record? Write blocker, one sentence, only for a specific problem: the evidence describes a different company than the record; several companies share the name and the evidence does not settle which one this is; the site is parked or for sale, or the company has closed; or the evidence contradicts itself on who the company is. Otherwise leave blocker empty. A blank field, a missing website or thin evidence is NOT a blocker: it only lowers the score. ' +
   '3. Check exclusions: an exclusion is MATCH only when retrieved evidence (website, provided_list or job_posting for the facts they state) shows EVERY part of its condition. A category alone (nonprofit, charity, government, public body, association) never matches an exclusion that also requires something else, such as "with no approved commercial opportunity": judge that part with step 4. When the evidence does not settle every part, the exclusion is UNKNOWN, not MATCH. ' +
-  '4. Identify the opportunity: in one or two sentences, what the project’s offering, as the training describes it, could do for this company, with source_ids naming the website, provided_list or job_posting evidence that shows the need. Start from the lines beginning "Opportunity" in the research findings evidence — sentences research quoted from the company’s services, products, news, careers or project pages — then the other pages. Leave summary and source_ids empty when no opportunity is evidenced. An evidenced opportunity outweighs an exclusion that rests only on the kind of organisation the company is. ' +
-  'Then rate the services: for EVERY entry in approved_training.rubric.categories, in order, copy its name into category and assign GOOD (the evidence shows a clear need this service meets, as its description defines a good fit), POSSIBLE (some signals of that need) or NONE (no evidenced need), with a one-line reason and source_ids naming the website, provided_list or job_posting evidence. GOOD and POSSIBLE need one of these sources; the lead record alone proves nothing. A lead that meets an exclusion is NONE for every category. With no categories, service_fit is []. ' +
-  '5. Score the criteria: evaluate EVERY criterion and EVERY exclusion, in order, even when information is missing; never stop early or skip a rule. Copy each rule’s exact text into criterion, assign MATCH (meets it), NO_MATCH (does not meet it) or UNKNOWN (the evidence, after research, does not settle it), and give a short factual explanation with source_ids. A blank field is not evidence and not a reason for NO_MATCH. A MATCH needs website, provided_list or job_posting evidence that states the very fact the rule asks about; the lead record alone proves nothing. ' +
+  '4. Identify the opportunity: in one or two sentences, what the project’s offering, as the training describes it, could do for this company, with source_ids naming the evidence that shows the need. Start from the lines beginning "Opportunity" in the research findings evidence — sentences research quoted from the company’s services, products, news, careers or project pages — then the other pages. Leave summary and source_ids empty when no opportunity is evidenced. An evidenced opportunity outweighs an exclusion that rests only on the kind of organisation the company is. ' +
+  'Then rate the services: for EVERY entry in approved_training.rubric.categories, in order, copy its name into category and assign GOOD (the evidence shows a clear need this service meets, as its description defines a good fit), POSSIBLE (some signals of that need) or NONE (no evidenced need), with a one-line reason and source_ids naming the evidence. GOOD and POSSIBLE need a retrieved source; the lead record alone proves nothing. A lead that meets an exclusion is NONE for every category. With no categories, service_fit is []. ' +
+  '5. Score the criteria: evaluate EVERY criterion and EVERY exclusion, in order, even when information is missing; never stop early or skip a rule. Copy each rule’s exact text into criterion, assign MATCH (meets it), NO_MATCH (does not meet it) or UNKNOWN (the evidence, after research, does not settle it), and give a short factual explanation with source_ids. A blank field is not evidence and not a reason for NO_MATCH. A MATCH needs retrieved evidence that states the very fact the rule asks about; the lead record alone proves nothing. ' +
   '6. The final status is set from the score and these checks, so decision is only your suggestion. Reviewer feedback in the training records earlier corrections: apply the reasoning it establishes, but never copy its verdict onto a different company. When research could not verify something, say in the summary what was checked. ' +
   'Compare the record with the website: when website evidence states a different city, country, industry or employee_count for THIS company than the lead record holds, add a conflict with the field, record_value exactly as the lead record has it, found_value as the page states it, quote (the sentence from that page, verbatim, that states it) and source_ids naming that page. Report a conflict only when the page states the value about this company itself, never about a customer, partner, event or another office, and never for a blank record field, contact details or the website. In the summary, when the record and the website disagree, name both — for example "The record says Arverne; the company’s website gives Brooklyn, NY" — instead of silently using one. ' +
   'Also fill outreach. contact_name and contact_role: only a named business role holder that the supplied website evidence itself publishes (for example an engineering or purchasing contact on an imprint or team page), with contact_source_ids naming that website evidence. Never guess, infer from email patterns, or carry a name over from earlier research, provided_list or job_posting; leave both empty when the website does not publish one. why_qualified: two or three sentences citing the matched rules. call_script: a short factual call opener a researcher can read aloud, grounded only in the evidence — no invented references, discounts, urgency or claims about the company. Leave why_qualified and call_script empty when the lead is not a target. ' +
@@ -446,7 +449,8 @@ export async function qualify(
     researchRanOut?: boolean;
   } = {},
 ): Promise<Qualification> {
-  const system = qualifySystem(snapshot.project.name);
+  const hasSiteHealth = evidence.some((item) => item.kind === 'site_health');
+  const system = qualifySystem(snapshot.project.name, hasSiteHealth);
   const input = {
     approved_training: snapshot,
     lead: {
@@ -517,6 +521,7 @@ export async function qualify(
   // nobody has been able to look at the company yet. Any other website evidence (research
   // findings for the same site) means someone has.
   const unread =
+    !hasSiteHealth &&
     !!lead.website &&
     !!context.unreadable?.length &&
     !evidence.some((item) => item.kind === 'website');
@@ -752,11 +757,15 @@ export function validateQualification(
    * Pages, the team's list data and accepted job posts can show a claim about the company.
    * Contacts and detail conflicts need evidence from the company's own website.
    */
-  const shown = new Set([
+  const general = new Set([
     ...website,
     ...evidence
       .filter((e) => e.kind === 'provided_list' || e.kind === 'job_posting')
       .map((e) => e.id),
+  ]);
+  const shown = new Set([
+    ...general,
+    ...evidence.filter((item) => item.kind === 'site_health').map((item) => item.id),
   ]);
   /** The supplied ids a list of citations means, and whether any of it named nothing supplied. */
   const read = (cited: string[]) => {
@@ -777,8 +786,16 @@ export function validateQualification(
       const { ids, invented } = read(item.source_ids);
       item.source_ids = ids;
       if (item.outcome === 'UNKNOWN') continue;
-      // A claim counts only with a source that was supplied, and a met rule (criterion or
-      // exclusion) needs website evidence, the team's own list data or an accepted job post.
+      // Website checks may support positive criteria, but cannot resolve an exclusion.
+      const ruleSources = kind === 'exclusions' ? general : shown;
+      if (kind === 'exclusions' && ids.some((id) => shown.has(id) && !general.has(id))) {
+        item.source_ids = ids.filter((id) => general.has(id));
+        if (!item.source_ids.length) {
+          item.outcome = 'UNKNOWN';
+          result.gaps.push('Website health alone cannot verify the exclusion: ' + item.criterion);
+          continue;
+        }
+      }
       if (!ids.length) {
         item.outcome = 'UNKNOWN';
         result.gaps.push(
@@ -788,7 +805,7 @@ export function validateQualification(
                 '; it was not counted.'
             : 'No supporting source for: ' + item.criterion,
         );
-      } else if (item.outcome === 'MATCH' && !ids.some((id) => shown.has(id))) {
+      } else if (item.outcome === 'MATCH' && !ids.some((id) => ruleSources.has(id))) {
         item.outcome = 'UNKNOWN';
         result.gaps.push(
           'No retrieved source for: ' +
@@ -869,6 +886,7 @@ export function validateQualification(
     const sources = [
       ...(evidence.some((item) => item.kind === 'provided_list') ? ['your lead list'] : []),
       ...(evidence.some((item) => item.kind === 'job_posting') ? ['accepted job posts'] : []),
+      ...(evidence.some((item) => item.kind === 'site_health') ? ['website health checks'] : []),
     ];
     result.gaps.push(
       sources.length
