@@ -66,9 +66,20 @@ pipeline {
       steps {
         sh '''
           docker build --target build -t ${REPO_REF}:verify-${TAG} .
-          trap 'docker image rm ${REPO_REF}:verify-${TAG} >/dev/null 2>&1 || true' EXIT
-          docker run --rm ${REPO_REF}:verify-${TAG} sh -c 'npm run lint && npm test'
+          verify_container=
+          cleanup() {
+            if [ -n "$verify_container" ]; then
+              docker rm "$verify_container" >/dev/null 2>&1 || true
+            fi
+            docker image rm ${REPO_REF}:verify-${TAG} >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          verify_container=$(docker create ${REPO_REF}:verify-${TAG} sh -c 'npm run lint && npm test && npm run build:extension')
+          docker start -a "$verify_container"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$verify_container")" -eq 0
+          docker cp "$verify_container:/app/dist-extension.zip" dist-extension.zip
         '''
+        archiveArtifacts artifacts: 'dist-extension.zip'
       }
     }
 
