@@ -25,6 +25,7 @@ export const projectSchema = z
     name: requiredText(120),
     description: text(4000).default(''),
     website: webUrl.default(''),
+    weak_site_opportunity: z.boolean().optional(),
   })
   .strict();
 /** A service category's comparison form: its name, ignoring case and spacing. */

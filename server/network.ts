@@ -5,6 +5,11 @@ import net from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { HttpError } from './validation';
 import { categorize } from './crawl';
+import {
+  siteHealthByteLimit,
+  siteHealthMeasurements,
+  type SiteHealthMeasurements,
+} from './site-health';
 
 export function isPublicIp(address: string): boolean {
   try {
@@ -208,9 +213,18 @@ export interface WebsitePage {
   links?: string[];
   /** Same-site contact, team, imprint and about pages, for finding the company's people. */
   contact_links?: string[];
+  health?: SiteHealthMeasurements;
 }
-export async function fetchWebsite(raw: string): Promise<WebsitePage> {
-  const response = await publicRequest(raw);
+export async function fetchWebsite(
+  raw: string,
+  options: { measureHealth?: boolean } = {},
+): Promise<WebsitePage> {
+  const start = performance.now();
+  const response = await publicRequest(
+    raw,
+    options.measureHealth ? { maxBytes: siteHealthByteLimit } : {},
+  );
+  const durationMs = performance.now() - start;
   if (response.status < 200 || response.status >= 300)
     throw new HttpError(
       422,
@@ -245,5 +259,16 @@ export async function fetchWebsite(raw: string): Promise<WebsitePage> {
     truncated: text.length > 30000,
     links: siteLinks(response.text, response.url),
     contact_links: researchLinks(response.text, response.url, contactLinkPattern, 3),
+    ...(/(?:text\/html|application\/xhtml\+xml)/i.test(response.contentType)
+      ? {
+          health: siteHealthMeasurements(
+            response.text,
+            response.url,
+            Buffer.byteLength(response.text),
+            durationMs,
+            text,
+          ),
+        }
+      : {}),
   };
 }

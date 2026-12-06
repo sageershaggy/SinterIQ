@@ -23,6 +23,7 @@ import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
+import { siteHealth } from './site-health';
 import { crawlLimit, pagesRead, readSite } from './crawl';
 import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
@@ -144,6 +145,7 @@ const serializeProject = (row: Record<string, unknown>) => {
   return {
     ...rest,
     is_starter: Boolean(rest.is_starter),
+    weak_site_opportunity: Boolean(rest.weak_site_opportunity),
     rubric: JSON.parse(String(rubric_json)),
   } as unknown as Project;
 };
@@ -673,9 +675,16 @@ export function createApp(options: {
     const id = Number(
       db
         .prepare(
-          'INSERT INTO projects (name,description,website,created_at,updated_at) VALUES (?,?,?,?,?)',
+          'INSERT INTO projects (name,description,website,weak_site_opportunity,created_at,updated_at) VALUES (?,?,?,?,?,?)',
         )
-        .run(input.name, input.description, input.website, now(), now()).lastInsertRowid,
+        .run(
+          input.name,
+          input.description,
+          input.website,
+          Number(input.weak_site_opportunity ?? false),
+          now(),
+          now(),
+        ).lastInsertRowid,
     );
     audit(db, id, req.user.name, 'project.created', input.name);
     res.status(201).json(getProject(db, id));
@@ -710,10 +719,22 @@ export function createApp(options: {
     const { revision, ...body } = req.body;
     assertRevision(project.revision, revision);
     const input = projectSchema.parse(body);
+    if (input.weak_site_opportunity !== undefined && req.user.role !== 'admin')
+      throw new HttpError(
+        403,
+        'Administrator access is required to change the website opportunity setting.',
+      );
     if (input.website) checkedUrl(input.website);
     db.prepare(
-      'UPDATE projects SET name=?,description=?,website=?,revision=revision+1,updated_at=? WHERE id=?',
-    ).run(input.name, input.description, input.website, now(), project.id);
+      'UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,revision=revision+1,updated_at=? WHERE id=?',
+    ).run(
+      input.name,
+      input.description,
+      input.website,
+      Number(input.weak_site_opportunity ?? project.weak_site_opportunity),
+      now(),
+      project.id,
+    );
     audit(
       db,
       project.id,
@@ -1593,11 +1614,21 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       // industries, careers, news, case-study and contact pages (server/crawl.ts). The pages the
       // research pass just read are used as they are rather than fetched a second time.
       const fetchFailures: string[] = [];
+      let oversizedHome = false;
+      const readForQualification = async (url: string) => {
+        if (!project.weak_site_opportunity || url !== lead.website) return readWebsite(url);
+        try {
+          return await readWebsite(url, { measureHealth: true });
+        } catch (error) {
+          oversizedHome = error instanceof HttpError && error.status === 413;
+          throw error;
+        }
+      };
       const reading = !lead.website
         ? null
         : pages.length && websiteKey(pages[0].page.url) === websiteKey(lead.website)
           ? { pages, failures: [], notes: [] }
-          : await readSite(lead.website, readWebsite, { limit: crawlLimit });
+          : await readSite(lead.website, readForQualification, { limit: crawlLimit });
       fetchFailures.push(...(reading?.failures || []));
       for (const [index, { page }] of (reading?.pages || []).entries())
         if (!evidence.some((item) => item.content === page.content))
@@ -1611,14 +1642,32 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
             captured_at: now(),
           });
       const read = reading ? pagesRead(reading) : [];
-      // A rerun that cannot reach the website this time keeps the verdict the lead already has:
-      // a passing network failure must not turn a judged lead into Needs review (Phase 3). Only
-      // a lead never judged on its website gets the unreadable-website blocker.
+      if (project.weak_site_opportunity) {
+        const home = reading?.pages[0]?.page ?? null;
+        const findings = home
+          ? siteHealth(home).findings.map(({ text }) => text)
+          : oversizedHome
+            ? ['The home page response exceeded 3 MB and could not be read within the limit.']
+            : lead.website
+              ? ['The website on record could not be read during this qualification.']
+              : siteHealth(null).findings.map(({ text }) => text);
+        if (findings.length)
+          evidence.push({
+            id: 'E' + (evidence.length + 1),
+            kind: 'site_health',
+            title: 'Website health',
+            url: home?.url ?? lead.website,
+            captured_at: now(),
+            content: findings.join('\n'),
+          });
+      }
+      // Without the website opportunity setting, a rerun that cannot reach the website keeps
+      // the prior verdict. An opted-in project can judge the result of the fetch as a condition.
       if (
         lead.website &&
         lead.latest_run_id &&
         (lead.status === 'QUALIFIED' || lead.status === 'NOT_A_TARGET') &&
-        !evidence.some((item) => item.kind === 'website')
+        !evidence.some((item) => item.kind === 'website' || item.kind === 'site_health')
       )
         throw new HttpError(
           503,
