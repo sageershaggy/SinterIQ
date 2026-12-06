@@ -173,7 +173,9 @@ export function SignalSources({ base }: { base: string }) {
                 disabled={busy}
                 onClick={() => {
                   if (
-                    window.confirm(`Remove the ${label(query.source)} source for “${query.query}”?`)
+                    window.confirm(
+                      `Remove the ${label(query.source)} source for “${query.query || query.board_token}”?`,
+                    )
                   )
                     void write(`${base}/${query.id}`, { method: 'DELETE' }).then((removed) => {
                       if (removed && editing?.id === query.id) {

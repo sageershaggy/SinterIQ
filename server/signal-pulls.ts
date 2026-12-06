@@ -4,7 +4,7 @@ import type { Project, TrainingSnapshot, User } from '../shared/types';
 import type { AiConfig, Generate } from './ai';
 import { audit, type DB } from './database';
 import { checkedUrl } from './network';
-import { createSignal, extractSignal, stripPersonal } from './signals';
+import { createSignal, extractSignal, isLinkedInProfileUrl, stripPersonal } from './signals';
 import { hn } from './signal-sources/hn';
 import { ashby, greenhouse, lever } from './signal-sources/job-boards';
 import { web } from './signal-sources/web';
@@ -74,9 +74,8 @@ function cleanPost(post: RawPost) {
   try {
     const url = checkedUrl(parsed.data);
     if (
-      /linkedin\.com\/(?:in\/|pub\/|profile\/view)|[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i.test(
-        decodeURIComponent(url.href),
-      )
+      isLinkedInProfileUrl(url.href) ||
+      /[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i.test(decodeURIComponent(url.href))
     )
       return;
   } catch {
@@ -230,6 +229,7 @@ export function createSignalPulls(deps: {
           const extracted = await extractSignal(
             { generate: deps.generate, config },
             {
+              title: post.title,
               text: post.text,
               categories: names,
             },

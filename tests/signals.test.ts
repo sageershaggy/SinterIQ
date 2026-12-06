@@ -72,7 +72,22 @@ test('strips personal details before storing', async (t) => {
   assert.equal(result.status, 201, result.text);
   const stored = f.db.prepare('SELECT text FROM signals').pluck().get() as string;
   assert.equal(stored.trim(), quote);
-  assert.deepEqual(f.inputs, [{ text: quote, categories: ['CRM integration'] }]);
+  assert.deepEqual(f.inputs, [{ title: post.title, text: quote, categories: ['CRM integration'] }]);
+});
+
+test('refuses LinkedIn profile URLs before extraction, including encoded profile paths', async (t) => {
+  const f = await fixture(t);
+  for (const url of [
+    'https://www.linkedin.com/in/jane',
+    'https://linkedin.com/pub/jane',
+    'https://www.linkedin.com/%69n%2Fjane',
+    'https://linkedin.com/profile/view?id=jane',
+  ]) {
+    const response = await f.admin('post', f.url, { ...post, url });
+    assert.equal(response.status, 400, response.text);
+  }
+  assert.deepEqual(f.inputs, []);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM signals').pluck().get(), 0);
 });
 
 test('preserves numeric evidence while stripping phone numbers', async (t) => {
