@@ -65,6 +65,7 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installCrm, leadCrm } from './crm';
+import { dismissSignal, handleCreateSignal, listSignals } from './signals';
 import {
   facetWhere,
   installLeadFilters,
@@ -437,6 +438,24 @@ export function createApp(options: {
   mailbox.install(app);
   installCalls(app, db, getProject);
   installCrm(app, db, getProject);
+  app.post('/api/projects/:projectId/signals', async (req, res) => {
+    const projectId = positiveId(req.params.projectId);
+    const result = await handleCreateSignal(
+      { db, generate: callAi, config: getAiConfig(db, secrets) },
+      () => getProject(db, projectId, req.user),
+      req.user.name,
+      req.body,
+    );
+    res.status(result.status).json(result.body);
+  });
+  app.get('/api/projects/:projectId/signals', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({ signals: listSignals(db, project, req.query) });
+  });
+  app.post('/api/projects/:projectId/signals/:signalId/dismiss', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({ signal: dismissSignal(db, project, positiveId(req.params.signalId), req.user.name) });
+  });
   const searchWeb = options.webSearch || webSearch;
   const leadResearch = createLeadResearch({
     db,
