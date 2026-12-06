@@ -1,3 +1,5 @@
+import type { UpworkJobMetadata, UpworkWorkflowStatus } from './upwork';
+
 export const signalSources = [
   'linkedin',
   'upwork',
@@ -25,6 +27,11 @@ export interface Signal {
   status: 'NEW' | 'ACCEPTED' | 'DISMISSED';
   lead_id: number | null;
   created_by: string;
+  metadata?: UpworkJobMetadata | null;
+  workflow_status?: UpworkWorkflowStatus;
+  assigned_to?: number | null;
+  assigned_to_name?: string | null;
+  proposal_draft?: string;
 }
 
 const domains: Array<[string, Signal['source']]> = [

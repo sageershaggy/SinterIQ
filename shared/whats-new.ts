@@ -10,6 +10,7 @@ export const whatsNew = {
   'build-identity': { label: 'Build identity', since: '2026-12-06' },
   'ai-usage': { label: 'AI usage', since: '2026-12-06' },
   'weak-site': { label: 'Website opportunity', since: '2026-12-06' },
+  'upwork-integration': { label: 'Upwork job search', since: '2026-12-07' },
 } as const satisfies Record<string, { label: string; since: string }>;
 
 export type NewFeature = keyof typeof whatsNew;

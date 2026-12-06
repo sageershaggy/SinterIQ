@@ -13,5 +13,9 @@ for (const name of [
   'LLM_MODEL',
   'OPENAI_API_KEY',
   'INNOVISTA_SETUP_TOKEN',
+  'UPWORK_CLIENT_ID',
+  'UPWORK_CLIENT_SECRET',
+  'UPWORK_ACCESS_TOKEN',
+  'UPWORK_REFRESH_TOKEN',
 ])
   delete process.env[name];

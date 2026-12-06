@@ -1,12 +1,21 @@
-import type { Express } from 'express';
+import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
+import {
+  defaultUpworkFilters,
+  upworkExperienceLevels,
+  upworkIntervals,
+  upworkJobTypes,
+  type UpworkFilters,
+  type UpworkPullIntervalMinutes,
+} from '../shared/upwork';
 import type { AiConfig, Generate } from './ai';
 import { audit, type DB } from './database';
 import { checkedUrl } from './network';
 import { createSignal, extractSignal, isLinkedInProfileUrl, stripPersonal } from './signals';
 import { hn } from './signal-sources/hn';
 import { ashby, greenhouse, lever } from './signal-sources/job-boards';
+import { upwork } from './signal-sources/upwork';
 import { web } from './signal-sources/web';
 import {
   pullSources,
@@ -16,19 +25,48 @@ import {
   type RawPost,
   type SourceQuery,
 } from './signal-sources/types';
+import type { UpworkGraphqlRequest } from './upwork';
 import { categoryKey, HttpError, positiveId, text, webUrl } from './validation';
 import type { WebSearch } from './web-search';
 
 const day = 86_400_000;
 const maxPostsPerQuery = 25;
-const connectors: Record<PullSource, Connector> = { hn, greenhouse, lever, ashby, web };
+const connectors: Record<PullSource, Connector> = { hn, greenhouse, lever, ashby, web, upwork };
 const boardSources: ReadonlySet<PullSource> = new Set(['greenhouse', 'lever', 'ashby']);
+
+const optionalMoney = z
+  .union([z.number().min(0).max(1_000_000), z.null()])
+  .optional()
+  .transform((v) => (v === undefined || v === null || v === 0 ? null : Math.round(v)));
+
+const upworkFiltersSchema = z
+  .object({
+    job_type: z.enum(upworkJobTypes).default('ANY'),
+    min_budget: optionalMoney,
+    min_hourly_rate: optionalMoney,
+    payment_verified_only: z.boolean().default(false),
+    min_client_spend: optionalMoney,
+    experience_level: z.enum(upworkExperienceLevels).default('ANY'),
+    max_results: z.number().int().min(5).max(25).default(15),
+  })
+  .strict();
+
+const intervalSchema = z
+  .number()
+  .int()
+  .refine(
+    (v): v is UpworkPullIntervalMinutes => upworkIntervals.includes(v as UpworkPullIntervalMinutes),
+    'Choose a supported polling interval (15m, 30m, 1h, 6h, or 24h).',
+  );
+
 const inputSchema = z
   .object({
     source: z.enum(pullSources),
     query: text(120),
     board_token: text(100),
     enabled: z.boolean(),
+    interval_minutes: intervalSchema.optional(),
+    filters: upworkFiltersSchema.partial().optional(),
   })
   .strict();
 const createSchema = inputSchema.extend({
@@ -37,10 +75,61 @@ const createSchema = inputSchema.extend({
   enabled: inputSchema.shape.enabled.default(true),
 });
 const patchSchema = inputSchema.partial();
-type QueryInput = z.infer<typeof inputSchema>;
-type QueryRow = Omit<SourceQuery, 'enabled'> & { enabled: number };
 
-const serialize = (row: QueryRow): SourceQuery => ({ ...row, enabled: Boolean(row.enabled) });
+type QueryInput = {
+  source: PullSource;
+  query: string;
+  board_token: string;
+  enabled: boolean;
+  interval_minutes: UpworkPullIntervalMinutes;
+  filters: UpworkFilters;
+};
+type QueryRow = {
+  id: number;
+  project_id: number;
+  source: PullSource;
+  query: string;
+  board_token: string;
+  enabled: number;
+  interval_minutes: number;
+  filters_json: string;
+  last_run_at: string | null;
+  last_error: string | null;
+};
+
+function parseFilters(raw: string | undefined): UpworkFilters {
+  if (!raw) return { ...defaultUpworkFilters };
+  try {
+    const parsed = upworkFiltersSchema.partial().safeParse(JSON.parse(raw));
+    return parsed.success ? { ...defaultUpworkFilters, ...parsed.data } : { ...defaultUpworkFilters };
+  } catch {
+    return { ...defaultUpworkFilters };
+  }
+}
+
+function normalizeInterval(source: PullSource, value: number | undefined, upworkDefault: UpworkPullIntervalMinutes): UpworkPullIntervalMinutes {
+  if (source !== 'upwork') return 1440;
+  if (value && upworkIntervals.includes(value as UpworkPullIntervalMinutes))
+    return value as UpworkPullIntervalMinutes;
+  return upworkDefault;
+}
+
+const serialize = (row: QueryRow): SourceQuery => ({
+  id: row.id,
+  project_id: row.project_id,
+  source: row.source,
+  query: row.query,
+  board_token: row.board_token,
+  enabled: Boolean(row.enabled),
+  interval_minutes: (
+    upworkIntervals.includes(row.interval_minutes as UpworkPullIntervalMinutes)
+      ? row.interval_minutes
+      : 1440
+  ) as UpworkPullIntervalMinutes,
+  filters: row.source === 'upwork' ? parseFilters(row.filters_json) : undefined,
+  last_run_at: row.last_run_at,
+  last_error: row.last_error,
+});
 
 function categories(db: DB, project: Project) {
   const row = db
@@ -58,6 +147,8 @@ function validateInput(db: DB, project: Project, input: QueryInput) {
   if (!boardSources.has(source) && board_token)
     throw new HttpError(400, 'Only company job boards take a board token.');
   if (source === 'hn' && !query) throw new HttpError(400, 'Enter search terms for Hacker News.');
+  if (source === 'upwork' && !query)
+    throw new HttpError(400, 'Enter a service or search keywords for Upwork.');
   if (stripPersonal(query) !== query)
     throw new HttpError(400, 'Remove contact details from the query.');
   if (
@@ -93,6 +184,7 @@ function cleanPost(post: RawPost) {
       .join('\n')
       .slice(0, 20000),
     source: post.source,
+    metadata: post.metadata ?? null,
   };
 }
 
@@ -103,9 +195,13 @@ export function createSignalPulls(deps: {
   generate: Generate;
   fetchJson: FetchJson;
   webSearch: WebSearch;
+  upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
+  getDefaultUpworkInterval?: () => UpworkPullIntervalMinutes;
+  manualRunLimit?: RequestHandler;
 }) {
   const { db } = deps;
   const path = '/api/projects/:projectId/signals/queries';
+  const defaultUpworkInterval = () => deps.getDefaultUpworkInterval?.() ?? 30;
   const byId = (projectId: number, id: number) =>
     db.prepare('SELECT * FROM signal_queries WHERE project_id=? AND id=?').get(projectId, id) as
       QueryRow | undefined;
@@ -130,13 +226,25 @@ export function createSignalPulls(deps: {
     });
     app.post(path, (req, res) => {
       const project = adminProject(req.user, req.params.projectId);
-      const input = createSchema.parse(req.body);
+      const raw = createSchema.parse(req.body);
+      const input: QueryInput = {
+        source: raw.source,
+        query: raw.query,
+        board_token: raw.board_token,
+        enabled: raw.enabled,
+        interval_minutes: normalizeInterval(raw.source, raw.interval_minutes, defaultUpworkInterval()),
+        filters:
+          raw.source === 'upwork'
+            ? { ...defaultUpworkFilters, ...raw.filters }
+            : { ...defaultUpworkFilters },
+      };
       validateInput(db, project, input);
       const row = db.transaction(() => {
         const saved = db
           .prepare(
             `INSERT INTO signal_queries
-          (project_id,source,query,board_token,enabled) VALUES (?,?,?,?,?) RETURNING *`,
+          (project_id,source,query,board_token,enabled,interval_minutes,filters_json)
+          VALUES (?,?,?,?,?,?,?) RETURNING *`,
           )
           .get(
             project.id,
@@ -144,6 +252,8 @@ export function createSignalPulls(deps: {
             input.query,
             input.board_token,
             Number(input.enabled),
+            input.interval_minutes,
+            input.source === 'upwork' ? JSON.stringify(input.filters) : '{}',
           ) as QueryRow;
         audit(db, project.id, req.user.name, 'signal_query.created', 'Source query #' + saved.id);
         return saved;
@@ -153,19 +263,39 @@ export function createSignalPulls(deps: {
     app.patch(path + '/:queryId', (req, res) => {
       const project = adminProject(req.user, req.params.projectId);
       const row = current(project.id, req.params.queryId);
-      const input = { ...serialize(row), ...patchSchema.parse(req.body) };
+      const existing = serialize(row);
+      const patch = patchSchema.parse(req.body);
+      const nextSource = patch.source ?? existing.source;
+      const input: QueryInput = {
+        source: nextSource,
+        query: patch.query ?? existing.query,
+        board_token: patch.board_token ?? existing.board_token,
+        enabled: patch.enabled ?? existing.enabled,
+        interval_minutes: normalizeInterval(
+          nextSource,
+          patch.interval_minutes ?? existing.interval_minutes,
+          defaultUpworkInterval(),
+        ),
+        filters:
+          nextSource === 'upwork'
+            ? { ...defaultUpworkFilters, ...existing.filters, ...patch.filters }
+            : { ...defaultUpworkFilters },
+      };
       validateInput(db, project, input);
       const saved = db.transaction(() => {
         const updated = db
           .prepare(
-            `UPDATE signal_queries SET source=?,query=?,board_token=?,enabled=?
-          WHERE project_id=? AND id=? RETURNING *`,
+            `UPDATE signal_queries
+             SET source=?,query=?,board_token=?,enabled=?,interval_minutes=?,filters_json=?
+             WHERE project_id=? AND id=? RETURNING *`,
           )
           .get(
             input.source,
             input.query,
             input.board_token,
             Number(input.enabled),
+            input.interval_minutes,
+            input.source === 'upwork' ? JSON.stringify(input.filters) : '{}',
             project.id,
             row.id,
           ) as QueryRow;
@@ -186,13 +316,91 @@ export function createSignalPulls(deps: {
       })();
       res.sendStatus(204);
     });
+
+    /** Create Upwork search queries automatically from every published Service category in the project. */
+    app.post('/api/projects/:projectId/signals/upwork/sync-services', (req, res) => {
+      const project = adminProject(req.user, req.params.projectId);
+      const services = categories(db, project);
+      if (!services.length)
+        throw new HttpError(
+          400,
+          'Publish at least one Service category in Training library first.',
+        );
+      const body = z
+        .object({
+          interval_minutes: intervalSchema.optional(),
+          filters: upworkFiltersSchema.partial().optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      const interval = normalizeInterval('upwork', body.interval_minutes, defaultUpworkInterval());
+      const filters: UpworkFilters = { ...defaultUpworkFilters, ...body.filters };
+
+      const created = db.transaction(() => {
+        const existingRows = db
+          .prepare("SELECT query FROM signal_queries WHERE project_id=? AND source='upwork'")
+          .all(project.id) as Array<{ query: string }>;
+        const existingKeys = new Set(existingRows.map((r) => categoryKey(r.query)));
+        const added: SourceQuery[] = [];
+        for (const name of services) {
+          const term = name.trim().slice(0, 120);
+          if (!term || existingKeys.has(categoryKey(term)) || stripPersonal(term) !== term)
+            continue;
+          const saved = db
+            .prepare(
+              `INSERT INTO signal_queries
+               (project_id,source,query,board_token,enabled,interval_minutes,filters_json)
+               VALUES (?,?,?,?,?,?,?) RETURNING *`,
+            )
+            .get(project.id, 'upwork', term, '', 1, interval, JSON.stringify(filters)) as QueryRow;
+          existingKeys.add(categoryKey(term));
+          added.push(serialize(saved));
+        }
+        if (added.length)
+          audit(
+            db,
+            project.id,
+            req.user.name,
+            'signal_query.synced_upwork_services',
+            `Created ${added.length} Upwork queries from published services.`,
+          );
+        return added;
+      })();
+
+      const all = (
+        db
+          .prepare('SELECT * FROM signal_queries WHERE project_id=? ORDER BY id')
+          .all(project.id) as QueryRow[]
+      ).map(serialize);
+      res.status(created.length ? 201 : 200).json({ created: created.length, queries: all });
+    });
+
+    const runMiddlewares: RequestHandler[] = deps.manualRunLimit ? [deps.manualRunLimit] : [];
+    app.post(path + '/:queryId/run', ...runMiddlewares, async (req, res) => {
+      const project = adminProject(req.user, req.params.projectId);
+      const row = current(project.id, req.params.queryId);
+      const stamp = new Date().toISOString();
+      const claimed = db
+        .prepare(
+          'UPDATE signal_queries SET last_run_at=? WHERE project_id=? AND id=? RETURNING *',
+        )
+        .get(stamp, project.id, row.id) as QueryRow;
+      const serialized = serialize(claimed);
+      const created = await runQuery(serialized, true);
+      const refreshed = byId(project.id, row.id);
+      res.json({
+        query: refreshed ? serialize(refreshed) : serialized,
+        created,
+      });
+    });
   }
 
-  function remainsCurrent(query: SourceQuery) {
+  function remainsCurrent(query: SourceQuery, allowDisabled = false) {
     if (!db.open) return false;
     const row = byId(query.project_id, query.id);
+    if (!row) return false;
     return (
-      row?.enabled &&
+      (allowDisabled || Boolean(row.enabled)) &&
       row.last_run_at === query.last_run_at &&
       row.source === query.source &&
       row.query === query.query &&
@@ -200,9 +408,10 @@ export function createSignalPulls(deps: {
     );
   }
 
-  async function runQuery(query: SourceQuery) {
-    if (!remainsCurrent(query)) return;
+  async function runQuery(query: SourceQuery, allowDisabled = false): Promise<number> {
+    if (!remainsCurrent(query, allowDisabled)) return 0;
     let error: string | null = null;
+    let created = 0;
     try {
       const project = deps.getProject(db, query.project_id);
       const names = categories(db, project);
@@ -212,12 +421,12 @@ export function createSignalPulls(deps: {
         !names.some((name) => categoryKey(name) === categoryKey(query.query))
       ) {
         error = 'The service category is no longer in published training.';
-        return;
+        return 0;
       }
       const posts = await connectors[query.source](query, deps);
       let attempted = 0;
       for (const raw of posts) {
-        if (!remainsCurrent(query) || attempted >= maxPostsPerQuery) break;
+        if (!remainsCurrent(query, allowDisabled) || attempted >= maxPostsPerQuery) break;
         const post = cleanPost(raw);
         if (
           !post ||
@@ -234,30 +443,36 @@ export function createSignalPulls(deps: {
               categories: names,
             },
           );
-          if (remainsCurrent(query))
-            createSignal(db, project, 'Automated source', post, {
+          if (remainsCurrent(query, allowDisabled)) {
+            const saved = createSignal(db, project, 'Automated source', post, {
               ...extracted,
               posted_at: raw.posted_at ?? extracted.posted_at,
             });
+            if (!saved.duplicate) created++;
+          }
         } catch {
           error = 'One or more posts could not be processed.';
         }
       }
-    } catch {
-      error = 'Could not pull posts. Check the source configuration.';
+    } catch (caught) {
+      error =
+        caught instanceof HttpError
+          ? caught.message
+          : 'Could not pull posts. Check the source configuration.';
     } finally {
-      if (remainsCurrent(query))
+      if (remainsCurrent(query, allowDisabled))
         db.prepare('UPDATE signal_queries SET last_error=? WHERE project_id=? AND id=?').run(
           error,
           query.project_id,
           query.id,
         );
     }
+    return created;
   }
 
   const claim = db.transaction(
     (projectId: number, source: PullSource, stamp: string, cutoff: string) => {
-      // Claim the source before outbound work so concurrent ticks or restarts respect its daily window.
+      // Claim the source before outbound work so concurrent ticks or restarts respect its window.
       const changed = db
         .prepare(
           `INSERT INTO signal_pull_windows (project_id,source,last_run_at)
@@ -277,6 +492,26 @@ export function createSignalPulls(deps: {
     },
   );
 
+  const claimUpworkQueries = db.transaction((projectId: number, stamp: string, nowMs: number) => {
+    const rows = db
+      .prepare("SELECT * FROM signal_queries WHERE project_id=? AND source='upwork' AND enabled=1")
+      .all(projectId) as QueryRow[];
+    const due: SourceQuery[] = [];
+    for (const row of rows) {
+      const intervalMs = Math.max(15, row.interval_minutes || 30) * 60_000;
+      const lastMs = row.last_run_at ? Date.parse(row.last_run_at) : 0;
+      if (!lastMs || Number.isNaN(lastMs) || nowMs - lastMs >= intervalMs) {
+        const updated = db
+          .prepare(
+            'UPDATE signal_queries SET last_run_at=? WHERE project_id=? AND id=? RETURNING *',
+          )
+          .get(stamp, projectId, row.id) as QueryRow;
+        due.push(serialize(updated));
+      }
+    }
+    return due;
+  });
+
   let running = false;
   async function runDuePulls(now = new Date()) {
     if (running || !db.open) return;
@@ -289,8 +524,11 @@ export function createSignalPulls(deps: {
       const cutoff = new Date(now.getTime() - day).toISOString();
       for (const group of groups) {
         if (!db.open) break;
-        for (const query of claim(group.project_id, group.source, stamp, cutoff))
-          await runQuery(query);
+        const dueQueries =
+          group.source === 'upwork'
+            ? claimUpworkQueries(group.project_id, stamp, now.getTime())
+            : claim(group.project_id, group.source, stamp, cutoff);
+        for (const query of dueQueries) await runQuery(query);
       }
     } finally {
       running = false;

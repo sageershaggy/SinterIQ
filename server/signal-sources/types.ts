@@ -1,8 +1,14 @@
 import type { Signal } from '../../shared/signals';
+import type {
+  UpworkFilters,
+  UpworkJobMetadata,
+  UpworkPullIntervalMinutes,
+} from '../../shared/upwork';
 import { publicRequest } from '../network';
+import type { UpworkGraphqlRequest } from '../upwork';
 import type { WebSearch } from '../web-search';
 
-export const pullSources = ['hn', 'greenhouse', 'lever', 'ashby', 'web'] as const;
+export const pullSources = ['hn', 'greenhouse', 'lever', 'ashby', 'web', 'upwork'] as const;
 export type PullSource = (typeof pullSources)[number];
 
 export interface SourceQuery {
@@ -12,6 +18,8 @@ export interface SourceQuery {
   query: string;
   board_token: string;
   enabled: boolean;
+  interval_minutes?: UpworkPullIntervalMinutes;
+  filters?: UpworkFilters;
   last_run_at: string | null;
   last_error: string | null;
 }
@@ -23,12 +31,17 @@ export interface RawPost {
   text: string;
   posted_at: string | null;
   company_hint: string;
+  metadata?: UpworkJobMetadata | null;
 }
 
 export type FetchJson = (url: string) => Promise<unknown>;
 export type Connector = (
   query: SourceQuery,
-  deps: { fetchJson: FetchJson; webSearch: WebSearch },
+  deps: {
+    fetchJson: FetchJson;
+    webSearch: WebSearch;
+    upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
+  },
 ) => Promise<RawPost[]>;
 
 export const fetchJson: FetchJson = async (url) => {

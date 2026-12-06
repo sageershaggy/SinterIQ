@@ -48,3 +48,89 @@
   align-items: center;
   gap: 0.35rem;
 }
+.signals-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.signal-chip {
+  border: 1px solid var(--line, #cbd5e1);
+  background: var(--surface-subtle, #f8fafc);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.signal-chip:hover {
+  border-color: var(--accent, #2563eb);
+}
+.upwork-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 0.5rem;
+  background: var(--surface-subtle, #f8fafc);
+}
+.upwork-checkbox {
+  display: flex !important;
+  align-items: center;
+  gap: 0.5rem;
+  align-self: end;
+  padding-bottom: 0.35rem;
+}
+.upwork-checkbox input {
+  width: auto;
+}
+.signal-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.4rem 0;
+}
+.signal-meta-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface-subtle, #eff6ff);
+  border: 1px solid var(--line, #bfdbfe);
+}
+.signal-skill-pill {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.35rem;
+  background: var(--surface-subtle, #f1f5f9);
+  border: 1px solid var(--line, #cbd5e1);
+}
+.upwork-workflow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+  margin-top: 0.8rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--line, #e2e8f0);
+}
+.upwork-workflow-bar label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+}
+.upwork-proposal-box {
+  margin-top: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 0.5rem;
+  display: grid;
+  gap: 0.65rem;
+  background: var(--surface-subtle, #f8fafc);
+}
+.upwork-proposal-box label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}

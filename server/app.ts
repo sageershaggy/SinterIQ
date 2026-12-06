@@ -71,12 +71,24 @@ import { installCrm, leadCrm } from './crm';
 import {
   acceptSignal,
   dismissSignal,
+  generateSignalProposal,
   handleCreateSignal,
   listSignals,
+  projectSignalMembers,
   signalEvidence,
+  updateSignalWorkflow,
 } from './signals';
 import { createSignalPulls } from './signal-pulls';
 import { fetchJson, type FetchJson } from './signal-sources/types';
+import {
+  defaultUpworkGraphql,
+  defaultUpworkTokenExchange,
+  getUpworkCredentials,
+  getValidUpworkAccessToken,
+  installUpworkSettings,
+  type UpworkGraphqlRequest,
+  type UpworkTokenExchange,
+} from './upwork';
 import {
   facetWhere,
   installLeadFilters,
@@ -339,6 +351,8 @@ export function createApp(options: {
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
   webSearch?: WebSearch;
   fetchJson?: FetchJson;
+  upworkGraphql?: UpworkGraphqlRequest;
+  upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
@@ -497,6 +511,13 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({ signals: listSignals(db, project, req.query), source_queries: true });
   });
+  app.get('/api/projects/:projectId/signals/context', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({
+      members: projectSignalMembers(db, project.id),
+      upwork_connected: Boolean(getUpworkCredentials(db, secrets).accessToken),
+    });
+  });
   app.post('/api/projects/:projectId/signals/:signalId/dismiss', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({ signal: dismissSignal(db, project, positiveId(req.params.signalId), req.user.name) });
@@ -505,7 +526,29 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name));
   });
+  app.patch('/api/projects/:projectId/signals/:signalId/workflow', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({
+      signal: updateSignalWorkflow(
+        db,
+        project,
+        positiveId(req.params.signalId),
+        req.user.name,
+        req.body,
+      ),
+    });
+  });
   const searchWeb = options.webSearch || webSearch;
+  const upworkTokenExchange = options.upworkTokenExchange ?? defaultUpworkTokenExchange;
+  const upworkGraphql = options.upworkGraphql ?? defaultUpworkGraphql;
+  const upworkPullLimit = rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 60,
+    keyGenerator: (req) => String(req.user.id),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.' },
+  });
   const signalPulls = createSignalPulls({
     db,
     getProject,
@@ -513,6 +556,12 @@ export function createApp(options: {
     generate: callAi,
     fetchJson: options.fetchJson ?? fetchJson,
     webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
+    upworkGraphql: async () => ({
+      accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
+      graphql: upworkGraphql,
+    }),
+    getDefaultUpworkInterval: () => getUpworkCredentials(db, secrets).defaultInterval,
+    manualRunLimit: upworkPullLimit,
   });
   signalPulls.install(app);
   const leadResearch = createLeadResearch({
@@ -581,6 +630,24 @@ export function createApp(options: {
     message: { error: 'Fast decision limit reached (200 requests per 15 minutes). Wait, then continue.' },
   });
   installJevSettings(app, { db, secrets, decide, limit: decisionLimit });
+  installUpworkSettings(app, {
+    db,
+    secrets,
+    limit: upworkPullLimit,
+    graphql: upworkGraphql,
+    tokenExchange: upworkTokenExchange,
+  });
+  app.post('/api/projects/:projectId/signals/:signalId/proposal', expensiveLimit, async (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({
+      signal: await generateSignalProposal(
+        { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+        project,
+        positiveId(req.params.signalId),
+        req.user.name,
+      ),
+    });
+  });
   installResearchSettings(app, { db, secrets });
   const quickDecisions = installQuickDecisions(app, {
     db,
