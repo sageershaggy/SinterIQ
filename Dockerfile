@@ -54,6 +54,14 @@ FROM node:22-bookworm-slim AS runtime
 # pomotoro / tawazun / sentry / jenkins layers on the shared VPS.
 LABEL com.zengineering.app="innovista-research-ai"
 
+ARG INNOVISTA_BUILD_SHA=dev
+ARG INNOVISTA_BUILD_NUMBER=
+ARG INNOVISTA_BUILD_TIME=
+ENV INNOVISTA_BUILD_SHA=$INNOVISTA_BUILD_SHA \
+    INNOVISTA_BUILD_NUMBER=$INNOVISTA_BUILD_NUMBER \
+    INNOVISTA_BUILD_TIME=$INNOVISTA_BUILD_TIME
+LABEL org.opencontainers.image.revision=$INNOVISTA_BUILD_SHA
+
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \

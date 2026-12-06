@@ -20,8 +20,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Project, User } from '../shared/types';
+import { shortBuild, type BuildInfo } from '../shared/build';
 import { api, date, json } from './api';
-import { Alert, Badge, Brand, Empty, ExternalLink, Modal, Spinner } from './ui';
+import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
 import { HeaderQuote } from './Shell';
@@ -36,7 +37,23 @@ const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
 const Calls = lazy(() => import('./Calls'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
+
+let buildRequest: Promise<BuildInfo | undefined> | undefined;
+
+function loadBuild() {
+  buildRequest ??= fetch('/api/health')
+    .then(async (response) => {
+      if (response.ok || response.status === 503) {
+        const health: { build?: BuildInfo } = await response.json();
+        return health.build;
+      }
+    })
+    .catch(() => undefined);
+  return buildRequest;
+}
+
 export default function App({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
+  const [build, setBuild] = useState<BuildInfo>();
   const [projects, setProjects] = useState<Project[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState('');
@@ -53,6 +70,14 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     [notice, setNotice] = useState('');
   const project = projects.find((p) => p.id === selected);
   const reload = () => setRefresh((value) => value + 1);
+  const fullBuildText = build
+    ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  useEffect(() => {
+    void loadBuild().then(setBuild);
+  }, []);
   useEffect(() => {
     const sync = () => {
       const next = readRoute();
@@ -249,6 +274,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             onSettings={() => navigate('settings')}
             onLogout={() => onLogout().catch((e) => setError(e.message))}
           />
+          {build && (
+            <small className="build-identity" title={fullBuildText}>
+              {shortBuild(build)} <NewBadge feature="build-identity" />
+            </small>
+          )}
         </div>
       </aside>
       <div className="main-shell">

@@ -152,12 +152,13 @@ curl -sS -X POST -u "$AUTH" -H "$CRUMB" \
 
 `Jenkinsfile` at the repo root:
 
-1. **Checkout** the branch.
-2. **Build image** — one image, tagged `app-<tag>` and `app-latest`. Pomotoro builds two (`web-`/`api-`); this app serves the API and the SPA from a single Node process, so there is only one.
-3. **Push to Docker Hub** using a per-build `DOCKER_CONFIG`, so this job's `docker login` never overwrites the shared Jenkins auth the pomotoro/tawazun jobs rely on.
-4. **Deploy** over the mounted `docker.sock`: writes the `innovista-research-ai-env` secret file next to the compose file, forces `IMAGE_TAG` to the tag just pushed, **pre-checks that `LEGACY_DB_HOST_PATH` is a real file** (a missing bind source would become a directory and break the app), runs `compose pull && compose up -d`, deletes the env file, then prunes images filtered to `label=com.zengineering.app=innovista-research-ai` only.
-5. **Health check** — polls `https://innovista-research-ai.zengineeringapp.com/api/health` (note: `/api/health`, not `/health`) for up to ~2 minutes, dumping the last 80 container log lines on failure.
-6. **On failure** — redeploys the previously running image tag.
+1. **Checkout** `main`. The job deploys only `main`, so `phase-*` branches are never deployed.
+2. **Verify** runs `npm ci`, `npm run lint` and `npm test` in `node:22-bookworm-slim` with the workspace mounted. The Jenkins host needs Docker and a workspace path visible to its Docker daemon. The container supplies Node and installs Python, make and g++.
+3. **Build image** creates one image tagged `app-<tag>` and `app-latest`, with the full commit SHA, Jenkins build number and UTC build time embedded in it.
+4. **Push to Docker Hub** using a per-build `DOCKER_CONFIG`, so this job's `docker login` never overwrites the shared Jenkins auth the pomotoro/tawazun jobs rely on.
+5. **Deploy** over the mounted `docker.sock`: writes the `innovista-research-ai-env` secret file next to the compose file, forces `IMAGE_TAG` to the tag just pushed, **pre-checks that `LEGACY_DB_HOST_PATH` is a real file** (a missing bind source would become a directory and break the app), runs `compose pull && compose up -d`, deletes the env file, then prunes images filtered to `label=com.zengineering.app=innovista-research-ai` only.
+6. **Health check** polls `https://innovista-research-ai.zengineeringapp.com/api/health` and requires a successful response containing the checkout's full commit SHA in `build.sha`. If none of the 20 attempts matches, the stage prints the expected SHA, dumps the last 80 container log lines and fails.
+7. **On failure** redeploys the previously running image tag if Deploy recorded one.
 
 ### Known quirk inherited from the pomotoro Jenkinsfile
 

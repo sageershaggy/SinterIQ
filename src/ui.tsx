@@ -6,7 +6,8 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
 } from 'react';
-import { X, ArrowUpRight, LoaderCircle, AlertCircle } from 'lucide-react';
+import { X, ArrowUpRight, LoaderCircle, AlertCircle, Sparkles } from 'lucide-react';
+import { isNew, type NewFeature } from '../shared/whats-new';
 import { label, safeHref } from './api';
 
 export function Brand() {
@@ -79,6 +80,15 @@ export function Badge({ value, children }: { value: string; children?: ReactNode
     <span className={'badge badge-' + value.toLowerCase()}>
       <i />
       {children || label(value)}
+    </span>
+  );
+}
+export function NewBadge({ feature }: { feature: NewFeature }) {
+  if (!isNew(feature)) return null;
+  return (
+    <span className="new-badge" aria-label="New feature">
+      <Sparkles size={12} aria-hidden="true" />
+      New
     </span>
   );
 }

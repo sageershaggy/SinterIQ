@@ -5,7 +5,7 @@
 // builds pomotoro and tawazun. This job is fully independent — it touches
 // nothing belonging to them.
 //
-// Flow:  checkout -> build the single app image -> push to Docker Hub
+// Flow:  checkout -> verify -> build the single app image -> push to Docker Hub
 //        -> deploy on the host via the mounted docker.sock (compose up -d)
 //        -> health check (auto-rollback to the previous image on failure)
 //
@@ -62,10 +62,23 @@ pipeline {
       steps { checkout scm }
     }
 
+    stage('Verify') {
+      steps {
+        sh '''
+          docker build --target build -t ${REPO_REF}:verify-${TAG} .
+          trap 'docker image rm ${REPO_REF}:verify-${TAG} >/dev/null 2>&1 || true' EXIT
+          docker run --rm ${REPO_REF}:verify-${TAG} sh -c 'npm run lint && npm test'
+        '''
+      }
+    }
+
     stage('Build image') {
       steps {
         sh '''
           docker build \
+            --build-arg INNOVISTA_BUILD_SHA=${GIT_COMMIT} \
+            --build-arg INNOVISTA_BUILD_NUMBER=${BUILD_NUMBER} \
+            --build-arg INNOVISTA_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
             -t ${REPO_REF}:app-${TAG} -t ${REPO_REF}:app-latest \
             -f Dockerfile .
         '''
@@ -133,12 +146,12 @@ pipeline {
       steps {
         sh '''
           for i in $(seq 1 20); do
-            if curl -fsS https://${DOMAIN}${HEALTH_PATH} >/dev/null; then
+            if curl -fsS https://${DOMAIN}${HEALTH_PATH} | grep -q "\\"sha\\":\\"${GIT_COMMIT}\\""; then
               echo "Health OK"; exit 0
             fi
             echo "waiting for health... ($i)"; sleep 6
           done
-          echo "Health check FAILED"
+          echo "Deployed build is not ${GIT_COMMIT}"
           docker logs --tail 80 innovista-research-ai-app || true
           exit 1
         '''

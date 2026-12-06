@@ -154,6 +154,13 @@
   background: var(--forest);
   border-top: 1px solid #ffffff14;
 }
+.build-identity {
+  display: block;
+  margin-top: 8px;
+  color: #b9c8ac;
+  font-size: 11px;
+  text-align: center;
+}
 .account-trigger.account-trigger-sidebar {
   width: 100%;
   min-height: 50px;
