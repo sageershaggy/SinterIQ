@@ -66,6 +66,13 @@ import {
 import { installCalls, recordCall } from './calls';
 import { installCrm, leadCrm } from './crm';
 import {
+  acceptSignal,
+  dismissSignal,
+  handleCreateSignal,
+  listSignals,
+  signalEvidence,
+} from './signals';
+import {
   facetWhere,
   installLeadFilters,
   leadFacetShape,
@@ -437,6 +444,28 @@ export function createApp(options: {
   mailbox.install(app);
   installCalls(app, db, getProject);
   installCrm(app, db, getProject);
+  app.post('/api/projects/:projectId/signals', async (req, res) => {
+    const projectId = positiveId(req.params.projectId);
+    const result = await handleCreateSignal(
+      { db, generate: callAi, config: getAiConfig(db, secrets) },
+      () => getProject(db, projectId, req.user),
+      req.user.name,
+      req.body,
+    );
+    res.status(result.status).json(result.body);
+  });
+  app.get('/api/projects/:projectId/signals', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({ signals: listSignals(db, project, req.query) });
+  });
+  app.post('/api/projects/:projectId/signals/:signalId/dismiss', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({ signal: dismissSignal(db, project, positiveId(req.params.signalId), req.user.name) });
+  });
+  app.post('/api/projects/:projectId/signals/:signalId/accept', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name));
+  });
   const searchWeb = options.webSearch || webSearch;
   const leadResearch = createLeadResearch({
     db,
@@ -1611,6 +1640,9 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
           content: previous,
         });
       if (found.evidence) evidence.push({ ...found.evidence, id: 'E' + (evidence.length + 1) });
+      const posts = signalEvidence(db, project.id, lead.id);
+      for (const post of posts)
+        evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
       const qualified = await qualify(config, snapshot, lead, evidence, meteredGenerate, {
         research: found.context,
         origin: found.origin,
@@ -1638,12 +1670,15 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       return db.transaction(() => {
         const current = getProject(db, project.id),
           currentLead = getLead(db, current, lead.id);
+        const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||
           current.active_version !== project.active_version ||
           currentLead.revision !== lead.revision ||
           currentLead.latest_run_id !== lead.latest_run_id ||
-          currentLead.updated_at !== lead.updated_at
+          currentLead.updated_at !== lead.updated_at ||
+          currentPosts.length !== posts.length ||
+          currentPosts.some((post, index) => post.signalId !== posts[index].signalId)
         )
           throw new HttpError(
             409,

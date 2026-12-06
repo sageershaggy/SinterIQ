@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { text, requiredText, webUrl } from './validation';
 import type { Lead } from '../shared/types';
+import type { DB } from './database';
+import { latestAcceptedSignal } from './signals';
 
 /**
  * A typed block model, rendered server-side into email-safe HTML.
@@ -75,9 +77,13 @@ export const mergeFields = [
   'country',
   'industry',
   'sender_name',
+  'signal_title',
+  'signal_source',
+  'signal_date',
 ] as const;
 export type MergeContext = Record<(typeof mergeFields)[number], string>;
-export function mergeContext(lead: Lead, senderName: string): MergeContext {
+export function mergeContext(db: DB, lead: Lead, senderName: string): MergeContext {
+  const signal = latestAcceptedSignal(db, lead.project_id, lead.id);
   return {
     company: lead.name,
     contact_name: lead.contact_name,
@@ -88,6 +94,9 @@ export function mergeContext(lead: Lead, senderName: string): MergeContext {
     country: lead.country,
     industry: lead.industry,
     sender_name: senderName,
+    signal_title: signal?.title ?? '',
+    signal_source: signal?.source ?? '',
+    signal_date: signal?.posted_at ?? '',
   };
 }
 /**

@@ -199,8 +199,9 @@ export interface Evidence {
    * website: fetched from the web. lead_record: the record as entered, which proves nothing.
    * provided_list: the columns the team imported with its lead list (an event, a funding round),
    * citable for exactly those facts but never checked on the web.
+   * job_posting: an accepted buying signal, citable for the need its text states.
    */
-  kind: 'website' | 'lead_record' | 'provided_list';
+  kind: 'website' | 'lead_record' | 'provided_list' | 'job_posting';
 }
 export interface Run {
   id: number;

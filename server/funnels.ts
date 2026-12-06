@@ -458,7 +458,7 @@ export function createFunnels(options: {
     sender: string,
     mode: 'send' | 'preview' | 'check' = 'send',
   ) {
-    const context = mergeContext(lead, sender);
+    const context = mergeContext(db, lead, sender);
     const subject = applyMerge(step.subject, context);
     const to = step.to ? applyMerge(step.to, context) : null;
     const refuse = (missing: string[]) => {
