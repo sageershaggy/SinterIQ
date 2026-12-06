@@ -26,6 +26,9 @@ export function installFieldHistorySchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS lead_field_history_lead
       ON lead_field_history(project_id,lead_id,field,id DESC);
+    CREATE INDEX IF NOT EXISTS lead_field_history_imported_name
+      ON lead_field_history(project_id,new_value COLLATE NOCASE)
+      WHERE field='name' AND origin='import';
   `);
   adoptTypedValues(db);
 }

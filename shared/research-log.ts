@@ -2,6 +2,7 @@ import type { Decision, ResearchableField } from './types';
 
 /** Plain names for the fields a research pass may fill, as the lead form labels them. */
 export const researchFieldLabels: Record<ResearchableField, string> = {
+  name: 'Company name',
   website: 'Website',
   industry: 'Industry',
   country: 'Country',

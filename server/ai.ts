@@ -120,6 +120,18 @@ export interface GenerateOptions {
    * asked again without it.
    */
   temperature?: number;
+  onUsage?: (usage: { input_tokens: number; output_tokens: number }) => void;
+}
+function reportUsage(options: GenerateOptions, input: unknown, output: unknown) {
+  if (
+    typeof input === 'number' &&
+    Number.isSafeInteger(input) &&
+    input >= 0 &&
+    typeof output === 'number' &&
+    Number.isSafeInteger(output) &&
+    output >= 0
+  )
+    options.onUsage?.({ input_tokens: input, output_tokens: output });
 }
 export type Generate = (
   config: AiConfig,
@@ -147,6 +159,11 @@ export const generate: Generate = async (config, system, input, options = {}) =>
           maxOutputTokens: 12000,
         },
       });
+      reportUsage(
+        options,
+        response.usageMetadata?.promptTokenCount,
+        response.usageMetadata?.candidatesTokenCount,
+      );
       output = response.text || '';
     } else {
       if (!config.base_url.startsWith('https://'))
@@ -249,6 +266,10 @@ export const generate: Generate = async (config, system, input, options = {}) =>
           'The AI provider did not return valid JSON. Check the model and endpoint.',
         );
       }
+      const usage = data?.usage as
+        | { prompt_tokens?: unknown; completion_tokens?: unknown }
+        | undefined;
+      reportUsage(options, usage?.prompt_tokens, usage?.completion_tokens);
       const content = (data?.choices as Array<{ message?: { content?: string } }>)?.[0]?.message
         ?.content;
       if (typeof content !== 'string')

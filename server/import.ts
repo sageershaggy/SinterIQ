@@ -1,7 +1,8 @@
 import { parse } from 'csv-parse/sync';
 import yauzl from 'yauzl';
 import { HttpError } from './validation';
-import { personalDetail } from './enrich';
+import { emailDomainCandidate, personalDetail } from './enrich';
+import { titleCase } from '../shared/text-format';
 import type { ListData } from '../shared/lead-import';
 
 export const importLimits = { rows: 5000, bytes: 4_000_000 };
@@ -360,6 +361,25 @@ export async function readImportRows(filename: string, buffer: Buffer) {
   return raw;
 }
 
+/** Normalise a missing name the same way for file and chosen-row imports. */
+export function importCompanyName(name: unknown, email: unknown) {
+  if (name != null && (typeof name !== 'string' || name.trim())) return { name };
+  const fromEmail = typeof email === 'string' ? emailDomainCandidate(email) : null;
+  if (fromEmail?.shared)
+    return { reason: 'No company name, and a personal email address cannot name one' };
+  if (!fromEmail)
+    return { reason: 'No company name. This row has no Company Name / Name column value.' };
+
+  // Handle common two-part country suffixes and ignore mail subdomains.
+  const labels = fromEmail.domain.split('.');
+  const countrySuffix =
+    labels.length > 2 &&
+    labels.at(-1)?.length === 2 &&
+    /^(ac|co|com|edu|gov|net|org)$/.test(labels.at(-2) ?? '');
+  const label = labels[labels.length - (countrySuffix ? 3 : 2)];
+  return { name: titleCase(label.replace(/-+/g, ' ')), derived_name: true as const };
+}
+
 export interface RowProblem {
   row: number;
   name: string;
@@ -402,17 +422,13 @@ export function mapImportRows<T>(
     };
     // Header row is line 1, so the first data row is line 2.
     const line = index + 2;
-    if (!candidate.name) {
-      problems.push({
-        row: line,
-        name: candidate.contact_name || '(no company)',
-        reason: 'No company name. This row has no Company Name / Name column value.',
-      });
-      return;
-    }
     const result = validate(candidate);
     if (!result.ok) {
-      problems.push({ row: line, name: candidate.name, reason: result.reason });
+      problems.push({
+        row: line,
+        name: candidate.name || candidate.contact_name || '(no company)',
+        reason: result.reason,
+      });
       return;
     }
     leads.push(result.value);

@@ -19,7 +19,7 @@ import { installCompose } from './compose';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
-import { recordFieldChanges } from './field-history';
+import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
@@ -662,6 +662,19 @@ export function createApp(options: {
         )
         .all(project.id),
     });
+  });
+  app.get('/api/projects/:projectId/usage', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const days = z.coerce.number().int().min(1).max(365).default(30).parse(req.query.days);
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+    const totals = db
+      .prepare(
+        `SELECT COUNT(*) AS runs, COALESCE(SUM(input_tokens), 0) AS input_tokens,
+          COALESCE(SUM(output_tokens), 0) AS output_tokens
+          FROM qualification_runs WHERE project_id=? AND created_at>=?`,
+      )
+      .get(project.id, cutoff) as { runs: number; input_tokens: number; output_tokens: number };
+    res.json({ days, ...totals });
   });
   app.put('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1408,7 +1421,15 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       projectId: project.id,
       leadId: lead.id,
       before: lead,
-      after: input,
+      // End derived-name provenance on rename without copying a potentially personal name.
+      after: {
+        ...input,
+        name:
+          lead.name !== input.name &&
+          currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
+            ? ''
+            : undefined,
+      },
       origin: 'person',
       actor: req.user.name,
     });
@@ -1460,6 +1481,16 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       const config = getAiConfig(db, secrets);
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
+      const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
+      const meteredGenerate: Generate = (config, system, input, options) =>
+        callAi(config, system, input, {
+          ...options,
+          onUsage: (usage) => {
+            tokens.input_tokens = (tokens.input_tokens ?? 0) + usage.input_tokens;
+            tokens.output_tokens = (tokens.output_tokens ?? 0) + usage.output_tokens;
+            options?.onUsage?.(usage);
+          },
+        });
       /*
        * Research before judging: a blank field is a reason to look, never evidence that the fact
        * does not exist. The pass writes only what it proves, so the record is re-read.
@@ -1480,7 +1511,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
        */
       const researched = await Promise.race([
         leadResearch
-          .beforeQualification({ project, lead: before, actor, config })
+          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate })
           .then((outcome) => ({ outcome, ranOut: false })),
         new Promise<{ outcome: null; ranOut: true }>((resolve) => {
           const timer = setTimeout(
@@ -1580,7 +1611,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
           content: previous,
         });
       if (found.evidence) evidence.push({ ...found.evidence, id: 'E' + (evidence.length + 1) });
-      const qualified = await qualify(config, snapshot, lead, evidence, callAi, {
+      const qualified = await qualify(config, snapshot, lead, evidence, meteredGenerate, {
         research: found.context,
         origin: found.origin,
         // A website on record that could not be read is a blocker, not a low score.
@@ -1631,7 +1662,9 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
         const id = Number(
           db
             .prepare(
-              'INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)',
+              `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,
+                result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
             )
             .run(
               project.id,
@@ -1644,6 +1677,8 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
               config.model,
               now(),
               actor,
+              tokens.input_tokens,
+              tokens.output_tokens,
             ).lastInsertRowid,
         );
         // A run that found no contact must not erase one that is already on the record: the

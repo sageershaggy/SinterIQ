@@ -5,7 +5,14 @@ import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './databa
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
 import { checkedUrl } from './network';
-import { importLimits, listData, mapImportRows, readImportRows, storedListData } from './import';
+import {
+  importCompanyName,
+  importLimits,
+  listData,
+  mapImportRows,
+  readImportRows,
+  storedListData,
+} from './import';
 import { screenFingerprint, screenRows, type ScreenResult } from './import-screen';
 import { titleCase, titleCasedFields } from '../shared/text-format';
 import { createScreenCache } from './screen-cache';
@@ -47,6 +54,8 @@ const fieldLabels: Record<string, string> = {
 const listDataSchema = z.record(z.string(), z.union([z.string(), z.number()])).transform(listData);
 /** A row as the import path accepts it: the lead form's fields plus its list data. */
 const importLeadSchema = leadSchema.extend({ list_data: listDataSchema.default({}) });
+type NormalizedImportLead = ImportLead & { derived_name?: true };
+
 /** Turns a validator issue into something a person reading a spreadsheet can act on. */
 function friendlyIssue(path: string, message: string) {
   const label = fieldLabels[path] || 'This row';
@@ -64,8 +73,10 @@ function friendlyIssue(path: string, message: string) {
  */
 export function checkImportLead(
   candidate: Record<string, unknown>,
-): { ok: true; value: ImportLead; warning: string } | { ok: false; reason: string } {
-  const row = { ...candidate };
+): { ok: true; value: NormalizedImportLead; warning: string } | { ok: false; reason: string } {
+  const company = importCompanyName(candidate.name, candidate.contact_email);
+  if (company.reason) return { ok: false, reason: company.reason };
+  const row: Record<string, unknown> = { ...candidate, name: company.name };
   let warning = '';
   if (typeof row.website === 'string' && row.website) {
     const supplied = row.website;
@@ -88,14 +99,18 @@ export function checkImportLead(
     const issue = parsed.error.issues[0];
     return { ok: false, reason: friendlyIssue(String(issue.path[0] ?? ''), issue.message) };
   }
-  return { ok: true, value: parsed.data, warning };
+  return {
+    ok: true,
+    value: { ...parsed.data, ...(company.derived_name && { derived_name: true }) },
+    warning,
+  };
 }
 /** A file with nothing importable is refused outright, naming the first problem. */
 export function requireImportable(count: number, problems: ImportProblem[]) {
   if (!count)
     throw new HttpError(
       400,
-      'Nothing in that file could be imported as a company lead. This importer creates companies, so each row needs a Company Name (or Name) value. ' +
+      'Nothing in that file could be imported as a company lead. Each row needs a Company Name (or Name) value or a business email address. ' +
         (problems.length
           ? 'First problem — row ' + problems[0].row + ': ' + problems[0].reason
           : ''),
@@ -113,7 +128,19 @@ export function findDuplicate(db: DB, projectId: number, lead: { name: string; w
           .prepare('SELECT id,name FROM leads WHERE project_id=? AND ' + column + '=? LIMIT 1')
           .get(projectId, value) as { id: number; name: string } | undefined)
       : undefined;
-  return byKey('name_key', nameKey(lead.name)) || byKey('website_key', websiteKey(lead.website));
+  return (
+    byKey('name_key', nameKey(lead.name)) ||
+    byKey('website_key', websiteKey(lead.website)) ||
+    // A verified rename keeps the original derived name as an import alias.
+    (db
+      .prepare(
+        `SELECT l.id,l.name FROM lead_field_history h JOIN leads l
+        ON l.project_id=h.project_id AND l.id=h.lead_id
+        WHERE h.project_id=? AND h.field='name' AND h.origin='import'
+          AND h.new_value=? COLLATE NOCASE ORDER BY h.id LIMIT 1`,
+      )
+      .get(projectId, lead.name) as { id: number; name: string } | undefined)
+  );
 }
 /**
  * For each row, the file line of an earlier row in the same file that is the same company by the
@@ -183,7 +210,7 @@ export function formatImported<T extends ImportLead>(lead: T): T {
 export function insertLead(
   db: DB,
   projectId: number,
-  lead: ImportLead,
+  lead: NormalizedImportLead,
   provenance: { origin: 'import' | 'person'; actor: string },
 ) {
   const duplicate = findDuplicate(db, projectId, lead);
@@ -224,7 +251,10 @@ export function insertLead(
     projectId,
     leadId: id,
     before: {},
-    after: lead,
+    after: {
+      ...lead,
+      name: provenance.origin === 'import' && lead.derived_name ? lead.name : undefined,
+    },
     origin: provenance.origin,
     actor: provenance.actor,
   });
@@ -422,11 +452,12 @@ export function installLeadImport(
       const preview: ImportPreview = {
         total: raw.length,
         columns,
-        rows: leads.map((lead, i) => {
+        rows: leads.map(({ derived_name, ...lead }, i) => {
           const duplicate = findDuplicate(db, project.id, lead);
           return {
             row: lines[i],
             lead,
+            ...(derived_name && { derived_name }),
             // Header is line 1, so line n is raw row n - 2.
             cells: columns.map((column) => raw[lines[i] - 2][column] ?? ''),
             // With its current status and score, which the import keeps.

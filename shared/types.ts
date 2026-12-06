@@ -370,6 +370,7 @@ export type LeadStatusFilter = (typeof leadStatusFilters)[number];
 
 /** A field a research pass may fill in from the company's own website. */
 export type ResearchableField =
+  | 'name'
   | 'website'
   | 'industry'
   | 'country'

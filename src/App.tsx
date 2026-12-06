@@ -444,6 +444,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       icon={<BookOpen />}
                     />
                   </div>
+                  <ProjectUsage key={project.id} projectId={project.id} refresh={refresh} />
                   {/* Ready training needs no announcement: the badge above says it and the
                       header offers the next step. Only a missing prerequisite earns a line. */}
                   {!ready && (
@@ -576,6 +577,44 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     </div>
   );
 }
+function ProjectUsage({ projectId, refresh }: { projectId: number; refresh: number }) {
+  const [usage, setUsage] = useState<{
+    days: number;
+    runs: number;
+    input_tokens: number;
+    output_tokens: number;
+  } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api<NonNullable<typeof usage>>('/projects/' + projectId + '/usage?days=30')
+      .then((data) => {
+        if (!cancelled) {
+          setUsage(data);
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, refresh]);
+
+  if (failed) return <p className="project-meta">AI usage is unavailable.</p>;
+  if (!usage) return null;
+  return (
+    <p className="project-meta">
+      <span>
+        AI usage, last {usage.days} days: {usage.runs.toLocaleString()} runs ·{' '}
+        {usage.input_tokens.toLocaleString()} in / {usage.output_tokens.toLocaleString()} out tokens
+      </span>
+      <NewBadge feature="ai-usage" />
+    </p>
+  );
+}
+
 function Stat({
   label,
   value,
