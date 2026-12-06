@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import { z } from 'zod';
-import { audit, now, websiteKey, type DB } from './database';
+import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
 import { researchMissing, researchableFields, type ResearchTraining } from './enrich';
 import type { AiConfig, Generate, ResearchContext } from './ai';
 import type { WebsitePage } from './network';
@@ -150,6 +150,7 @@ export function createLeadResearch(deps: {
     const searching = deps.search?.() ?? { off: '' };
     const outcome: ResearchOutcome = await researchMissing({
       lead,
+      derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
       generate: options.generate ?? deps.generate,
       fetchPage: deps.fetchPage,
@@ -212,7 +213,27 @@ export function createLeadResearch(deps: {
           // The column name comes from this closed list, never from the response.
           if (!researchableFields.includes(proposal.field)) continue;
           const previous = String(current[proposal.field] ?? '');
-          if (previous.trim()) {
+          if (proposal.field === 'name') {
+            const duplicateName = db
+              .prepare('SELECT 1 FROM leads WHERE project_id=? AND id<>? AND name_key=?')
+              .get(project.id, lead.id, companyNameKey(proposal.value));
+            if (
+              previous !== lead.name ||
+              currentOrigin(db, project.id, lead.id, 'name', previous) !== 'import' ||
+              (current.website !== lead.website &&
+                websiteKey(String(current.website)) !== websiteKey(proposal.source_url)) ||
+              duplicateName ||
+              previous === proposal.value
+            ) {
+              outcome.refused.push({
+                field: 'name',
+                value: proposal.value,
+                reason:
+                  'The company name stayed as recorded because it changed, already matches, or would duplicate another lead.',
+              });
+              continue;
+            }
+          } else if (previous.trim()) {
             // Filled while the pass ran (it researches blanks only). Research wins over imported
             // data, never over a person: a company detail the import wrote (or earlier research)
             // is replaced by what the site states; one a person typed, or one nothing recorded
@@ -247,7 +268,14 @@ export function createLeadResearch(deps: {
             continue;
           }
           const value = parsed.data as string;
-          if (proposal.field === 'website')
+          if (proposal.field === 'name')
+            db.prepare('UPDATE leads SET name=?,name_key=? WHERE id=? AND project_id=?').run(
+              value,
+              companyNameKey(value),
+              lead.id,
+              project.id,
+            );
+          else if (proposal.field === 'website')
             db.prepare('UPDATE leads SET website=?,website_key=? WHERE id=? AND project_id=?').run(
               value,
               websiteKey(value),
@@ -491,7 +519,11 @@ export function createLeadResearch(deps: {
         opportunities: previous.opportunities || [],
         pages: [],
       };
-    if (!blank(lead).length) return { research: null, facts: [], opportunities: [], pages: [] };
+    if (
+      !blank(lead).length &&
+      currentOrigin(db, project.id, lead.id, 'name', lead.name) !== 'import'
+    )
+      return { research: null, facts: [], opportunities: [], pages: [] };
     let pages: CrawledPage[] = [];
     const outcome = await run({
       ...options,

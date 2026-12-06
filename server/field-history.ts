@@ -43,7 +43,7 @@ export function recordFieldChanges(
   );
   const changed: TrackedField[] = [];
   for (const field of trackedFields) {
-    if (!(field in options.after)) continue;
+    if (!Object.hasOwn(options.after, field) || options.after[field] === undefined) continue;
     const previous = String(options.before[field] ?? '');
     const next = String(options.after[field] ?? '');
     if (previous === next) continue;

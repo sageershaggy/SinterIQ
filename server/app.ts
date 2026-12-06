@@ -19,7 +19,7 @@ import { installCompose } from './compose';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
-import { recordFieldChanges } from './field-history';
+import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
@@ -1421,7 +1421,15 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       projectId: project.id,
       leadId: lead.id,
       before: lead,
-      after: input,
+      // End derived-name provenance on rename without copying a potentially personal name.
+      after: {
+        ...input,
+        name:
+          lead.name !== input.name &&
+          currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
+            ? ''
+            : undefined,
+      },
       origin: 'person',
       actor: req.user.name,
     });

@@ -33,6 +33,7 @@ import { ResearchTrail } from './ResearchTrail';
 
 /** What this record calls each field a research pass can fill. */
 const researchableLabels: Record<ResearchableField, string> = {
+  name: 'Company name',
   website: 'Website',
   industry: 'Industry',
   country: 'Country',

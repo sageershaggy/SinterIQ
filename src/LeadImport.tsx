@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lucide-react';
 import { api, json, label } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { Alert, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
 import {
   notScreened,
@@ -244,7 +244,7 @@ export function ImportModal({
       const imported = await api<ImportRowsResult>(base + '/rows', {
         method: 'POST',
         body: json({
-          leads: rows.map((row) => row.lead),
+          leads: rows.map((row) => (row.derived_name ? { ...row.lead, name: '' } : row.lead)),
           on_duplicate: onDuplicate,
           ...(screened
             ? {
@@ -328,11 +328,10 @@ export function ImportModal({
                 name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
               </code>
               <small>
-                Only the company name is required. Common export headings are recognised too —
-                Company Name, Company Website, Company Size, Full Name, Job Title, Emails, Phone
-                Numbers, Locality. A row with no company name is reported and skipped, because a
-                lead is a company. Other columns, such as an event or a funding round, are kept with
-                the lead as your list data; contact details in them are left out.
+                Use a company name or a business email address. Common export headings are
+                recognised too — Company Name, Company Website, Company Size, Full Name, Job Title,
+                Emails, Phone Numbers, Locality. Other columns, such as an event or a funding round,
+                are kept with the lead as your list data; contact details in them are left out.
               </small>
             </div>
             <a className="text-button" href="/branding/leads-template.csv" download>
@@ -708,6 +707,11 @@ function ImportGroup({
                 <li key={row.row}>
                   <span>
                     <strong>Row {row.row}</strong> · {row.lead.name}
+                    {row.derived_name && (
+                      <small>
+                        Name from email domain <NewBadge feature="derived-names" />
+                      </small>
+                    )}
                   </span>
                   {reason && <span className="import-row-reason">{reason}</span>}
                   {rule && !reason.includes(rule) && <small>Rule: {rule}</small>}

@@ -47,6 +47,7 @@ export interface PreviewRow {
   /** Line in the file; the header is line 1. */
   row: number;
   lead: ImportLead;
+  derived_name?: true;
   /** The row as it was in the file, in the order of ImportPreview.columns. */
   cells: string[];
   /** The lead already in this project that the import would match this row to. */

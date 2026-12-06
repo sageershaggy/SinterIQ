@@ -11,10 +11,17 @@
 export type FieldOrigin = 'import' | 'person' | 'research';
 
 /**
- * The company details whose changes are kept. Contact details are left out on purpose: they are
+ * The company details whose changes are kept, including the provenance of domain-derived names. Contact details are left out on purpose: they are
  * personal data, and erasing a contact must not leave the old value behind in a history table.
  */
-export const trackedFields = ['website', 'country', 'city', 'industry', 'employee_count'] as const;
+export const trackedFields = [
+  'name',
+  'website',
+  'country',
+  'city',
+  'industry',
+  'employee_count',
+] as const;
 export type TrackedField = (typeof trackedFields)[number];
 
 /** One recorded change of a company detail. Append-only; deleted with the lead. */

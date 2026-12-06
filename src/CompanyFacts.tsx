@@ -13,6 +13,7 @@ import { ExternalLink } from './ui';
 import './CompanyFacts.css';
 
 const fieldWords: Record<TrackedField, string> = {
+  name: 'company name',
   website: 'website',
   country: 'country',
   city: 'city',

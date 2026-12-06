@@ -2127,7 +2127,7 @@ test('imports read CSV, TSV, JSON and XLSX, and report unusable rows instead of 
       Buffer.from(
         'Full name,Job title,Emails,Phone numbers,Company Name,Company Website,Company Size,Locality\n' +
           'Ada Lovelace,Head of Engineering,ada@alpha.com,+441234567890,Alpha Pumps Ltd,alpha-pumps.com,150,Bristol\n' +
-          'Nobody Here,Consultant,nobody@example.com,,,,,\n' +
+          'Nobody Here,Consultant,nobody@gmail.com,,,,,\n' +
           'Grace Hopper,CTO,grace@beta.com,,Beta Industrial,beta-industrial.com,900,Boston\n',
       ),
     );
@@ -2189,7 +2189,7 @@ test('imports read CSV, TSV, JSON and XLSX, and report unusable rows instead of 
     // A file where nothing has a company name explains why, rather than showing a validator message.
     const empty = await upload(
       'people.csv',
-      Buffer.from('Full name,Emails\nSomeone,someone@example.com\n'),
+      Buffer.from('Full name,Emails\nSomeone,someone@gmail.com\n'),
     );
     assert.equal(empty.status, 400);
     assert.match(empty.body.error, /needs a Company Name/);
