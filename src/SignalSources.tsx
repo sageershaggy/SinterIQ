@@ -94,8 +94,13 @@ export function SignalSources({ base }: { base: string }) {
           </select>
         </label>
         <label>
-          Search terms
-          <input name="query" defaultValue={editing?.query} required maxLength={200} />
+          {source === 'web' ? 'Published service category' : 'Search terms'}
+          <input
+            name="query"
+            defaultValue={editing?.query}
+            required={!needsBoard(source)}
+            maxLength={120}
+          />
         </label>
         {needsBoard(source) && (
           <label>
@@ -132,7 +137,7 @@ export function SignalSources({ base }: { base: string }) {
           <li key={query.id}>
             <div>
               <h3>
-                {label(query.source)} · {query.query}
+                {label(query.source)} · {query.query || query.board_token}
               </h3>
               <p>
                 {query.enabled ? 'Enabled' : 'Paused'} ·{' '}
