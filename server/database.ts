@@ -25,6 +25,7 @@ import { installFieldHistorySchema } from './field-history-schema';
 import { installAiUsageSchema } from './ai-usage-schema';
 import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
+import { installSignalPullsSchema } from './signal-pulls-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -181,6 +182,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAiUsageSchema(db);
   installSignalsSchema(db);
   installSiteHealthSchema(db);
+  installSignalPullsSchema(db);
   if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
     initialize(db, secrets, legacyPath);
   preserveLegacyResearch(db, legacyPath);

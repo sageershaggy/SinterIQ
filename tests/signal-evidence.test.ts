@@ -12,7 +12,7 @@ const category = 'CRM integration';
 const quote = 'We need help integrating our CRM.';
 const password = 'Disposable-signal-evidence-user';
 
-async function fixture(t: TestContext, options: { website?: string } = {}) {
+async function fixture(t: TestContext, options: { name?: string; website?: string } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-signal-evidence-'));
   const postedAt = new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10);
   let evaluated: Evidence[] = [];
@@ -26,7 +26,7 @@ async function fixture(t: TestContext, options: { website?: string } = {}) {
     generate: async (_config, system, input) => {
       if (system.includes('Extract a buying signal'))
         return {
-          company_name: 'Acme Services',
+          company_name: options.name ?? 'Acme Services',
           company_website: options.website ?? '',
           matched_category: category,
           quote,
@@ -100,18 +100,18 @@ async function fixture(t: TestContext, options: { website?: string } = {}) {
     return '/projects/' + project.id;
   }
   const base = await project('CRM signals');
-  async function signal(number: number, title: string) {
+  async function signal(number: number, title: string, text = quote) {
     const url = `https://boards.greenhouse.io/acme/jobs/${number}`;
-    const created = await authenticated(base + '/signals', { url, title, text: quote });
+    const created = await authenticated(base + '/signals', { url, title, text });
     assert.equal(created.status, 201, created.text);
     return created.body.signal as { id: number; url: string; captured_at: string };
   }
-  return { authenticated, post, project, base, signal, postedAt, evidence: () => evaluated };
+  return { authenticated, post, project, base, signal, postedAt, db, evidence: () => evaluated };
 }
 
 test('accept links one company lead, qualifies from its posts and resolves signal fields', async (t) => {
   const f = await fixture(t);
-  const original = await f.signal(1, 'CRM integration');
+  const original = await f.signal(1, 'CRM integration at Acme Services');
   const accept = `/signals/${original.id}/accept`;
   assert.equal((await f.post(f.base + accept)).status, 403);
   const other = await f.project('Independent project');
@@ -127,7 +127,7 @@ test('accept links one company lead, qualifies from its posts and resolves signa
   assert.equal(repeat.body.created, false);
   assert.equal(repeat.body.lead_id, first.body.lead_id);
 
-  const followup = await f.signal(2, 'CRM < upgrade');
+  const followup = await f.signal(2, 'CRM < upgrade at Acme Services');
   const accepted = await f.authenticated(`${f.base}/signals/${followup.id}/accept`);
   assert.equal(accepted.status, 200, accepted.text);
   assert.equal(accepted.body.created, false);
@@ -177,7 +177,7 @@ test('accept links one company lead, qualifies from its posts and resolves signa
 
 test('a job post never stands in for an unreadable company website', async (t) => {
   const f = await fixture(t, { website: 'https://unread-acme.example.com' });
-  const saved = await f.signal(1, 'CRM project');
+  const saved = await f.signal(1, 'CRM project at Acme Services (https://unread-acme.example.com)');
   const accepted = await f.authenticated(`${f.base}/signals/${saved.id}/accept`);
   assert.equal(accepted.status, 200, accepted.text);
   const qualified = await f.authenticated(`${f.base}/leads/${accepted.body.lead_id}/qualify`);
@@ -186,4 +186,47 @@ test('a job post never stands in for an unreadable company website', async (t) =
   assert.equal(result.criteria[0].outcome, 'MATCH');
   assert.equal(result.decision, 'NEEDS_REVIEW');
   assert.match(result.blockers?.[0] ?? '', /website on record .* could not be read/);
+});
+
+test('accept cannot link or create a lead from unsupported company identity', async (t) => {
+  const invented = 'https://unrelated.example.com';
+  const f = await fixture(t, { website: invented });
+  const unrelated = await f.authenticated(f.base + '/leads', {
+    name: 'Unrelated Company',
+    website: invented,
+  });
+  assert.equal(unrelated.status, 201, unrelated.text);
+
+  const unsupported = await f.signal(1, 'CRM project');
+  const identity = f.db.prepare(
+    'SELECT company_name,company_website,status,lead_id FROM signals WHERE project_id=? AND id=?',
+  );
+  const projectId = Number(f.base.split('/').at(-1));
+  assert.deepEqual(identity.get(projectId, unsupported.id), {
+    company_name: '',
+    company_website: '',
+    status: 'NEW',
+    lead_id: null,
+  });
+
+  const legacyIdentity = f.db.prepare(
+    'UPDATE signals SET company_name=?,company_website=? WHERE project_id=? AND id=?',
+  );
+  legacyIdentity.run('Acme Services', invented, projectId, unsupported.id);
+  const refused = await f.authenticated(`${f.base}/signals/${unsupported.id}/accept`);
+  assert.equal(refused.status, 409, refused.text);
+
+  const named = await f.signal(2, 'CRM project at Acme Services');
+  legacyIdentity.run('Acme Services', invented, projectId, named.id);
+  const accepted = await f.authenticated(`${f.base}/signals/${named.id}/accept`);
+  assert.equal(accepted.status, 200, accepted.text);
+  assert.notEqual(accepted.body.lead_id, unrelated.body.id);
+  assert.equal(accepted.body.signal.company_website, '');
+  assert.equal(accepted.body.created, true);
+
+  legacyIdentity.run('', invented, projectId, named.id);
+  const repeated = await f.authenticated(`${f.base}/signals/${named.id}/accept`);
+  assert.equal(repeated.status, 200, repeated.text);
+  assert.equal(repeated.body.lead_id, accepted.body.lead_id);
+  assert.equal(repeated.body.created, false);
 });

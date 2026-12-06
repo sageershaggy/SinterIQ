@@ -73,6 +73,8 @@ import {
   listSignals,
   signalEvidence,
 } from './signals';
+import { createSignalPulls } from './signal-pulls';
+import { fetchJson, type FetchJson } from './signal-sources/types';
 import {
   facetWhere,
   installLeadFilters,
@@ -334,6 +336,7 @@ export function createApp(options: {
   fetchWebsite?: typeof fetchWebsite;
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
   webSearch?: WebSearch;
+  fetchJson?: FetchJson;
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
@@ -458,7 +461,7 @@ export function createApp(options: {
   });
   app.get('/api/projects/:projectId/signals', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({ signals: listSignals(db, project, req.query) });
+    res.json({ signals: listSignals(db, project, req.query), source_queries: true });
   });
   app.post('/api/projects/:projectId/signals/:signalId/dismiss', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -469,6 +472,15 @@ export function createApp(options: {
     res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name));
   });
   const searchWeb = options.webSearch || webSearch;
+  const signalPulls = createSignalPulls({
+    db,
+    getProject,
+    getAiConfig: () => getAiConfig(db, secrets),
+    generate: callAi,
+    fetchJson: options.fetchJson ?? fetchJson,
+    webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
+  });
+  signalPulls.install(app);
   const leadResearch = createLeadResearch({
     db,
     getProject,
@@ -2476,5 +2488,6 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
   app.use(errorHandler);
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
-  return { app, db, errorHandler, funnels, mailbox, qualificationJobs };
+  if (options.runJobs !== false) signalPulls.resume();
+  return { app, db, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
 }

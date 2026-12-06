@@ -1,0 +1,50 @@
+.signals-layout,
+.signals-form {
+  display: grid;
+  gap: 1rem;
+}
+.signals-filters,
+.signals-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.signals-filters label {
+  flex: 1 1 10rem;
+}
+.signals-form label,
+.signals-filters label {
+  display: grid;
+  gap: 0.35rem;
+}
+.signals-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+}
+.signals-list li {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 1rem 0;
+  border-top: 1px solid var(--line, #ddd);
+}
+.signals-list li > div:first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.signals-list h3,
+.signals-list p {
+  margin: 0 0 0.35rem;
+}
+.signals-list blockquote {
+  margin: 0.6rem 0 0;
+}
+.signals-source {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}

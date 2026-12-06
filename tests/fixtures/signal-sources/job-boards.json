@@ -1,0 +1,40 @@
+{
+  "greenhouse": {
+    "jobs": [
+      {
+        "absolute_url": "https://boards.greenhouse.io/acme/jobs/1",
+        "title": "CRM integration partner",
+        "content": "&lt;p&gt;Configure our CRM.&lt;/p&gt; &lt;p&gt;Email sales@example.com.&lt;/p&gt;",
+        "company_name": "Acme",
+        "first_published": "2026-12-01T13:54:04Z",
+        "updated_at": "2026-12-02T13:54:04Z"
+      }
+    ]
+  },
+  "lever": [
+    {
+      "hostedUrl": "https://jobs.lever.co/acme/2",
+      "text": "CRM integration partner",
+      "descriptionPlain": "Configure our CRM.",
+      "createdAt": 1796083200000,
+      "lists": [{ "text": "Requirements", "content": "<li>CRM experience</li>" }]
+    }
+  ],
+  "ashby": {
+    "jobs": [
+      {
+        "jobUrl": "https://jobs.ashbyhq.com/acme/3",
+        "title": "CRM integration partner",
+        "descriptionPlain": "Configure our CRM.",
+        "publishedAt": "2026-12-01T13:54:04Z",
+        "isListed": true
+      },
+      {
+        "jobUrl": "https://jobs.ashbyhq.com/acme/4",
+        "title": "Unlisted posting",
+        "descriptionPlain": "Configure our CRM.",
+        "isListed": false
+      }
+    ]
+  }
+}

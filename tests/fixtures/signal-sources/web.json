@@ -1,0 +1,26 @@
+{
+  "choices": [
+    {
+      "message": {
+        "content": "This invented prose must not become a signal.",
+        "annotations": [
+          {
+            "type": "url_citation",
+            "url_citation": {
+              "url": "https://acme.com/careers",
+              "title": "Acme is hiring a CRM integration partner"
+            }
+          },
+          {
+            "type": "url_citation",
+            "url_citation": {
+              "url": "https://www.linkedin.com/in/person",
+              "title": "Personal profile"
+            }
+          },
+          { "type": "other", "url": "https://example.com/invalid", "title": "Ignore" }
+        ]
+      }
+    }
+  ]
+}
