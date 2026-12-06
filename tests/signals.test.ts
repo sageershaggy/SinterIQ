@@ -72,7 +72,22 @@ test('strips personal details before storing', async (t) => {
   assert.equal(result.status, 201, result.text);
   const stored = f.db.prepare('SELECT text FROM signals').pluck().get() as string;
   assert.equal(stored.trim(), quote);
-  assert.deepEqual(f.inputs, [{ text: quote, categories: ['CRM integration'] }]);
+  assert.deepEqual(f.inputs, [{ title: post.title, text: quote, categories: ['CRM integration'] }]);
+});
+
+test('refuses LinkedIn profile URLs before extraction, including encoded profile paths', async (t) => {
+  const f = await fixture(t);
+  for (const url of [
+    'https://www.linkedin.com/in/jane',
+    'https://linkedin.com/pub/jane',
+    'https://www.linkedin.com/%69n%2Fjane',
+    'https://linkedin.com/profile/view?id=jane',
+  ]) {
+    const response = await f.admin('post', f.url, { ...post, url });
+    assert.equal(response.status, 400, response.text);
+  }
+  assert.deepEqual(f.inputs, []);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM signals').pluck().get(), 0);
 });
 
 test('preserves numeric evidence while stripping phone numbers', async (t) => {
@@ -123,7 +138,7 @@ test('deduplicates by url within project', async (t) => {
     'get',
     f.url + '?status=NEW&source=linkedin&category=CRM%20integration',
   );
-  assert.deepEqual(listed.body, { signals: [saved.body.signal] });
+  assert.deepEqual(listed.body, { signals: [saved.body.signal], source_queries: true });
   assert.equal('text' in listed.body.signals[0], false);
   assert.equal(f.inputs.length, 1);
   const other = await f.project('Another project');
@@ -132,7 +147,10 @@ test('deduplicates by url within project', async (t) => {
   assert.equal((await f.admin('post', other + dismissal)).status, 404);
   const dismissed = await f.admin('post', f.url + dismissal);
   assert.equal(dismissed.body.signal.status, 'DISMISSED');
-  assert.deepEqual((await f.admin('get', f.url + '?status=NEW')).body, { signals: [] });
+  assert.deepEqual((await f.admin('get', f.url + '?status=NEW')).body, {
+    signals: [],
+    source_queries: true,
+  });
 });
 
 test('scopes to the project', async (t) => {
