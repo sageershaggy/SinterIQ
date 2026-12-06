@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { stripPersonal } from '../server/signals';
 
 const quote = 'We need help integrating our CRM.';
 const post = { url: 'https://www.linkedin.com/jobs/view/1', title: 'CRM project', text: quote };
@@ -72,6 +73,21 @@ test('strips personal details before storing', async (t) => {
   const stored = f.db.prepare('SELECT text FROM signals').pluck().get() as string;
   assert.equal(stored.trim(), quote);
   assert.deepEqual(f.inputs, [{ text: quote, categories: ['CRM integration'] }]);
+});
+
+test('preserves numeric evidence while stripping phone numbers', async (t) => {
+  for (const evidence of [
+    'Posted 2026-11-30',
+    'Posted 30.11.2026',
+    'Founded 2015. 250 staff',
+    'Budget 10 000 - 20 000 EUR',
+    'Ref 12345\n67 roles',
+  ]) {
+    await t.test(evidence, () => {
+      assert.equal(stripPersonal(evidence + '\n+971 50 123 4567'), evidence);
+    });
+  }
+  assert.equal(stripPersonal('Call (212) 555-0123 or 212.555.0123'), 'Call  or');
 });
 
 test('keeps a match only with a real quote', async (t) => {

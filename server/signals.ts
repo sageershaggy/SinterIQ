@@ -10,10 +10,16 @@ export function stripPersonal(text: string): string {
   return text
     .replace(/(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/in\/[^\s<>"')]+/gi, '')
     .replace(/(?<![\w.!#$%&'*+\/=?^`{|}~-])[\w.!#$%&'*+\/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+/g, '')
-    .replace(/(?:\+|\()?\d+(?:[\s().-]+\d+)*\)?/g, (run) => {
-      // Check digit groups separately so punctuation cannot split a phone into retained pieces.
-      return personalDetail.test(run.replace(/[^\d]/g, '')) ? '' : run;
-    })
+    // Captured dates occupy the odd slots and are kept out of phone matching.
+    .split(/(?<![\d+]|\d[.-])\b(\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4})\b(?![.-]\d)/)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(/\+?\(?\d+(?:(?:[ .-]| ?\(|\) ?)\d+)*\)?/g, (run) =>
+            personalDetail.test(run.replace(/\D/g, '')) ? '' : run,
+          ),
+    )
+    .join('')
     .trim();
 }
 
