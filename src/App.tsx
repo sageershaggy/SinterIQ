@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Plus,
   ScanLine,
+  Radio,
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
@@ -37,6 +38,7 @@ const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
 const Calls = lazy(() => import('./Calls'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
+const Signals = lazy(() => import('./Signals'));
 
 let buildRequest: Promise<BuildInfo | undefined> | undefined;
 
@@ -154,6 +156,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       { id: 'overview', label: 'Project overview', icon: LayoutGrid },
       { id: 'training', label: 'Training library', icon: BookOpen },
       { id: 'leads', label: 'Lead research', icon: ScanLine },
+      { id: 'signals', label: 'Signals', icon: Radio },
       { id: 'review', label: 'Review queue', icon: ShieldCheck },
       { id: 'calls', label: 'Calls', icon: PhoneCall },
       { id: 'funnels', label: 'Email funnels', icon: GitBranch },
@@ -166,6 +169,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     overview: 'Project overview',
     training: 'Training library',
     leads: 'Lead research',
+    signals: 'Signals',
     review: 'Review queue',
     funnels: 'Email funnels',
     activity: 'Research history',
@@ -254,6 +258,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       >
                         <item.icon size={17} />
                         {item.label}
+                        {item.id === 'signals' && <NewBadge feature="signals" />}
                         {item.id === 'review' && p.review_count > 0 && (
                           <span className="nav-count">{p.review_count}</span>
                         )}
@@ -474,6 +479,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     a company are available on that company’s Email tab.
                   </Alert>
                 ))}
+              {project && view === 'signals' && (
+                <Signals key={project.id} project={project} admin={user.role === 'admin'} />
+              )}
               {project && view === 'calls' && (
                 <Calls key={project.id} project={project} user={user} notify={setNotice} />
               )}
