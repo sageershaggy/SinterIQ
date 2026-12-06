@@ -73,6 +73,13 @@ Two more app-specific behaviours worth knowing:
 
 ---
 
+### Build identity and Chrome extension
+
+- For a manual image build, pass `--build-arg INNOVISTA_BUILD_SHA=<full-commit>`, `--build-arg INNOVISTA_BUILD_NUMBER=<build-number>` and `--build-arg INNOVISTA_BUILD_TIME=<UTC-ISO-timestamp>`. Jenkins and GitHub Actions supply build identity automatically. Compare the deployed commit with the response from `/api/health`. The image also records the commit in `org.opencontainers.image.revision`.
+- Set the image build argument `INNOVISTA_ORIGIN` to the exact site origin the extension will connect to. Use the same origin in the running Compose service. The manifest and extension requests are bound to that origin.
+- Set runtime `INNOVISTA_EXTENSION_IDS` to the allowed Chrome extension IDs, separated by commas or whitespace. Use the ID from `chrome://extensions` after loading the archive, or the listed ID when the extension is published. Keep the public key pinned so updates retain the ID. The optional HTTPS `INNOVISTA_EXTENSION_STORE_URL` controls the install link.
+- Jenkins archives `dist-extension.zip`. GitHub Actions puts that file in the `innovista-extension` artifact. Without a store URL, the deployed app offers the credential-free ZIP for unpacked installation. See the [Chrome Web Store guide](chrome-web-store.md) for publishing.
+
 ## 3. Files this repo already contains
 
 | File | Purpose |

@@ -140,6 +140,28 @@ Website requests reject private/reserved networks, validate redirects and pin va
 
 See [the upgrade review](docs/upgrade-review.md) for findings, remediation, migration details and operating limits. Removing the old database from tracking does not erase previous Git history or distributed copies.
 
+## Buying signals
+
+Open **Signals** in a project to review posts that suggest a company needs a service in the published training. Use **Add a post** to paste a public job post. Review the company, service category, date and quoted need before accepting it. **Accept** links the post to an existing lead for the company or creates one. **Accept and qualify** also runs the lead through the project's current published rules. Qualification can cite an accepted post for the need it describes and flags posts older than 90 days. Email drafts and funnels can reference a lead's newest accepted signal with `{{signal_title}}`, `{{signal_source}}` and `{{signal_date}}`.
+
+### Capture a job post in Chrome
+
+1. Open **Settings → Chrome extension**. Use the configured Chrome Web Store link or download and extract the ZIP. To load the extracted folder, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**.
+2. Return to Innovista and select **Connect extension**. The connection belongs to your account, expires after 90 days and can be revoked in Settings.
+3. On a public job-post tab, open the extension, pick your project and select **Send to Innovista**. The post appears in that project's Signals inbox for review.
+
+Administrators can see extension usage by member and project. The [Chrome Web Store guide](docs/chrome-web-store.md) covers the build and distribution.
+
+### Pull signals automatically
+
+Project administrators can add sources from **Signals → Sources**. Hacker News searches the latest “Who is hiring?” thread using your terms. Greenhouse, Lever and Ashby use a public job-board slug and an optional filter. Web search uses a published service category and the configured Jev/OpenRouter key. Enabled sources pull at most daily per project and source. Results enter the inbox as new signals for review.
+
+### Qualify on website health
+
+For web design or marketing projects, an administrator can enable **A missing or weak website is an opportunity** in **Project settings**, then republish training. A qualification can cite website-health checks for criteria in that training. The checks use the home page fetched by the server and report conditions such as HTTP, a missing mobile viewport, an older copyright date, a slow or large response, or missing social links. If a website cannot be verified or read, the check describes that run's result.
+
+The sidebar displays the running build's version and short commit. `GET /api/health` includes the full commit and the build number and time when supplied. See the [buying signals design](docs/superpowers/specs/2026-12-06-buying-signals-design.md) for the feature and delivery details.
+
 ## Development and validation
 
 ```sh
