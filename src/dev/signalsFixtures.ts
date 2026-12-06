@@ -22,6 +22,7 @@ export function signalsFixture(route: string) {
   const matches = (filter: string, value: string | null) =>
     !query.get(filter) || query.get(filter) === value;
   return {
+    source_queries: true,
     signals:
       matches('status', signal.status) &&
       matches('source', signal.source) &&
@@ -30,3 +31,17 @@ export function signalsFixture(route: string) {
         : [],
   };
 }
+
+export const sourceQueriesFixture = {
+  queries: [
+    {
+      id: 1,
+      source: 'greenhouse',
+      query: 'e-commerce',
+      board_token: 'harborworks',
+      enabled: true,
+      last_run_at: '2026-12-06T11:00:00Z',
+      last_error: null,
+    },
+  ],
+};

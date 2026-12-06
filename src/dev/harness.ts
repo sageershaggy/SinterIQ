@@ -22,7 +22,7 @@ import { analysisRoutes, analysisWrite } from './analysisFixtures';
 import { libraryRoutes } from './libraryFixtures';
 import { fieldHistoryRoutes, lead8History } from './fieldHistoryFixtures';
 import { extensionRoutes, installExtensionFixture } from './extensionFixtures';
-import { signalsFixture } from './signalsFixtures';
+import { signalsFixture, sourceQueriesFixture } from './signalsFixtures';
 
 const now = Date.now();
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -699,6 +699,7 @@ const signedInAs = {
 
 const routes: Array<[RegExp, (route: string) => unknown]> = [
   [/^\/projects\/2\/signals\?/, signalsFixture],
+  [/^\/projects\/2\/signals\/queries$/, () => sourceQueriesFixture],
   // The training library's copies and reads; ?library-copies swaps in the duplicated library.
   ...libraryRoutes({ project, sources, versions, uploads }),
   ...shellRoutes,
