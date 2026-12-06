@@ -2,6 +2,7 @@ export const newWindowDays = 45;
 
 export const whatsNew = {
   'build-identity': { label: 'Build identity', since: '2026-12-06' },
+  'ai-usage': { label: 'AI usage', since: '2026-12-06' },
 } as const satisfies Record<string, { label: string; since: string }>;
 
 export type NewFeature = keyof typeof whatsNew;

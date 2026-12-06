@@ -142,6 +142,7 @@ export function createLeadResearch(deps: {
     actor: string;
     origin: 'manual' | 'qualification';
     config: AiConfig;
+    generate?: Generate;
     /** Receives the pages read, for a qualification that follows straight away. */
     onPages?: (pages: CrawledPage[]) => void;
   }) {
@@ -150,7 +151,7 @@ export function createLeadResearch(deps: {
     const outcome: ResearchOutcome = await researchMissing({
       lead,
       config,
-      generate: deps.generate,
+      generate: options.generate ?? deps.generate,
       fetchPage: deps.fetchPage,
       training: trainingFor(project),
       search: searching.search,
@@ -473,6 +474,7 @@ export function createLeadResearch(deps: {
     lead: Lead;
     actor: string;
     config: AiConfig;
+    generate: Generate;
   }): Promise<{
     research: QualificationResearch | null;
     facts: ResearchFact[];
