@@ -204,7 +204,7 @@ async function seedProject(f: Fixture, target: Target) {
         target.leads[1].id,
         `queued-${target.index}@example.net`,
         f.accountId,
-        Date.UTC(2026, 11, 1),
+        Date.now() + 30 * 24 * 60 * 60 * 1000,
         stamp(1),
         stamp(1),
       );
