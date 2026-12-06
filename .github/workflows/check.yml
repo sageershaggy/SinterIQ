@@ -21,6 +21,12 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm run build:extension
+      - uses: actions/upload-artifact@v4
+        with:
+          name: innovista-extension
+          path: dist-extension.zip
+          if-no-files-found: error
       - run: npm audit --audit-level=high
   image:
     if: github.event_name == 'pull_request'

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Send to Innovista",
+  "version": "2.0.0",
+  "description": "Save the active page as a buying signal in Innovista.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3ngPDiXtDNiiJtIPBo2/Bp8n4OSy+kVQ7T97RF/byQ/UdNczeTUVEQFvXV4ixmoFyZwPJTW1PfYzcQ3QaEkarxOP6ugNR0h+dr2cKn3yoHyWHljDDfT0twlBCqgR5j40nrK0yev0WsKdcQ2+kvOc+nSftT7Nd0Z+siPLBXs1PlBbwfO8tJvKPNt2VnrV5NHb/rpwVxUb/Z6uYwseKhiOnZmlNIhT8Fv/ma8ftR5yrILgQTA9uWlZpHd683U3oKCzzJc/GZAoNoAOffl71KI8HSx2jH4Ze2ypvHfDOLr0no/GcXN2iSa9TEGAnpb/5jhOuFhQ7AE6vePDFxlzlLbMlwIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://innovista-research-ai.zengineeringapp.com/*"
+    ]
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
