@@ -31,7 +31,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
       - run: docker build --build-arg INNOVISTA_BUILD_SHA=${{ github.event.pull_request.head.sha }} -t innovista-ci .
-      - run: docker run -d -p 3000:3000 -e INNOVISTA_ORIGIN=https://localhost innovista-ci
+      - run: docker run -d --name innovista-ci -p 3000:3000 -e INNOVISTA_ORIGIN=https://localhost -e INNOVISTA_TEST=true innovista-ci
       - env:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -41,3 +41,5 @@ jobs:
             done
           ')
           jq -e --arg s "$SHA" '.build.sha == $s' <<< "$health"
+      - if: failure()
+        run: docker logs innovista-ci || true

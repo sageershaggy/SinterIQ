@@ -65,7 +65,9 @@ pipeline {
     stage('Verify') {
       steps {
         sh '''
-          docker run --rm -v "$PWD":/src -w /src node:22-bookworm-slim sh -c "apt-get update >/dev/null && apt-get install -y python3 make g++ >/dev/null && npm ci && npm run lint && npm test"
+          docker build --target build -t ${REPO_REF}:verify-${TAG} .
+          trap 'docker image rm ${REPO_REF}:verify-${TAG} >/dev/null 2>&1 || true' EXIT
+          docker run --rm ${REPO_REF}:verify-${TAG} sh -c 'npm run lint && npm test'
         '''
       }
     }
