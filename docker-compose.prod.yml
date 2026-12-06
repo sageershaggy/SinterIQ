@@ -43,6 +43,7 @@ services:
       # Exact public HTTPS origin. The app REFUSES to start in production
       # without an https:// origin, and rejects any other Host header.
       INNOVISTA_ORIGIN: ${INNOVISTA_ORIGIN}
+      INNOVISTA_EXTENSION_STORE_URL: ${INNOVISTA_EXTENSION_STORE_URL:-}
 
       # Exactly one trusted reverse proxy in front (the host nginx).
       INNOVISTA_TRUST_PROXY: "1"

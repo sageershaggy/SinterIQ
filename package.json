@@ -11,6 +11,7 @@
     "start": "tsx server.ts --production",
     "admin:init": "tsx scripts/init-admin.ts",
     "build": "vite build",
+    "build:extension": "tsx scripts/build-extension.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --import ./tests/env.ts --test tests/*.test.ts",
     "check": "npm run lint && npm test && npm run build"

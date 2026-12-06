@@ -15,6 +15,7 @@ import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { JevSettings } from './JevSettings';
+import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
 
 export default function Settings({
   user,
@@ -102,6 +103,7 @@ export default function Settings({
           )}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
+          <ExtensionSettings />
           <section className="panel">
             <div className="section-title">
               <h2>
@@ -175,6 +177,7 @@ export default function Settings({
           </section>
         </div>
         <div>
+          {user.role === 'admin' && <ExtensionUsage projects={projects} />}
           <section className="panel" hidden={user.role !== 'admin'}>
             <div className="section-title">
               <h2>

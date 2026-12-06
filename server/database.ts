@@ -25,6 +25,7 @@ import { installFieldHistorySchema } from './field-history-schema';
 import { installAiUsageSchema } from './ai-usage-schema';
 import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
+import { installExtensionUsageSchema } from './extension-usage';
 import { installSignalPullsSchema } from './signal-pulls-schema';
 
 export const now = () => new Date().toISOString();
@@ -182,6 +183,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAiUsageSchema(db);
   installSignalsSchema(db);
   installSiteHealthSchema(db);
+  installExtensionUsageSchema(db);
   installSignalPullsSchema(db);
   if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
     initialize(db, secrets, legacyPath);

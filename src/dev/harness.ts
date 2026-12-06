@@ -21,6 +21,7 @@ import { importWrite } from './importFixtures';
 import { analysisRoutes, analysisWrite } from './analysisFixtures';
 import { libraryRoutes } from './libraryFixtures';
 import { fieldHistoryRoutes, lead8History } from './fieldHistoryFixtures';
+import { extensionRoutes, installExtensionFixture } from './extensionFixtures';
 import { signalsFixture, sourceQueriesFixture } from './signalsFixtures';
 
 const now = Date.now();
@@ -703,6 +704,7 @@ const routes: Array<[RegExp, (route: string) => unknown]> = [
   ...libraryRoutes({ project, sources, versions, uploads }),
   ...shellRoutes,
   ...settingsRoutes,
+  ...extensionRoutes,
   ...analysisRoutes,
   [
     /^\/auth\/me$/,
@@ -863,6 +865,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 
 // The app reads the route from the hash; default to the project overview.
 if (!location.hash) location.hash = '#projects/2/overview';
+installExtensionFixture();
 await import('../main');
 
 export {};

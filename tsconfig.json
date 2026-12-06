@@ -18,6 +18,7 @@
     "server/**/*.ts",
     "shared/**/*.ts",
     "scripts/**/*.ts",
+    "extension/**/*.ts",
     "src/**/*.ts",
     "src/**/*.tsx",
     "tests/**/*.ts",

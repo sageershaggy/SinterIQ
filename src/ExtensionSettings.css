@@ -1,0 +1,31 @@
+.extension-capture {
+  width: min(100% - 2rem, 45rem);
+  margin: 2.5rem auto;
+}
+
+.extension-capture > .panel {
+  margin-top: 1.5rem;
+}
+
+.extension-capture-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.extension-capture-form label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.extension-capture-form textarea {
+  resize: vertical;
+}
+
+.extension-usage-table {
+  overflow: auto;
+}
+
+.extension-usage-filters label {
+  display: grid;
+  gap: 0.35rem;
+}

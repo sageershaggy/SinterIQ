@@ -41,7 +41,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 # vite build -> dist/ (public/branding/* is copied in by Vite)
+ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
 RUN npm run build \
+ && INNOVISTA_ORIGIN="$INNOVISTA_ORIGIN" npm run build:extension \
+ && mv dist-extension.zip dist/ \
  && test -f dist/index.html \
  && test -f dist/branding/innovista.svg
 
