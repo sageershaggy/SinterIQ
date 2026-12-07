@@ -1,0 +1,59 @@
+/* Per-project real-time alert webhook configuration panel in Settings. */
+.alert-settings-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.alert-settings-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.alert-settings-toggles .checkbox-label {
+  align-items: flex-start;
+  color: var(--ink);
+}
+
+.alert-settings-toggles .checkbox-label small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.alert-settings-score {
+  max-width: 260px;
+  margin-left: 26px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.alert-settings-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.alert-settings-status.is-ok {
+  border-color: var(--line);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.alert-settings-status.is-error {
+  border-color: var(--danger-border, var(--line));
+  background: var(--danger-bg, var(--surface-subtle));
+  color: var(--danger, #b91c1c);
+}

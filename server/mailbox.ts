@@ -16,6 +16,7 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
+import { stripPersonal } from './signals';
 import {
   classifyReplyWithAi,
   detectReplyHeuristic,
@@ -66,6 +67,14 @@ export function createMailbox(options: {
   getProject: (db: DB, id: number, user: User) => Project;
   readInbox?: ReadInbox;
   generate?: Generate;
+  onReplyAlert?: (info: {
+    projectId: number;
+    leadId: number;
+    leadName: string;
+    messageId: number;
+    subject: string;
+    category: string;
+  }) => void;
 }) {
   const { db, secrets, getProject } = options;
   const receive = options.readInbox || readInbox;
@@ -214,7 +223,7 @@ export function createMailbox(options: {
           ? 'Out-of-office reply received; follow-up snoozed until ' + returnDate
           : 'Out-of-office reply received; follow-up snoozed',
       );
-      return;
+      return null;
     }
     db.prepare(
       "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
@@ -249,6 +258,17 @@ export function createMailbox(options: {
       WHERE project_id=? AND lead_id=? AND status IN ('QUEUED','SENDING') AND created_at<=? ${stops}`,
     ).run(now(), projectId, leadId, mail.received_at);
     notifyLead(db, projectId, leadId, 'email', 'New email reply received');
+    const leadRow = db
+      .prepare('SELECT name FROM leads WHERE project_id=? AND id=?')
+      .get(projectId, leadId) as { name: string } | undefined;
+    return {
+      projectId,
+      leadId,
+      leadName: leadRow?.name || 'Lead #' + leadId,
+      messageId: id,
+      subject: stripPersonal(mail.subject || '').slice(0, 140),
+      category: heuristic.category || 'REPLY',
+    };
   }
   async function runSync(projectId: number) {
     const config = stored(projectId);
@@ -281,8 +301,9 @@ export function createMailbox(options: {
         cursor || null,
       );
       stillAuthorized();
-      return db.transaction(() => {
+      const synced = db.transaction(() => {
         let received = 0;
+        const pendingAlerts: Array<NonNullable<ReturnType<typeof linkedReply>>> = [];
         for (const mail of batch.messages) {
           // UID validity can change during server maintenance. Avoid duplicating the same message/outcome.
           if (
@@ -348,15 +369,23 @@ export function createMailbox(options: {
           }
           if (matches.size === 1) {
             const match = [...matches.values()][0];
-            linkedReply(Number(inserted.lastInsertRowid), match.project_id, match.lead_id, mail);
+            const alert = linkedReply(
+              Number(inserted.lastInsertRowid),
+              match.project_id,
+              match.lead_id,
+              mail,
+            );
+            if (alert) pendingAlerts.push(alert);
           }
         }
         db.prepare(
           'INSERT OR REPLACE INTO project_mailbox_cursors(project_id,uid_validity,last_uid) VALUES(?,?,?)',
         ).run(projectId, batch.uid_validity, batch.last_uid);
         save(projectId, { ...config, last_sync: now(), last_error: '' });
-        return { received };
+        return { received, pendingAlerts };
       })();
+      for (const alert of synced.pendingAlerts) options.onReplyAlert?.(alert);
+      return { received: synced.received };
     } catch (error) {
       const message =
         error instanceof HttpError
@@ -618,7 +647,8 @@ export function createMailbox(options: {
         | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');
       if (mail.project_id !== null) throw new HttpError(409, 'This message is already linked.');
-      db.transaction(() => linkedReply(id, project.id, input.lead_id, mail))();
+      const alert = db.transaction(() => linkedReply(id, project.id, input.lead_id, mail))();
+      if (alert) options.onReplyAlert?.(alert);
       res.json({ ok: true });
     });
     app.get('/api/projects/:projectId/leads/:leadId/incoming', (req, res) => {

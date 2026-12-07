@@ -10,6 +10,7 @@ import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
+import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import type { ReadInbox } from './imap';
@@ -370,6 +371,7 @@ export function createApp(options: {
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
+  sendWebhook?: SendWebhook;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -405,6 +407,26 @@ export function createApp(options: {
     getProject,
     readInbox: options.readInbox,
     generate: callAi,
+    onReplyAlert: (info) => {
+      const subjectPart = info.subject ? ` — "${info.subject}"` : '';
+      void dispatchProjectAlert(
+        db,
+        secrets,
+        info.projectId,
+        'reply',
+        {
+          text: `New email reply from ${info.leadName}${subjectPart}`,
+          lead_id: info.leadId,
+          lead_name: info.leadName,
+          ...(origin ? { link: `${origin}/projects/${info.projectId}/leads/${info.leadId}` } : {}),
+          details: {
+            message_id: info.messageId,
+            category: info.category,
+          },
+        },
+        options.sendWebhook,
+      );
+    },
   });
   app.use(
     helmet({
@@ -471,7 +493,38 @@ export function createApp(options: {
   const parseJson = express.json({ limit: '1mb' });
   app.use((req, res, next) => (importRowsPath.test(req.path) ? next() : parseJson(req, res, next)));
   installUnsubscribe(app, db);
-  installOpenTracking(app, db);
+  installOpenTracking(app, db, {
+    onHotOpen: (event) => {
+      if (!db.open) return;
+      let leadRow: { name: string } | undefined;
+      try {
+        leadRow = db
+          .prepare('SELECT name FROM leads WHERE project_id=? AND id=?')
+          .get(event.projectId, event.leadId) as { name: string } | undefined;
+      } catch {
+        return;
+      }
+      const leadName = leadRow?.name || 'Lead #' + event.leadId;
+      void dispatchProjectAlert(
+        db,
+        secrets,
+        event.projectId,
+        'hot_open',
+        {
+          text: `Hot email open: ${leadName} opened step ${event.step + 1} (${event.openCount}×)`,
+          lead_id: event.leadId,
+          lead_name: leadName,
+          ...(origin ? { link: `${origin}/projects/${event.projectId}/leads/${event.leadId}` } : {}),
+          details: {
+            open_count: event.openCount,
+            step: event.step + 1,
+            enrollment_id: event.enrollmentId,
+          },
+        },
+        options.sendWebhook,
+      );
+    },
+  });
   installAuth(app, db, production);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
@@ -484,6 +537,7 @@ export function createApp(options: {
   funnels.install(app);
   mailbox.install(app);
   installCalls(app, db, getProject);
+  installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -597,6 +651,27 @@ export function createApp(options: {
     }),
     getDefaultUpworkInterval: () => getUpworkCredentials(db, secrets).defaultInterval,
     manualRunLimit: upworkPullLimit,
+    onHighUpworkSignal: (info) => {
+      void dispatchProjectAlert(
+        db,
+        secrets,
+        info.projectId,
+        'high_upwork',
+        {
+          text: `High-winability Upwork signal (${info.score}/100): ${info.title}`,
+          signal_id: info.signalId,
+          ...(origin ? { link: `${origin}/projects/${info.projectId}/signals` } : {}),
+          details: {
+            winability_score: info.score,
+            ...(info.matchedCategory ? { category: info.matchedCategory } : {}),
+            ...(info.budget !== null ? { budget: info.budget } : {}),
+            job_type: info.jobType,
+          },
+          upwork_score: info.score,
+        },
+        options.sendWebhook,
+      );
+    },
   });
   signalPulls.install(app);
   const leadResearch = createLeadResearch({

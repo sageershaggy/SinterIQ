@@ -7,6 +7,7 @@ import {
   upworkExperienceLevels,
   upworkIntervals,
   upworkJobTypes,
+  upworkWinabilityScore,
   type UpworkFilters,
   type UpworkPullIntervalMinutes,
 } from '../shared/upwork';
@@ -250,6 +251,15 @@ export function createSignalPulls(deps: {
   upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   getDefaultUpworkInterval?: () => UpworkPullIntervalMinutes;
   manualRunLimit?: RequestHandler;
+  onHighUpworkSignal?: (info: {
+    projectId: number;
+    signalId: number;
+    title: string;
+    score: number;
+    matchedCategory: string | null;
+    budget: number | null;
+    jobType: string;
+  }) => void;
 }) {
   const { db } = deps;
   const path = '/api/projects/:projectId/signals/queries';
@@ -556,7 +566,25 @@ export function createSignalPulls(deps: {
               ...extracted,
               posted_at: raw.posted_at ?? extracted.posted_at,
             });
-            if (!saved.duplicate) created++;
+            if (!saved.duplicate) {
+              created++;
+              if (saved.signal.source === 'upwork' && deps.onHighUpworkSignal) {
+                const score = upworkWinabilityScore(
+                  saved.signal.metadata,
+                  saved.signal.posted_at,
+                  saved.signal.captured_at,
+                );
+                deps.onHighUpworkSignal({
+                  projectId: project.id,
+                  signalId: saved.signal.id,
+                  title: saved.signal.title,
+                  score,
+                  matchedCategory: saved.signal.matched_category,
+                  budget: saved.signal.metadata?.budget ?? null,
+                  jobType: saved.signal.metadata?.job_type ?? 'UNKNOWN',
+                });
+              }
+            }
           }
         } catch {
           error = 'One or more posts could not be processed.';

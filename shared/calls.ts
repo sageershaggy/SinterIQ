@@ -124,3 +124,17 @@ export interface CallQueue {
   assignee: 'me' | 'all' | number;
   truncated: boolean;
 }
+
+/** An unassigned, non-archived lead showing warm email engagement ready to pull into Calls. */
+export interface WarmEmailLead {
+  lead_id: number;
+  name: string;
+  city: string;
+  country: string;
+  contact_name: string;
+  contact_phone: string;
+  researched_phone: string;
+  open_count: number;
+  reason: string;
+  score: number | null;
+}

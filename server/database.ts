@@ -27,6 +27,7 @@ import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
 import { installExtensionUsageSchema } from './extension-usage';
 import { installSignalPullsSchema } from './signal-pulls-schema';
+import { installAlertsSchema } from './alerts-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -185,6 +186,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installSiteHealthSchema(db);
   installExtensionUsageSchema(db);
   installSignalPullsSchema(db);
+  installAlertsSchema(db);
   if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
     initialize(db, secrets, legacyPath);
   preserveLegacyResearch(db, legacyPath);
