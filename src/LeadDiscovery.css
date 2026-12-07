@@ -56,8 +56,9 @@
   cursor: pointer;
 }
 .discovery-pill.is-active {
-  border-color: var(--accent, #2563eb);
-  color: var(--accent, #2563eb);
+  border-color: var(--brand, #0f766e);
+  color: var(--brand, #0f766e);
+  background: var(--brand-soft, #f0fdfa);
   font-weight: 600;
 }
 .discovery-select-all {
@@ -139,8 +140,9 @@
   background: var(--surface-subtle, #f8fafc);
 }
 .discovery-health-pill.is-missing {
-  border-color: var(--accent, #2563eb);
-  color: var(--accent, #2563eb);
+  border-color: var(--brand, #0f766e);
+  color: var(--brand, #0f766e);
+  background: var(--brand-soft, #f0fdfa);
 }
 .discovery-footer {
   display: flex;

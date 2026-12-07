@@ -64,7 +64,8 @@
   cursor: pointer;
 }
 .signal-chip:hover {
-  border-color: var(--accent, #2563eb);
+  border-color: var(--brand, #0f766e);
+  color: var(--brand, #0f766e);
 }
 .upwork-filters-grid {
   display: grid;
@@ -165,9 +166,9 @@
   font-weight: 700;
   padding: 0.12rem 0.55rem;
   border-radius: 999px;
-  border: 1px solid var(--accent, #2563eb);
-  color: var(--accent, #2563eb);
-  background: transparent;
+  border: 1px solid var(--brand, #0f766e);
+  color: var(--brand, #0f766e);
+  background: var(--brand-soft, #f0fdfa);
   margin-left: 0.25rem;
 }
 .signal-company-edit {
