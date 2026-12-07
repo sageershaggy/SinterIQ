@@ -750,7 +750,7 @@ export function createMailbox(options: {
             contact_role: lead.contact_role,
             why_qualified: qual.why_qualified,
             best_service: qual.best_service,
-            booking_link: config.booking_link,
+            booking_link: config.booking_link || '',
           },
         );
         res.json(draft);

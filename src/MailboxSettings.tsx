@@ -91,6 +91,7 @@ export function MailboxSettings({
                     reply_to: mailbox.reply_to,
                     copy_to: mailbox.copy_to || '',
                     signature: mailbox.signature,
+                    booking_link: mailbox.booking_link || '',
                   }),
                 });
                 setMailbox(saved);
@@ -201,6 +202,20 @@ export function MailboxSettings({
               <small>
                 Receives a BCC of sent messages. Required before starting an email funnel in this
                 project.
+              </small>
+            </label>
+            <label>
+              Booking link (optional)
+              <input
+                type="url"
+                value={mailbox.booking_link || ''}
+                onChange={(e) => setMailbox({ ...mailbox, booking_link: e.target.value })}
+                maxLength={2000}
+                placeholder="https://cal.com/your-team/intro"
+              />
+              <small>
+                Public https:// scheduling link exposed via {'{{booking_link}}'} and used by AI
+                outreach and reply drafts.
               </small>
             </label>
             <label>

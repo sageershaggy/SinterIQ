@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { text, requiredText, webUrl } from './validation';
-import type { Evidence, Lead, LeadServiceFit, QualificationResult } from '../shared/types';
+import type { Evidence, Lead, LeadServiceFit, Qualification } from '../shared/types';
 import type { DB } from './database';
 import { latestAcceptedSignal } from './signals';
 
@@ -153,10 +153,10 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
     | { result_json: string; evidence_json: string }
     | undefined;
   if (!run) return empty;
-  let result: QualificationResult | undefined;
+  let result: Qualification | undefined;
   let evidence: Evidence[] = [];
   try {
-    result = JSON.parse(run.result_json) as QualificationResult;
+    result = JSON.parse(run.result_json) as Qualification;
   } catch {
     result = undefined;
   }

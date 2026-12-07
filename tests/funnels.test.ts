@@ -1817,6 +1817,7 @@ test('the funnel list searches, filters and sorts by what the server counted', (
     queued_count: 0,
     converted_count: 0,
     stop_on_reply: true,
+    skip_weekends: true,
     track_opens: true,
     fit_band: 'ANY',
     ...values,
