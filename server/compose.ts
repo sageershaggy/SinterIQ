@@ -6,11 +6,13 @@ import { getAiConfig, type Generate } from './ai';
 import {
   applyMerge,
   checkBlocks,
+  currentQualificationContext,
   mergeContext,
   mergeFields,
   renderBlocks,
   validateBlocks,
 } from './email-blocks';
+import { latestAcceptedSignal } from './signals';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getEmailConfig, renderEmail } from './email';
 import { checkHtml, renderHtmlEmail } from './email-html';
@@ -122,12 +124,8 @@ export function installCompose(
    */
   app.get(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    const run = lead.latest_run_id
-      ? (db
-          .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
-          .get(lead.latest_run_id, project.id) as { result_json: string } | undefined)
-      : undefined;
-    const result = run ? JSON.parse(run.result_json) : undefined;
+    const qual = currentQualificationContext(db, lead);
+    const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
     const document = saved.document as EmailDraftDocument | null;
     // A draft saved by the block editor opens in the rich-text editor as HTML.
@@ -142,7 +140,12 @@ export function installCompose(
           .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
       : undefined;
     res.json({
-      ...draftFor(lead, result?.outreach?.why_qualified || '', result?.outreach?.call_script || ''),
+      ...draftFor(lead, qual.why_qualified, qual.call_script, {
+        bestService: qual.best_service,
+        siteHealthIssue: qual.site_health_issue,
+        signalQuote: signal?.quote || '',
+        bookingLink: config.booking_link,
+      }),
       to: lead.contact_email,
       saved,
       mailbox: {

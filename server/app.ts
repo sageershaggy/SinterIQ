@@ -2618,6 +2618,11 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     if (input.from_email) assertAddress(input.from_email, 'The sender address');
     if (input.reply_to) assertAddress(input.reply_to, 'The reply-to address');
     if (input.copy_to) assertAddress(input.copy_to, 'The copy address');
+    if (input.booking_link) {
+      const url = checkedUrl(input.booking_link);
+      if (url.protocol !== 'https:' || !url.hostname.includes('.'))
+        throw new HttpError(400, 'The booking link must be a public https:// URL.');
+    }
     if (input.host && !input.from_email)
       throw new HttpError(400, 'A sender address is required — recipients must see who sent it.');
     db.transaction(() => {
@@ -2631,6 +2636,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
         reply_to: input.reply_to,
         copy_to: input.copy_to,
         signature: input.signature,
+        booking_link: input.booking_link,
         // Undefined keeps the stored secret; null clears it.
         password: input.clear_password
           ? null

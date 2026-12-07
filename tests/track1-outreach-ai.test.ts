@@ -1,0 +1,382 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { createApp } from '../server/app';
+import { draftFor } from '../server/email';
+import { mergeContext, mergeFields } from '../server/email-blocks';
+import type { Lead, Project, TrainingSnapshot } from '../shared/types';
+
+delete process.env.INNOVISTA_SETUP_TOKEN;
+
+async function fixture(options?: {
+  onGenerate?: (system: string, input: unknown) => unknown;
+}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-track1-outreach-'));
+  const generateCalls: Array<{ system: string; input: unknown }> = [];
+  const instance = createApp({
+    dataDir: dir,
+    origin: 'https://research.example.com',
+    sendMail: async (_config, message) => {
+      message.beforeSend?.();
+    },
+    generate: async (_config, system, input) => {
+      generateCalls.push({ system, input });
+      if (options?.onGenerate) {
+        const custom = options.onGenerate(system, input);
+        if (custom !== undefined) return custom;
+      }
+      const snapshot = (input as { approved_training?: TrainingSnapshot }).approved_training;
+      if (!snapshot) return {};
+      return {
+        decision: 'QUALIFIED',
+        score: 100,
+        confidence: 95,
+        summary: 'Acme Industrial manufactures custom hydraulic valves and needs modern web presence.',
+        opportunity: {
+          summary: 'Their site lacks mobile support and they are hiring a digital marketing lead.',
+          source_ids: ['E2'],
+        },
+        criteria: snapshot.rubric.criteria.map((criterion) => ({
+          criterion,
+          outcome: 'MATCH',
+          evidence: 'Website confirms industrial valve manufacturing.',
+          source_ids: ['E2'],
+        })),
+        exclusions: snapshot.rubric.exclusions.map((criterion) => ({
+          criterion,
+          outcome: 'NO_MATCH',
+          evidence: 'No retail-only operation.',
+          source_ids: ['E2'],
+        })),
+        service_fit: [
+          {
+            category: 'Web Redesign',
+            fit: 'GOOD',
+            reason: 'Home page lacks mobile viewport and uses an outdated copyright year.',
+            source_ids: ['E2'],
+          },
+          {
+            category: 'SEO Audit',
+            fit: 'POSSIBLE',
+            reason: 'Limited organic visibility.',
+            source_ids: ['E2'],
+          },
+        ],
+        outreach: {
+          why_qualified: 'Acme Industrial manufactures custom valves and runs an outdated HTTP-only website.',
+          call_script: 'Hi, we saw your hydraulic valve line and noticed your site is not mobile friendly.',
+          contact_name: 'Nadia Khan',
+          contact_role: 'Head of Operations',
+        },
+        gaps: [],
+        next_steps: ['Offer a quick 15-minute review.'],
+      };
+    },
+    fetchWebsite: async (url) => ({
+      url: url.replace(/^https:/, 'http:'),
+      content: 'Acme Industrial manufactures custom hydraulic valves. Copyright 2019 Acme Industrial.',
+      truncated: false,
+      health: {
+        viewport: false,
+        socialLink: false,
+        bytes: 120_000,
+        durationMs: 300,
+        copyrightYear: 2019,
+      },
+    }),
+  });
+  const agent = request.agent(instance.app);
+  const host = 'research.example.com';
+  let csrf = '';
+  const req = (method: 'get' | 'post' | 'put' | 'patch' | 'delete', url: string, body?: object) => {
+    const call = agent[method]('/api' + url)
+      .set('Host', host)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', csrf);
+    return body === undefined ? call : call.send(body);
+  };
+  const setup = await req('post', '/auth/setup', {
+    name: 'Admin User',
+    username: 'admin-t1',
+    password: 'Disposable-t1-password-2026',
+  });
+  assert.equal(setup.status, 201, setup.text);
+  csrf = setup.body.csrf_token;
+
+  const projectRes = await req('post', '/projects', {
+    name: 'Digital Services',
+    description: 'B2B web redesign and SEO for industrial manufacturers.',
+    website: 'https://agency.example.com',
+    weak_site_opportunity: true,
+  });
+  assert.equal(projectRes.status, 201, projectRes.text);
+  const project = projectRes.body as Project;
+
+  const source = await req('post', `/projects/${project.id}/sources`, {
+    revision: project.revision,
+    title: 'Services guide',
+    content: 'We redesign websites and run SEO audits for industrial manufacturers.',
+  });
+  assert.equal(source.status, 201, source.text);
+  const pAfterNote = (await req('get', `/projects/${project.id}`)).body.project as Project;
+  const websiteSource = await req('post', `/projects/${project.id}/sources/website`, {
+    revision: pAfterNote.revision,
+    url: 'https://agency.example.com',
+  });
+  assert.equal(websiteSource.status, 201, websiteSource.text);
+  const pAfterSource = (await req('get', `/projects/${project.id}`)).body.project as Project;
+  const rubric = await req('put', `/projects/${project.id}/training/rubric`, {
+    revision: pAfterSource.revision,
+    rubric: {
+      summary: 'Target B2B industrial manufacturers needing web redesign or SEO.',
+      criteria: ['Manufactures industrial equipment'],
+      exclusions: ['Retail-only business'],
+      questions: [],
+      categories: [
+        { name: 'Web Redesign', description: 'Modern responsive industrial websites' },
+        { name: 'SEO Audit', description: 'Technical search optimization' },
+      ],
+    },
+  });
+  assert.equal(rubric.status, 200, rubric.text);
+  const published = await req('post', `/projects/${project.id}/training/publish`, {
+    revision: rubric.body.revision,
+  });
+  assert.equal(published.status, 200, published.text);
+
+  return {
+    instance,
+    req,
+    host,
+    project: published.body as Project,
+    generateCalls,
+    dispose() {
+      instance.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('booking_link saves valid https URL, rejects invalid/http/private URLs, and returns 403 for researcher', async () => {
+  const f = await fixture();
+  try {
+    const baseMailbox = {
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'sales@agency.example.com',
+      password: 'fake-password',
+      from_name: 'Agency Team',
+      from_email: 'sales@agency.example.com',
+      reply_to: 'sales@agency.example.com',
+      copy_to: 'ops@agency.example.com',
+      signature: 'Agency Team',
+    };
+
+    // Valid https booking link
+    const ok = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {
+      ...baseMailbox,
+      booking_link: 'https://cal.com/innovista/intro',
+    });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.booking_link, 'https://cal.com/innovista/intro');
+
+    const fetched = await f.req('get', `/projects/${f.project.id}/mailbox/email`);
+    assert.equal(fetched.status, 200, fetched.text);
+    assert.equal(fetched.body.booking_link, 'https://cal.com/innovista/intro');
+
+    // Invalid booking links rejected with 400
+    for (const bad of [
+      'http://cal.com/innovista/intro',
+      'http://127.0.0.1/book',
+      'https://127.0.0.1/book',
+      'https://localhost/book',
+      'https://intranet/book',
+      'javascript:alert(1)',
+    ]) {
+      const res = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {
+        ...baseMailbox,
+        booking_link: bad,
+      });
+      assert.equal(res.status, 400, `Expected 400 for booking_link=${bad}, got ${res.status}: ${res.text}`);
+    }
+
+    // Researcher gets 403
+    const member = await f.req('post', '/users', {
+      name: 'Researcher One',
+      username: 'researcher-t1',
+      password: 'Researcher-password-2026',
+      role: 'researcher',
+    });
+    assert.equal(member.status, 201, member.text);
+    const assign = await f.req('put', `/users/${member.body.id}/projects`, {
+      project_ids: [f.project.id],
+    });
+    assert.equal(assign.status, 200, assign.text);
+
+    const rAgent = request.agent(f.instance.app);
+    const login = await rAgent
+      .post('/api/auth/login')
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .send({
+        username: 'researcher-t1',
+        password: 'Researcher-password-2026',
+      });
+    assert.equal(login.status, 200, login.text);
+    const forbidden = await rAgent
+      .put(`/api/projects/${f.project.id}/mailbox/email`)
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token)
+      .send({ ...baseMailbox, booking_link: 'https://cal.com/innovista/intro' });
+    assert.equal(forbidden.status, 403, forbidden.text);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('mergeFields has 18 fields and mergeContext resolves rich evidence while gating stale qualifications', async () => {
+  const f = await fixture();
+  try {
+    assert.equal(mergeFields.length, 18);
+    for (const key of [
+      'website',
+      'why_qualified',
+      'best_service',
+      'site_health_issue',
+      'signal_quote',
+      'booking_link',
+    ] as const) {
+      assert.ok(mergeFields.includes(key), `Missing merge field ${key}`);
+    }
+
+    // Configure booking link
+    const saved = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'sales@agency.example.com',
+      password: 'fake-password',
+      from_name: 'Agency Team',
+      from_email: 'sales@agency.example.com',
+      booking_link: 'https://cal.com/innovista/intro',
+    });
+    assert.equal(saved.status, 200, saved.text);
+
+    // Create & qualify a lead
+    const created = await f.req('post', `/projects/${f.project.id}/leads`, {
+      name: 'Acme Industrial',
+      website: 'https://acme-industrial.example',
+      country: 'UAE',
+      city: 'Dubai',
+      industry: 'Industrial Valves',
+      contact_name: 'Nadia Khan',
+      contact_role: 'Head of Operations',
+      contact_email: 'nadia@acme-industrial.example',
+      contact_phone: '+971501234567',
+    });
+    assert.equal(created.status, 201, created.text);
+    const leadId = created.body.id as number;
+    const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
+    assert.equal(qual.status, 200, qual.text);
+
+    // Attach an accepted signal with a quote directly
+    f.instance.db
+      .prepare(
+        `INSERT INTO signals
+          (project_id,source,url,title,posted_at,captured_at,text,company_name,company_website,matched_category,quote,status,lead_id,created_by)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        f.project.id,
+        'linkedin',
+        'https://www.linkedin.com/jobs/view/123',
+        'Hiring Digital Marketing Lead',
+        '2026-12-01',
+        '2026-12-02T09:00:00.000Z',
+        'Acme Industrial is hiring a Digital Marketing Lead to modernize our website.',
+        'Acme Industrial',
+        'https://acme-industrial.example',
+        'Web Redesign',
+        'Looking to modernize our industrial website in Q1.',
+        'ACCEPTED',
+        leadId,
+        'Admin User',
+      );
+
+    const lead = (await f.req('get', `/projects/${f.project.id}/leads/${leadId}`)).body as Lead;
+    const ctx = mergeContext(f.instance.db, lead, 'Agency Team');
+    assert.equal(ctx.website, 'https://acme-industrial.example');
+    assert.match(ctx.why_qualified, /custom valves/i);
+    assert.equal(ctx.best_service, 'Web Redesign');
+    assert.ok(ctx.site_health_issue.length > 0, 'Expected site_health_issue to be populated');
+    assert.equal(ctx.signal_quote, 'Looking to modernize our industrial website in Q1.');
+    assert.equal(ctx.booking_link, 'https://cal.com/innovista/intro');
+
+    // Stale case 1: lead.qualified_revision !== lead.revision
+    const staleLeadRev = { ...lead, revision: lead.revision + 1 };
+    const ctxStaleRev = mergeContext(f.instance.db, staleLeadRev, 'Agency Team');
+    assert.equal(ctxStaleRev.why_qualified, '');
+    assert.equal(ctxStaleRev.best_service, '');
+    assert.equal(ctxStaleRev.site_health_issue, '');
+    assert.equal(ctxStaleRev.signal_quote, 'Looking to modernize our industrial website in Q1.');
+    assert.equal(ctxStaleRev.booking_link, 'https://cal.com/innovista/intro');
+
+    // Stale case 2: lead.training_version !== project.active_version
+    const staleTrainVer = { ...lead, training_version: (lead.training_version || 1) + 99 };
+    const ctxStaleVer = mergeContext(f.instance.db, staleTrainVer, 'Agency Team');
+    assert.equal(ctxStaleVer.why_qualified, '');
+    assert.equal(ctxStaleVer.best_service, '');
+    assert.equal(ctxStaleVer.site_health_issue, '');
+
+    // Stale case 3: project.trained_revision !== project.revision
+    f.instance.db
+      .prepare('UPDATE projects SET revision=revision+1 WHERE id=?')
+      .run(f.project.id);
+    const ctxStaleProject = mergeContext(f.instance.db, lead, 'Agency Team');
+    assert.equal(ctxStaleProject.why_qualified, '');
+    assert.equal(ctxStaleProject.best_service, '');
+    assert.equal(ctxStaleProject.site_health_issue, '');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('draftFor incorporates rich evidence extras cleanly and falls back when absent', () => {
+  const lead = {
+    id: 1,
+    project_id: 1,
+    name: 'Acme Industrial',
+    website: 'https://acme.example',
+    country: 'UAE',
+    city: 'Dubai',
+    industry: 'Manufacturing',
+    employee_count: '50',
+    contact_name: 'Nadia Khan',
+    contact_role: 'Operations',
+    contact_email: 'nadia@acme.example',
+    contact_phone: '',
+    notes: '',
+  } as Lead;
+
+  const rich = draftFor(lead, 'Strong manufacturing fit.', '', {
+    bestService: 'Web Redesign',
+    siteHealthIssue: 'The home page was served over HTTP.',
+    signalQuote: 'Modernizing our corporate website in Q1.',
+    bookingLink: 'https://cal.com/innovista/intro',
+  });
+  assert.match(rich.body, /Hello Nadia/);
+  assert.match(rich.body, /Strong manufacturing fit\./);
+  assert.match(rich.body, /HTTP/);
+  assert.match(rich.body, /Modernizing our corporate website in Q1\./);
+  assert.match(rich.body, /https:\/\/cal\.com\/innovista\/intro/);
+
+  const fallback = draftFor(lead, '', '');
+  assert.match(fallback.body, /Hello Nadia/);
+  assert.match(fallback.body, /Acme Industrial/);
+  assert.doesNotMatch(fallback.body, /undefined/);
+});

@@ -22,6 +22,7 @@ export function installMailboxSchema(db: DB) {
       reply_to TEXT NOT NULL DEFAULT '',
       copy_to TEXT NOT NULL DEFAULT '',
       signature TEXT NOT NULL DEFAULT '',
+      booking_link TEXT NOT NULL DEFAULT '',
       imap_host TEXT NOT NULL DEFAULT '',
       imap_username TEXT NOT NULL DEFAULT '',
       imap_password TEXT NOT NULL DEFAULT '',
@@ -40,6 +41,7 @@ export function installMailboxSchema(db: DB) {
   // Which project's mailbox received a message. Distinct from project_id/lead_id, which say
   // which lead it was matched to and stay null while a message is unlinked.
   for (const [table, column, definition] of [
+    ['project_mailboxes', 'booking_link', "TEXT NOT NULL DEFAULT ''"],
     ['incoming_messages', 'mailbox_project_id', 'INTEGER REFERENCES projects(id)'],
     ['email_messages', 'from_email', "TEXT NOT NULL DEFAULT ''"],
   ] as const)

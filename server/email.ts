@@ -23,6 +23,7 @@ interface MailboxRow {
   reply_to: string;
   copy_to: string;
   signature: string;
+  booking_link: string;
 }
 /**
  * The sending half of one project's mailbox. The project is a required argument because there
@@ -33,7 +34,7 @@ export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): Smt
   const row = db
     .prepare(
       `SELECT smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
-        from_name,from_email,reply_to,copy_to,signature
+        from_name,from_email,reply_to,copy_to,signature,booking_link
       FROM project_mailboxes WHERE project_id=?`,
     )
     .get(projectId) as MailboxRow | undefined;
@@ -48,6 +49,7 @@ export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): Smt
     reply_to: row?.reply_to || '',
     copy_to: row?.copy_to || '',
     signature: row?.signature || '',
+    booking_link: row?.booking_link || '',
     configured: Boolean(row?.smtp_host && row?.from_email && row?.smtp_password),
     has_password: Boolean(row?.smtp_password),
     password: row?.smtp_password ? secrets.decrypt(row.smtp_password) : '',
@@ -70,13 +72,14 @@ export function saveEmailConfig(
     reply_to: string;
     copy_to: string;
     signature: string;
+    booking_link?: string;
     password?: string | null;
   },
 ) {
   db.prepare('INSERT OR IGNORE INTO project_mailboxes(project_id) VALUES(?)').run(projectId);
   db.prepare(
     `UPDATE project_mailboxes SET smtp_host=?,smtp_port=?,smtp_secure=?,smtp_username=?,
-      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=? WHERE project_id=?`,
+      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=?,booking_link=? WHERE project_id=?`,
   ).run(
     values.host,
     values.port,
@@ -87,6 +90,7 @@ export function saveEmailConfig(
     values.reply_to,
     values.copy_to,
     values.signature,
+    values.booking_link ?? '',
     projectId,
   );
   if (values.password !== undefined)
@@ -342,19 +346,71 @@ export const sendMail: Send = async (config, message) => {
   }
 };
 
-/** A first draft built from the approved qualification, for the researcher to edit. */
-export function draftFor(lead: Lead, whyQualified: string, callScript: string) {
+/** A first draft built from the approved qualification and verified evidence, for the researcher to edit. */
+export function draftFor(
+  lead: Lead,
+  whyQualified: string,
+  callScript: string,
+  extra?: {
+    bestService?: string;
+    siteHealthIssue?: string;
+    signalQuote?: string;
+    bookingLink?: string;
+  },
+) {
   const greeting = lead.contact_name ? 'Hello ' + lead.contact_name.split(' ')[0] : 'Hello';
   const reason = whyQualified.trim() || callScript.trim();
+  const signalQuote = extra?.signalQuote?.trim() || '';
+  const siteHealthIssue = extra?.siteHealthIssue?.trim() || '';
+  const bestService = extra?.bestService?.trim() || '';
+  const bookingLink = extra?.bookingLink?.trim() || '';
+
+  const paragraphs: string[] = [];
+  if (signalQuote) {
+    paragraphs.push(
+      'I noticed a recent note from ' +
+        lead.name +
+        ': "' +
+        signalQuote +
+        '"' +
+        (reason ? ' ' + reason : ''),
+    );
+  } else if (reason) {
+    paragraphs.push('I was reading about ' + lead.name + '. ' + reason);
+  } else {
+    paragraphs.push('I was reading about ' + lead.name + ' and wanted to get in touch.');
+  }
+
+  if (siteHealthIssue) {
+    paragraphs.push(
+      'While reviewing ' +
+        lead.name +
+        '’s website, I also noticed: ' +
+        siteHealthIssue +
+        (bestService ? ' This is an area where our ' + bestService + ' work can help.' : ''),
+    );
+  } else if (bestService) {
+    paragraphs.push(
+      'Based on what ' +
+        lead.name +
+        ' focuses on, our ' +
+        bestService +
+        ' support could be a practical fit.',
+    );
+  }
+
+  paragraphs.push(
+    bookingLink
+      ? 'Would it make sense to have a short conversation? You can pick a time here: ' +
+          bookingLink +
+          ', or simply reply to this email.'
+      : 'Would it make sense to have a short conversation about whether there is a fit? Happy to keep it brief.',
+  );
+
   return {
-    subject: lead.name + ' — a quick question about working together',
-    body:
-      greeting +
-      ',\n\n' +
-      (reason
-        ? 'I was reading about ' + lead.name + '. ' + reason
-        : 'I was reading about ' + lead.name + ' and wanted to get in touch.') +
-      '\n\nWould it make sense to have a short conversation about whether there is a fit? ' +
-      'Happy to keep it brief.\n\nBest regards',
+    subject: bestService
+      ? lead.name + ' — a quick note on ' + bestService
+      : lead.name + ' — a quick question about working together',
+    body: greeting + ',\n\n' + paragraphs.join('\n\n') + '\n\nBest regards',
   };
 }
