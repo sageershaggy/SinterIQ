@@ -15,6 +15,11 @@ import { audit, type DB } from './database';
 import { checkedUrl, fetchWebsite } from './network';
 import { createSignal, extractSignal, isLinkedInProfileUrl, stripPersonal } from './signals';
 import { hn } from './signal-sources/hn';
+import {
+  scanLeadForAtsBoards,
+  type DiscoverAtsBoardsFn,
+  type DiscoveredBoard,
+} from './signal-sources/ats-discover';
 import { ashby, greenhouse, lever } from './signal-sources/job-boards';
 import { rss } from './signal-sources/rss';
 import { upwork } from './signal-sources/upwork';
@@ -241,6 +246,7 @@ export function createSignalPulls(deps: {
   fetchText?: FetchText;
   fetchPage?: FetchPage;
   webSearch: WebSearch;
+  discoverAtsBoards?: DiscoverAtsBoardsFn;
   upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   getDefaultUpworkInterval?: () => UpworkPullIntervalMinutes;
   manualRunLimit?: RequestHandler;
@@ -442,6 +448,58 @@ export function createSignalPulls(deps: {
         query: refreshed ? serialize(refreshed) : serialized,
         created,
       });
+    });
+
+    app.post('/api/projects/:projectId/signals/discover-boards', ...runMiddlewares, async (req, res) => {
+      const project = adminProject(req.user, req.params.projectId);
+      const leads = db
+        .prepare(
+          `SELECT id, name, website FROM leads
+           WHERE project_id=? AND archived_at IS NULL AND website != ''
+           ORDER BY updated_at DESC, id DESC LIMIT 20`,
+        )
+        .all(project.id) as Array<{ id: number; name: string; website: string }>;
+
+      const configuredRows = db
+        .prepare(
+          `SELECT source, board_token FROM signal_queries
+           WHERE project_id=? AND source IN ('greenhouse','lever','ashby')`,
+        )
+        .all(project.id) as Array<{ source: string; board_token: string }>;
+      const configuredKeys = new Set(
+        configuredRows.map((r) => `${r.source}:${r.board_token.toLowerCase()}`),
+      );
+
+      const scanner: DiscoverAtsBoardsFn = deps.discoverAtsBoards ?? ((w) => scanLeadForAtsBoards(w));
+      const boards: DiscoveredBoard[] = [];
+      const seenKeys = new Set<string>();
+      let cursor = 0;
+
+      async function worker() {
+        while (cursor < leads.length) {
+          const lead = leads[cursor++];
+          try {
+            const found = await scanner(lead.website);
+            for (const candidate of found) {
+              const key = `${candidate.source}:${candidate.board_token.toLowerCase()}`;
+              if (seenKeys.has(key)) continue;
+              seenKeys.add(key);
+              boards.push({
+                lead_id: lead.id,
+                company_name: lead.name,
+                source: candidate.source,
+                board_token: candidate.board_token,
+                already_configured: configuredKeys.has(key),
+              });
+            }
+          } catch {
+            // Skip unreachable websites
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(3, leads.length) }, worker));
+      res.json({ boards, scanned: leads.length });
     });
   }
 

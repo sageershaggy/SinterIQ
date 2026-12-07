@@ -80,6 +80,7 @@ import {
 } from './signals';
 import { createSignalPulls } from './signal-pulls';
 import { fetchJson, type FetchJson, type FetchPage, type FetchText } from './signal-sources/types';
+import type { DiscoverAtsBoardsFn } from './signal-sources/ats-discover';
 import {
   defaultUpworkGraphql,
   defaultUpworkTokenExchange,
@@ -353,6 +354,7 @@ export function createApp(options: {
   fetchJson?: FetchJson;
   fetchText?: FetchText;
   fetchPage?: FetchPage;
+  discoverAtsBoards?: DiscoverAtsBoardsFn;
   upworkGraphql?: UpworkGraphqlRequest;
   upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
@@ -559,6 +561,7 @@ export function createApp(options: {
     fetchJson: options.fetchJson ?? fetchJson,
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
+    discoverAtsBoards: options.discoverAtsBoards,
     webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
