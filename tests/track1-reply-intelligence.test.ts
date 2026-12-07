@@ -412,3 +412,187 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     f.dispose();
   }
 });
+
+test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, ground draft in booking_link without PII, and return 404 across projects/leads', async () => {
+  const f = await mailboxFixture({
+    onGenerate: (system, input) => {
+      if (/classify inbound B2B/i.test(system)) {
+        return {
+          category: 'INTERESTED',
+          summary: 'Operations Director wants to review automation scope next week.',
+          ooo_return_date: null,
+        };
+      }
+      if (/draft concise, natural plain-text replies/i.test(system)) {
+        const payload = input as { booking_link?: string };
+        return {
+          reply: `Thanks for getting back to us! Happy to walk through the scope — feel free to grab a slot here: ${payload.booking_link || ''}`,
+          notes: 'Answered interest directly and offered the project booking link.',
+        };
+      }
+      return undefined;
+    },
+  });
+  try {
+    // Create 2 leads in project 1
+    const l1 = (
+      await f.req('post', `/projects/${f.project.id}/leads`, {
+        name: 'Gamma Robotics',
+        website: 'https://gamma-robotics.example',
+        country: 'Germany',
+        city: 'Munich',
+        industry: 'Robotics',
+        contact_name: 'Lukas Weber',
+        contact_role: 'Operations Director',
+        contact_email: 'lukas-private@gamma-robotics.example',
+        contact_phone: '+491701112233',
+      })
+    ).body as Lead;
+    await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/qualify`, {});
+
+    const l2 = (
+      await f.req('post', `/projects/${f.project.id}/leads`, {
+        name: 'Delta Motors',
+        website: 'https://delta-motors.example',
+        contact_email: 'info@delta-motors.example',
+      })
+    ).body as Lead;
+
+    // Create a second project
+    const otherProject = await f.createTrainedProject('Other Project');
+    const otherLead = (
+      await f.req('post', `/projects/${otherProject.id}/leads`, {
+        name: 'Other Co',
+        website: 'https://other-co.example',
+        contact_email: 'ceo@other-co.example',
+      })
+    ).body as Lead;
+
+    // Send an email to l1 and receive a warm reply
+    const sent = await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/email`, {
+      to: 'lukas-private@gamma-robotics.example',
+      subject: 'Automation intro for Gamma Robotics',
+      body: 'Hello Lukas, we would love to share how we help precision industrial manufacturers.',
+    });
+    assert.equal(sent.status, 201, sent.text);
+    const outMsgId = f.sentMessages[0].messageId!;
+
+    f.pushInbox({
+      uid: 201,
+      message_id: '<warm-reply@gamma-robotics.example>',
+      references: [outMsgId],
+      from_email: 'lukas-private@gamma-robotics.example',
+      from_name: 'Lukas Weber',
+      to_email: 'outreach@advisory.example.com',
+      subject: 'Re: Automation intro for Gamma Robotics',
+      body: 'Sounds relevant — could we review our assembly line scope next Tuesday?',
+      received_at: new Date(Date.now() + 5000).toISOString(),
+      attachment_count: 0,
+      notice: '',
+    });
+    const syncRes = await f.req('post', `/projects/${f.project.id}/mailbox/sync`, {});
+    assert.equal(syncRes.status, 200, syncRes.text);
+
+    const replies = (await f.req('get', `/projects/${f.project.id}/leads/${l1.id}/incoming`))
+      .body as IncomingMessage[];
+    assert.equal(replies.length, 1);
+    const msgId = replies[0].id;
+
+    // 1. Analyze reply
+    f.generateCalls.length = 0;
+    const analyzed = await f.req(
+      'post',
+      `/projects/${f.project.id}/leads/${l1.id}/incoming/${msgId}/analyze`,
+      {},
+    );
+    assert.equal(analyzed.status, 200, analyzed.text);
+    assert.equal(analyzed.body.reply_category, 'INTERESTED');
+    assert.match(analyzed.body.reply_summary, /Operations Director/);
+    assert.equal(analyzed.body.ooo_return_date, null);
+
+    // Persisted on GET .../incoming
+    const reloaded = (await f.req('get', `/projects/${f.project.id}/leads/${l1.id}/incoming`))
+      .body as IncomingMessage[];
+    assert.equal(reloaded[0].reply_category, 'INTERESTED');
+    assert.match(reloaded[0].reply_summary || '', /Operations Director/);
+
+    // Verify no contact_email or contact_phone sent to analyze AI
+    const analyzeJson = JSON.stringify(f.generateCalls[0].input);
+    assert.doesNotMatch(analyzeJson, /lukas-private@gamma-robotics\.example/);
+    assert.doesNotMatch(analyzeJson, /\+491701112233/);
+
+    // 2. Suggest reply
+    f.generateCalls.length = 0;
+    const sentBefore = f.sentMessages.length;
+    const suggested = await f.req(
+      'post',
+      `/projects/${f.project.id}/leads/${l1.id}/incoming/${msgId}/suggest-reply`,
+      {},
+    );
+    assert.equal(suggested.status, 200, suggested.text);
+    assert.match(suggested.body.reply, /https:\/\/cal\.com\/advisory\/intro/);
+    assert.ok(suggested.body.notes.length > 0);
+    // Must NEVER auto-send
+    assert.equal(f.sentMessages.length, sentBefore);
+
+    // Verify no contact_email or contact_phone sent to suggest-reply AI
+    const suggestJson = JSON.stringify(f.generateCalls[0].input);
+    assert.match(suggestJson, /https:\/\/cal\.com\/advisory\/intro/);
+    assert.match(suggestJson, /Gamma Robotics/);
+    assert.doesNotMatch(suggestJson, /lukas-private@gamma-robotics\.example/);
+    assert.doesNotMatch(suggestJson, /\+491701112233/);
+
+    // 3. Cross-lead messageId returns 404
+    const crossLeadAnalyze = await f.req(
+      'post',
+      `/projects/${f.project.id}/leads/${l2.id}/incoming/${msgId}/analyze`,
+      {},
+    );
+    assert.equal(crossLeadAnalyze.status, 404, crossLeadAnalyze.text);
+    const crossLeadSuggest = await f.req(
+      'post',
+      `/projects/${f.project.id}/leads/${l2.id}/incoming/${msgId}/suggest-reply`,
+      {},
+    );
+    assert.equal(crossLeadSuggest.status, 404, crossLeadSuggest.text);
+
+    // 4. Cross-project messageId returns 404
+    const crossProjAnalyze = await f.req(
+      'post',
+      `/projects/${otherProject.id}/leads/${otherLead.id}/incoming/${msgId}/analyze`,
+      {},
+    );
+    assert.equal(crossProjAnalyze.status, 404, crossProjAnalyze.text);
+    const crossProjSuggest = await f.req(
+      'post',
+      `/projects/${otherProject.id}/leads/${otherLead.id}/incoming/${msgId}/suggest-reply`,
+      {},
+    );
+    assert.equal(crossProjSuggest.status, 404, crossProjSuggest.text);
+
+    // 5. Unassigned researcher returns 404
+    const outsider = await f.req('post', '/users', {
+      name: 'Unassigned User',
+      username: 'outsider-reply',
+      password: 'Outsider-reply-password-2026',
+      role: 'researcher',
+    });
+    assert.equal(outsider.status, 201, outsider.text);
+    const oAgent = request.agent(f.instance.app);
+    const login = await oAgent
+      .post('/api/auth/login')
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .send({ username: 'outsider-reply', password: 'Outsider-reply-password-2026' });
+    assert.equal(login.status, 200, login.text);
+    const oAnalyze = await oAgent
+      .post(`/api/projects/${f.project.id}/leads/${l1.id}/incoming/${msgId}/analyze`)
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token)
+      .send({});
+    assert.equal(oAnalyze.status, 404, oAnalyze.text);
+  } finally {
+    f.dispose();
+  }
+});

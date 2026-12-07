@@ -399,7 +399,13 @@ export function createApp(options: {
   const origin = options.origin ? new URL(options.origin).origin : '';
   const outreach = createOutreach(db, deliver, origin);
   const funnels = createFunnels({ db, secrets, publicOrigin: origin, outreach, getProject });
-  const mailbox = createMailbox({ db, secrets, getProject, readInbox: options.readInbox });
+  const mailbox = createMailbox({
+    db,
+    secrets,
+    getProject,
+    readInbox: options.readInbox,
+    generate: callAi,
+  });
   app.use(
     helmet({
       contentSecurityPolicy: {

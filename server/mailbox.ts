@@ -1,8 +1,11 @@
 import type { Express, Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import { generate as defaultGenerate, getAiConfig, type Generate } from './ai';
 import { adminOnly } from './auth';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { getEmailConfig, resolveMailHost } from './email';
+import { currentQualificationContext } from './email-blocks';
 import {
   readInbox,
   type InboxConfig,
@@ -13,9 +16,14 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
-import { detectReplyHeuristic, snoozeTargetForDate } from './reply-intelligence';
-import type { IncomingSettings, MailFolder, MailRow } from '../shared/mailbox';
-import type { Project, User } from '../shared/types';
+import {
+  classifyReplyWithAi,
+  detectReplyHeuristic,
+  snoozeTargetForDate,
+  suggestReplyWithAi,
+} from './reply-intelligence';
+import type { IncomingMessage, IncomingSettings, MailFolder, MailRow } from '../shared/mailbox';
+import type { Lead, Project, User } from '../shared/types';
 
 const settingsSchema = z
   .object({
@@ -57,9 +65,11 @@ export function createMailbox(options: {
   secrets: Secrets;
   getProject: (db: DB, id: number, user: User) => Project;
   readInbox?: ReadInbox;
+  generate?: Generate;
 }) {
   const { db, secrets, getProject } = options;
   const receive = options.readInbox || readInbox;
+  const callAi = options.generate || defaultGenerate;
   // Single-flight per project: one project's slow provider must not block another's poll.
   const running = new Map<number, Promise<{ received: number }>>();
   function stored(projectId: number): StoredSettings {
@@ -630,6 +640,122 @@ export function createMailbox(options: {
           .all(projectId, leadId, before),
       );
     });
+    const aiLimit = rateLimit({
+      windowMs: 15 * 60_000,
+      limit: 30,
+      keyGenerator: (req) => String(req.user.id),
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'AI reply assistant limit reached. Please retry in 15 minutes.' },
+    });
+    const requireIncomingMessage = (
+      projectId: number,
+      leadId: number,
+      messageId: number,
+      user: User,
+    ) => {
+      const project = getProject(db, projectId, user);
+      const lead = db
+        .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
+        .get(project.id, leadId) as Lead | undefined;
+      if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+      const message = db
+        .prepare(
+          `SELECT ${incomingColumns} FROM incoming_messages i
+           JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+           WHERE i.id=? AND i.project_id=? AND i.lead_id=?`,
+        )
+        .get(messageId, project.id, lead.id) as IncomingMessage | undefined;
+      if (!message) throw new HttpError(404, 'Incoming reply not found for this lead.');
+      return { project, lead, message };
+    };
+    app.post(
+      '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
+      aiLimit,
+      async (req, res) => {
+        const projectId = positiveId(req.params.projectId);
+        const leadId = positiveId(req.params.leadId);
+        const messageId = positiveId(req.params.messageId);
+        const { project, lead, message } = requireIncomingMessage(
+          projectId,
+          leadId,
+          messageId,
+          req.user,
+        );
+        const result = await classifyReplyWithAi(
+          { generate: callAi, aiConfig: getAiConfig(db, secrets) },
+          {
+            subject: message.subject,
+            body: message.body,
+            received_at: message.received_at,
+            company: lead.name,
+            project_name: project.name,
+          },
+        );
+        db.prepare(
+          `UPDATE incoming_messages
+           SET reply_category=?,reply_summary=?,ooo_return_date=?
+           WHERE id=? AND project_id=? AND lead_id=?`,
+        ).run(
+          result.category,
+          result.summary,
+          result.ooo_return_date,
+          message.id,
+          project.id,
+          lead.id,
+        );
+        const updated = db
+          .prepare(
+            `SELECT ${incomingColumns} FROM incoming_messages i
+             JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+             WHERE i.id=? AND i.project_id=? AND i.lead_id=?`,
+          )
+          .get(message.id, project.id, lead.id) as IncomingMessage;
+        res.json(updated);
+      },
+    );
+    app.post(
+      '/api/projects/:projectId/leads/:leadId/incoming/:messageId/suggest-reply',
+      aiLimit,
+      async (req, res) => {
+        const projectId = positiveId(req.params.projectId);
+        const leadId = positiveId(req.params.leadId);
+        const messageId = positiveId(req.params.messageId);
+        const { project, lead, message } = requireIncomingMessage(
+          projectId,
+          leadId,
+          messageId,
+          req.user,
+        );
+        const qual = currentQualificationContext(db, lead);
+        const config = getEmailConfig(db, secrets, project.id);
+        const draft = await suggestReplyWithAi(
+          { generate: callAi, aiConfig: getAiConfig(db, secrets) },
+          {
+            inbound_subject: message.subject,
+            inbound_body: message.body,
+            reply_category: message.reply_category || '',
+            project: {
+              name: project.name,
+              description: project.description,
+              summary: project.rubric?.summary || '',
+            },
+            company: {
+              name: lead.name,
+              industry: lead.industry,
+              country: lead.country,
+              city: lead.city,
+              website: lead.website,
+            },
+            contact_role: lead.contact_role,
+            why_qualified: qual.why_qualified,
+            best_service: qual.best_service,
+            booking_link: config.booking_link,
+          },
+        );
+        res.json(draft);
+      },
+    );
   }
   /** A poll in flight for this project (project deletion waits for it). */
   const syncing = (projectId: number) => running.has(projectId);
