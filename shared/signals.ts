@@ -8,6 +8,7 @@ export const signalSources = [
   'greenhouse',
   'lever',
   'ashby',
+  'rss',
   'web',
   'other',
 ] as const;

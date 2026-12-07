@@ -1,5 +1,7 @@
 export const upworkIntervals = [15, 30, 60, 360, 1440] as const;
 export type UpworkPullIntervalMinutes = (typeof upworkIntervals)[number];
+export const nonUpworkIntervals = [60, 360, 1440] as const;
+export type NonUpworkPullIntervalMinutes = (typeof nonUpworkIntervals)[number];
 
 export const upworkIntervalLabels: Record<UpworkPullIntervalMinutes, string> = {
   15: 'Every 15 minutes',
@@ -42,6 +44,7 @@ export interface UpworkFilters {
   min_client_spend: number | null;
   experience_level: UpworkExperienceLevel;
   max_results: number;
+  max_proposals: number | null;
 }
 
 export const defaultUpworkFilters: UpworkFilters = {
@@ -52,6 +55,7 @@ export const defaultUpworkFilters: UpworkFilters = {
   min_client_spend: null,
   experience_level: 'ANY',
   max_results: 15,
+  max_proposals: null,
 };
 
 /** Non-PII marketplace metadata captured from an Upwork job posting. */
@@ -88,4 +92,82 @@ export interface UpworkSettings {
     message: string;
     checked_at: string;
   } | null;
+}
+
+/**
+ * Deterministic 0-100 winability score for an Upwork job signal.
+ * Combines freshness (0-30), low competition (0-30), buyer quality (0-25), and budget fit (0-15).
+ */
+export function upworkWinabilityScore(
+  meta: UpworkJobMetadata | null | undefined,
+  postedAt: string | null,
+  capturedAt: string,
+  nowMs: number = Date.now(),
+): number {
+  let score = 0;
+
+  // 1. Freshness (0-30 pts)
+  let refMs = Number.NaN;
+  if (postedAt && postedAt.includes('T')) {
+    refMs = Date.parse(postedAt);
+  } else if (postedAt && /^\d{4}-\d{2}-\d{2}$/.test(postedAt)) {
+    if (capturedAt && capturedAt.slice(0, 10) === postedAt) refMs = Date.parse(capturedAt);
+    else refMs = Date.parse(postedAt + 'T12:00:00Z');
+  } else if (capturedAt) {
+    refMs = Date.parse(capturedAt);
+  }
+  if (!Number.isNaN(refMs)) {
+    const ageHours = Math.max(0, (nowMs - refMs) / 3_600_000);
+    if (ageHours < 2) score += 30;
+    else if (ageHours < 6) score += 22;
+    else if (ageHours < 24) score += 12;
+    else score += 4;
+  } else {
+    score += 4;
+  }
+
+  if (!meta) return Math.max(0, Math.min(100, score));
+
+  // 2. Low competition (0-30 pts)
+  if (meta.proposals_count === null || meta.proposals_count === undefined) {
+    score += 12;
+  } else if (meta.proposals_count < 5) {
+    score += 30;
+  } else if (meta.proposals_count <= 10) {
+    score += 22;
+  } else if (meta.proposals_count <= 20) {
+    score += 12;
+  } else if (meta.proposals_count <= 35) {
+    score += 5;
+  }
+
+  // 3. Buyer quality (0-25 pts)
+  if (meta.client_payment_verified === true) score += 10;
+  if (meta.client_total_spent !== null) {
+    if (meta.client_total_spent >= 10_000) score += 10;
+    else if (meta.client_total_spent >= 1_000) score += 5;
+  }
+  if (meta.client_rating !== null && meta.client_rating >= 4.5) score += 5;
+
+  // 4. Budget fit (0-15 pts)
+  const hourly = meta.hourly_max ?? meta.hourly_min;
+  if (
+    (meta.job_type === 'FIXED' && meta.budget !== null && meta.budget >= 1_000) ||
+    (meta.job_type === 'HOURLY' && hourly !== null && hourly >= 40)
+  ) {
+    score += 15;
+  } else if (
+    (meta.job_type === 'FIXED' && meta.budget !== null && meta.budget >= 300) ||
+    (meta.job_type === 'HOURLY' && hourly !== null && hourly >= 20)
+  ) {
+    score += 8;
+  } else if (
+    meta.job_type === 'UNKNOWN' ||
+    (meta.job_type === 'FIXED' && meta.budget === null) ||
+    (meta.job_type === 'HOURLY' && hourly === null)
+  ) {
+    score += 5;
+  }
+
+  return Math.max(0, Math.min(100, score));
 }

@@ -177,6 +177,12 @@ function matchesClientFilters(meta: UpworkJobMetadata, filters: UpworkFilters): 
     meta.experience_level !== filters.experience_level
   )
     return false;
+  if (
+    filters.max_proposals !== null &&
+    meta.proposals_count !== null &&
+    meta.proposals_count > filters.max_proposals
+  )
+    return false;
   return true;
 }
 

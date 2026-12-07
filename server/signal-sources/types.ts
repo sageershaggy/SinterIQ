@@ -4,11 +4,11 @@ import type {
   UpworkJobMetadata,
   UpworkPullIntervalMinutes,
 } from '../../shared/upwork';
-import { publicRequest } from '../network';
+import { publicRequest, type WebsitePage } from '../network';
 import type { UpworkGraphqlRequest } from '../upwork';
 import type { WebSearch } from '../web-search';
 
-export const pullSources = ['hn', 'greenhouse', 'lever', 'ashby', 'web', 'upwork'] as const;
+export const pullSources = ['hn', 'greenhouse', 'lever', 'ashby', 'rss', 'web', 'upwork'] as const;
 export type PullSource = (typeof pullSources)[number];
 
 export interface SourceQuery {
@@ -17,6 +17,7 @@ export interface SourceQuery {
   source: PullSource;
   query: string;
   board_token: string;
+  feed_url?: string;
   enabled: boolean;
   interval_minutes?: UpworkPullIntervalMinutes;
   filters?: UpworkFilters;
@@ -35,10 +36,14 @@ export interface RawPost {
 }
 
 export type FetchJson = (url: string) => Promise<unknown>;
+export type FetchText = (url: string) => Promise<string>;
+export type FetchPage = (url: string) => Promise<WebsitePage>;
 export type Connector = (
   query: SourceQuery,
   deps: {
     fetchJson: FetchJson;
+    fetchText?: FetchText;
+    fetchPage?: FetchPage;
     webSearch: WebSearch;
     upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   },

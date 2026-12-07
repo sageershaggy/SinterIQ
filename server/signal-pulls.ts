@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
 import {
   defaultUpworkFilters,
+  nonUpworkIntervals,
   upworkExperienceLevels,
   upworkIntervals,
   upworkJobTypes,
@@ -29,15 +30,27 @@ import type { UpworkGraphqlRequest } from './upwork';
 import { categoryKey, HttpError, positiveId, text, webUrl } from './validation';
 import type { WebSearch } from './web-search';
 
-const day = 86_400_000;
 const maxPostsPerQuery = 25;
-const connectors: Record<PullSource, Connector> = { hn, greenhouse, lever, ashby, web, upwork };
+const connectors: Record<PullSource, Connector> = {
+  hn,
+  greenhouse,
+  lever,
+  ashby,
+  rss: async () => [],
+  web,
+  upwork,
+};
 const boardSources: ReadonlySet<PullSource> = new Set(['greenhouse', 'lever', 'ashby']);
 
 const optionalMoney = z
   .union([z.number().min(0).max(1_000_000), z.null()])
   .optional()
   .transform((v) => (v === undefined || v === null || v === 0 ? null : Math.round(v)));
+
+const optionalProposals = z
+  .union([z.number().int().min(1).max(500), z.null()])
+  .optional()
+  .transform((v) => (v === undefined ? null : v));
 
 const upworkFiltersSchema = z
   .object({
@@ -48,6 +61,7 @@ const upworkFiltersSchema = z
     min_client_spend: optionalMoney,
     experience_level: z.enum(upworkExperienceLevels).default('ANY'),
     max_results: z.number().int().min(5).max(25).default(15),
+    max_proposals: optionalProposals,
   })
   .strict();
 
@@ -64,6 +78,7 @@ const inputSchema = z
     source: z.enum(pullSources),
     query: text(120),
     board_token: text(100),
+    feed_url: text(500),
     enabled: z.boolean(),
     interval_minutes: intervalSchema.optional(),
     filters: upworkFiltersSchema.partial().optional(),
@@ -72,6 +87,7 @@ const inputSchema = z
 const createSchema = inputSchema.extend({
   query: inputSchema.shape.query.default(''),
   board_token: inputSchema.shape.board_token.default(''),
+  feed_url: inputSchema.shape.feed_url.default(''),
   enabled: inputSchema.shape.enabled.default(true),
 });
 const patchSchema = inputSchema.partial();
@@ -80,6 +96,7 @@ type QueryInput = {
   source: PullSource;
   query: string;
   board_token: string;
+  feed_url: string;
   enabled: boolean;
   interval_minutes: UpworkPullIntervalMinutes;
   filters: UpworkFilters;
@@ -90,6 +107,7 @@ type QueryRow = {
   source: PullSource;
   query: string;
   board_token: string;
+  feed_url: string;
   enabled: number;
   interval_minutes: number;
   filters_json: string;
@@ -107,8 +125,18 @@ function parseFilters(raw: string | undefined): UpworkFilters {
   }
 }
 
-function normalizeInterval(source: PullSource, value: number | undefined, upworkDefault: UpworkPullIntervalMinutes): UpworkPullIntervalMinutes {
-  if (source !== 'upwork') return 1440;
+function normalizeInterval(
+  source: PullSource,
+  value: number | undefined,
+  upworkDefault: UpworkPullIntervalMinutes,
+): UpworkPullIntervalMinutes {
+  if (source !== 'upwork') {
+    if (value === undefined) return 1440;
+    if (!(nonUpworkIntervals as readonly number[]).includes(value)) {
+      throw new HttpError(400, 'Choose a polling interval of 1h, 6h, or 24h for this source.');
+    }
+    return value as UpworkPullIntervalMinutes;
+  }
   if (value && upworkIntervals.includes(value as UpworkPullIntervalMinutes))
     return value as UpworkPullIntervalMinutes;
   return upworkDefault;
@@ -120,6 +148,7 @@ const serialize = (row: QueryRow): SourceQuery => ({
   source: row.source,
   query: row.query,
   board_token: row.board_token,
+  feed_url: row.feed_url || '',
   enabled: Boolean(row.enabled),
   interval_minutes: (
     upworkIntervals.includes(row.interval_minutes as UpworkPullIntervalMinutes)
@@ -231,6 +260,7 @@ export function createSignalPulls(deps: {
         source: raw.source,
         query: raw.query,
         board_token: raw.board_token,
+        feed_url: raw.feed_url,
         enabled: raw.enabled,
         interval_minutes: normalizeInterval(raw.source, raw.interval_minutes, defaultUpworkInterval()),
         filters:
@@ -243,14 +273,15 @@ export function createSignalPulls(deps: {
         const saved = db
           .prepare(
             `INSERT INTO signal_queries
-          (project_id,source,query,board_token,enabled,interval_minutes,filters_json)
-          VALUES (?,?,?,?,?,?,?) RETURNING *`,
+          (project_id,source,query,board_token,feed_url,enabled,interval_minutes,filters_json)
+          VALUES (?,?,?,?,?,?,?,?) RETURNING *`,
           )
           .get(
             project.id,
             input.source,
             input.query,
             input.board_token,
+            input.feed_url,
             Number(input.enabled),
             input.interval_minutes,
             input.source === 'upwork' ? JSON.stringify(input.filters) : '{}',
@@ -270,6 +301,7 @@ export function createSignalPulls(deps: {
         source: nextSource,
         query: patch.query ?? existing.query,
         board_token: patch.board_token ?? existing.board_token,
+        feed_url: patch.feed_url ?? existing.feed_url ?? '',
         enabled: patch.enabled ?? existing.enabled,
         interval_minutes: normalizeInterval(
           nextSource,
@@ -286,13 +318,14 @@ export function createSignalPulls(deps: {
         const updated = db
           .prepare(
             `UPDATE signal_queries
-             SET source=?,query=?,board_token=?,enabled=?,interval_minutes=?,filters_json=?
+             SET source=?,query=?,board_token=?,feed_url=?,enabled=?,interval_minutes=?,filters_json=?
              WHERE project_id=? AND id=? RETURNING *`,
           )
           .get(
             input.source,
             input.query,
             input.board_token,
+            input.feed_url,
             Number(input.enabled),
             input.interval_minutes,
             input.source === 'upwork' ? JSON.stringify(input.filters) : '{}',
@@ -404,7 +437,8 @@ export function createSignalPulls(deps: {
       row.last_run_at === query.last_run_at &&
       row.source === query.source &&
       row.query === query.query &&
-      row.board_token === query.board_token
+      row.board_token === query.board_token &&
+      (row.feed_url || '') === (query.feed_url || '')
     );
   }
 
@@ -471,24 +505,35 @@ export function createSignalPulls(deps: {
   }
 
   const claim = db.transaction(
-    (projectId: number, source: PullSource, stamp: string, cutoff: string) => {
-      // Claim the source before outbound work so concurrent ticks or restarts respect its window.
-      const changed = db
-        .prepare(
+    (projectId: number, source: PullSource, stamp: string, nowMs: number) => {
+      const rows = db
+        .prepare('SELECT * FROM signal_queries WHERE project_id=? AND source=? AND enabled=1')
+        .all(projectId, source) as QueryRow[];
+      const win = db
+        .prepare('SELECT last_run_at FROM signal_pull_windows WHERE project_id=? AND source=?')
+        .get(projectId, source) as { last_run_at: string } | undefined;
+      const winMs = win?.last_run_at ? Date.parse(win.last_run_at) : 0;
+      const due: SourceQuery[] = [];
+      for (const row of rows) {
+        const intervalMs = Math.max(60, row.interval_minutes || 1440) * 60_000;
+        const lastMs = row.last_run_at ? Date.parse(row.last_run_at) : winMs;
+        if (!lastMs || Number.isNaN(lastMs) || nowMs - lastMs >= intervalMs) {
+          const updated = db
+            .prepare(
+              'UPDATE signal_queries SET last_run_at=? WHERE project_id=? AND id=? RETURNING *',
+            )
+            .get(stamp, projectId, row.id) as QueryRow;
+          due.push(serialize(updated));
+        }
+      }
+      if (due.length) {
+        db.prepare(
           `INSERT INTO signal_pull_windows (project_id,source,last_run_at)
-      SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM signal_queries WHERE project_id=? AND source=? AND enabled=1)
-      ON CONFLICT(project_id,source) DO UPDATE SET last_run_at=excluded.last_run_at WHERE last_run_at<=?`,
-        )
-        .run(projectId, source, stamp, projectId, source, cutoff);
-      if (!changed.changes) return [];
-      return (
-        db
-          .prepare(
-            `UPDATE signal_queries SET last_run_at=?
-      WHERE project_id=? AND source=? AND enabled=1 RETURNING *`,
-          )
-          .all(stamp, projectId, source) as QueryRow[]
-      ).map(serialize);
+           VALUES (?,?,?)
+           ON CONFLICT(project_id,source) DO UPDATE SET last_run_at=excluded.last_run_at`,
+        ).run(projectId, source, stamp);
+      }
+      return due;
     },
   );
 
@@ -521,13 +566,13 @@ export function createSignalPulls(deps: {
         .prepare('SELECT DISTINCT project_id,source FROM signal_queries WHERE enabled=1')
         .all() as Pick<SourceQuery, 'project_id' | 'source'>[];
       const stamp = now.toISOString();
-      const cutoff = new Date(now.getTime() - day).toISOString();
+      const nowMs = now.getTime();
       for (const group of groups) {
         if (!db.open) break;
         const dueQueries =
           group.source === 'upwork'
-            ? claimUpworkQueries(group.project_id, stamp, now.getTime())
-            : claim(group.project_id, group.source, stamp, cutoff);
+            ? claimUpworkQueries(group.project_id, stamp, nowMs)
+            : claim(group.project_id, group.source, stamp, nowMs);
         for (const query of dueQueries) await runQuery(query);
       }
     } finally {
