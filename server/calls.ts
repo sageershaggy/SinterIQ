@@ -11,6 +11,7 @@ import {
   nextCallAction,
   type CallQueue,
   type CallQueueRow,
+  type WarmEmailLead,
 } from '../shared/calls';
 import type { CallOutcome, Project, User } from '../shared/types';
 
@@ -23,6 +24,13 @@ type GetProject = (db: DB, id: number, user: User) => Project;
  */
 export const latestCallSql =
   '(SELECT MAX(x.id) FROM call_logs x WHERE x.lead_id=l.id AND x.project_id=l.project_id)';
+
+/** Decisive call outcomes that automatically stop active queued/blocked email sequences. */
+const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([
+  'INTERESTED',
+  'MEETING_BOOKED',
+  'NOT_INTERESTED',
+]);
 
 /**
  * The one place a call is written. Append-only, and deliberately blind to the qualification:
@@ -39,19 +47,29 @@ export function recordCall(
   if (input.next_action_at && !datedCallOutcomes.includes(input.outcome))
     throw new HttpError(400, 'Only a call back or a follow-up carries a next-action date.');
   const id = db.transaction(() => {
+    const stamp = now();
     const inserted = Number(
       db
         .prepare(
           'INSERT INTO call_logs (project_id,lead_id,outcome,notes,next_action_at,created_by,created_at) VALUES (?,?,?,?,?,?,?)',
         )
-        .run(project.id, lead.id, input.outcome, input.notes, input.next_action_at, actor, now())
+        .run(project.id, lead.id, input.outcome, input.notes, input.next_action_at, actor, stamp)
         .lastInsertRowid,
     );
     db.prepare('UPDATE leads SET updated_at=? WHERE id=? AND project_id=?').run(
-      now(),
+      stamp,
       lead.id,
       project.id,
     );
+    if (decisiveCallOutcomes.has(input.outcome)) {
+      const stopReason =
+        'Stopped automatically after call outcome: ' + callOutcomeLabels[input.outcome] + '.';
+      db.prepare(
+        `UPDATE funnel_enrollments
+         SET status='STOPPED', stop_cause='CALL_OUTCOME', reason=?, updated_at=?
+         WHERE project_id=? AND lead_id=? AND status IN ('QUEUED','BLOCKED')`,
+      ).run(stopReason, stamp, project.id, lead.id);
+    }
     audit(
       db,
       project.id,
@@ -148,6 +166,62 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
       truncated: rows.length > 500,
     };
     res.json(body);
+  });
+  /**
+   * Warm unassigned email leads: non-archived, non-assigned leads that opened emails 2+ times
+   * without replying, or finished a sequence without replying. Surfaces email intent on Calls.
+   */
+  app.get('/api/projects/:projectId/calls/warm-leads', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rows = db
+      .prepare(
+        `SELECT
+          l.id AS lead_id,
+          l.name,
+          l.city,
+          l.country,
+          l.contact_name,
+          l.contact_phone,
+          CASE WHEN l.contact_phone = '' THEN COALESCE(
+            (SELECT lc.phone FROM lead_contacts lc
+             WHERE lc.project_id=l.project_id AND lc.lead_id=l.id AND lc.phone != ''
+             ORDER BY lc.id ASC LIMIT 1),
+            ''
+          ) ELSE '' END AS researched_phone,
+          COALESCE(
+            (SELECT SUM(o.open_count) FROM funnel_message_opens o
+             WHERE o.project_id=l.project_id AND o.lead_id=l.id),
+            0
+          ) AS open_count,
+          l.score
+        FROM leads l
+        WHERE l.project_id = ?
+          AND l.archived_at IS NULL
+          AND l.assigned_to IS NULL
+          AND l.outreach_status NOT IN ('REPLIED','INTERESTED','CONVERTED','UNSUBSCRIBED','BOUNCED')
+          AND (
+            COALESCE(
+              (SELECT SUM(o.open_count) FROM funnel_message_opens o
+               WHERE o.project_id=l.project_id AND o.lead_id=l.id),
+              0
+            ) >= 2
+            OR EXISTS(
+              SELECT 1 FROM funnel_enrollments fe
+              WHERE fe.project_id=l.project_id AND fe.lead_id=l.id AND fe.status='COMPLETED'
+            )
+          )
+        ORDER BY open_count DESC, COALESCE(l.score, -1) DESC, l.id DESC
+        LIMIT 25`,
+      )
+      .all(project.id) as Array<Omit<WarmEmailLead, 'reason'>>;
+    const leads: WarmEmailLead[] = rows.map((row) => ({
+      ...row,
+      reason:
+        row.open_count >= 2
+          ? `Opened ${row.open_count}× without replying`
+          : 'Email sequence completed',
+    }));
+    res.json({ leads });
   });
   /** A manual call status. Saved as an ordinary call-log entry, so it is in the lead's history. */
   app.post('/api/projects/:projectId/leads/:leadId/call-status', (req, res) => {
