@@ -124,6 +124,7 @@ import {
 import { readImportRows, mapImportRows, storedListData } from './import';
 import {
   checkImportLead,
+  findDuplicate,
   importLeads,
   importRowsPath,
   insertLead,
@@ -1252,20 +1253,58 @@ export function createApp(options: {
       ),
     });
   });
-  app.post('/api/projects/:projectId/leads', (req, res) => {
+  app.get('/api/projects/:projectId/leads/check-duplicate', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = leadSchema.parse(req.body);
-    if (input.website) checkedUrl(input.website);
-    // Typed by a person, so research never replaces these values on its own.
-    const result = insertLead(db, project.id, input, { origin: 'person', actor: req.user.name });
-    if (result.duplicate)
-      return res.status(409).json({
-        error: 'This lead already exists in this project: ' + result.duplicate.name,
-        existing_id: result.duplicate.id,
-      });
-    audit(db, project.id, req.user.name, 'lead.created', input.name);
-    notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
-    res.status(201).json(getLead(db, project, result.id!));
+    const name = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 160) : '';
+    const websiteRaw =
+      typeof req.query.website === 'string' ? req.query.website.trim().slice(0, 500) : '';
+    const parsedSite = webUrl.safeParse(websiteRaw);
+    const website = parsedSite.success ? parsedSite.data : '';
+    if (!name && !website) return res.json({ duplicate: false, lead: null });
+    const match = findDuplicate(db, project.id, { name, website });
+    if (!match) return res.json({ duplicate: false, lead: null });
+    const row = db
+      .prepare('SELECT id, name, status, score FROM leads WHERE id=? AND project_id=?')
+      .get(match.id, project.id) as
+      | { id: number; name: string; status: string; score: number | null }
+      | undefined;
+    if (!row) return res.json({ duplicate: false, lead: null });
+    res.json({ duplicate: true, lead: row });
+  });
+  app.post('/api/projects/:projectId/leads', (req, res) => {
+    const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
+    let scopedProject: number | null = null;
+    try {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      scopedProject = project.id;
+      const input = leadSchema.parse(req.body);
+      if (input.website) checkedUrl(input.website);
+      // Typed by a person, so research never replaces these values on its own.
+      const result = insertLead(db, project.id, input, { origin: 'person', actor: req.user.name });
+      if (result.duplicate) {
+        if (chromeCapture)
+          recordExtensionCapture(
+            db,
+            req.user.id,
+            project.id,
+            'duplicate',
+            null,
+            result.duplicate.id,
+          );
+        return res.status(409).json({
+          error: 'This lead already exists in this project: ' + result.duplicate.name,
+          existing_id: result.duplicate.id,
+        });
+      }
+      audit(db, project.id, req.user.name, 'lead.created', input.name);
+      notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
+      if (chromeCapture)
+        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, result.id!);
+      res.status(201).json(getLead(db, project, result.id!));
+    } catch (error) {
+      if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
+      throw error;
+    }
   });
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
