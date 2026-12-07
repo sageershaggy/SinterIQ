@@ -10,6 +10,7 @@ import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
+import { installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import type { ReadInbox } from './imap';
@@ -370,6 +371,7 @@ export function createApp(options: {
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
+  sendWebhook?: SendWebhook;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -484,6 +486,7 @@ export function createApp(options: {
   funnels.install(app);
   mailbox.install(app);
   installCalls(app, db, getProject);
+  installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   app.get('/api/account/extension', (_req, res) => {
     res.json({
