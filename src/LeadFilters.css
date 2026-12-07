@@ -32,7 +32,7 @@
     background 0.15s;
 }
 .lead-count:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .lead-count:focus-visible {
   outline: 2px solid var(--green);
@@ -42,7 +42,7 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
 }
 /* The number and its icon share a line, so the label above gets the card's whole width. */
 .lead-count-value {
@@ -67,16 +67,16 @@
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: #f0f2ec;
-  color: #7a8672;
+  background: var(--surface-subtle);
+  color: var(--muted);
 }
 .lead-count-raw .lead-count-icon {
   background: #f8f3e3;
   color: #a08640;
 }
 .lead-count-qualified .lead-count-icon {
-  background: #edf4e5;
-  color: #4a703d;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .lead-count-not_qualified .lead-count-icon {
   background: #fbefec;
@@ -106,7 +106,7 @@
 /* After the attention tone, so the card being shown always reads as chosen. */
 .lead-count[aria-pressed='true'] {
   border-color: var(--green);
-  background: #f7faf2;
+  background: var(--brand-soft);
   box-shadow: inset 0 0 0 1px var(--green);
 }
 /* Below this a card is too narrow for "Requalification needed" on one line. */
@@ -142,17 +142,17 @@
   gap: 8px;
   min-height: 39px;
   padding: 0 12px;
-  border: 1px solid #dfe4d9;
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: #fff;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
 }
 .lead-filters-button:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .lead-filters-button:focus-visible {
   outline: 2px solid var(--green);
@@ -160,8 +160,8 @@
 }
 .lead-filters-button.is-active,
 .lead-filters-button[aria-expanded='true'] {
-  border-color: #9fb58c;
-  background: #f5f8ef;
+  border-color: var(--line-strong);
+  background: var(--brand-soft);
   color: var(--green);
 }
 .lead-filters-button .filter-caret {
@@ -190,7 +190,7 @@
   padding: 14px 20px 12px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  background: #fbfcf8;
+  background: var(--canvas);
 }
 /* Three to a row at most; two, then one, as the bar narrows below 260px a column. */
 .lead-filter-grid {
@@ -216,7 +216,7 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
-  color: #3d4a3f;
+  color: var(--ink-secondary);
 }
 .lead-filter-field > select,
 .lead-filter-range > input {
@@ -279,8 +279,8 @@
   white-space: nowrap;
 }
 .th-sort:hover {
-  background: #edf0e6;
-  color: #1f3326;
+  background: var(--surface-subtle);
+  color: var(--ink);
 }
 /* A tight outline: the table's scroller would clip the wider one buttons get elsewhere. */
 .th-sort:focus-visible {
@@ -316,10 +316,10 @@
   gap: 4px;
   max-width: 100%;
   padding: 3px 3px 3px 10px;
-  border: 1px solid #dfe8d2;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: #f1f6ea;
-  color: #3f5436;
+  background: var(--brand-soft);
+  color: var(--ink-secondary);
   font-size: 11px;
   font-weight: 550;
   overflow-wrap: anywhere;
@@ -331,10 +331,10 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  color: #5d6a58;
+  color: var(--ink-secondary);
 }
 .lead-chip button:hover {
-  background: #dfe9d2;
+  background: var(--accent);
   color: var(--forest);
 }
 .lead-chips > .text-button {
@@ -357,12 +357,12 @@
   border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: #3f4e40;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 .lead-pager-step:hover:not(:disabled) {
-  background: #edf0e6;
-  color: #2e4530;
+  background: var(--surface-subtle);
+  color: var(--ink);
 }
 .lead-pager-step:disabled {
   opacity: 0.4;
@@ -389,8 +389,8 @@
   font-weight: 650;
   line-height: 1.3;
   letter-spacing: 0.1px;
-  /* #2f3d34 on the #f8faf3 header row is about 10:1. */
-  color: #2f3d34;
+  /* var(--ink) on the var(--muted) header row is about 10:1. */
+  color: var(--ink);
   white-space: nowrap;
   vertical-align: middle;
 }
@@ -416,7 +416,7 @@
   font-size: 13px;
   font-weight: 650;
   line-height: 1;
-  color: #3f5433;
+  color: var(--brand);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -424,7 +424,7 @@
   margin-left: 1px;
   font-size: 9px;
   font-weight: 500;
-  color: #636a5b;
+  color: var(--ink-secondary);
 }
 .fit-cell-score .score-track {
   flex: 0 0 64px;
@@ -432,7 +432,7 @@
 }
 .fit-cell-score.is-empty > strong {
   font-weight: 500;
-  color: #6a7264;
+  color: var(--ink-secondary);
 }
 .fit-cell-score.is-stale {
   opacity: 0.6;
@@ -447,7 +447,7 @@
   max-width: 230px;
   font-size: 10px;
   line-height: 1.3;
-  color: #636a5b;
+  color: var(--ink-secondary);
 }
 .fit-meta > span {
   min-width: 0;
@@ -457,7 +457,7 @@
 }
 .fit-meta > svg {
   flex-shrink: 0;
-  color: #4a703d;
+  color: var(--brand);
 }
 
 /* ---------- Service fit: two chips and "+N" ---------- */
@@ -478,7 +478,7 @@
   display: inline-block;
   max-width: 100%;
   padding: 2px 8px;
-  border: 1px solid #4a703d;
+  border: 1px solid var(--brand);
   border-radius: 999px;
   font-size: 10px;
   font-weight: 600;
@@ -487,21 +487,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* White on #4a703d is about 5.6:1. */
+/* White on var(--brand) is about 5.6:1. */
 .service-chip.is-good {
-  background: #4a703d;
+  background: var(--brand);
   color: #fff;
 }
 .service-chip.is-possible {
   background: #fff;
-  border-color: #9fb58c;
-  color: #3f5f34;
+  border-color: var(--line-strong);
+  color: var(--brand);
 }
 .service-chip.is-none,
 .service-chip.is-more {
-  background: #f0f2ec;
-  border-color: #e0e4da;
-  color: #5b6458;
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--ink-secondary);
 }
 
 /* ---------- Assignment ---------- */
@@ -514,24 +514,24 @@
   align-items: center;
   gap: 6px;
   padding: 3px 9px 3px 5px;
-  border: 1px dashed #c9d5bb;
+  border: 1px dashed var(--line-strong);
   border-radius: 5px;
   background: #fff;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   font-size: 10px;
   font-weight: 550;
   line-height: 1.3;
   cursor: pointer;
 }
 .assign-chip:hover {
-  border-color: #9fb58c;
-  background: #f7faf2;
+  border-color: var(--line-strong);
+  background: var(--brand-soft);
 }
 .assign-chip.is-assigned {
   border-style: solid;
-  border-color: #deebd3;
-  background: #edf4e5;
-  color: #4a703d;
+  border-color: var(--line);
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .assign-chip .assignee-avatar {
   width: 17px;

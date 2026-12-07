@@ -19,7 +19,7 @@
     background 0.15s;
 }
 .calls-summary-item:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .calls-summary-item strong {
   font-size: 24px;
@@ -29,14 +29,14 @@
 }
 .calls-summary-item span {
   font-size: 11px;
-  color: #6b7562;
+  color: var(--ink-secondary);
 }
 .calls-summary-item.is-due strong {
   color: #85501a;
 }
 .calls-summary-item.is-active {
   border-color: var(--green);
-  background: #f7faf2;
+  background: var(--brand-soft);
   box-shadow: inset 0 0 0 1px var(--green);
 }
 .calls-panel {
@@ -115,7 +115,7 @@
 .calls-company {
   display: block;
   font-weight: 600;
-  color: #3e5a36;
+  color: var(--brand);
   overflow-wrap: anywhere;
 }
 .calls-company:hover {
@@ -139,7 +139,7 @@
   text-decoration: underline;
 }
 .calls-missing {
-  color: #8a9285;
+  color: var(--muted);
 }
 .calls-status {
   display: flex;
@@ -160,7 +160,7 @@
   gap: 5px;
   margin-top: 4px;
   font-size: 11px;
-  color: #6f7566;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 .calls-when.is-today {
@@ -192,11 +192,11 @@
   flex-direction: column;
   gap: 5px;
   padding: 12px 14px;
-  border: 1px solid #e7ecdf;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f7f9f3;
+  background: var(--brand-soft);
   font-size: 12px;
-  color: #5d6a55;
+  color: var(--ink-secondary);
 }
 .calls-update-lead strong {
   font-size: 14px;
@@ -240,7 +240,7 @@
   .calls-table tr {
     display: block;
     padding: 12px 16px;
-    border-top: 1px solid #edf1e6;
+    border-top: 1px solid var(--line);
   }
   .calls-table td,
   .calls-table td:first-child,

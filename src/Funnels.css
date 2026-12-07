@@ -18,8 +18,8 @@
     box-shadow 0.15s;
 }
 .funnel-row:hover {
-  border-color: #a3b891;
-  box-shadow: 0 5px 18px #25352e0a;
+  border-color: var(--line-strong);
+  box-shadow: 0 5px 18px rgba(15, 23, 42, 0.04);
 }
 .funnel-overview {
   padding: 0;
@@ -74,8 +74,8 @@
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: #f1f5ec;
-  color: #4d5a4d;
+  background: var(--brand-soft);
+  color: var(--ink-secondary);
   font-size: 11px;
   font-weight: 600;
 }
@@ -91,7 +91,7 @@
   letter-spacing: 1.4px;
   font-weight: 650;
   text-transform: uppercase;
-  color: #65755b;
+  color: var(--ink-secondary);
 }
 .funnel-messages {
   display: flex;
@@ -124,9 +124,9 @@
   padding: 2px 7px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: #fafbf7;
+  background: var(--canvas);
   font-size: 11px;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
 }
 /* Enrolled → Sent → Opened → Replied → Follow-up → Bounced: one line that wraps on a phone. */
 .funnel-counts {
@@ -138,7 +138,7 @@
   padding: 0;
   list-style: none;
   font-size: 13px;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
 }
 .funnel-counts li {
   display: inline-flex;
@@ -154,7 +154,7 @@
 }
 .funnel-counts-arrow {
   margin-right: 1px;
-  color: #a3ad9b;
+  color: var(--muted);
 }
 .funnel-counts .stage-replied strong {
   color: var(--green);
@@ -163,7 +163,7 @@
   color: #944b35;
 }
 .funnel-counts li.is-zero strong {
-  color: #9aa394;
+  color: var(--muted);
 }
 .funnel-rates {
   display: flex;
@@ -213,7 +213,7 @@ label.funnel-open-switch {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fafbf7;
+  background: var(--canvas);
 }
 .funnel-progress li strong {
   font-size: 18px;
@@ -233,7 +233,7 @@ label.funnel-open-switch {
   color: #944b35;
 }
 .funnel-progress li.is-zero strong {
-  color: #b5bcb0;
+  color: var(--muted);
 }
 .funnel-toggle {
   gap: 6px;
@@ -300,21 +300,21 @@ label.funnel-attach {
   gap: 8px;
   min-height: 39px;
   padding: 0 12px;
-  border: 1px solid #dfe4d9;
+  border: 1px solid var(--line);
   border-radius: 7px;
   background: #fff;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
 }
 .funnel-filters-button:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .funnel-filters-button.is-active,
 .funnel-filters-button[aria-expanded='true'] {
-  border-color: #9fb58c;
-  background: #f5f8ef;
+  border-color: var(--line-strong);
+  background: var(--brand-soft);
   color: var(--green);
 }
 .funnel-filters-count {
@@ -356,7 +356,7 @@ label.funnel-sort {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fbfcf8;
+  background: var(--canvas);
 }
 .funnel-filter-panel select,
 .funnel-filter-panel input {

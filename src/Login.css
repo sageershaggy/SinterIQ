@@ -1,20 +1,31 @@
 /* The sign-in page. Loaded before index.css, so every rule here is written under .login-page to
    stay the more specific one.
 
-   Left panel: every line is light on the forest green (7:1 or more for text; the serif headline
-   is 12:1), and the headline group sits vertically centred between the brand and the footer.
-   Right panel: one column, centred both ways; the heading is centred, the form itself reads
-   left-aligned. */
+   Left panel: airy light cool-slate and soft-teal surface with high-contrast slate ink and
+   deep teal accents. Right panel: one column, centred both ways; the heading is centred, the
+   form itself reads left-aligned. */
+
+.login-page {
+  background: var(--surface, #ffffff);
+}
 
 .login-page .login-story {
   justify-content: flex-start;
   gap: 40px;
-  color: #e3ebd8;
+  background: linear-gradient(160deg, #f0fdfa 0%, #f8fafc 60%, #eef2ff 100%);
+  border-right: 1px solid var(--line, #e2e8f0);
+  color: var(--ink, #0f172a);
 }
+
+.login-page .login-story .brand strong {
+  color: var(--ink, #0f172a);
+}
+
 .login-page .login-story .brand small {
   opacity: 1;
-  color: #c4d3b8;
+  color: var(--muted, #64748b);
 }
+
 .login-page .login-story > .login-story-main {
   flex: 1;
   display: flex;
@@ -22,37 +33,45 @@
   justify-content: center;
   padding: 24px 0;
 }
+
 .login-page .login-story .eyebrow.light {
   margin-bottom: 18px;
   font-size: 11px;
-  letter-spacing: 2.4px;
-  color: #c7dfa0;
+  letter-spacing: 2.2px;
+  color: var(--brand, #0f766e);
 }
+
 .login-page .login-story h1 {
-  color: #e9f1dc;
+  color: var(--ink, #0f172a);
 }
+
 .login-page .login-story p {
-  max-width: 410px;
+  max-width: 420px;
   margin-top: 22px;
   font-size: 15px;
   line-height: 1.75;
-  color: #d2dec6;
+  color: var(--ink-secondary, #334155);
 }
+
 .login-page .login-features {
-  gap: 18px;
+  gap: 16px;
   margin-top: 38px;
 }
+
 .login-page .login-features span {
   font-size: 14px;
-  color: #e3ebd8;
+  font-weight: 500;
+  color: var(--ink, #0f172a);
 }
+
 .login-page .login-features svg {
   flex-shrink: 0;
-  color: #bcd98f;
+  color: var(--brand, #0f766e);
 }
+
 .login-page .login-story > small {
   font-size: 12px;
-  color: #b3c3a5;
+  color: var(--muted, #64748b);
 }
 
 .login-page .login-form {
@@ -61,33 +80,40 @@
   min-height: 100vh;
   margin: 0;
   padding: 48px 32px;
+  background: var(--surface, #ffffff);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
+
 .login-card {
   width: 100%;
   max-width: 400px;
 }
+
 .login-page .login-card-head {
   margin-bottom: 24px;
   text-align: center;
 }
+
 .login-page .login-card-head .eyebrow {
   margin-bottom: 10px;
   font-size: 10px;
-  color: #5b6b4f;
+  color: var(--brand, #0f766e);
 }
+
 .login-page .login-card-head h2 {
   font-size: 32px;
-  font-weight: 500;
-  letter-spacing: -1px;
+  font-weight: 600;
+  letter-spacing: -0.9px;
+  color: var(--ink, #0f172a);
 }
+
 .login-page .login-card-head .muted {
   margin-top: 10px;
   font-size: 13px;
-  color: #5f685a;
+  color: var(--muted, #64748b);
 }
 
 /* Two doors: Administrator and Guest. */
@@ -96,10 +122,11 @@
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   padding: 4px;
-  border: 1px solid #e0e6d6;
+  border: 1px solid var(--line, #e2e8f0);
   border-radius: 10px;
-  background: #eef2e7;
+  background: var(--surface-subtle, #f1f5f9);
 }
+
 .login-portals [role='tab'] {
   display: inline-flex;
   align-items: center;
@@ -110,69 +137,87 @@
   border-radius: 7px;
   font-size: 13px;
   font-weight: 600;
-  color: #4f5d48;
+  color: #475569;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
 }
+
 .login-portals [role='tab']:hover {
-  color: #203e25;
+  color: var(--ink, #0f172a);
 }
+
 .login-portals [role='tab'][aria-selected='true'] {
-  background: #fff;
-  color: #203e25;
+  background: var(--surface, #ffffff);
+  color: var(--brand, #0f766e);
   box-shadow:
-    0 1px 3px #1a302322,
-    0 0 0 1px #d8e0cd;
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 0 0 1px var(--line, #e2e8f0);
 }
+
 .login-portals [role='tab']:focus-visible {
-  outline: 2px solid #9cb982;
+  outline: 2px solid var(--brand, #0f766e);
   outline-offset: 1px;
 }
+
 .login-page .login-form form {
   gap: 16px;
   margin-top: 14px;
 }
+
 .login-page .login-portal-hint {
   font-size: 12px;
   line-height: 1.5;
-  color: #5d6857;
+  color: var(--muted, #64748b);
 }
+
 .login-page .login-form label {
   font-size: 12px;
-  color: #4d5c41;
+  font-weight: 550;
+  color: var(--ink-secondary, #334155);
 }
+
 .login-page .login-remember {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
+
 .login-page .login-remember label {
   flex-direction: row;
   align-items: center;
   gap: 9px;
   font-size: 13px;
   font-weight: 500;
-  color: #33422f;
+  color: var(--ink, #0f172a);
   cursor: pointer;
 }
+
 .login-page .login-remember input[type='checkbox'] {
   width: 16px;
   height: 16px;
   margin: 0;
+  accent-color: var(--brand, #0f766e);
 }
+
 .login-page .login-remember small {
   padding-left: 25px;
   font-size: 11px;
   line-height: 1.5;
-  color: #5f685a;
+  color: var(--muted, #64748b);
 }
+
 .login-page .login-form .button.primary {
   width: 100%;
   margin-top: 4px;
 }
+
 .login-page .login-card .fine-print {
   margin-top: 22px;
   font-size: 11px;
   line-height: 1.7;
-  color: #5f685a;
+  color: var(--muted, #64748b);
 }
 
 @media (max-width: 760px) {

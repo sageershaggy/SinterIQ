@@ -30,7 +30,7 @@
 }
 .lead-call-history li {
   padding: 12px 14px;
-  border: 1px solid #e7eddf;
+  border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
 }
@@ -42,13 +42,13 @@
 }
 .lead-call-history small {
   font-size: 11px;
-  color: #6c7560;
+  color: var(--ink-secondary);
 }
 .lead-call-history p {
   margin-top: 8px;
   font-size: 12px;
   line-height: 1.65;
-  color: #56654a;
+  color: var(--ink-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

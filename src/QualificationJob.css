@@ -5,9 +5,9 @@
   gap: 10px;
   margin-bottom: 18px;
   padding: 14px 16px;
-  border: 1px solid #dfe8cf;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f5f8ef;
+  background: var(--brand-soft);
 }
 .job-panel.is-stopped {
   border-color: #f0e6c8;
@@ -21,7 +21,7 @@
 }
 .job-panel-head > svg {
   flex-shrink: 0;
-  color: #4f7a3a;
+  color: var(--brand);
 }
 .job-panel.is-stopped .job-panel-head > svg {
   color: #8a6a24;
@@ -51,13 +51,13 @@
   height: 8px;
   overflow: hidden;
   border-radius: 99px;
-  background: #e4ecd7;
+  background: var(--accent);
 }
 .job-progress > i {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #567845;
+  background: var(--brand);
   transition: width 0.4s;
 }
 .job-failures {
@@ -81,7 +81,7 @@
   gap: 8px;
   margin-top: 12px;
   font-size: 11px;
-  color: #667356;
+  color: var(--ink-secondary);
 }
 .job-training-line small {
   font-size: 11px;
@@ -118,7 +118,7 @@
   height: 16px;
   margin: 2px 0 0;
   padding: 0;
-  accent-color: #567845;
+  accent-color: var(--brand);
 }
 .job-scope span {
   display: flex;
@@ -146,7 +146,7 @@
   height: 16px;
   margin: 2px 0 0;
   padding: 0;
-  accent-color: #567845;
+  accent-color: var(--brand);
 }
 @media (max-width: 760px) {
   .job-panel-head > .button,

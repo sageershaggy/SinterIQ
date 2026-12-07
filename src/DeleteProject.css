@@ -5,7 +5,7 @@
 .modal .delete-project-lead {
   font-size: 13px;
   line-height: 1.6;
-  color: #3d4a38;
+  color: var(--ink-secondary);
 }
 .delete-project-list {
   margin: 0;
@@ -30,8 +30,8 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f1f5ea;
-  color: #3e5234;
+  background: var(--brand-soft);
+  color: var(--ink-secondary);
 }
 .delete-project-note > svg {
   flex-shrink: 0;

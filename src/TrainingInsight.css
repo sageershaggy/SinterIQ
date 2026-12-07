@@ -6,14 +6,14 @@
   gap: 4px 10px;
   margin-top: 3px;
   font-size: 11px;
-  color: #5d6858;
+  color: var(--ink-secondary);
 }
 .source-status-read {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-weight: 650;
-  color: #3f6433;
+  color: var(--brand);
 }
 .source-status-version {
   padding: 1px 7px;
@@ -24,8 +24,8 @@
   font-size: 10px;
 }
 .source-status-version.is-published {
-  background: #edf4e5;
-  color: #3f6433;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .upload-problems {
   margin: 14px 0 4px;
@@ -87,7 +87,7 @@
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fbfcf9;
+  background: var(--canvas);
   font-size: 12px;
 }
 .training-diff-head {
@@ -97,12 +97,12 @@
   gap: 4px 12px;
 }
 .training-diff-head span {
-  color: #6b7566;
+  color: var(--ink-secondary);
   font-size: 11px;
 }
 .diff-note {
   margin: 8px 0 0;
-  color: #5d6858;
+  color: var(--ink-secondary);
 }
 .diff-section h4 {
   margin: 12px 0 6px;
@@ -110,7 +110,7 @@
 }
 .diff-section h4 small {
   font-weight: 400;
-  color: #6b7566;
+  color: var(--ink-secondary);
   margin-left: 6px;
 }
 .diff-section ul {
@@ -129,8 +129,8 @@
   line-height: 1.5;
 }
 .diff-added {
-  background: #edf4e5;
-  color: #2f5226;
+  background: var(--brand-soft);
+  color: var(--ink);
 }
 .diff-removed {
   background: #fbefec;
@@ -153,10 +153,10 @@
   margin-bottom: 12px;
   font-size: 12px;
   line-height: 1.5;
-  color: #56614f;
+  color: var(--ink-secondary);
 }
 .training-graph-summary strong {
-  color: #23362a;
+  color: var(--ink);
 }
 .graph-legend {
   display: inline-flex;
@@ -188,7 +188,7 @@
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fcfdfa;
+  background: var(--canvas);
 }
 .tg-heading,
 .tg-columns {
@@ -199,7 +199,7 @@
   line-height: 22px;
   letter-spacing: 1.4px;
   text-transform: uppercase;
-  color: #59714a;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 .tg-heading {
@@ -211,8 +211,8 @@
 .tg-group-title > span {
   padding: 0 6px;
   border-radius: 999px;
-  background: #e9eedf;
-  color: #4d6340;
+  background: var(--accent);
+  color: var(--ink-secondary);
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;
@@ -234,9 +234,9 @@
   min-width: 0;
   margin: 0;
   padding: 0 12px 0 10px;
-  border: 1px solid #dde4d4;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f6f8f2;
+  background: var(--brand-soft);
   line-height: 1.3;
 }
 .tg-source.is-unused,
@@ -261,13 +261,13 @@
   line-height: 1;
 }
 .tg-marker {
-  background: #3f6433;
+  background: var(--brand);
   color: #fff;
 }
 .tg-source.is-unused .tg-marker {
-  border: 1px solid #c7d0bd;
+  border: 1px solid var(--line-strong);
   background: #fff;
-  color: #6f7a67;
+  color: var(--muted);
 }
 .tg-source-text {
   display: flex;
@@ -284,11 +284,11 @@
 .tg-source-text strong {
   font-size: 12px;
   font-weight: 600;
-  color: #23362a;
+  color: var(--ink);
 }
 .tg-source-text small {
   font-size: 10.5px;
-  color: #636f5b;
+  color: var(--ink-secondary);
 }
 .tg-connectors {
   display: block;
@@ -296,22 +296,22 @@
 }
 .tg-connector {
   fill: none;
-  stroke: #9db58a;
+  stroke: var(--muted);
   stroke-width: 1.5;
 }
 .tg-connector.is-unused {
-  stroke: #c9cfc2;
+  stroke: var(--muted);
   stroke-dasharray: 3 3;
 }
 .tg-arrow {
-  fill: #9db58a;
+  fill: var(--muted);
 }
 
 /* The rules: a rail the connectors arrive at, then one compact row per rule. */
 .tg-rules {
   min-width: 0;
   padding-left: 16px;
-  border-left: 2px solid #dbe5cf;
+  border-left: 2px solid var(--line);
 }
 .tg-columns,
 .tg-rule {
@@ -336,13 +336,13 @@
   font-size: 11px;
   font-weight: 700;
   line-height: 20px;
-  color: #2f4a2f;
+  color: var(--ink);
 }
 .tg-group-title small {
   margin-left: 4px;
   font-size: 11px;
   font-weight: 400;
-  color: #66725e;
+  color: var(--ink-secondary);
 }
 /* Exclusions are a tinted block of their own: meeting one disqualifies, so they read apart. */
 .tg-group.is-exclusions {
@@ -367,7 +367,7 @@
   min-height: 36px;
   margin: 0;
   padding: 6px 0;
-  border-top: 1px solid #eef1e9;
+  border-top: 1px solid var(--line);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -379,8 +379,8 @@
   place-items: center;
   height: 22px;
   border-radius: 6px;
-  background: #e9f1df;
-  color: #3f6433;
+  background: var(--accent);
+  color: var(--brand);
   font-size: 10.5px;
   font-weight: 700;
 }
@@ -393,7 +393,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: #23362a;
+  color: var(--ink);
 }
 .tg-links {
   display: flex;
@@ -402,13 +402,13 @@
   min-width: 0;
 }
 .tg-links i {
-  border: 1px solid #d5dccd;
+  border: 1px solid var(--line-strong);
   background: #fff;
-  color: #9aa591;
+  color: var(--muted);
 }
 .tg-links i.is-on {
-  border-color: #3f6433;
-  background: #3f6433;
+  border-color: var(--brand);
+  background: var(--brand);
   color: #fff;
 }
 .tg-rule.is-exclusion .tg-links i.is-on {
@@ -422,7 +422,7 @@
 }
 .tg-links small {
   font-size: 11px;
-  color: #5b6655;
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 .tg-outcome {
@@ -434,7 +434,7 @@
 .tg-outcome.is-pending {
   font-size: 11px;
   font-style: italic;
-  color: #6f7a67;
+  color: var(--muted);
 }
 .tg-bar {
   display: flex;
@@ -443,7 +443,7 @@
   height: 10px;
   overflow: hidden;
   border-radius: 999px;
-  background: #eef1e9;
+  background: var(--surface-subtle);
 }
 .tg-bar i {
   display: block;
@@ -464,11 +464,11 @@
 }
 .tg-bar .is-meets,
 .graph-legend .is-meets {
-  background: #4f7d3f;
+  background: var(--brand);
 }
 .tg-bar .is-not,
 .graph-legend .is-not {
-  background: #a8b0a2;
+  background: var(--brand);
 }
 .tg-bar .is-unable,
 .graph-legend .is-unable {
@@ -479,10 +479,10 @@
   background: #c0685c;
 }
 .tg-counts .is-meets {
-  color: #3f6a31;
+  color: var(--brand);
 }
 .tg-counts .is-not {
-  color: #66705f;
+  color: var(--ink-secondary);
 }
 .tg-counts .is-unable {
   color: #8a6a24;
@@ -494,15 +494,15 @@
   margin: 0 0 6px;
   padding: 9px 12px;
   border-radius: 8px;
-  background: #f4f6f0;
+  background: var(--surface-subtle);
   font-size: 12px;
   line-height: 1.5;
-  color: #56614f;
+  color: var(--ink-secondary);
 }
 .tg-empty {
   margin: 0;
   font-size: 12px;
-  color: #6f7a67;
+  color: var(--muted);
 }
 .tg-toggle {
   margin-top: 8px;
@@ -537,7 +537,7 @@
   .tg-rules {
     padding: 14px 0 0;
     border-left: 0;
-    border-top: 2px solid #dbe5cf;
+    border-top: 2px solid var(--line);
   }
 }
 /* Phone: sources shrink to numbered chips; each rule takes two lines, its outcome and sources
@@ -605,7 +605,7 @@
 .graph-table summary {
   cursor: pointer;
   font-weight: 600;
-  color: #4c6a3d;
+  color: var(--brand);
 }
 .graph-table-scroll {
   max-width: 100%;
@@ -621,7 +621,7 @@
 .graph-table th,
 .graph-table td {
   padding: 7px 8px;
-  border-bottom: 1px solid #edf0e7;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
   font-weight: 400;
@@ -630,7 +630,7 @@
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.6px;
-  color: #59714a;
+  color: var(--ink-secondary);
 }
 .graph-table tbody th {
   font-weight: 600;

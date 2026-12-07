@@ -26,8 +26,8 @@
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: #eef4e6;
-  color: #55744a;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .needs-setup .mailbox-status-icon {
   background: #f6eed8;
@@ -44,7 +44,7 @@
   font-weight: 650;
   letter-spacing: 1px;
   text-transform: uppercase;
-  color: #74826b;
+  color: var(--muted);
 }
 .mailbox-status-text strong {
   display: block;
@@ -55,13 +55,13 @@
 }
 .mailbox-status-text strong span {
   font-weight: 450;
-  color: #56654f;
+  color: var(--ink-secondary);
 }
 .mailbox-status-text p {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.5;
-  color: #56654f;
+  color: var(--ink-secondary);
   overflow-wrap: anywhere;
 }
 .needs-setup .mailbox-status-text p {

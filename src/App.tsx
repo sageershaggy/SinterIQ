@@ -22,15 +22,26 @@ import {
 } from 'lucide-react';
 import type { Project, User } from '../shared/types';
 import { shortBuild, type BuildInfo } from '../shared/build';
+import {
+  defaultNavGroupState,
+  ensureGroupExpanded,
+  resolveSelectedProjectId,
+  selectedProjectStorageKey,
+  switchProjectHash,
+  visibleNavGroups,
+  type NavGroupId,
+  type ProjectChildView,
+} from '../shared/project-nav';
 import { api, date, json } from './api';
 import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
-import { HeaderQuote } from './Shell';
+import { ProjectSwitcher } from './ProjectSwitcher';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { readRoute, type View } from './navigation';
+import './Shell.css';
 const Training = lazy(() => import('./Training'));
 const Leads = lazy(() => import('./Leads'));
 const Funnels = lazy(() => import('./Funnels'));
@@ -54,6 +65,70 @@ function loadBuild() {
   return buildRequest;
 }
 
+const navGroupsStorageKey = 'innovista_nav_groups';
+
+function readStoredProjectId(userId: number): number | null {
+  try {
+    const raw = window.localStorage.getItem(selectedProjectStorageKey(userId));
+    if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
+    return Number(raw);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredProjectId(userId: number, projectId: number | null) {
+  try {
+    const key = selectedProjectStorageKey(userId);
+    if (projectId === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, String(projectId));
+  } catch {
+    // Ignore storage errors (e.g. restricted browser contexts).
+  }
+}
+
+function readNavGroupState(initialView: View): Record<NavGroupId, boolean> {
+  let state: Record<NavGroupId, boolean> = { ...defaultNavGroupState };
+  try {
+    const raw = window.localStorage.getItem(navGroupsStorageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<NavGroupId, unknown>>;
+      state = {
+        prospecting:
+          typeof parsed.prospecting === 'boolean'
+            ? parsed.prospecting
+            : defaultNavGroupState.prospecting,
+        outreach:
+          typeof parsed.outreach === 'boolean' ? parsed.outreach : defaultNavGroupState.outreach,
+        knowledge:
+          typeof parsed.knowledge === 'boolean' ? parsed.knowledge : defaultNavGroupState.knowledge,
+      };
+    }
+  } catch {
+    // Fall back to all groups open.
+  }
+  return ensureGroupExpanded(state, initialView);
+}
+
+function writeNavGroupState(state: Record<NavGroupId, boolean>) {
+  try {
+    window.localStorage.setItem(navGroupsStorageKey, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+const navIcons: Record<ProjectChildView, typeof ScanLine> = {
+  leads: ScanLine,
+  review: ShieldCheck,
+  signals: Radio,
+  calls: PhoneCall,
+  funnels: GitBranch,
+  mailbox: Mail,
+  training: BookOpen,
+  activity: History,
+};
+
 export default function App({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
   const [build, setBuild] = useState<BuildInfo>();
   const [projects, setProjects] = useState<Project[]>([]),
@@ -61,9 +136,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     [error, setError] = useState('');
   const [route, setRoute] = useState(readRoute);
   const [view, setView] = useState<View>(route.view),
-    [selected, setSelected] = useState<number | null>(route.projectId),
-    [expanded, setExpanded] = useState<number[]>([]),
-    [projectsOpen, setProjectsOpen] = useState(true);
+    [selected, setSelected] = useState<number | null>(
+      () => route.projectId ?? readStoredProjectId(user.id),
+    ),
+    [navGroups, setNavGroups] = useState<Record<NavGroupId, boolean>>(() =>
+      readNavGroupState(route.view),
+    );
   const [newProject, setNewProject] = useState(false),
     [editProject, setEditProject] = useState(false),
     [menu, setMenu] = useState(false),
@@ -71,6 +149,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   const [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState('');
   const project = projects.find((p) => p.id === selected);
+  const routeProject =
+    route.projectId !== null ? projects.find((p) => p.id === route.projectId) : undefined;
+  const activeProject = view === 'projects' || view === 'settings' ? project : routeProject;
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
     ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
@@ -85,17 +166,27 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       const next = readRoute();
       setRoute(next);
       setView(next.view);
-      setSelected(next.projectId);
-      if (next.projectId) {
-        setExpanded((ids) => (ids.includes(next.projectId!) ? ids : [...ids, next.projectId!]));
-        setProjectsOpen(true);
-      }
+      setNavGroups((prev) => {
+        const updated = ensureGroupExpanded(prev, next.view);
+        if (updated !== prev) writeNavGroupState(updated);
+        return updated;
+      });
       setMenu(false);
     };
     sync();
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
+  useEffect(() => {
+    if (loading) return;
+    const fallback =
+      selected !== null && selected !== route.projectId
+        ? selected
+        : readStoredProjectId(user.id);
+    const resolved = resolveSelectedProjectId(route.projectId, fallback, projects);
+    if (resolved !== selected) setSelected(resolved);
+    writeStoredProjectId(user.id, resolved);
+  }, [loading, projects, route.projectId, selected, user.id]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, selected, route.leadId]);
@@ -123,47 +214,56 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     const timer = setTimeout(() => setNotice(''), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
-  /** Opening a project selects it and expands its section, leaving others as they were. */
+  function handleLogout() {
+    writeStoredProjectId(user.id, null);
+    onLogout().catch((e) => setError(e.message));
+  }
+  /** Opening a project selects it and jumps to its Overview. */
   function open(p: Project) {
-    window.location.hash = `projects/${p.id}/overview`;
     setSelected(p.id);
+    writeStoredProjectId(user.id, p.id);
+    window.location.hash = `projects/${p.id}/overview`;
     setView('overview');
-    setExpanded((ids) => (ids.includes(p.id) ? ids : [...ids, p.id]));
     setMenu(false);
   }
-  /** Expansion is independent of selection, so several projects can be open at once. */
-  function toggleExpanded(id: number) {
-    setExpanded((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]));
+  /** Switching projects from the top-right switcher keeps the active view and clears leadId. */
+  function switchProject(p: Project) {
+    const hash = switchProjectHash(p.id, view, user.role);
+    setSelected(p.id);
+    writeStoredProjectId(user.id, p.id);
+    window.location.hash = hash;
+    setView(readRoute('#' + hash).view);
+    setMenu(false);
+  }
+  function toggleNavGroup(groupId: NavGroupId) {
+    setNavGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      writeNavGroupState(next);
+      return next;
+    });
   }
   function navigate(next: View) {
-    window.location.hash =
-      next === 'projects' || next === 'settings' ? next : `projects/${selected}/${next}`;
+    if (next === 'projects' || next === 'settings') {
+      window.location.hash = next;
+      setView(next);
+      setMenu(false);
+      return;
+    }
+    const targetId = selected;
+    if (!targetId) return;
+    window.location.hash = `projects/${targetId}/${next}`;
     setView(next);
+    setNavGroups((prev) => {
+      const updated = ensureGroupExpanded(prev, next);
+      if (updated !== prev) writeNavGroupState(updated);
+      return updated;
+    });
     setMenu(false);
   }
-  /** Jump straight to a section of a project that is not the active one. */
-  function navigateTo(p: Project, next: View) {
-    window.location.hash = `projects/${p.id}/${next}`;
-    setSelected(p.id);
-    setView(next);
-    setMenu(false);
-  }
-  const ready = project && project.revision === project.trained_revision;
-  // Every mailbox route is administrator-only, so a researcher is never offered a screen
-  // that would answer 403.
-  const nav = (
-    [
-      { id: 'overview', label: 'Project overview', icon: LayoutGrid },
-      { id: 'training', label: 'Training library', icon: BookOpen },
-      { id: 'leads', label: 'Lead research', icon: ScanLine },
-      { id: 'signals', label: 'Signals', icon: Radio },
-      { id: 'review', label: 'Review queue', icon: ShieldCheck },
-      { id: 'calls', label: 'Calls', icon: PhoneCall },
-      { id: 'funnels', label: 'Email funnels', icon: GitBranch },
-      { id: 'mailbox', label: 'Mailbox', icon: Mail },
-      { id: 'activity', label: 'Research history', icon: History },
-    ] as const
-  ).filter((item) => item.id !== 'mailbox' || user.role === 'admin');
+  const ready = activeProject && activeProject.revision === activeProject.trained_revision;
+  const sidebarProjectReady = project && project.revision === project.trained_revision;
+  const groups = visibleNavGroups(user.role);
+  const onProjectView = view !== 'projects' && view !== 'settings';
   const headings: Record<View, string> = {
     projects: 'Your workspace',
     overview: 'Project overview',
@@ -188,88 +288,156 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       )}
       <aside className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
         <Brand />
-        {/* A plain line, not a control: there is one workspace, so nothing to switch. */}
-        <p className="workspace-line">
-          <strong>Research workspace</strong> <span>Team workspace</span>
-        </p>
-        <span className="nav-caption">WORKSPACE</span>
-        <nav aria-label="Workspace">
-          {/* "All projects" opens its page and drops down every project beneath it. */}
-          <div className={'all-projects-row' + (view === 'projects' ? ' is-active' : '')}>
-            <button
-              className={'nav-item ' + (view === 'projects' ? 'active' : '')}
-              onClick={() => {
-                navigate('projects');
-                setProjectsOpen(true);
-              }}
-            >
-              <FolderOpen size={18} />
-              All projects<span className="nav-count">{projects.length}</span>
-            </button>
-            <button
-              className="project-nav-toggle"
-              aria-expanded={projectsOpen}
-              aria-controls="sidebar-projects"
-              aria-label={(projectsOpen ? 'Hide' : 'Show') + ' the list of projects'}
-              onClick={() => setProjectsOpen((value) => !value)}
-            >
-              <ChevronDown size={14} className={projectsOpen ? 'is-open' : ''} />
-            </button>
-          </div>
-        </nav>
-        <div
-          className="project-nav sidebar-projects"
-          id="sidebar-projects"
-          hidden={!projectsOpen}
-          aria-label="Projects"
-          role="group"
-        >
-          {!projects.length && !loading && (
-            <p className="sidebar-projects-empty">No projects yet</p>
-          )}
-          {projects.map((p) => {
-            // Each project owns its own section, rendered inside its group rather than
-            // after the list, and expands independently of which project is active.
-            const isOpen = expanded.includes(p.id);
-            const isActive = p.id === selected && view !== 'projects';
-            return (
-              <div key={p.id} className="project-nav-group">
-                <div className={'project-nav-item ' + (isActive ? 'selected-project' : '')}>
-                  <button className="project-nav-name" onClick={() => open(p)}>
-                    <span className="project-dot" />
-                    {p.name}
-                  </button>
-                  <button
-                    className="project-nav-toggle"
-                    aria-expanded={isOpen}
-                    aria-label={(isOpen ? 'Collapse ' : 'Expand ') + p.name}
-                    onClick={() => toggleExpanded(p.id)}
+        <div className="sidebar-scroll">
+          {project ? (
+            <nav className="sidebar-project-nav" aria-label={project.name}>
+              <div className="sidebar-project-context">
+                <span className="sidebar-project-eyebrow">PROJECT</span>
+                <strong className="sidebar-project-title" title={project.name}>
+                  {project.name}
+                </strong>
+              </div>
+              <button
+                type="button"
+                className={'nav-item ' + (onProjectView && view === 'overview' ? 'active' : '')}
+                aria-current={onProjectView && view === 'overview' ? 'page' : undefined}
+                onClick={() => navigate('overview')}
+              >
+                <LayoutGrid size={17} aria-hidden="true" />
+                Overview
+              </button>
+              {groups.map((group) => {
+                const isOpen = navGroups[group.id];
+                const hasActiveChild =
+                  onProjectView && group.items.some((item) => item.id === view);
+                const collapsedReviewCount =
+                  !isOpen && group.id === 'prospecting' ? project.review_count : 0;
+                const collapsedTrainingAlert =
+                  !isOpen && group.id === 'knowledge' && !sidebarProjectReady;
+                const panelId = `nav-group-${group.id}`;
+                return (
+                  <div
+                    key={group.id}
+                    className={'nav-group' + (hasActiveChild ? ' has-active' : '')}
                   >
-                    <ChevronDown size={14} className={isOpen ? 'is-open' : ''} />
-                  </button>
-                </div>
-                {isOpen && (
-                  <nav className="sub-nav" aria-label={p.name}>
-                    {nav.map((item) => (
-                      <button
-                        key={item.id}
-                        className={'nav-item ' + (isActive && view === item.id ? 'active' : '')}
-                        onClick={() => navigateTo(p, item.id)}
-                      >
-                        <item.icon size={17} />
-                        {item.label}
-                        {item.id === 'signals' && <NewBadge feature="signals" />}
-                        {item.id === 'review' && p.review_count > 0 && (
-                          <span className="nav-count">{p.review_count}</span>
+                    <button
+                      type="button"
+                      className="nav-group-toggle"
+                      aria-expanded={isOpen}
+                      aria-controls={panelId}
+                      onClick={() => toggleNavGroup(group.id)}
+                    >
+                      <span>{group.label}</span>
+                      <span className="nav-group-indicators">
+                        {!isOpen && hasActiveChild && (
+                          <span
+                            className="nav-status-dot is-brand"
+                            aria-label="Contains active page"
+                          />
                         )}
+                        {collapsedReviewCount > 0 && (
+                          <span className="nav-count">{collapsedReviewCount}</span>
+                        )}
+                        {collapsedTrainingAlert && (
+                          <span
+                            className="nav-status-dot is-warn"
+                            title="Training needs review"
+                            aria-label="Training needs review"
+                          />
+                        )}
+                        <ChevronDown
+                          size={14}
+                          className={isOpen ? 'is-open' : ''}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </button>
+                    <div id={panelId} className="nav-group-items" hidden={!isOpen}>
+                      {group.items.map((item) => {
+                        const Icon = navIcons[item.id];
+                        const isActive = onProjectView && view === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={'nav-item ' + (isActive ? 'active' : '')}
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => navigate(item.id)}
+                          >
+                            <Icon size={17} aria-hidden="true" />
+                            <span>{item.label}</span>
+                            {item.badge === 'signals-new' && <NewBadge feature="signals" />}
+                            {item.badge === 'review' && project.review_count > 0 && (
+                              <span className="nav-count">{project.review_count}</span>
+                            )}
+                            {item.id === 'training' && !sidebarProjectReady && (
+                              <span
+                                className="nav-status-dot is-warn"
+                                title="Training needs review"
+                                aria-label="Training needs review"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </nav>
+          ) : (
+            !loading && (
+              <div className="sidebar-empty-project">
+                {projects.length === 0 ? (
+                  <>
+                    <p>No projects yet.</p>
+                    {user.role === 'admin' && (
+                      <button
+                        type="button"
+                        className="sidebar-empty-cta"
+                        onClick={() => {
+                          setMenu(false);
+                          setNewProject(true);
+                        }}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        New project
                       </button>
-                    ))}
-                  </nav>
+                    )}
+                  </>
+                ) : (
+                  <p>Pick a project from the top-right switcher to open its tools.</p>
                 )}
               </div>
-            );
-          })}
+            )
+          )}
+
+          <div className="sidebar-divider" role="separator" />
+
+          <span className="nav-caption">WORKSPACE</span>
+          <nav className="sidebar-workspace-nav" aria-label="Workspace">
+            <button
+              type="button"
+              className={'nav-item ' + (view === 'projects' ? 'active' : '')}
+              aria-current={view === 'projects' ? 'page' : undefined}
+              onClick={() => navigate('projects')}
+            >
+              <FolderOpen size={17} aria-hidden="true" />
+              <span>All projects</span>
+              <span className="nav-count">{projects.length}</span>
+            </button>
+            <button
+              type="button"
+              className={'nav-item ' + (view === 'settings' ? 'active' : '')}
+              aria-current={view === 'settings' ? 'page' : undefined}
+              onClick={() => navigate('settings')}
+            >
+              <SettingsIcon size={17} aria-hidden="true" />
+              <span>Workspace settings</span>
+            </button>
+          </nav>
         </div>
+
         {/* The account menu from the header, pinned to the foot of the sidebar as well. */}
         <div className="sidebar-account">
           <AccountMenu
@@ -277,7 +445,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             user={user}
             active={view === 'settings'}
             onSettings={() => navigate('settings')}
-            onLogout={() => onLogout().catch((e) => setError(e.message))}
+            onLogout={handleLogout}
           />
           {build && (
             <small className="build-identity" title={fullBuildText}>
@@ -298,23 +466,30 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             </button>
             <span>Workspace</span>
             <span className="crumb-slash">/</span>
-            {project && view !== 'projects' && view !== 'settings' && (
+            {activeProject && onProjectView && (
               <>
-                <button onClick={() => navigate('overview')}>{project.name}</button>
+                <button onClick={() => navigate('overview')}>{activeProject.name}</button>
                 <span className="crumb-slash">/</span>
               </>
             )}
             <strong>{headings[view]}</strong>
           </div>
-          {view !== 'settings' && <HeaderQuote />}
           <div className="topbar-right">
+            <ProjectSwitcher
+              projects={projects}
+              selected={project ?? null}
+              admin={user.role === 'admin'}
+              onSelect={switchProject}
+              onAllProjects={() => navigate('projects')}
+              onCreateProject={() => setNewProject(true)}
+            />
             <AnalysisIndicator />
             <Notifications refresh={refresh} />
             <AccountMenu
               user={user}
               active={view === 'settings'}
               onSettings={() => navigate('settings')}
-              onLogout={() => onLogout().catch((e) => setError(e.message))}
+              onLogout={handleLogout}
             />
           </div>
         </header>
@@ -331,7 +506,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             <Spinner text="Loading projects…" />
           ) : (
             <Suspense fallback={<Spinner text="Opening workspace…" />}>
-              {selected && !project && view !== 'projects' && view !== 'settings' && (
+              {route.projectId && !routeProject && onProjectView && (
                 <Alert>
                   This project is unavailable.{' '}
                   <button className="text-button" onClick={() => navigate('projects')}>
@@ -367,19 +542,20 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   />
                 </>
               )}
-              {project && view === 'overview' && (
+              {activeProject && view === 'overview' && (
                 <>
                   <div className="page-heading">
                     <div>
                       <span className="eyebrow">
-                        PROJECT / {String(project.id).padStart(2, '0')}
+                        PROJECT / {String(activeProject.id).padStart(2, '0')}
                       </span>
                       <h1>
-                        {project.name}
+                        {activeProject.name}
                         <span className="heading-dot">.</span>
                       </h1>
                       <p>
-                        {project.description || 'Build the context for your next research project.'}
+                        {activeProject.description ||
+                          'Build the context for your next research project.'}
                       </p>
                     </div>
                     <div className="heading-actions">
@@ -397,24 +573,24 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     </div>
                   </div>
                   <div className="project-meta">
-                    <ExternalLink url={project.website} />
-                    <span>Created {date(project.created_at)}</span>
+                    <ExternalLink url={activeProject.website} />
+                    <span>Created {date(activeProject.created_at)}</span>
                     <Badge value={ready ? 'ready' : 'draft'}>
                       {ready
-                        ? 'Training v' + project.active_version + ' ready'
+                        ? 'Training v' + activeProject.active_version + ' ready'
                         : 'Training needs review'}
                     </Badge>
                   </div>
-                  {project.preserved_lead_count > 0 && (
+                  {activeProject.preserved_lead_count > 0 && (
                     <section className="preserved-research-banner">
                       <History size={22} />
                       <div>
                         <h3>Your existing research is here.</h3>
                         <p>
-                          {project.preserved_lead_count} company profiles ·{' '}
-                          {project.preserved_contact_count} saved contacts ·{' '}
-                          {project.preserved_activity_count} earlier research records. Open a lead
-                          to see its previous details and reasoning.
+                          {activeProject.preserved_lead_count} company profiles ·{' '}
+                          {activeProject.preserved_contact_count} saved contacts ·{' '}
+                          {activeProject.preserved_activity_count} earlier research records. Open a
+                          lead to see its previous details and reasoning.
                         </p>
                       </div>
                       <button className="button secondary" onClick={() => navigate('leads')}>
@@ -426,30 +602,34 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   <div className="stat-grid">
                     <Stat
                       label="Total leads"
-                      value={project.lead_count}
+                      value={activeProject.lead_count}
                       detail="In this project"
                       icon={<Users />}
                     />
                     <Stat
                       label="Qualified leads"
-                      value={project.qualified_count}
+                      value={activeProject.qualified_count}
                       detail="Against current training"
                       icon={<Check />}
                     />
                     <Stat
                       label="Awaiting research"
-                      value={project.review_count}
+                      value={activeProject.review_count}
                       detail="Unreviewed, uncertain or outdated"
                       icon={<ScanLine />}
                     />
                     <Stat
                       label="Knowledge sources"
-                      value={project.source_count}
+                      value={activeProject.source_count}
                       detail="Documents, websites and notes"
                       icon={<BookOpen />}
                     />
                   </div>
-                  <ProjectUsage key={project.id} projectId={project.id} refresh={refresh} />
+                  <ProjectUsage
+                    key={activeProject.id}
+                    projectId={activeProject.id}
+                    refresh={refresh}
+                  />
                   {/* Ready training needs no announcement: the badge above says it and the
                       header offers the next step. Only a missing prerequisite earns a line. */}
                   {!ready && (
@@ -462,51 +642,60 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     </div>
                   )}
                   <Activity
-                    projectId={project.id}
+                    projectId={activeProject.id}
                     compact
                     refresh={refresh}
                     onViewAll={() => navigate('activity')}
                   />
                 </>
               )}
-              {project &&
+              {activeProject &&
                 view === 'mailbox' &&
                 (user.role === 'admin' ? (
-                  <Mailbox key={project.id} project={project} notify={setNotice} />
+                  <Mailbox key={activeProject.id} project={activeProject} notify={setNotice} />
                 ) : (
                   <Alert>
-                    The mailbox for {project.name} is managed by administrators. Replies matched to
-                    a company are available on that company’s Email tab.
+                    The mailbox for {activeProject.name} is managed by administrators. Replies
+                    matched to a company are available on that company’s Email tab.
                   </Alert>
                 ))}
-              {project && view === 'signals' && (
-                <Signals key={project.id} project={project} admin={user.role === 'admin'} />
+              {activeProject && view === 'signals' && (
+                <Signals
+                  key={activeProject.id}
+                  project={activeProject}
+                  admin={user.role === 'admin'}
+                />
               )}
-              {project && view === 'calls' && (
-                <Calls key={project.id} project={project} user={user} notify={setNotice} />
+              {activeProject && view === 'calls' && (
+                <Calls
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  notify={setNotice}
+                />
               )}
-              {project && view === 'funnels' && (
+              {activeProject && view === 'funnels' && (
                 <Funnels
-                  key={project.id}
-                  project={project}
+                  key={activeProject.id}
+                  project={activeProject}
                   user={user}
                   notify={setNotice}
                   onSettings={() => navigate('mailbox')}
                 />
               )}
-              {project && view === 'training' && (
+              {activeProject && view === 'training' && (
                 <Training
-                  key={project.id}
-                  project={project}
+                  key={activeProject.id}
+                  project={activeProject}
                   onChange={reload}
                   onEditProject={() => setEditProject(true)}
                   notify={setNotice}
                 />
               )}
-              {project && (view === 'leads' || view === 'review') && (
+              {activeProject && (view === 'leads' || view === 'review') && (
                 <Leads
-                  key={project.id + view}
-                  project={project}
+                  key={activeProject.id + view}
+                  project={activeProject}
                   detailId={route.leadId}
                   detailTab={route.tab}
                   queue={view === 'review'}
@@ -515,12 +704,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   notify={setNotice}
                 />
               )}
-              {project && view === 'activity' && (
+              {activeProject && view === 'activity' && (
                 <ResearchLog
-                  key={project.id}
-                  project={project}
+                  key={activeProject.id}
+                  project={activeProject}
                   refresh={refresh}
-                  activity={<Activity projectId={project.id} refresh={refresh} />}
+                  activity={<Activity projectId={activeProject.id} refresh={refresh} />}
                 />
               )}
               {view === 'settings' && (
@@ -552,8 +741,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             const id = deleting.id;
             setDeleting(null);
             setEditProject(false);
-            setExpanded((ids) => ids.filter((value) => value !== id));
-            if (selected === id) window.location.hash = 'projects';
+            setProjects((prev) => prev.filter((item) => item.id !== id));
+            if (selected === id) {
+              setSelected(null);
+              writeStoredProjectId(user.id, null);
+              window.location.hash = 'projects';
+            }
             reload();
             setNotice(result.name + ' was deleted. A snapshot of the database was saved first.');
           }}
@@ -571,6 +764,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             setEditProject(false);
           }}
           onSaved={(p) => {
+            setProjects((prev) =>
+              prev.some((item) => item.id === p.id)
+                ? prev.map((item) => (item.id === p.id ? p : item))
+                : [p, ...prev],
+            );
             reload();
             open(p);
             setNewProject(false);

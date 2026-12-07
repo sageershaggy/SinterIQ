@@ -22,7 +22,7 @@
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(25, 46, 38, 0.14);
+  box-shadow: var(--shadow-md);
 }
 .archive-menu-list > button {
   display: flex;
@@ -39,7 +39,7 @@
 }
 .archive-menu-list > button svg {
   flex-shrink: 0;
-  color: #5d6a58;
+  color: var(--ink-secondary);
 }
 .archive-menu-list > button:hover,
 .archive-menu-list > button:focus-visible {
@@ -51,7 +51,7 @@
 }
 .archive-menu-count {
   font-variant-numeric: tabular-nums;
-  color: #5d6a58;
+  color: var(--ink-secondary);
 }
 /* On a phone the heading actions wrap to the left edge, so the menu opens rightwards. */
 @media (max-width: 560px) {

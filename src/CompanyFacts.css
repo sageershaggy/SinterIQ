@@ -26,13 +26,13 @@
   font-size: 10px;
   font-weight: 650;
   line-height: 1.6;
-  background: #e5f0d8;
-  color: #2f5224;
+  background: var(--accent);
+  color: var(--ink);
   white-space: nowrap;
 }
 .fact-verified svg {
   flex-shrink: 0;
-  color: #3d6b2f;
+  color: var(--brand);
 }
 .fact-disclosure {
   margin-top: 5px;
@@ -47,7 +47,7 @@
   line-height: 1.6;
   cursor: pointer;
   font-weight: 600;
-  color: #56614f;
+  color: var(--ink-secondary);
 }
 .fact-disclosure + .fact-disclosure {
   border-top: 0;
@@ -55,9 +55,9 @@
 .fact-disclosure[open] > div {
   margin: 6px 0 2px;
   padding: 8px 11px;
-  border-left: 3px solid #cfe0bd;
-  background: #fafbf7;
-  color: #56614f;
+  border-left: 3px solid var(--line-strong);
+  background: var(--canvas);
+  color: var(--ink-secondary);
 }
 .company-card .fact-disclosure p {
   margin: 0;
@@ -73,7 +73,7 @@
   margin-top: 8px;
 }
 .fact-original[open] > div {
-  border-left-color: #e2e5dc;
+  border-left-color: var(--line);
 }
 .company-card .fact-original-note {
   margin-top: 2px;

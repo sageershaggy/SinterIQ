@@ -33,12 +33,12 @@
   color: var(--green);
 }
 .campaign-option:hover {
-  border-color: #a3b891;
+  border-color: var(--line-strong);
 }
 .campaign-option.is-selected {
   border-color: var(--green);
-  box-shadow: 0 0 0 3px rgba(49, 90, 63, 0.1);
-  background: #fbfcf8;
+  box-shadow: var(--focus-ring);
+  background: var(--canvas);
 }
 .campaign-option.is-blocked {
   cursor: not-allowed;
@@ -50,7 +50,7 @@
   height: 16px;
   margin: 2px 0 0;
   padding: 0;
-  accent-color: #567845;
+  accent-color: var(--brand);
 }
 .campaign-option-body {
   display: flex;
@@ -84,7 +84,7 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #eaf2df;
+  background: var(--brand-soft);
   color: var(--green);
   font-size: 10px;
   font-weight: 650;

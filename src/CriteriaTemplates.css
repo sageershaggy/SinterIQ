@@ -13,11 +13,11 @@
   cursor: pointer;
 }
 .criteria-template:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .criteria-template.is-chosen {
   border-color: var(--green);
-  background: #f7faf2;
+  background: var(--brand-soft);
   box-shadow: inset 0 0 0 1px var(--green);
 }
 .criteria-template input {
@@ -31,7 +31,7 @@
 .criteria-template small {
   display: block;
   margin-top: 3px;
-  color: #5f6a58;
+  color: var(--ink-secondary);
   font-size: 12px;
   line-height: 1.45;
 }
