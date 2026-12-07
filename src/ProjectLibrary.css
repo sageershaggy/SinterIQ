@@ -129,9 +129,9 @@
   letter-spacing: -0.5px;
 }
 .plib-monogram.is-starter {
-  background: #edeadf;
-  border-color: #e5e1d1;
-  color: #5f5b3c;
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--ink-secondary);
 }
 /* Status and the menu share the top-right corner, on one line. */
 .plib-card-flags {

@@ -119,18 +119,24 @@
   box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
 }
 
-.project-switcher-search input {
+.project-switcher .project-switcher-search input[type='search'] {
   width: 100%;
   min-width: 0;
   padding: 7px 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--ink, #0f172a);
   font-size: 12.5px;
   outline: none;
 }
 
-.project-switcher-search input:focus-visible {
+.project-switcher .project-switcher-search input[type='search']:hover,
+.project-switcher .project-switcher-search input[type='search']:focus,
+.project-switcher .project-switcher-search input[type='search']:focus-visible {
+  border: 0;
+  box-shadow: none;
   outline: none;
 }
 
@@ -207,7 +213,7 @@
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--surface-subtle, #f1f5f9);
-  color: var(--muted, #64748b);
+  color: #475569;
   font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -280,7 +286,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--surface-subtle, #f1f5f9);
-  color: var(--muted, #64748b);
+  color: #475569;
   font-size: 11px;
   font-weight: 600;
 }

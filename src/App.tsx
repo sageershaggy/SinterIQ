@@ -166,7 +166,6 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       const next = readRoute();
       setRoute(next);
       setView(next.view);
-      if (next.projectId !== null) setSelected(next.projectId);
       setNavGroups((prev) => {
         const updated = ensureGroupExpanded(prev, next.view);
         if (updated !== prev) writeNavGroupState(updated);
@@ -180,11 +179,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   }, []);
   useEffect(() => {
     if (loading) return;
-    const resolved = resolveSelectedProjectId(
-      route.projectId,
-      selected ?? readStoredProjectId(user.id),
-      projects,
-    );
+    const fallback =
+      selected !== null && selected !== route.projectId
+        ? selected
+        : readStoredProjectId(user.id);
+    const resolved = resolveSelectedProjectId(route.projectId, fallback, projects);
     if (resolved !== selected) setSelected(resolved);
     writeStoredProjectId(user.id, resolved);
   }, [loading, projects, route.projectId, selected, user.id]);
