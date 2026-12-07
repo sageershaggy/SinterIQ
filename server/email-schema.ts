@@ -42,6 +42,7 @@ export function installEmailSchema(db: DB) {
   };
   // Every existing funnel keeps stopping on a reply, which is what it always did.
   add('funnels', 'stop_on_reply', 'INTEGER NOT NULL DEFAULT 1');
+  add('funnels', 'skip_weekends', 'INTEGER NOT NULL DEFAULT 1');
   add('funnels', 'fit_band', "TEXT NOT NULL DEFAULT 'ANY'");
   // Per-enrollment send times the author chose when the first message went out by hand.
   add('funnel_enrollments', 'schedule_json', "TEXT NOT NULL DEFAULT ''");
