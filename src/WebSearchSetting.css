@@ -22,7 +22,7 @@
   height: 16px;
   margin: 3px 0 0;
   padding: 0;
-  accent-color: #567845;
+  accent-color: var(--brand);
 }
 .web-search-text {
   display: flex;
@@ -48,7 +48,7 @@
   margin: 0 0 0 26px;
   font-size: 12px;
   line-height: 1.45;
-  color: #6c7564;
+  color: var(--ink-secondary);
 }
 @media (max-width: 640px) {
   .web-search-toggle {

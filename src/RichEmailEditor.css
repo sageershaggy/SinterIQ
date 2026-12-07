@@ -2,14 +2,14 @@
 .rte {
   display: flex;
   flex-direction: column;
-  border: 1px solid #dfe4d9;
+  border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
   min-width: 0;
 }
 .rte:focus-within {
-  border-color: #a3b891;
-  box-shadow: 0 0 0 3px rgba(49, 90, 63, 0.08);
+  border-color: var(--line-strong);
+  box-shadow: var(--focus-ring);
 }
 .rte-toolbar {
   display: flex;
@@ -18,7 +18,7 @@
   gap: 2px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
-  background: #fafbf7;
+  background: var(--canvas);
   border-radius: 10px 10px 0 0;
 }
 .rte-tool {
@@ -32,16 +32,16 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 600;
 }
 .rte-tool:hover {
-  background: #eef2e8;
+  background: var(--surface-subtle);
 }
 .rte-tool.is-on {
-  background: #e3ebd8;
-  border-color: #cbd8bd;
+  background: var(--accent);
+  border-color: var(--line-strong);
   color: var(--forest);
 }
 .rte-tool-wide {
@@ -71,7 +71,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
-  box-shadow: 0 8px 24px #1d302b1f;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 .rte-menu button {
   text-align: left;
@@ -84,7 +84,7 @@
   color: var(--ink);
 }
 .rte-menu button:hover {
-  background: #f1f5ec;
+  background: var(--brand-soft);
 }
 .rte-linkbar {
   display: flex;
@@ -93,7 +93,7 @@
   gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-  background: #f7f9f3;
+  background: var(--brand-soft);
 }
 .rte-linkbar label {
   flex: 1;
@@ -117,7 +117,7 @@
 }
 .rte-surface:empty::before {
   content: attr(data-placeholder);
-  color: #9aa294;
+  color: var(--muted);
 }
 .rte-surface p {
   margin: 0 0 12px;

@@ -4,7 +4,7 @@
   min-height: 18px;
   font-size: 12px;
   font-weight: 400;
-  color: #5f6a58;
+  color: var(--ink-secondary);
   line-height: 1.45;
 }
 .ai-provider .ai-note-ok,
@@ -14,7 +14,7 @@
   align-items: flex-start;
 }
 .ai-provider .ai-note-ok {
-  color: #2f6b3e;
+  color: var(--brand);
 }
 .ai-provider .ai-note-error {
   color: #a13a2c;
@@ -54,23 +54,23 @@
   padding: 11px 13px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fafaf6;
+  background: var(--canvas);
   font-size: 13px;
   line-height: 1.45;
-  color: #4b5545;
+  color: var(--ink-secondary);
 }
 .ai-connection svg {
   flex: none;
   margin-top: 1px;
 }
 .ai-connection small {
-  color: #6c7564;
+  color: var(--ink-secondary);
   font-size: 12px;
 }
 .ai-connection.is-ok {
-  border-color: #b9d3b6;
-  background: #f3f8f1;
-  color: #2f5b37;
+  border-color: var(--line-strong);
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .ai-connection.is-error {
   border-color: #e3bdb3;

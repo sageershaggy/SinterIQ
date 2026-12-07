@@ -6,7 +6,7 @@
   padding: 2px 0;
   font-size: 11px;
   font-weight: 600;
-  color: #4c6a3d;
+  color: var(--brand);
 }
 .lead-import details + details {
   border-top: 0;
@@ -19,8 +19,8 @@
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f8faf3;
-  color: #5d6a58;
+  background: var(--canvas);
+  color: var(--ink-secondary);
 }
 .import-file > span {
   display: flex;
@@ -55,7 +55,7 @@
 }
 .import-problems {
   font-size: 11px;
-  color: #6f7660;
+  color: var(--ink-secondary);
 }
 .import-problems ul,
 .import-rows {
@@ -75,9 +75,9 @@
   align-items: flex-start;
   gap: 10px;
   padding: 12px 14px;
-  border: 1px solid #dbe9c9;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f4f7ed;
+  background: var(--brand-soft);
   cursor: pointer;
 }
 .import-screen-option input {
@@ -101,7 +101,7 @@
   font-weight: 400;
   font-size: 11px;
   line-height: 1.5;
-  color: #6c7659;
+  color: var(--ink-secondary);
 }
 .import-progress {
   display: flex;
@@ -132,12 +132,12 @@
 .import-progress-bar > span {
   display: block;
   height: 100%;
-  background: #567845;
+  background: var(--brand);
   transition: width 0.3s ease;
 }
 .import-progress small {
   font-size: 11px;
-  color: #6f7660;
+  color: var(--ink-secondary);
 }
 .import-screen-status {
   display: flex;
@@ -164,7 +164,7 @@
 }
 .import-group.is-pass,
 .import-group.is-ready {
-  border-left-color: #8bb06f;
+  border-left-color: var(--brand);
 }
 .import-group.is-unclear {
   border-left-color: #d8b864;
@@ -173,7 +173,7 @@
   border-left-color: #c98276;
 }
 .import-group.is-duplicate {
-  border-left-color: #b9c2b1;
+  border-left-color: var(--line-strong);
 }
 .import-group-head {
   display: flex;
@@ -191,12 +191,12 @@ label.import-group-head {
   font-size: 12px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-  color: #5d6a58;
+  color: var(--ink-secondary);
 }
 .import-group > small {
   font-size: 11px;
   line-height: 1.5;
-  color: #717668;
+  color: var(--muted);
 }
 .import-also {
   font-weight: 550;
@@ -207,7 +207,7 @@ label.import-group-head {
   flex-direction: column;
   gap: 2px;
   padding: 6px 0;
-  border-top: 1px solid #f0f2ec;
+  border-top: 1px solid var(--line);
   font-size: 11px;
   color: var(--ink);
 }
@@ -215,11 +215,11 @@ label.import-group-head {
   border-top: 0;
 }
 .import-row-reason {
-  color: #59644f;
+  color: var(--ink-secondary);
 }
 .import-rows small {
   font-size: 10px;
-  color: #7a8273;
+  color: var(--muted);
 }
 .import-next {
   display: flex;
@@ -227,10 +227,10 @@ label.import-group-head {
   align-items: center;
   gap: 10px 12px;
   padding: 14px;
-  border: 1px solid #dbe9c9;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f4f7ed;
-  color: #4a703d;
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 .import-next > span {
   display: flex;
@@ -246,7 +246,7 @@ label.import-group-head {
 .import-next small {
   font-size: 11px;
   line-height: 1.5;
-  color: #6c7659;
+  color: var(--ink-secondary);
 }
 .import-result > strong {
   overflow-wrap: anywhere;

@@ -14,7 +14,7 @@
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #f7f9f3;
+  background: var(--brand-soft);
 }
 .compose-campaign {
   display: flex;
@@ -34,7 +34,7 @@
   font-size: 9px;
   letter-spacing: 1.4px;
   font-weight: 650;
-  color: #65755b;
+  color: var(--ink-secondary);
 }
 .compose-campaign strong {
   font-size: 14px;
@@ -65,7 +65,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
-  box-shadow: 0 10px 30px #1d302b24;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
 }
 .compose-template-group {
   display: block;
@@ -74,7 +74,7 @@
   letter-spacing: 1.4px;
   font-weight: 650;
   text-transform: uppercase;
-  color: #65755b;
+  color: var(--ink-secondary);
 }
 .compose-template-menu button {
   display: flex;
@@ -89,7 +89,7 @@
   color: var(--ink);
 }
 .compose-template-menu button:hover {
-  background: #f1f5ec;
+  background: var(--brand-soft);
 }
 .compose-template-menu strong {
   font-size: 13px;
@@ -120,12 +120,12 @@
   align-items: center;
   min-height: 40px;
   padding: 0 12px;
-  border: 1px dashed #dfe4d9;
+  border: 1px dashed var(--line);
   border-radius: 7px;
-  background: #fafbf7;
+  background: var(--canvas);
   font-size: 13px;
   font-weight: 500;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   overflow-wrap: anywhere;
 }
 .compose-attachments {
@@ -155,7 +155,7 @@
   border-radius: 999px;
   background: #fff;
   font-size: 12px;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
 }
 .compose-files a {
   color: var(--ink);
@@ -184,9 +184,9 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border: 1px solid #cbd8bd;
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: #f7faf2;
+  background: var(--brand-soft);
 }
 .ai-suggestion-head {
   display: flex;
@@ -300,9 +300,9 @@
   align-items: flex-start;
   gap: 14px;
   padding: 18px;
-  border: 1px solid #cbd8bd;
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
-  background: #f5f9ef;
+  background: var(--brand-soft);
   color: var(--green);
 }
 .composer-sent > div {

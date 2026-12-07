@@ -11,14 +11,14 @@
   white-space: nowrap;
 }
 .call-pill-none {
-  background: #f2f3ef;
-  border-color: #e5e8df;
-  color: #6d7669;
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
 }
 .call-pill-connected {
-  background: #e9f3e4;
-  border-color: #c9e0bf;
-  color: #2f5e36;
+  background: var(--brand-soft);
+  border-color: var(--success-border);
+  color: var(--brand);
 }
 .call-pill-no_answer {
   background: #eef1f4;
@@ -31,9 +31,9 @@
   color: #7a5a1d;
 }
 .call-pill-interested {
-  background: #dff0d6;
-  border-color: #b7d9a7;
-  color: #285a2d;
+  background: var(--accent);
+  border-color: var(--success-border);
+  color: var(--brand);
 }
 .call-pill-not_interested {
   background: #fbeceb;
@@ -46,9 +46,9 @@
   color: #85501a;
 }
 .call-pill-meeting_booked {
-  background: #e1f1ec;
-  border-color: #b5dacd;
-  color: #1f5b4a;
+  background: var(--brand-soft);
+  border-color: var(--line-strong);
+  color: var(--ink);
 }
 .call-pill-wrong_contact {
   background: #f5edeb;
@@ -72,7 +72,7 @@
   margin-bottom: 9px;
   font-size: 11px;
   font-weight: 550;
-  color: #59644f;
+  color: var(--ink-secondary);
 }
 .call-status-options > div {
   display: flex;
@@ -85,10 +85,10 @@
   align-items: center;
   gap: 7px;
   padding: 9px 13px;
-  border: 1px solid #dfe4d9;
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: #fff;
-  color: #4d5a4d;
+  color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
   cursor: pointer;
@@ -97,7 +97,7 @@
     background 0.15s;
 }
 .call-status-option:hover {
-  border-color: #b5c3aa;
+  border-color: var(--line-strong);
 }
 .call-status-option input {
   position: absolute;
@@ -107,7 +107,7 @@
   pointer-events: none;
 }
 .call-status-option:focus-within {
-  outline: 2px solid #9cb982;
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 .call-status-option.is-selected {
