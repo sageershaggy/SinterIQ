@@ -66,7 +66,19 @@ export function withOpenPixel(html: string, url: string) {
   return end === -1 ? html + image : html.slice(0, end) + image + html.slice(end);
 }
 
-export function installOpenTracking(app: Express, db: DB) {
+export interface HotOpenEvent {
+  projectId: number;
+  leadId: number;
+  enrollmentId: number;
+  step: number;
+  openCount: number;
+}
+
+export function installOpenTracking(
+  app: Express,
+  db: DB,
+  options?: { onHotOpen?: (event: HotOpenEvent) => void },
+) {
   const answer = (res: Response) => {
     res.setHeader('Content-Type', 'image/gif');
     res.setHeader('Content-Length', String(pixel.length));
@@ -78,7 +90,10 @@ export function installOpenTracking(app: Express, db: DB) {
     res.status(200).end(pixel);
   };
   const record = db.prepare(
-    'UPDATE funnel_message_opens SET open_count=open_count+1,first_opened_at=COALESCE(first_opened_at,?) WHERE token_hash=?',
+    `UPDATE funnel_message_opens
+     SET open_count=open_count+1,first_opened_at=COALESCE(first_opened_at,?)
+     WHERE token_hash=?
+     RETURNING project_id,lead_id,enrollment_id,step,open_count`,
   );
   const limit = rateLimit({
     windowMs: 60_000,
@@ -91,7 +106,31 @@ export function installOpenTracking(app: Express, db: DB) {
   app.get('/e/o/:file', limit, (req, res) => {
     const match = pixelFile.exec(String(req.params.file));
     // Express answers HEAD with this route too; a link checker's HEAD is not an open.
-    if (match && req.method === 'GET') record.run(now(), hash(match[1]));
+    const updated =
+      match && req.method === 'GET'
+        ? (record.get(now(), hash(match[1])) as
+            | {
+                project_id: number;
+                lead_id: number;
+                enrollment_id: number;
+                step: number;
+                open_count: number;
+              }
+            | undefined)
+        : undefined;
     answer(res);
+    // Fire hot-open alert asynchronously once per token when open_count transitions 1 -> 2.
+    if (updated && updated.open_count === 2 && options?.onHotOpen) {
+      const handler = options.onHotOpen;
+      setImmediate(() => {
+        handler({
+          projectId: updated.project_id,
+          leadId: updated.lead_id,
+          enrollmentId: updated.enrollment_id,
+          step: updated.step,
+          openCount: updated.open_count,
+        });
+      });
+    }
   });
 }
