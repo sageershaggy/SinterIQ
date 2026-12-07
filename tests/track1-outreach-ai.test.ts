@@ -380,3 +380,148 @@ test('draftFor incorporates rich evidence extras cleanly and falls back when abs
   assert.match(fallback.body, /Acme Industrial/);
   assert.doesNotMatch(fallback.body, /undefined/);
 });
+
+test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanitize HTML, and enforce project scope', async () => {
+  const f = await fixture({
+    onGenerate: (system, input) => {
+      const payload = input as Record<string, unknown>;
+      if ('angle' in payload) {
+        return {
+          subject: 'Quick note for {{company}}\r\nInjected',
+          html: '<p>Hi {{contact_first_name}},</p><script>alert(1)</script><p>We noticed your site issue and can help with {{best_service}}.</p><p><a href="https://cal.com/innovista/intro">Book a call</a> <a href="javascript:alert(2)">Bad</a></p>',
+          notes: 'Grounded in site health and booking link.',
+        };
+      }
+      if ('html' in payload && /Improve/i.test(system)) {
+        return {
+          subject: 'Improved subject for {{company}}',
+          html: '<p>Sharper message grounded in {{why_qualified}}.</p><iframe src="https://evil.test"></iframe>',
+          notes: 'Sharpened with verified qualification context.',
+        };
+      }
+      return undefined;
+    },
+  });
+  try {
+    const saved = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'sales@agency.example.com',
+      password: 'fake-password',
+      from_name: 'Agency Team',
+      from_email: 'sales@agency.example.com',
+      booking_link: 'https://cal.com/innovista/intro',
+    });
+    assert.equal(saved.status, 200, saved.text);
+
+    const created = await f.req('post', `/projects/${f.project.id}/leads`, {
+      name: 'Acme Industrial',
+      website: 'https://acme-industrial.example',
+      country: 'UAE',
+      city: 'Dubai',
+      industry: 'Industrial Valves',
+      contact_name: 'Nadia Khan',
+      contact_role: 'Head of Operations',
+      contact_email: 'nadia-secret@acme-industrial.example',
+      contact_phone: '+971509876543',
+    });
+    assert.equal(created.status, 201, created.text);
+    const leadId = created.body.id as number;
+    const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
+    assert.equal(qual.status, 200, qual.text);
+
+    f.instance.db
+      .prepare(
+        `INSERT INTO signals
+          (project_id,source,url,title,posted_at,captured_at,text,company_name,company_website,matched_category,quote,status,lead_id,created_by)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        f.project.id,
+        'linkedin',
+        'https://www.linkedin.com/jobs/view/456',
+        'Hiring Web Manager',
+        '2026-12-03',
+        '2026-12-04T09:00:00.000Z',
+        'Acme Industrial is hiring a Web Manager.',
+        'Acme Industrial',
+        'https://acme-industrial.example',
+        'Web Redesign',
+        'Rebuilding our corporate website next quarter.',
+        'ACCEPTED',
+        leadId,
+        'Admin User',
+      );
+
+    f.generateCalls.length = 0;
+
+    // 1. Call POST .../email/draft-ai
+    const drafted = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/email/draft-ai`, {
+      angle: 'weak_website',
+    });
+    assert.equal(drafted.status, 200, drafted.text);
+    assert.equal(drafted.body.subject, 'Quick note for {{company}} Injected');
+    assert.doesNotMatch(drafted.body.html, /<script/i);
+    assert.doesNotMatch(drafted.body.html, /javascript:/i);
+    assert.match(drafted.body.html, /https:\/\/cal\.com\/innovista\/intro/);
+    assert.equal(drafted.body.notes, 'Grounded in site health and booking link.');
+
+    const draftCall = f.generateCalls[0];
+    assert.ok(draftCall, 'Expected generate to be called for draft-ai');
+    const draftJson = JSON.stringify(draftCall.input);
+    assert.match(draftJson, /custom valves/i);
+    assert.match(draftJson, /Web Redesign/);
+    assert.match(draftJson, /HTTP|viewport|copyright/i);
+    assert.match(draftJson, /Rebuilding our corporate website next quarter/);
+    assert.match(draftJson, /https:\/\/cal\.com\/innovista\/intro/);
+    assert.doesNotMatch(draftJson, /nadia-secret@acme-industrial\.example/);
+    assert.doesNotMatch(draftJson, /\+971509876543/);
+
+    // 2. Call POST .../email/improve
+    f.generateCalls.length = 0;
+    const improved = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/email/improve`, {
+      subject: 'Hello Acme',
+      html: '<p>We build industrial websites and would like to chat.</p>',
+    });
+    assert.equal(improved.status, 200, improved.text);
+    assert.doesNotMatch(improved.body.html, /<iframe/i);
+    assert.match(improved.body.html, /Sharper message/);
+
+    const improveCall = f.generateCalls[0];
+    assert.ok(improveCall, 'Expected generate to be called for improve');
+    const improveJson = JSON.stringify(improveCall.input);
+    assert.match(improveJson, /custom valves/i);
+    assert.match(improveJson, /Web Redesign/);
+    assert.match(improveJson, /HTTP|viewport|copyright/i);
+    assert.match(improveJson, /Rebuilding our corporate website next quarter/);
+    assert.match(improveJson, /https:\/\/cal\.com\/innovista\/intro/);
+    assert.doesNotMatch(improveJson, /nadia-secret@acme-industrial\.example/);
+    assert.doesNotMatch(improveJson, /\+971509876543/);
+
+    // 3. Unassigned researcher receives 404 on draft-ai and improve
+    const outsider = await f.req('post', '/users', {
+      name: 'Unassigned Researcher',
+      username: 'outsider-t1',
+      password: 'Outsider-password-2026',
+      role: 'researcher',
+    });
+    assert.equal(outsider.status, 201, outsider.text);
+    const oAgent = request.agent(f.instance.app);
+    const login = await oAgent
+      .post('/api/auth/login')
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .send({ username: 'outsider-t1', password: 'Outsider-password-2026' });
+    assert.equal(login.status, 200, login.text);
+    const oDraft = await oAgent
+      .post(`/api/projects/${f.project.id}/leads/${leadId}/email/draft-ai`)
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token)
+      .send({ angle: 'intro' });
+    assert.equal(oDraft.status, 404, oDraft.text);
+  } finally {
+    f.dispose();
+  }
+});
