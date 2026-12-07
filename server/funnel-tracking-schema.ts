@@ -39,4 +39,11 @@ export function installFunnelTrackingSchema(db: DB) {
   if (!has('track_opens'))
     db.exec('ALTER TABLE funnels ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 1');
   db.prepare("UPDATE funnels SET updated_at=created_at WHERE updated_at=''").run();
+  const enrollmentColumns = db
+    .prepare('SELECT name FROM pragma_table_info(?)')
+    .all('funnel_enrollments') as Array<{ name: string }>;
+  if (!enrollmentColumns.some((column) => column.name === 'variant'))
+    db.exec(
+      "ALTER TABLE funnel_enrollments ADD COLUMN variant TEXT NOT NULL DEFAULT 'A' CHECK (variant IN ('A','B'))",
+    );
 }

@@ -18,6 +18,23 @@ export interface FunnelStep {
   html?: string;
   /** Uploaded files sent with this message. */
   attachment_ids?: number[];
+  /** Optional A/B test Variant B subject override. */
+  subject_b?: string;
+  /** Optional A/B test Variant B plain-text body override. */
+  body_b?: string;
+  /** Optional A/B test Variant B allowlisted rich-text HTML override. */
+  html_b?: string;
+}
+export type FunnelVariant = 'A' | 'B';
+export function stepHasVariantB(step: Pick<FunnelStep, 'subject_b' | 'body_b' | 'html_b'>) {
+  return Boolean(
+    (step.subject_b && step.subject_b.trim()) ||
+      (step.body_b && step.body_b.trim()) ||
+      (step.html_b && step.html_b.trim()),
+  );
+}
+export function funnelHasAbTest(steps: Array<Pick<FunnelStep, 'subject_b' | 'body_b' | 'html_b'>>) {
+  return steps.some(stepHasVariantB);
 }
 import type { EmailBlock } from './types';
 
@@ -111,6 +128,14 @@ export interface FunnelProgress {
  * recipient's sequence) by the server. The stages are not a partition: a sequence that was sent,
  * opened and replied to counts in all three.
  */
+export interface VariantStats {
+  enrolled: number;
+  sent: number;
+  opened: number;
+  replied: number;
+  open_rate: number | null;
+  reply_rate: number | null;
+}
 export interface FunnelCounts {
   /** Every sequence in the funnel. */
   enrolled: number;
@@ -131,6 +156,8 @@ export interface FunnelCounts {
   open_rate: number | null;
   /** Of the sequences sent, the share replied to; null while nothing has been sent. */
   reply_rate: number | null;
+  /** Present when the funnel has Variant B enrollments. */
+  variants?: { A: VariantStats; B: VariantStats };
 }
 export const emptyCounts: FunnelCounts = {
   enrolled: 0,
@@ -191,4 +218,6 @@ export interface Enrollment {
   stop_cause?: string;
   /** The researched contact (lead_contacts) this sequence mails; null for the primary contact. */
   contact_id?: number | null;
+  /** Assigned A/B test variant for this enrollment. */
+  variant?: FunnelVariant;
 }

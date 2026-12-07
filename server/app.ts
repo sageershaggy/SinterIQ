@@ -486,7 +486,7 @@ export function createApp(options: {
   mailbox.install(app);
   installCalls(app, db, getProject);
   installCrm(app, db, getProject);
-  installAnalytics(app, { db, getProject });
+  installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),

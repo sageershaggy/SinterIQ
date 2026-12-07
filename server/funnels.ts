@@ -31,9 +31,19 @@ import {
   textToHtml,
 } from '../shared/email-html';
 import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens';
-import { emptyCounts, suggestCampaign } from '../shared/funnels';
+import {
+  emptyCounts,
+  funnelHasAbTest,
+  stepHasVariantB,
+  suggestCampaign,
+  type Funnel,
+  type FunnelCounts,
+  type FunnelProgress,
+  type FunnelStep,
+  type FunnelVariant,
+  type VariantStats,
+} from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
-import type { Funnel, FunnelCounts, FunnelProgress, FunnelStep } from '../shared/funnels';
 import type { CampaignOption } from '../shared/email';
 import type { LeadContact } from '../shared/research';
 import type { Lead, Project, User } from '../shared/types';
@@ -171,6 +181,14 @@ export const funnelSchema = z
             blocks: blocksSchema.optional(),
             html: z.string().max(maxEmailHtml).optional(),
             attachment_ids: z.array(z.number().int().positive()).max(10).optional(),
+            subject_b: z
+              .string()
+              .max(200)
+              .refine((s) => !/[\r\n]/.test(s), 'Subject B cannot contain line breaks.')
+              .transform((s) => s.trim())
+              .optional(),
+            body_b: text(10000).optional(),
+            html_b: z.string().max(maxEmailHtml).optional(),
           })
           .strict()
           .refine(
@@ -211,6 +229,7 @@ interface Job {
   next_step: number;
   next_send_at: number;
   schedule_json: string;
+  variant?: FunnelVariant;
 }
 const selectFunnel = `SELECT f.*,
   (SELECT COUNT(*) FROM funnel_enrollments e WHERE e.funnel_id=f.id AND e.project_id=f.project_id) enrolled_count,
@@ -319,7 +338,7 @@ export function createFunnels(options: {
   function counts(projectId: number) {
     const rows = db
       .prepare(
-        `SELECT e.funnel_id,
+        `SELECT e.funnel_id, e.variant,
           e.schedule_json<>'' OR EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
             AND d.delivery_key IN ('funnel:'||e.id||':0','funnel:'||e.id||':1','funnel:'||e.id||':2')) sent,
           EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
@@ -337,18 +356,51 @@ export function createFunnels(options: {
       )
       .all(projectId) as Array<{
       funnel_id: number;
+      variant: string;
       sent: number;
       followed_up: number;
       opened: number;
       replied: number;
       bounced: number;
     }>;
-    const tallies = new Map<number, FunnelCounts & { sent_opened: number; sent_replied: number }>();
+    interface VariantTally {
+      enrolled: number;
+      sent: number;
+      opened: number;
+      replied: number;
+      sent_opened: number;
+      sent_replied: number;
+    }
+    const emptyVariant = (): VariantTally => ({
+      enrolled: 0,
+      sent: 0,
+      opened: 0,
+      replied: 0,
+      sent_opened: 0,
+      sent_replied: 0,
+    });
+    const toVariantStats = (v: VariantTally): VariantStats => ({
+      enrolled: v.enrolled,
+      sent: v.sent,
+      opened: v.opened,
+      replied: v.replied,
+      open_rate: v.sent ? v.sent_opened / v.sent : null,
+      reply_rate: v.sent ? v.sent_replied / v.sent : null,
+    });
+    const tallies = new Map<
+      number,
+      FunnelCounts & {
+        sent_opened: number;
+        sent_replied: number;
+        byVariant: { A: VariantTally; B: VariantTally };
+      }
+    >();
     for (const row of rows) {
       const tally = tallies.get(row.funnel_id) || {
         ...emptyCounts,
         sent_opened: 0,
         sent_replied: 0,
+        byVariant: { A: emptyVariant(), B: emptyVariant() },
       };
       tally.enrolled++;
       tally.sent += row.sent;
@@ -358,14 +410,24 @@ export function createFunnels(options: {
       tally.bounced += row.bounced;
       tally.sent_opened += row.sent && row.opened;
       tally.sent_replied += row.sent && row.replied;
+      const vt = row.variant === 'B' ? tally.byVariant.B : tally.byVariant.A;
+      vt.enrolled++;
+      vt.sent += row.sent;
+      vt.opened += row.opened;
+      vt.replied += row.replied;
+      vt.sent_opened += row.sent && row.opened;
+      vt.sent_replied += row.sent && row.replied;
       tallies.set(row.funnel_id, tally);
     }
     const byFunnel = new Map<number, FunnelCounts>();
-    for (const [funnelId, { sent_opened, sent_replied, ...tally }] of tallies)
+    for (const [funnelId, { sent_opened, sent_replied, byVariant, ...tally }] of tallies)
       byFunnel.set(funnelId, {
         ...tally,
         open_rate: tally.sent ? sent_opened / tally.sent : null,
         reply_rate: tally.sent ? sent_replied / tally.sent : null,
+        ...(byVariant.B.enrolled > 0
+          ? { variants: { A: toVariantStats(byVariant.A), B: toVariantStats(byVariant.B) } }
+          : {}),
       });
     return byFunnel;
   }
@@ -419,7 +481,10 @@ export function createFunnels(options: {
   function assertStepFiles(projectId: number, steps: FunnelStep[]) {
     steps.forEach((step, index) => {
       const inline = step.html ? fileIds(parseEmailHtml(step.html, { projectId }), projectId) : [];
-      const ids = [...new Set([...(step.attachment_ids || []), ...inline])];
+      const inlineB = step.html_b
+        ? fileIds(parseEmailHtml(step.html_b, { projectId }), projectId)
+        : [];
+      const ids = [...new Set([...(step.attachment_ids || []), ...inline, ...inlineB])];
       const found = fileMeta(db, projectId, ids);
       if (found.length !== ids.length)
         throw new HttpError(
@@ -436,16 +501,54 @@ export function createFunnels(options: {
   /** The stored form: rich text re-sanitized here, and nothing added a step did not have. */
   function storedSteps(projectId: number, steps: z.infer<typeof funnelSchema>['steps']) {
     const stored = steps.map((step) => {
-      const { html, attachment_ids, blocks, ...rest } = step;
+      const { html, attachment_ids, blocks, subject_b, body_b, html_b, ...rest } = step;
+      const cleanHtmlB = html_b !== undefined ? sanitizeEmailHtml(html_b, { projectId }) : undefined;
       return {
         ...rest,
         ...(blocks ? { blocks } : {}),
         ...(html !== undefined ? { html: sanitizeEmailHtml(html, { projectId }) } : {}),
         ...(attachment_ids?.length ? { attachment_ids: [...new Set(attachment_ids)] } : {}),
+        ...(subject_b ? { subject_b } : {}),
+        ...(body_b ? { body_b } : {}),
+        ...(cleanHtmlB && hasContent(cleanHtmlB) ? { html_b: cleanHtmlB } : {}),
       } as FunnelStep;
     });
     assertStepFiles(projectId, stored);
     return stored;
+  }
+  /** Resolves a step for Variant A or Variant B, falling back cleanly to Variant A where B is unset. */
+  function stepForVariant(step: FunnelStep, variant: FunnelVariant): FunnelStep {
+    if (variant !== 'B' || !stepHasVariantB(step)) return step;
+    const subject = step.subject_b?.trim() ? step.subject_b : step.subject;
+    if (step.html_b && hasContent(step.html_b)) {
+      return {
+        ...step,
+        subject,
+        html: step.html_b,
+        blocks: undefined,
+        body: step.body_b?.trim() ? step.body_b : step.body,
+      };
+    }
+    if (step.body_b && step.body_b.trim()) {
+      return {
+        ...step,
+        subject,
+        body: step.body_b,
+        html: undefined,
+        blocks: undefined,
+      };
+    }
+    return { ...step, subject };
+  }
+  /** Deterministic 50/50 split when any step defines Variant B; always 'A' otherwise. */
+  function nextVariant(projectId: number, funnel: Funnel): FunnelVariant {
+    if (!funnelHasAbTest(funnel.steps)) return 'A';
+    const existing = (
+      db
+        .prepare('SELECT COUNT(*) n FROM funnel_enrollments WHERE project_id=? AND funnel_id=?')
+        .get(projectId, funnel.id) as { n: number }
+    ).n;
+    return existing % 2 === 0 ? 'A' : 'B';
   }
   /**
    * Builds one message for one lead. 'send' attaches files and inline images; 'preview' embeds
@@ -732,6 +835,9 @@ export function createFunnels(options: {
     for (const step of funnel.steps.slice(1)) {
       const built = compose(step, lead, config, sender, 'check');
       assertCanContact(db, stepRecipient(built, lead.contact_email));
+      if (stepHasVariantB(step)) {
+        compose(stepForVariant(step, 'B'), lead, config, sender, 'check');
+      }
     }
     const start = Date.now();
     let times: number[];
@@ -770,11 +876,12 @@ export function createFunnels(options: {
     const next = plan.schedule[1] ?? Date.now();
     const done = plan.funnel.steps.length <= 1;
     db.transaction(() => {
+      const variant = nextVariant(project.id, plan.funnel);
       db.prepare(
         `INSERT INTO funnel_enrollments
         (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,
-         status,next_step,next_send_at,schedule_json,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
+         status,next_step,next_send_at,schedule_json,variant,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`,
       ).run(
         project.id,
         plan.funnel.id,
@@ -787,6 +894,7 @@ export function createFunnels(options: {
         done ? 'COMPLETED' : 'QUEUED',
         next,
         JSON.stringify(plan.schedule),
+        variant,
         now(),
         now(),
       );
@@ -859,6 +967,9 @@ export function createFunnels(options: {
               (index + 1) +
               ' of this campaign is addressed to someone else, so it cannot be used for one person at a company.',
           );
+        if (stepHasVariantB(step)) {
+          compose(stepForVariant(step, 'B'), person, config, config.from_name || user.name, 'check');
+        }
       });
       // When each message is due, the way delivery will schedule it if nothing is held up.
       const schedule: number[] = [];
@@ -870,10 +981,11 @@ export function createFunnels(options: {
         });
         schedule.push(previous);
       }
+      const variant = nextVariant(project.id, funnel);
       db.prepare(
         `INSERT INTO funnel_enrollments
-        (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         project.id,
         funnel.id,
@@ -885,6 +997,7 @@ export function createFunnels(options: {
         user.id,
         user.name,
         schedule[0],
+        variant,
         now(),
         now(),
       );
@@ -1133,6 +1246,15 @@ export function createFunnels(options: {
             const stepTo = stepRecipient(built, lead.contact_email);
             assertCanContact(db, stepTo);
             stepRecipients.add(stepTo);
+            if (stepHasVariantB(step)) {
+              compose(
+                stepForVariant(step, 'B'),
+                lead,
+                config,
+                config.from_name || req.user.name,
+                'check',
+              );
+            }
           }
           assertCanContact(db, recipient);
           for (const stepTo of stepRecipients) {
@@ -1148,10 +1270,11 @@ export function createFunnels(options: {
                 lead.name + ' already has an active sequence for this recipient.',
               );
           }
+          const variant = nextVariant(p.id, f);
           db.prepare(
             `INSERT INTO funnel_enrollments
-            (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
           ).run(
             p.id,
             f.id,
@@ -1165,6 +1288,7 @@ export function createFunnels(options: {
               skipWeekends: f.skip_weekends,
               country: lead.country,
             }),
+            variant,
             now(),
             now(),
           );
@@ -1186,13 +1310,17 @@ export function createFunnels(options: {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
       const input = z
-        .object({ lead_id: z.number().int().positive(), step: z.number().int().min(0).max(2) })
+        .object({
+          lead_id: z.number().int().positive(),
+          step: z.number().int().min(0).max(2),
+          variant: z.enum(['A', 'B']).default('A'),
+        })
         .strict()
         .parse(req.body);
       if (!f.steps[input.step]) throw new HttpError(400, 'Message not found.');
       const lead = eligible(p, input.lead_id),
         config = getEmailConfig(db, secrets, p.id);
-      const step = f.steps[input.step];
+      const step = stepForVariant(f.steps[input.step], input.variant);
       const built = compose(step, lead, config, config.from_name || req.user.name, 'preview');
       res.json({
         to: stepRecipient(built, lead.contact_email),
@@ -1327,8 +1455,9 @@ export function createFunnels(options: {
         const config = getEmailConfig(db, secrets, job.project_id);
         if (!publicOrigin.startsWith('https://') || !config.copy_to)
           throw new HttpError(409, 'Public origin or copy address is missing.');
-        const step = f.steps[job.next_step];
-        if (!step) throw new HttpError(409, 'The sequence is complete.');
+        const rawStep = f.steps[job.next_step];
+        if (!rawStep) throw new HttpError(409, 'The sequence is complete.');
+        const step = stepForVariant(rawStep, job.variant === 'B' ? 'B' : 'A');
         const built = compose(step, lead, config, config.from_name);
         const sendTo = stepRecipient(built, job.recipient);
         // A contact's sequence mails that person and nobody else (checked at enrollment too).
@@ -1444,5 +1573,5 @@ export function createFunnels(options: {
       running = false;
     }
   }
-  return { install, tick, campaignOptions, planCampaign, startCampaign, compose };
+  return { install, tick, campaignOptions, planCampaign, startCampaign, compose, counts };
 }
