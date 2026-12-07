@@ -585,7 +585,7 @@ export function createLeadResearch(deps: {
   function citations(projectId: number, lead: Lead): FieldCitation[] {
     const rows = db
       .prepare(
-        'SELECT field,value,evidence,source_url,created_at,created_by FROM lead_research_citations WHERE project_id=? AND lead_id=? ORDER BY id DESC',
+        'SELECT field,value,evidence,source_url,source_kind,created_at,created_by FROM lead_research_citations WHERE project_id=? AND lead_id=? ORDER BY id DESC',
       )
       .all(projectId, lead.id) as FieldCitation[];
     const seen = new Set<string>();
@@ -614,7 +614,7 @@ export function createLeadResearch(deps: {
     context: ResearchContext | undefined;
     recordOnly: Record<string, string>;
   } {
-    const cited = citations(project.id, lead);
+    const cited = citations(project.id, lead).filter((item) => item.source_kind !== 'google_places');
     const origin: Record<string, 'record' | 'research'> = {};
     const recordOnly: Record<string, string> = {};
     for (const field of researchableFields) {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Evidence, Project, TrainingSnapshot } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
 import {
+  upworkWinabilityScore,
   upworkWorkflowStatuses,
   type UpworkJobMetadata,
   type UpworkWorkflowStatus,
@@ -10,7 +11,23 @@ import type { AiConfig, Generate } from './ai';
 import { audit, now, type DB } from './database';
 import { personalDetail } from './enrich';
 import { findDuplicate, importLeads } from './lead-import';
+import { checkedUrl } from './network';
 import { categoryKey, HttpError, leadSchema, requiredText, text, webUrl } from './validation';
+
+function assertPublicWebsite(url: string) {
+  const checked = checkedUrl(url);
+  if (!checked.hostname.includes('.')) {
+    throw new HttpError(400, 'Enter a valid public website URL.');
+  }
+}
+
+function isPublicWebsite(url: string): boolean {
+  try {
+    return checkedUrl(url).hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
 
 export function stripPersonal(text: string): string {
   return (
@@ -74,7 +91,13 @@ function groundedCompany(
     (' ' + words(part.replace(companyWebAddress, ' ')) + ' ').includes(' ' + nameWords + ' '),
   );
   const site = webUrl.safeParse(company.company_website ?? '');
-  const website = site.success && stripPersonal(site.data) === site.data ? site.data : '';
+  const website =
+    site.success &&
+    site.data &&
+    stripPersonal(site.data) === site.data &&
+    isPublicWebsite(site.data)
+      ? site.data
+      : '';
   const websiteAddress = capturedAddress(website);
   const containsWebsite =
     websiteAddress &&
@@ -291,10 +314,29 @@ const filters = z.object({
   source: z.union([z.enum(signalSources), z.literal('')]).optional(),
   category: text(80).optional(),
   workflow_status: z.union([z.enum(upworkWorkflowStatuses), z.literal('')]).optional(),
+  sort: z.enum(['newest', 'priority']).optional(),
 });
 
+function signalPriorityScore(signal: Signal, nowMs: number): number {
+  if (signal.source === 'upwork') {
+    return upworkWinabilityScore(signal.metadata, signal.posted_at, signal.captured_at, nowMs);
+  }
+  let score = 0;
+  if (signal.matched_category) score += 50;
+  if (signal.company_name) score += 20;
+  const refMs = Date.parse(signal.captured_at);
+  if (!Number.isNaN(refMs)) {
+    const ageHours = Math.max(0, (nowMs - refMs) / 3_600_000);
+    if (ageHours < 2) score += 30;
+    else if (ageHours < 6) score += 22;
+    else if (ageHours < 24) score += 12;
+    else score += 4;
+  }
+  return score;
+}
+
 export function listSignals(db: DB, project: Project, query: unknown): Signal[] {
-  const { status, source, category, workflow_status } = filters.parse(query);
+  const { status, source, category, workflow_status, sort } = filters.parse(query);
   const clauses = ['s.project_id=?'];
   const values: Array<string | number> = [project.id];
   for (const [column, value] of [
@@ -315,7 +357,17 @@ export function listSignals(db: DB, project: Project, query: unknown): Signal[] 
     ORDER BY s.captured_at DESC, s.id DESC`,
     )
     .all(...values) as SignalRow[];
-  return rows.map(hydrateSignal);
+  const hydrated = rows.map(hydrateSignal);
+  if (sort === 'priority') {
+    const nowMs = Date.now();
+    hydrated.sort((a, b) => {
+      const diff = signalPriorityScore(b, nowMs) - signalPriorityScore(a, nowMs);
+      if (diff !== 0) return diff;
+      if (a.captured_at !== b.captured_at) return b.captured_at.localeCompare(a.captured_at);
+      return b.id - a.id;
+    });
+  }
+  return hydrated;
 }
 
 export function projectSignalMembers(db: DB, projectId: number) {
@@ -476,24 +528,81 @@ export async function generateSignalProposal(
   })();
 }
 
+const companyEditInput = z
+  .object({
+    company_name: leadSchema.shape.name,
+    company_website: webUrl.optional(),
+  })
+  .strict();
+
+export function updateSignalCompany(
+  db: DB,
+  project: Project,
+  signalId: number,
+  actor: string,
+  body: unknown,
+): Signal {
+  const input = companyEditInput.parse(body);
+  const cleanName = stripPersonal(input.company_name).slice(0, 160);
+  if (!cleanName) throw new HttpError(400, 'Enter a company name without personal contact details.');
+  const rawWebsite = input.company_website;
+  if (rawWebsite !== undefined && rawWebsite !== '') {
+    if (isLinkedInProfileUrl(rawWebsite) || stripPersonal(rawWebsite) !== rawWebsite) {
+      throw new HttpError(400, 'Enter a valid company website URL.');
+    }
+    assertPublicWebsite(rawWebsite);
+  }
+
+  return db.transaction(() => {
+    const current = signalById(db, project.id, signalId);
+    if (!current) throw new HttpError(404, 'Signal not found.');
+    if (current.status !== 'NEW')
+      throw new HttpError(409, 'Only new signals can have their company edited.');
+    const nextWebsite = rawWebsite !== undefined ? rawWebsite : current.company_website;
+    db.prepare(
+      'UPDATE signals SET company_name=?, company_website=?, company_edited=1 WHERE project_id=? AND id=?',
+    ).run(cleanName, nextWebsite, project.id, signalId);
+    audit(db, project.id, actor, 'signal.company_updated', 'Signal #' + signalId);
+    return signalById(db, project.id, signalId)!;
+  })();
+}
+
 export function acceptSignal(db: DB, project: Project, signalId: number, actor: string) {
   return db.transaction(() => {
     const row = db
       .prepare(
-        `SELECT ${signalColumns}, s.text FROM signals s LEFT JOIN accounts a ON a.id=s.assigned_to
+        `SELECT ${signalColumns}, s.text, s.company_edited FROM signals s LEFT JOIN accounts a ON a.id=s.assigned_to
          WHERE s.project_id=? AND s.id=?`,
       )
-      .get(project.id, signalId) as (SignalRow & { text: string }) | undefined;
+      .get(project.id, signalId) as (SignalRow & { text: string; company_edited: number }) | undefined;
     if (!row) throw new HttpError(404, 'Signal not found.');
-    const { text: post, ...rawSignal } = row;
+    const { text: post, company_edited: companyEdited, ...rawSignal } = row;
     const details = hydrateSignal(rawSignal);
     if (details.status === 'DISMISSED')
       throw new HttpError(409, 'This signal has already been dismissed.');
     if (details.status === 'ACCEPTED' && details.lead_id !== null)
       return { signal: details, lead_id: details.lead_id, created: false };
 
-    const identity = groundedCompany(details, details.title, post);
-    const company = { name: identity.company_name, website: identity.company_website };
+    let company: { name: string; website: string };
+    if (companyEdited === 1) {
+      const cleanName = stripPersonal(details.company_name).slice(0, 160);
+      const parsedSite = webUrl.safeParse(details.company_website);
+      const cleanWebsite =
+        parsedSite.success &&
+        parsedSite.data &&
+        !isLinkedInProfileUrl(parsedSite.data) &&
+        stripPersonal(parsedSite.data) === parsedSite.data
+          ? parsedSite.data
+          : '';
+      if (cleanWebsite) assertPublicWebsite(cleanWebsite);
+      company = { name: cleanName, website: cleanWebsite };
+    } else {
+      const identity = groundedCompany(details, details.title, post);
+      company = { name: identity.company_name, website: identity.company_website };
+    }
+
+    if (company.website) assertPublicWebsite(company.website);
+
     const existing = findDuplicate(db, project.id, company);
     if (!existing && !company.name)
       throw new HttpError(409, 'This signal does not identify a company to add as a lead.');
@@ -523,6 +632,99 @@ export function acceptSignal(db: DB, project: Project, signalId: number, actor: 
       created: !existing,
     };
   })();
+}
+
+const bulkSignalsInput = z
+  .object({
+    ids: z.array(z.number().int().positive()).min(1).max(50),
+    action: z.enum(['accept', 'accept_and_qualify', 'dismiss']),
+  })
+  .strict();
+
+export function bulkSignalsAction(
+  db: DB,
+  project: Project,
+  actor: string,
+  body: unknown,
+  startQualificationJob: (leadIds: number[]) => number,
+) {
+  const input = bulkSignalsInput.parse(body);
+  const ids = [...new Set(input.ids)];
+  const skipped: Array<{ id: number; reason: string }> = [];
+  const leadIdsSet = new Set<number>();
+  let succeeded = 0;
+
+  db.transaction(() => {
+    for (const id of ids) {
+      if (input.action === 'dismiss') {
+        const current = signalById(db, project.id, id);
+        if (!current) {
+          skipped.push({ id, reason: 'Signal not found.' });
+          continue;
+        }
+        if (current.status === 'ACCEPTED') {
+          skipped.push({ id, reason: 'Already accepted.' });
+          continue;
+        }
+        if (current.status === 'DISMISSED') {
+          skipped.push({ id, reason: 'Already dismissed.' });
+          continue;
+        }
+        db.prepare(
+          "UPDATE signals SET status='DISMISSED', workflow_status='DISMISSED' WHERE project_id=? AND id=?",
+        ).run(project.id, id);
+        audit(db, project.id, actor, 'signal.dismissed', 'Signal #' + id);
+        succeeded++;
+      } else {
+        const current = signalById(db, project.id, id);
+        if (!current) {
+          skipped.push({ id, reason: 'Signal not found.' });
+          continue;
+        }
+        if (current.status !== 'NEW') {
+          skipped.push({
+            id,
+            reason: current.status === 'ACCEPTED' ? 'Already accepted.' : 'Already dismissed.',
+          });
+          continue;
+        }
+        try {
+          const accepted = acceptSignal(db, project, id, actor);
+          leadIdsSet.add(accepted.lead_id);
+          succeeded++;
+        } catch (err) {
+          skipped.push({
+            id,
+            reason: err instanceof HttpError ? err.message : 'Could not accept signal.',
+          });
+        }
+      }
+    }
+  })();
+
+  const leadIds = [...leadIdsSet];
+  let jobId: number | null = null;
+  let qualifyWarning = '';
+  if (input.action === 'accept_and_qualify' && leadIds.length > 0) {
+    try {
+      jobId = startQualificationJob(leadIds);
+    } catch (err) {
+      jobId = null;
+      qualifyWarning =
+        err instanceof HttpError
+          ? err.message
+          : 'Could not start qualification automatically. Start qualification from Lead Research.';
+    }
+  }
+
+  return {
+    action: input.action,
+    succeeded,
+    skipped,
+    lead_ids: leadIds,
+    job_id: jobId,
+    qualify_warning: qualifyWarning,
+  };
 }
 
 function acceptedSignals(db: DB, projectId: number, leadId: number, limit: number) {

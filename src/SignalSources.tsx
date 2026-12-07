@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Play, Sparkles } from 'lucide-react';
+import { Play, Search, Sparkles } from 'lucide-react';
 import {
   defaultUpworkFilters,
+  nonUpworkIntervals,
   upworkExperienceLevels,
   upworkIntervalLabels,
   upworkIntervals,
@@ -14,20 +15,35 @@ import {
 import { api, date, json, label } from './api';
 import { Alert, NewBadge, Spinner } from './ui';
 
-const connectors = ['hn', 'greenhouse', 'lever', 'ashby', 'web', 'upwork'] as const;
+const connectors = ['hn', 'greenhouse', 'lever', 'ashby', 'rss', 'web', 'upwork'] as const;
 const needsBoard = (source: string) =>
   source === 'greenhouse' || source === 'lever' || source === 'ashby';
+
+const rssPresets = [
+  { label: 'Remotive', url: 'https://remotive.com/remote-jobs/feed' },
+  { label: 'We Work Remotely', url: 'https://weworkremotely.com/remote-jobs.rss' },
+  { label: 'HN Hiring RSS', url: 'https://hnrss.org/newest?q=hiring' },
+];
 
 interface SourceQuery {
   id: number;
   source: (typeof connectors)[number];
   query: string;
   board_token: string | null;
+  feed_url?: string;
   enabled: boolean;
   interval_minutes?: UpworkPullIntervalMinutes;
   filters?: UpworkFilters;
   last_run_at: string | null;
   last_error: string | null;
+}
+
+interface DiscoveredBoard {
+  lead_id: number;
+  company_name: string;
+  source: 'greenhouse' | 'lever' | 'ashby';
+  board_token: string;
+  already_configured: boolean;
 }
 
 function numOrNull(raw: FormDataEntryValue | null): number | null {
@@ -47,9 +63,16 @@ function summarizeUpwork(query: SourceQuery): string {
     if (f.min_hourly_rate) parts.push(`Min $${f.min_hourly_rate}/hr`);
     if (f.payment_verified_only) parts.push('Verified payment');
     if (f.min_client_spend) parts.push(`Spend $${f.min_client_spend.toLocaleString()}+`);
+    if (f.max_proposals) parts.push(`Max ${f.max_proposals} proposals`);
     if (f.experience_level !== 'ANY') parts.push(label(f.experience_level));
   }
   return parts.join(' · ');
+}
+
+function sourceDisplayLabel(source: SourceQuery['source']) {
+  if (source === 'upwork') return 'Upwork (GraphQL API)';
+  if (source === 'rss') return 'RSS / Atom feed';
+  return label(source);
 }
 
 export function SignalSources({
@@ -66,7 +89,10 @@ export function SignalSources({
   const [queries, setQueries] = useState<SourceQuery[] | null>(null);
   const [source, setSource] = useState<SourceQuery['source']>('upwork');
   const [queryText, setQueryText] = useState('');
+  const [feedUrl, setFeedUrl] = useState('');
   const [editing, setEditing] = useState<SourceQuery>();
+  const [discoveredBoards, setDiscoveredBoards] = useState<DiscoveredBoard[] | null>(null);
+  const [scannedCount, setScannedCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -111,9 +137,10 @@ export function SignalSources({
       source,
       query: queryText.trim(),
       board_token: needsBoard(source) ? String(fields.get('board_token') || '') : '',
+      feed_url: source === 'rss' ? feedUrl.trim() : '',
+      interval_minutes: Number(fields.get('interval_minutes') || (source === 'upwork' ? 30 : 1440)),
     };
     if (source === 'upwork') {
-      payload.interval_minutes = Number(fields.get('interval_minutes') || 30);
       payload.filters = {
         job_type: String(fields.get('job_type') || 'ANY') as UpworkJobType,
         min_budget: numOrNull(fields.get('min_budget')),
@@ -122,6 +149,7 @@ export function SignalSources({
         min_client_spend: numOrNull(fields.get('min_client_spend')),
         experience_level: String(fields.get('experience_level') || 'ANY') as UpworkExperienceLevel,
         max_results: Math.max(5, Math.min(25, Number(fields.get('max_results') || 15))),
+        max_proposals: numOrNull(fields.get('max_proposals')),
       };
     }
     void write(
@@ -136,6 +164,7 @@ export function SignalSources({
         form.reset();
         setEditing(undefined);
         setQueryText('');
+        setFeedUrl('');
       }
     });
   }
@@ -149,6 +178,57 @@ export function SignalSources({
         created > 0
           ? `Added ${created} Upwork search ${created === 1 ? 'query' : 'queries'} from your published service categories.`
           : 'All published service categories already have Upwork search queries.',
+      );
+    }
+  }
+
+  async function discoverBoards() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const discoverPath = base.replace(/\/queries$/, '/discover-boards');
+      const result = await api<{ boards: DiscoveredBoard[]; scanned: number }>(discoverPath, {
+        method: 'POST',
+        body: json({}),
+      });
+      setDiscoveredBoards(result.boards);
+      setScannedCount(result.scanned);
+      setNotice(
+        result.boards.length
+          ? `Found ${result.boards.length} ATS board${result.boards.length === 1 ? '' : 's'} across ${result.scanned} project lead${result.scanned === 1 ? '' : 's'}.`
+          : `Scanned ${result.scanned} project lead${result.scanned === 1 ? '' : 's'} — no public Greenhouse, Lever, or Ashby boards detected.`,
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addDiscoveredBoard(board: DiscoveredBoard) {
+    const saved = await write(
+      base,
+      {
+        method: 'POST',
+        body: json({
+          source: board.source,
+          board_token: board.board_token,
+          query: '',
+          interval_minutes: 360,
+        }),
+      },
+      `Added ${label(board.source)} board for ${board.company_name}.`,
+    );
+    if (saved) {
+      setDiscoveredBoards((prev) =>
+        prev
+          ? prev.map((b) =>
+              b.source === board.source && b.board_token === board.board_token
+                ? { ...b, already_configured: true }
+                : b,
+            )
+          : null,
       );
     }
   }
@@ -167,24 +247,44 @@ export function SignalSources({
   }
 
   const editFilters = editing?.filters ?? defaultUpworkFilters;
+  const intervalChoices = source === 'upwork' ? upworkIntervals : nonUpworkIntervals;
+  const defaultInterval =
+    editing?.interval_minutes && (intervalChoices as readonly number[]).includes(editing.interval_minutes)
+      ? editing.interval_minutes
+      : source === 'upwork'
+        ? 30
+        : 1440;
+
   return (
     <section className="panel">
       <div className="section-title">
         <h2>
           Sources <NewBadge feature="signal-sources" />
         </h2>
-        {categories.length > 0 && (
+        <div className="signals-actions">
           <button
             type="button"
             className="button"
             disabled={busy}
-            onClick={() => void syncFromServices()}
-            title="Create an Upwork job search query for every published Service category in this project"
+            onClick={() => void discoverBoards()}
+            title="Scan your project leads' websites for public Greenhouse, Lever, and Ashby job boards"
           >
-            <Sparkles size={15} />
-            Sync Upwork queries from services ({categories.length})
+            <Search size={15} />
+            Discover ATS boards from leads
           </button>
-        )}
+          {categories.length > 0 && (
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => void syncFromServices()}
+              title="Create an Upwork job search query for every published Service category in this project"
+            >
+              <Sparkles size={15} />
+              Sync Upwork queries from services ({categories.length})
+            </button>
+          )}
+        </div>
       </div>
       {source === 'upwork' && !upworkConnected && (
         <p className="muted">
@@ -195,8 +295,32 @@ export function SignalSources({
       )}
       {notice && <p role="status">{notice}</p>}
       {error && <Alert>{error}</Alert>}
+      {discoveredBoards && discoveredBoards.length > 0 && (
+        <div className="ats-discovered-box">
+          <p className="muted">
+            Discovered ATS job boards ({discoveredBoards.length} found across {scannedCount} leads):
+          </p>
+          <ul className="ats-discovered-list">
+            {discoveredBoards.map((board) => (
+              <li key={`${board.source}:${board.board_token}`}>
+                <span>
+                  <strong>{board.company_name}</strong> · {label(board.source)} ({board.board_token})
+                </span>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy || board.already_configured}
+                  onClick={() => void addDiscoveredBoard(board)}
+                >
+                  {board.already_configured ? 'Configured' : 'Add board'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!queries && !error && <Spinner />}
-      <form key={editing?.id ?? 'new'} className="signals-form" onSubmit={submit}>
+      <form key={`${editing?.id ?? 'new'}:${source}`} className="signals-form" onSubmit={submit}>
         <label>
           Source
           <select
@@ -205,29 +329,66 @@ export function SignalSources({
           >
             {connectors.map((value) => (
               <option key={value} value={value}>
-                {value === 'upwork' ? 'Upwork (GraphQL API)' : label(value)}
+                {sourceDisplayLabel(value)}
               </option>
             ))}
           </select>
         </label>
+        {source === 'rss' && (
+          <>
+            <label>
+              Feed URL (https://...)
+              <input
+                name="feed_url"
+                type="url"
+                value={feedUrl}
+                onChange={(e) => setFeedUrl(e.target.value)}
+                required
+                maxLength={500}
+                placeholder="https://weworkremotely.com/remote-jobs.rss"
+              />
+            </label>
+            <div className="signals-chips" aria-label="Starter RSS feed presets">
+              <span className="muted">Starter feeds:</span>
+              {rssPresets.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="signal-chip"
+                  onClick={() => setFeedUrl(preset.url)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <label>
           {source === 'web'
-            ? 'Published service category'
+            ? 'Search query or service category'
             : source === 'upwork'
               ? 'Service / Upwork search keywords'
-              : 'Search terms'}
+              : source === 'rss'
+                ? 'Optional keyword filter'
+                : 'Search terms'}
           <input
             name="query"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            required={!needsBoard(source)}
+            required={!needsBoard(source) && source !== 'rss'}
             maxLength={120}
             placeholder={
-              source === 'upwork' ? 'e.g. AI automation, React web app, marketing' : undefined
+              source === 'web'
+                ? 'e.g. "looking for web redesign agency" Dubai, RFP AI automation'
+                : source === 'upwork'
+                  ? 'e.g. AI automation, React web app, marketing'
+                  : source === 'rss'
+                    ? 'Leave blank for all feed entries, or enter keywords'
+                    : undefined
             }
           />
         </label>
-        {source === 'upwork' && categories.length > 0 && (
+        {(source === 'upwork' || source === 'web') && categories.length > 0 && (
           <div className="signals-chips" aria-label="Quick-fill from published services">
             <span className="muted">Published services:</span>
             {categories.map((cat) => (
@@ -253,14 +414,23 @@ export function SignalSources({
             />
           </label>
         )}
+        {source !== 'upwork' && (
+          <label>
+            Polling interval
+            <select name="interval_minutes" defaultValue={String(defaultInterval)}>
+              {nonUpworkIntervals.map((mins) => (
+                <option key={mins} value={mins}>
+                  {upworkIntervalLabels[mins]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {source === 'upwork' && (
           <div className="upwork-filters-grid">
             <label>
               Polling interval
-              <select
-                name="interval_minutes"
-                defaultValue={String(editing?.interval_minutes ?? 30)}
-              >
+              <select name="interval_minutes" defaultValue={String(defaultInterval)}>
                 {upworkIntervals.map((mins) => (
                   <option key={mins} value={mins}>
                     {upworkIntervalLabels[mins]}
@@ -322,6 +492,17 @@ export function SignalSources({
               />
             </label>
             <label>
+              Max proposals
+              <input
+                name="max_proposals"
+                type="number"
+                min={1}
+                max={500}
+                defaultValue={editFilters.max_proposals ?? ''}
+                placeholder="Any"
+              />
+            </label>
+            <label>
               Max jobs per pull
               <input
                 name="max_results"
@@ -354,6 +535,7 @@ export function SignalSources({
                 setEditing(undefined);
                 setSource('upwork');
                 setQueryText('');
+                setFeedUrl('');
               }}
             >
               Cancel
@@ -366,13 +548,22 @@ export function SignalSources({
           <li key={query.id}>
             <div>
               <h3>
-                {query.source === 'upwork' ? 'Upwork' : label(query.source)} ·{' '}
-                {query.query || query.board_token}
+                {query.source === 'upwork'
+                  ? 'Upwork'
+                  : query.source === 'rss'
+                    ? 'RSS / Atom'
+                    : label(query.source)}{' '}
+                · {query.query || query.board_token || query.feed_url}
               </h3>
               <p>
                 {query.enabled ? 'Enabled' : 'Paused'} ·{' '}
                 {query.last_run_at ? `Last run ${date(query.last_run_at)}` : 'No runs yet'}
-                {query.source === 'upwork' ? ` · ${summarizeUpwork(query)}` : ''}
+                {query.source === 'upwork'
+                  ? ` · ${summarizeUpwork(query)}`
+                  : query.interval_minutes
+                    ? ` · ${upworkIntervalLabels[query.interval_minutes]}`
+                    : ''}
+                {query.source === 'rss' && query.feed_url ? ` · ${query.feed_url}` : ''}
               </p>
               {query.last_error && <Alert>{query.last_error}</Alert>}
             </div>
@@ -393,6 +584,7 @@ export function SignalSources({
                   setEditing(query);
                   setSource(query.source);
                   setQueryText(query.query);
+                  setFeedUrl(query.feed_url ?? '');
                 }}
               >
                 Edit
@@ -415,7 +607,7 @@ export function SignalSources({
                 onClick={() => {
                   if (
                     window.confirm(
-                      `Remove the ${label(query.source)} source for “${query.query || query.board_token}”?`,
+                      `Remove the ${label(query.source)} source for “${query.query || query.board_token || query.feed_url}”?`,
                     )
                   )
                     void write(`${base}/${query.id}`, { method: 'DELETE' }).then((removed) => {
@@ -423,6 +615,7 @@ export function SignalSources({
                         setEditing(undefined);
                         setSource('upwork');
                         setQueryText('');
+                        setFeedUrl('');
                       }
                     });
                 }}

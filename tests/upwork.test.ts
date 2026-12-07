@@ -110,6 +110,7 @@ test('upwork connector builds GraphQL filter variables and applies client qualit
         min_client_spend: 5000,
         experience_level: 'EXPERT',
         max_results: 10,
+        max_proposals: null,
       },
       last_run_at: null,
       last_error: null,

@@ -1,0 +1,362 @@
+import { useState, type FormEvent } from 'react';
+import { ExternalLink, Globe, Phone, Search } from 'lucide-react';
+import type {
+  DiscoveryCandidate,
+  DiscoveryImportResponse,
+  DiscoveryPreviewResponse,
+} from '../shared/discovery';
+import type { Project } from '../shared/types';
+import { api, json, label, safeHref } from './api';
+import { Alert, Badge, Modal, Spinner } from './ui';
+import './LeadDiscovery.css';
+
+type DiscoveryFilter = 'all' | 'no_website' | 'weak_website' | 'new_only';
+
+function isWeakSite(candidate: DiscoveryCandidate): boolean {
+  if (!candidate.website) return false;
+  return candidate.site_health_findings.length > 0;
+}
+
+export function LeadDiscovery({
+  project,
+  onClose,
+  onImported,
+}: {
+  project: Project;
+  onClose: () => void;
+  onImported: (message: string, startedJob: boolean) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [location, setLocation] = useState('');
+  const [maxResults, setMaxResults] = useState<20 | 40 | 60>(20);
+  const [checkHealth, setCheckHealth] = useState(true);
+  const [preview, setPreview] = useState<DiscoveryPreviewResponse | null>(null);
+  const [filter, setFilter] = useState<DiscoveryFilter>('all');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<'search' | 'import' | ''>('');
+  const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
+
+  async function runSearch(event: FormEvent) {
+    event.preventDefault();
+    setBusy('search');
+    setError('');
+    setWarning('');
+    try {
+      const res = await api<DiscoveryPreviewResponse>(`/projects/${project.id}/leads/discover`, {
+        method: 'POST',
+        body: json({
+          query: query.trim(),
+          location: location.trim(),
+          max_results: maxResults,
+          check_site_health: checkHealth,
+        }),
+      });
+      setPreview(res);
+      setFilter('all');
+      setSelected(
+        new Set(res.candidates.filter((c) => c.existing_lead_id === null).map((c) => c.place_id)),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const allCandidates = preview?.candidates ?? [];
+  const visible = allCandidates.filter((c) => {
+    if (filter === 'no_website') return !c.website;
+    if (filter === 'weak_website') return isWeakSite(c);
+    if (filter === 'new_only') return c.existing_lead_id === null;
+    return true;
+  });
+
+  const selectableVisible = visible.filter((c) => c.existing_lead_id === null);
+  const allVisibleSelected =
+    selectableVisible.length > 0 && selectableVisible.every((c) => selected.has(c.place_id));
+
+  function toggleAllVisible() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const c of selectableVisible) next.delete(c.place_id);
+      } else {
+        for (const c of selectableVisible) next.add(c.place_id);
+      }
+      return next;
+    });
+  }
+
+  function toggleOne(placeId: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(placeId)) next.delete(placeId);
+      else next.add(placeId);
+      return next;
+    });
+  }
+
+  async function importSelected(qualify: boolean) {
+    const chosen = allCandidates.filter(
+      (c) => c.existing_lead_id === null && selected.has(c.place_id),
+    );
+    if (!chosen.length) return;
+    setBusy('import');
+    setError('');
+    setWarning('');
+    try {
+      const res = await api<DiscoveryImportResponse>(
+        `/projects/${project.id}/leads/discover/import`,
+        {
+          method: 'POST',
+          body: json({
+            leads: chosen.map((c) => ({
+              place_id: c.place_id,
+              name: c.name,
+              website: c.website,
+              phone: c.phone,
+              city: c.city,
+              country: c.country,
+              industry: c.industry,
+              rating: c.rating,
+              review_count: c.review_count,
+              google_maps_url: c.google_maps_url,
+            })),
+            qualify,
+          }),
+        },
+      );
+      const count = res.created_ids.length;
+      const parts = [
+        `Imported ${count} ${count === 1 ? 'company' : 'companies'}` +
+          (res.skipped_count ? ` (${res.skipped_count} already in project)` : '') +
+          '.',
+      ];
+      if (res.job_id) parts.push(`Started qualification job #${res.job_id}.`);
+      if (res.qualify_warning) {
+        setWarning(res.qualify_warning);
+        onImported(parts.join(' '), false);
+      } else {
+        onImported(parts.join(' '), Boolean(res.job_id));
+        onClose();
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const selectedCount = allCandidates.filter(
+    (c) => c.existing_lead_id === null && selected.has(c.place_id),
+  ).length;
+  const noWebsiteCount = allCandidates.filter((c) => !c.website).length;
+  const weakWebsiteCount = allCandidates.filter(isWeakSite).length;
+  const newCount = allCandidates.filter((c) => c.existing_lead_id === null).length;
+
+  return (
+    <Modal title="Discover companies" onClose={onClose}>
+      <div className="discovery-modal">
+        <p className="muted">
+          Find local businesses via Google Places, inspect missing or weak websites, and import
+          selected companies directly into {project.name}.
+        </p>
+        <form className="discovery-form" onSubmit={runSearch}>
+          <label>
+            Business type / niche
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              required
+              maxLength={120}
+              placeholder="e.g. dental clinics, HVAC contractors, law firms"
+            />
+          </label>
+          <label>
+            Location
+            <input
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              required
+              maxLength={120}
+              placeholder="e.g. Dubai, UAE or Austin, TX"
+            />
+          </label>
+          <label>
+            Max results
+            <select
+              value={maxResults}
+              onChange={(e) => setMaxResults(Number(e.target.value) as 20 | 40 | 60)}
+            >
+              <option value={20}>20</option>
+              <option value={40}>40</option>
+              <option value={60}>60</option>
+            </select>
+          </label>
+          <label className="discovery-check">
+            <input
+              type="checkbox"
+              checked={checkHealth}
+              onChange={(e) => setCheckHealth(e.target.checked)}
+            />
+            <span>Run quick website health check (first 20 websites)</span>
+          </label>
+          <div className="discovery-search-action">
+            <button type="submit" className="button primary" disabled={!!busy}>
+              {busy === 'search' ? (
+                <Spinner text="Searching…" />
+              ) : (
+                <>
+                  <Search size={15} />
+                  Search companies
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {error && <Alert>{error}</Alert>}
+        {warning && <Alert>{warning}</Alert>}
+
+        {preview && (
+          <>
+            {!preview.weak_site_opportunity && (
+              <div className="discovery-tip">
+                <strong>Tip:</strong> “A missing or weak website is an opportunity” is off in
+                Project settings. Ask an administrator to enable it if you want qualification to
+                score missing or weak websites positively.
+              </div>
+            )}
+
+            <div className="discovery-toolbar">
+              <div className="discovery-pills" role="group" aria-label="Filter discovered companies">
+                {(
+                  [
+                    ['all', `All (${allCandidates.length})`],
+                    ['no_website', `No website (${noWebsiteCount})`],
+                    ['weak_website', `Weak website (${weakWebsiteCount})`],
+                    ['new_only', `New only (${newCount})`],
+                  ] as const
+                ).map(([key, text]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={'discovery-pill' + (filter === key ? ' is-active' : '')}
+                    onClick={() => setFilter(key)}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+              {selectableVisible.length > 0 && (
+                <label className="discovery-select-all">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleAllVisible}
+                  />
+                  <span>Select visible ({selectableVisible.length})</span>
+                </label>
+              )}
+            </div>
+
+            {visible.length === 0 ? (
+              <p className="muted">No discovered businesses match this filter.</p>
+            ) : (
+              <ul className="discovery-list">
+                {visible.map((c) => {
+                  const isDup = c.existing_lead_id !== null;
+                  return (
+                    <li key={c.place_id} className={isDup ? 'is-duplicate' : ''}>
+                      <input
+                        type="checkbox"
+                        disabled={isDup || !!busy}
+                        checked={!isDup && selected.has(c.place_id)}
+                        onChange={() => toggleOne(c.place_id)}
+                        aria-label={`Select ${c.name}`}
+                      />
+                      <div className="discovery-row-body">
+                        <div className="discovery-row-head">
+                          <strong>{c.name}</strong>
+                          {c.industry && <span className="muted">· {c.industry}</span>}
+                          {c.rating !== null && (
+                            <span className="muted">
+                              · {c.rating.toFixed(1)}★
+                              {c.review_count !== null ? ` (${c.review_count})` : ''}
+                            </span>
+                          )}
+                          {isDup && (
+                            <Badge value="draft">
+                              Already in project · {label(c.existing_status || 'RAW')}
+                              {c.existing_score !== null ? ` (${c.existing_score})` : ''}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="discovery-row-meta">
+                          {(c.city || c.country || c.address) && (
+                            <span>{[c.city, c.country].filter(Boolean).join(', ') || c.address}</span>
+                          )}
+                          {c.website ? (
+                            <a href={safeHref(c.website)} target="_blank" rel="noreferrer">
+                              <Globe size={13} /> {c.website}
+                            </a>
+                          ) : (
+                            <span className="discovery-health-pill is-missing">No website</span>
+                          )}
+                          {c.phone && (
+                            <span>
+                              <Phone size={13} /> {c.phone}
+                            </span>
+                          )}
+                          {c.google_maps_url && (
+                            <a href={safeHref(c.google_maps_url)} target="_blank" rel="noreferrer">
+                              Maps <ExternalLink size={12} />
+                            </a>
+                          )}
+                        </div>
+                        {c.site_health_findings.length > 0 && c.website && (
+                          <div className="discovery-findings">
+                            {c.site_health_findings.map((finding) => (
+                              <span key={finding} className="discovery-health-pill">
+                                {finding}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="discovery-footer">
+              <span className="muted">
+                {selectedCount} {selectedCount === 1 ? 'company' : 'companies'} selected for import
+              </span>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!!busy || selectedCount === 0}
+                  onClick={() => void importSelected(false)}
+                >
+                  {busy === 'import' ? 'Importing…' : `Import selected (${selectedCount})`}
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={!!busy || selectedCount === 0}
+                  onClick={() => void importSelected(true)}
+                >
+                  Import &amp; qualify ({selectedCount})
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

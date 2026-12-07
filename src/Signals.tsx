@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, ExternalLink, Radio, Sparkles } from 'lucide-react';
+import { Copy, ExternalLink, Pencil, Radio, Sparkles } from 'lucide-react';
 import { signalSources, type Signal } from '../shared/signals';
 import {
+  upworkWinabilityScore,
   upworkWorkflowLabels,
   upworkWorkflowStatuses,
   type UpworkJobMetadata,
@@ -9,6 +10,7 @@ import {
 } from '../shared/upwork';
 import type { Project } from '../shared/types';
 import { api, date, json, label, safeHref } from './api';
+import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
 import { Alert, NewBadge, Spinner } from './ui';
 import { SignalSources } from './SignalSources';
@@ -33,6 +35,15 @@ function formatUpworkBadges(meta: UpworkJobMetadata): string[] {
   return badges;
 }
 
+interface BulkActionResponse {
+  action: string;
+  succeeded: number;
+  skipped: Array<{ id: number; reason: string }>;
+  lead_ids: number[];
+  job_id: number | null;
+  qualify_warning: string;
+}
+
 export default function Signals({ project, admin }: { project: Project; admin: boolean }) {
   const base = `/projects/${project.id}/signals`;
   const [signals, setSignals] = useState<Signal[] | null>(null);
@@ -43,12 +54,18 @@ export default function Signals({ project, admin }: { project: Project; admin: b
   const [source, setSource] = useState('');
   const [category, setCategory] = useState('');
   const [workflowStatus, setWorkflowStatus] = useState('');
+  const [sort, setSort] = useState<'newest' | 'priority'>('newest');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [editingCompanyId, setEditingCompanyId] = useState<number | null>(null);
+  const [companyNameInput, setCompanyNameInput] = useState('');
+  const [companyWebsiteInput, setCompanyWebsiteInput] = useState('');
   const [editingDrafts, setEditingDrafts] = useState<Record<number, string>>({});
   const [openDraftId, setOpenDraftId] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -78,12 +95,18 @@ export default function Signals({ project, admin }: { project: Project; admin: b
       source,
       category,
       workflow_status: workflowStatus,
+      sort,
     });
     api<{ signals: Signal[]; source_queries?: boolean }>(`${base}?${query}`)
       .then((result) => {
         if (!active) return;
         setSignals(result.signals);
         setSourcesAvailable(result.source_queries === true);
+        setSelectedIds((prev) => {
+          const valid = new Set(result.signals.filter((s) => s.status === 'NEW').map((s) => s.id));
+          const next = new Set([...prev].filter((id) => valid.has(id)));
+          return next.size === prev.size ? prev : next;
+        });
       })
       .catch((e: Error) => {
         if (active) setLoadError(e.message);
@@ -91,11 +114,12 @@ export default function Signals({ project, admin }: { project: Project; admin: b
     return () => {
       active = false;
     };
-  }, [base, status, source, category, workflowStatus, refresh]);
+  }, [base, status, source, category, workflowStatus, sort, refresh]);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
     setError('');
+    setWarning('');
     setNotice('');
     try {
       await action();
@@ -134,6 +158,50 @@ export default function Signals({ project, admin }: { project: Project; admin: b
     });
   }
 
+  function saveCompany(signal: Signal, event: FormEvent) {
+    event.preventDefault();
+    void act(async () => {
+      await api(`${base}/${signal.id}/company`, {
+        method: 'PATCH',
+        body: json({
+          company_name: companyNameInput.trim(),
+          company_website: companyWebsiteInput.trim(),
+        }),
+      });
+      setEditingCompanyId(null);
+      setNotice('Company details updated.');
+    });
+  }
+
+  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss') {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    void act(async () => {
+      const res = await api<BulkActionResponse>(`${base}/bulk`, {
+        method: 'POST',
+        body: json({ ids, action }),
+      });
+      setSelectedIds(new Set());
+      const parts: string[] = [];
+      if (action === 'dismiss') {
+        parts.push(`Dismissed ${res.succeeded} signal${res.succeeded === 1 ? '' : 's'}.`);
+      } else {
+        parts.push(`Accepted ${res.succeeded} signal${res.succeeded === 1 ? '' : 's'}.`);
+        if (res.job_id) {
+          analysisChanged();
+          parts.push(`Started qualification job #${res.job_id}.`);
+        }
+      }
+      if (res.skipped.length) {
+        parts.push(
+          `Skipped ${res.skipped.length} (${res.skipped[0].reason})`,
+        );
+      }
+      setNotice(parts.join(' '));
+      if (res.qualify_warning) setWarning(res.qualify_warning);
+    });
+  }
+
   function updateWorkflow(
     signal: Signal,
     patch: {
@@ -162,6 +230,23 @@ export default function Signals({ project, admin }: { project: Project; admin: b
   }
 
   const serviceCategories = project.rubric.categories?.map(({ name }) => name) ?? [];
+  const selectableSignals = (signals ?? []).filter((s) => s.status === 'NEW');
+  const allSelected =
+    selectableSignals.length > 0 && selectableSignals.every((s) => selectedIds.has(s.id));
+
+  function toggleSelectAll() {
+    if (allSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(selectableSignals.map((s) => s.id).slice(0, 50)));
+  }
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < 50) next.add(id);
+      return next;
+    });
+  }
 
   return (
     <div className="signals-layout">
@@ -192,6 +277,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         </form>
       </section>
       {notice && <p role="status">{notice}</p>}
+      {warning && <Alert>{warning}</Alert>}
       {error && <Alert>{error}</Alert>}
       <section className="panel">
         <div className="signals-filters">
@@ -212,7 +298,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
               <option value="">All sources</option>
               {signalSources.map((value) => (
                 <option key={value} value={value}>
-                  {label(value)}
+                  {value === 'rss' ? 'RSS / Atom' : label(value)}
                 </option>
               ))}
             </select>
@@ -237,7 +323,57 @@ export default function Signals({ project, admin }: { project: Project; admin: b
               ))}
             </select>
           </label>
+          <label>
+            Sort by
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as 'newest' | 'priority')}
+            >
+              <option value="newest">Newest</option>
+              <option value="priority">Priority (Win score)</option>
+            </select>
+          </label>
         </div>
+        {selectableSignals.length > 0 && (
+          <div className="signals-bulk-bar">
+            <label className="signals-select-all">
+              <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} />
+              <span>
+                {selectedIds.size > 0
+                  ? `${selectedIds.size} selected`
+                  : `Select all new (${selectableSignals.length})`}
+              </span>
+            </label>
+            {selectedIds.size > 0 && (
+              <div className="signals-actions">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => runBulk('accept')}
+                >
+                  Accept selected
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy}
+                  onClick={() => runBulk('accept_and_qualify')}
+                >
+                  Accept &amp; qualify selected
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => runBulk('dismiss')}
+                >
+                  Dismiss selected
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {loadError ? (
           <Alert>{loadError}</Alert>
         ) : !signals ? (
@@ -248,18 +384,35 @@ export default function Signals({ project, admin }: { project: Project; admin: b
           <ul className="signals-list">
             {signals.map((signal) => {
               const isUpwork = signal.source === 'upwork';
+              const winScore = isUpwork
+                ? upworkWinabilityScore(signal.metadata, signal.posted_at, signal.captured_at)
+                : null;
               const metaBadges = signal.metadata ? formatUpworkBadges(signal.metadata) : [];
               const draftText = editingDrafts[signal.id] ?? signal.proposal_draft ?? '';
               const showDraft = openDraftId === signal.id;
+              const isEditingCompany = editingCompanyId === signal.id;
               return (
                 <li key={signal.id}>
                   <div>
                     <p className="signals-source">
-                      <Radio size={15} aria-hidden="true" /> {label(signal.source)} ·{' '}
+                      {signal.status === 'NEW' && (
+                        <input
+                          type="checkbox"
+                          className="signal-row-check"
+                          aria-label={`Select ${signal.title}`}
+                          checked={selectedIds.has(signal.id)}
+                          onChange={() => toggleSelect(signal.id)}
+                        />
+                      )}
+                      <Radio size={15} aria-hidden="true" />{' '}
+                      {signal.source === 'rss' ? 'RSS / Atom' : label(signal.source)} ·{' '}
                       {isUpwork
                         ? upworkWorkflowLabels[signal.workflow_status ?? 'NEW']
                         : label(signal.status)}
                       {signal.assigned_to_name ? ` · Assigned to ${signal.assigned_to_name}` : ''}
+                      {winScore !== null && (
+                        <span className="signal-win-pill">Win score {winScore}</span>
+                      )}
                     </p>
                     <h3>
                       <a href={safeHref(signal.url)} target="_blank" rel="noreferrer">
@@ -268,13 +421,53 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                     </h3>
                     <p>
                       {[
-                        signal.company_name,
+                        signal.company_name || (signal.status === 'NEW' ? 'No company identified' : ''),
+                        signal.company_website,
                         signal.matched_category,
                         signal.posted_at && date(signal.posted_at),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
+                    {isEditingCompany && (
+                      <form
+                        className="signal-company-edit"
+                        onSubmit={(e) => saveCompany(signal, e)}
+                      >
+                        <label>
+                          Company name
+                          <input
+                            value={companyNameInput}
+                            onChange={(e) => setCompanyNameInput(e.target.value)}
+                            required
+                            maxLength={160}
+                            placeholder="e.g. Kestrel Robotics"
+                          />
+                        </label>
+                        <label>
+                          Company website (optional)
+                          <input
+                            value={companyWebsiteInput}
+                            onChange={(e) => setCompanyWebsiteInput(e.target.value)}
+                            maxLength={300}
+                            placeholder="https://example.com"
+                          />
+                        </label>
+                        <div className="signals-actions">
+                          <button type="submit" className="button primary" disabled={busy}>
+                            Save company
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={busy}
+                            onClick={() => setEditingCompanyId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
                     {metaBadges.length > 0 && (
                       <div className="signal-meta-row">
                         {metaBadges.map((item) => (
@@ -416,6 +609,25 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                     )}
                   </div>
                   <div className="signals-actions">
+                    {signal.status === 'NEW' && (
+                      <button
+                        type="button"
+                        className="button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (isEditingCompany) {
+                            setEditingCompanyId(null);
+                          } else {
+                            setEditingCompanyId(signal.id);
+                            setCompanyNameInput(signal.company_name || '');
+                            setCompanyWebsiteInput(signal.company_website || '');
+                          }
+                        }}
+                      >
+                        <Pencil size={14} />
+                        {signal.company_name ? 'Edit company' : 'Set company'}
+                      </button>
+                    )}
                     {signal.status === 'NEW' && (!isUpwork || signal.company_name) && (
                       <>
                         <button

@@ -18,9 +18,21 @@ export function installResearchSchema(db: DB) {
       project_id INTEGER NOT NULL REFERENCES projects(id),
       lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
       field TEXT NOT NULL, value TEXT NOT NULL, evidence TEXT NOT NULL,
-      source_url TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL
+      source_url TEXT NOT NULL,
+      source_kind TEXT NOT NULL DEFAULT 'website' CHECK (source_kind IN ('website','google_places')),
+      created_at TEXT NOT NULL, created_by TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS research_citations_lead
       ON lead_research_citations(project_id,lead_id,id DESC);
   `);
+  const cols = new Set(
+    (
+      db.prepare('PRAGMA table_info(lead_research_citations)').all() as Array<{ name: string }>
+    ).map((c) => c.name),
+  );
+  if (!cols.has('source_kind')) {
+    db.exec(
+      "ALTER TABLE lead_research_citations ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'website' CHECK (source_kind IN ('website','google_places'))",
+    );
+  }
 }

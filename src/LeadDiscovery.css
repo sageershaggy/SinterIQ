@@ -1,0 +1,153 @@
+.discovery-modal {
+  display: grid;
+  gap: 0.9rem;
+}
+.discovery-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+.discovery-form label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.88rem;
+}
+.discovery-check {
+  display: flex !important;
+  align-items: center;
+  gap: 0.5rem;
+  grid-column: 1 / -1;
+  cursor: pointer;
+}
+.discovery-check input {
+  width: auto;
+  margin: 0;
+}
+.discovery-search-action {
+  grid-column: 1 / -1;
+}
+.discovery-tip {
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 0.5rem;
+  background: var(--surface-subtle, #f8fafc);
+  font-size: 0.86rem;
+}
+.discovery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.discovery-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.discovery-pill {
+  border: 1px solid var(--line, #cbd5e1);
+  background: var(--surface-subtle, #f8fafc);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.discovery-pill.is-active {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+.discovery-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.discovery-select-all input {
+  width: auto;
+  margin: 0;
+}
+.discovery-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 24rem;
+  overflow-y: auto;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 0.5rem;
+}
+.discovery-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.7rem 0.85rem;
+  border-top: 1px solid var(--line, #e2e8f0);
+}
+.discovery-list li:first-child {
+  border-top: 0;
+}
+.discovery-list li.is-duplicate {
+  opacity: 0.65;
+}
+.discovery-list li > input[type='checkbox'] {
+  width: auto;
+  margin-top: 0.2rem;
+}
+.discovery-row-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.discovery-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.discovery-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.83rem;
+}
+.discovery-row-meta a,
+.discovery-row-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.discovery-findings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+}
+.discovery-health-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line, #cbd5e1);
+  background: var(--surface-subtle, #f8fafc);
+}
+.discovery-health-pill.is-missing {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+}
+.discovery-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line, #e2e8f0);
+}

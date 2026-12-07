@@ -70,16 +70,19 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installCrm, leadCrm } from './crm';
 import {
   acceptSignal,
+  bulkSignalsAction,
   dismissSignal,
   generateSignalProposal,
   handleCreateSignal,
   listSignals,
   projectSignalMembers,
   signalEvidence,
+  updateSignalCompany,
   updateSignalWorkflow,
 } from './signals';
 import { createSignalPulls } from './signal-pulls';
-import { fetchJson, type FetchJson } from './signal-sources/types';
+import { fetchJson, type FetchJson, type FetchPage, type FetchText } from './signal-sources/types';
+import type { DiscoverAtsBoardsFn } from './signal-sources/ats-discover';
 import {
   defaultUpworkGraphql,
   defaultUpworkTokenExchange,
@@ -89,6 +92,12 @@ import {
   type UpworkGraphqlRequest,
   type UpworkTokenExchange,
 } from './upwork';
+import {
+  installGooglePlacesSettings,
+  searchGooglePlaces,
+  type GooglePlacesSearchFn,
+} from './google-places';
+import { installDiscovery } from './discovery';
 import {
   facetWhere,
   installLeadFilters,
@@ -115,6 +124,7 @@ import {
 import { readImportRows, mapImportRows, storedListData } from './import';
 import {
   checkImportLead,
+  findDuplicate,
   importLeads,
   importRowsPath,
   insertLead,
@@ -351,6 +361,10 @@ export function createApp(options: {
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
   webSearch?: WebSearch;
   fetchJson?: FetchJson;
+  fetchText?: FetchText;
+  fetchPage?: FetchPage;
+  discoverAtsBoards?: DiscoverAtsBoardsFn;
+  googlePlacesSearch?: GooglePlacesSearchFn;
   upworkGraphql?: UpworkGraphqlRequest;
   upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
@@ -538,6 +552,18 @@ export function createApp(options: {
       ),
     });
   });
+  app.patch('/api/projects/:projectId/signals/:signalId/company', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({
+      signal: updateSignalCompany(
+        db,
+        project,
+        positiveId(req.params.signalId),
+        req.user.name,
+        req.body,
+      ),
+    });
+  });
   const searchWeb = options.webSearch || webSearch;
   const upworkTokenExchange = options.upworkTokenExchange ?? defaultUpworkTokenExchange;
   const upworkGraphql = options.upworkGraphql ?? defaultUpworkGraphql;
@@ -555,6 +581,9 @@ export function createApp(options: {
     getAiConfig: () => getAiConfig(db, secrets),
     generate: callAi,
     fetchJson: options.fetchJson ?? fetchJson,
+    fetchText: options.fetchText,
+    fetchPage: options.fetchPage ?? readWebsite,
+    discoverAtsBoards: options.discoverAtsBoards,
     webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
@@ -1224,20 +1253,58 @@ export function createApp(options: {
       ),
     });
   });
-  app.post('/api/projects/:projectId/leads', (req, res) => {
+  app.get('/api/projects/:projectId/leads/check-duplicate', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = leadSchema.parse(req.body);
-    if (input.website) checkedUrl(input.website);
-    // Typed by a person, so research never replaces these values on its own.
-    const result = insertLead(db, project.id, input, { origin: 'person', actor: req.user.name });
-    if (result.duplicate)
-      return res.status(409).json({
-        error: 'This lead already exists in this project: ' + result.duplicate.name,
-        existing_id: result.duplicate.id,
-      });
-    audit(db, project.id, req.user.name, 'lead.created', input.name);
-    notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
-    res.status(201).json(getLead(db, project, result.id!));
+    const name = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 160) : '';
+    const websiteRaw =
+      typeof req.query.website === 'string' ? req.query.website.trim().slice(0, 500) : '';
+    const parsedSite = webUrl.safeParse(websiteRaw);
+    const website = parsedSite.success ? parsedSite.data : '';
+    if (!name && !website) return res.json({ duplicate: false, lead: null });
+    const match = findDuplicate(db, project.id, { name, website });
+    if (!match) return res.json({ duplicate: false, lead: null });
+    const row = db
+      .prepare('SELECT id, name, status, score FROM leads WHERE id=? AND project_id=?')
+      .get(match.id, project.id) as
+      | { id: number; name: string; status: string; score: number | null }
+      | undefined;
+    if (!row) return res.json({ duplicate: false, lead: null });
+    res.json({ duplicate: true, lead: row });
+  });
+  app.post('/api/projects/:projectId/leads', (req, res) => {
+    const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
+    let scopedProject: number | null = null;
+    try {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      scopedProject = project.id;
+      const input = leadSchema.parse(req.body);
+      if (input.website) checkedUrl(input.website);
+      // Typed by a person, so research never replaces these values on its own.
+      const result = insertLead(db, project.id, input, { origin: 'person', actor: req.user.name });
+      if (result.duplicate) {
+        if (chromeCapture)
+          recordExtensionCapture(
+            db,
+            req.user.id,
+            project.id,
+            'duplicate',
+            null,
+            result.duplicate.id,
+          );
+        return res.status(409).json({
+          error: 'This lead already exists in this project: ' + result.duplicate.name,
+          existing_id: result.duplicate.id,
+        });
+      }
+      audit(db, project.id, req.user.name, 'lead.created', input.name);
+      notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
+      if (chromeCapture)
+        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, result.id!);
+      res.status(201).json(getLead(db, project, result.id!));
+    } catch (error) {
+      if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
+      throw error;
+    }
   });
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
@@ -1938,6 +2005,40 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     stopGraceMs: options.stopGraceMs,
   });
   qualificationJobs.install(app);
+  const googlePlacesSearch: GooglePlacesSearchFn =
+    options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
+  installGooglePlacesSettings(app, {
+    db,
+    secrets,
+    search: googlePlacesSearch,
+    limit: upworkPullLimit,
+  });
+  installDiscovery(app, {
+    db,
+    secrets,
+    getProject,
+    searchPlaces: googlePlacesSearch,
+    fetchPage: readWebsite,
+    startQualificationJob: (project, user, leadIds) =>
+      qualificationJobs.start(project, user, {
+        scope: 'ids',
+        lead_ids: leadIds,
+        include_qualified: false,
+      }),
+    limit: upworkPullLimit,
+  });
+  app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(
+      bulkSignalsAction(db, project, req.user.name, req.body, (leadIds) =>
+        qualificationJobs.start(project, req.user, {
+          scope: 'ids',
+          lead_ids: leadIds,
+          include_qualified: false,
+        }),
+      ),
+    );
+  });
   app.post('/api/projects/:projectId/leads/:leadId/review', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));

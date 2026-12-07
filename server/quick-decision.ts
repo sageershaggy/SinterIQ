@@ -267,7 +267,7 @@ export function installQuickDecisions(
     const { key, model } = jev();
     const facts = db
       .prepare(
-        'SELECT field,value,evidence FROM lead_research_citations WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 12',
+        "SELECT field,value,evidence FROM lead_research_citations WHERE project_id=? AND lead_id=? AND source_kind='website' AND field NOT LIKE 'contact_%' ORDER BY id DESC LIMIT 12",
       )
       .all(project.id, lead.id) as Array<{ field: string; value: string; evidence: string }>;
     const website = await websiteText(project, lead, true);
