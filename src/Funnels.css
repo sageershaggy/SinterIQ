@@ -380,6 +380,129 @@ label.funnel-sort {
 .funnel-results .text-button {
   padding: 0;
 }
+
+/* Funnel A/B testing editor & side-by-side variant performance strip */
+.funnel-ab-tag {
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid var(--success-border);
+}
+.funnel-ab-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.funnel-ab-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 12px;
+  min-width: 190px;
+}
+.funnel-ab-pill.is-leader {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.funnel-ab-pill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.funnel-ab-pill-head strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.funnel-ab-leader {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.funnel-ab-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.funnel-ab-metrics strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+.funnel-ab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+label.funnel-ab-toggle {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+label.funnel-ab-toggle input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+}
+.funnel-ab-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+.funnel-ab-hint {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.funnel-step-variant-b {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.funnel-variant-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.funnel-step-variant-b .funnel-variant-pill {
+  margin-left: 0;
+}
+
 @media (max-width: 760px) {
   .funnel-summary-grid {
     grid-template-columns: minmax(0, 1fr);

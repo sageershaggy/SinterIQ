@@ -67,6 +67,7 @@ import {
   DEFAULT_JEV_MODEL,
 } from './decisions';
 import { installCalls, recordCall } from './calls';
+import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installCrm, leadCrm } from './crm';
 import {
@@ -539,6 +540,7 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
+  installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
