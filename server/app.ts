@@ -401,7 +401,14 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const outreach = createOutreach(db, deliver, origin);
-  const funnels = createFunnels({ db, secrets, publicOrigin: origin, outreach, getProject });
+  const funnels = createFunnels({
+    db,
+    secrets,
+    publicOrigin: origin,
+    outreach,
+    getProject,
+    generate: callAi,
+  });
   const mailbox = createMailbox({
     db,
     secrets,

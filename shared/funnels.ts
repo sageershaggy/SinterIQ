@@ -221,3 +221,28 @@ export interface Enrollment {
   /** Assigned A/B test variant for this enrollment. */
   variant?: FunnelVariant;
 }
+
+export const funnelGenerateAngles = [
+  'general',
+  'web_refresh',
+  'ai_automation',
+  'growth_seo',
+  'signal_led',
+] as const;
+export type FunnelGenerateAngle = (typeof funnelGenerateAngles)[number];
+export const funnelGenerateAngleLabels: Record<FunnelGenerateAngle, string> = {
+  general: 'Service introduction',
+  web_refresh: 'Website / UX / SEO refresh',
+  ai_automation: 'AI workflow automation & ops',
+  growth_seo: 'Digital marketing & growth',
+  signal_led: 'Buying signal / hiring trigger',
+};
+export const funnelGreetingStyles = ['named', 'team'] as const;
+export type FunnelGreetingStyle = (typeof funnelGreetingStyles)[number];
+export interface GeneratedFunnelDraft {
+  name: string;
+  audience: string;
+  fit_band: FitBand;
+  steps: FunnelStep[];
+  notes: string;
+}

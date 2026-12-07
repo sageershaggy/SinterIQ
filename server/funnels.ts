@@ -1,6 +1,8 @@
 import type { Express } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
+import { getAiConfig, type Generate } from './ai';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
@@ -23,9 +25,11 @@ import {
 } from './outreach';
 import {
   blocksToHtml,
+  emailText,
   fileIds,
   hasContent,
   maxEmailHtml,
+  mergeFieldsIn,
   parseEmailHtml,
   sanitizeEmailHtml,
   textToHtml,
@@ -33,6 +37,8 @@ import {
 import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens';
 import {
   emptyCounts,
+  funnelGenerateAngles,
+  funnelGreetingStyles,
   funnelHasAbTest,
   stepHasVariantB,
   suggestCampaign,
@@ -41,6 +47,7 @@ import {
   type FunnelProgress,
   type FunnelStep,
   type FunnelVariant,
+  type GeneratedFunnelDraft,
   type VariantStats,
 } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
@@ -266,14 +273,60 @@ function parseSchedule(value: string): Array<number | null> {
   }
 }
 
+const generateFunnelInputSchema = z
+  .object({
+    service_focus: text(160).default(''),
+    audience: text(300).default(''),
+    angle: z.enum(funnelGenerateAngles).default('general'),
+    step_count: z.number().int().min(1).max(3).default(3),
+    include_ab_test: z.boolean().default(true),
+    greeting_style: z.enum(funnelGreetingStyles).default('named'),
+    fit_band: z.enum(['ANY', 'HIGH', 'EMAIL']).default('ANY'),
+  })
+  .strict();
+
+const generatedStepSchema = z.object({
+  delay_days: z.number().int().min(0).max(90).optional(),
+  send_time: z.string().max(10).optional(),
+  subject: requiredText(200),
+  html: z.string().min(1).max(maxEmailHtml),
+  subject_b: z.string().max(200).optional(),
+  html_b: z.string().max(maxEmailHtml).optional(),
+});
+
+const generatedFunnelResponseSchema = z.object({
+  name: requiredText(120),
+  audience: text(500).default(''),
+  notes: text(600).default(''),
+  steps: z.array(generatedStepSchema).min(1).max(3),
+});
+
+const generateFunnelPrompt = [
+  'You design concise, credible B2B outreach email funnels grounded strictly in the supplied project context, approved services, and outreach goal.',
+  'Return strict JSON: {"name": string, "audience": string, "notes": string, "steps": [{"delay_days": integer, "send_time": "HH:mm", "subject": string, "html": string, "subject_b"?: string, "html_b"?: string}]}.',
+  'Rules:',
+  '- Return the exact number of steps requested in step_count (step 1 has delay_days 0; follow-ups have delay_days >= 1, e.g. 3 and 7).',
+  '- Step 1 must be under 110 words, direct, peer-to-peer, and end with a low-friction question.',
+  '- Follow-up steps must be shorter (< 90 words), add a distinct angle, and close cleanly on the final touch.',
+  '- Only use merge fields from the supplied allowed_merge_fields list (written like {{company}}). Never invent new merge fields or use any token absent from allowed_merge_fields.',
+  '- Write {{booking_link}} and {{website}} as plain text inside <p> tags (never inside an <a href="..."> attribute).',
+  '- If greeting_style is "team", greet the company team (e.g. "Hello {{company}} team,") and never use {{contact_first_name}} or {{contact_name}}.',
+  '- If include_ab_test is true, provide a meaningfully different subject_b and html_b on step 1 (e.g. curiosity question vs concrete observation).',
+  '- Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
+  '- Never invent metrics, case studies, prices, guarantees, or claims not supported by the supplied project context.',
+  '- Do not add an unsubscribe footer; the mailer adds that automatically. You may end with a short sign-off using {{sender_name}}.',
+  '- "notes" is one or two sentences explaining the sequence strategy and A/B test angle.',
+].join(' ');
+
 export function createFunnels(options: {
   db: DB;
   secrets: Secrets;
   publicOrigin: string;
   outreach: ReturnType<typeof createOutreach>;
   getProject: (db: DB, id: number, user?: User) => Project;
+  generate?: Generate;
 }) {
-  const { db, secrets, publicOrigin, outreach, getProject } = options;
+  const { db, secrets, publicOrigin, outreach, getProject, generate } = options;
   const getFunnel = (projectId: number, id: number) => {
     const row = db.prepare(selectFunnel + ' WHERE f.project_id=? AND f.id=?').get(projectId, id) as
       StoredFunnel | undefined;
@@ -1023,10 +1076,165 @@ export function createFunnels(options: {
 
   function install(app: Express) {
     const base = '/api/projects/:projectId/funnels';
+    const aiLimit = rateLimit({
+      windowMs: 15 * 60_000,
+      limit: 20,
+      keyGenerator: (req) => String(req.user.id),
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'AI funnel generation limit reached. Please retry in 15 minutes.' },
+    });
     // Resolve membership before role checks so inaccessible projects always return 404.
     app.use(base, (req, _res, next) => {
       getProject(db, positiveId(req.params.projectId), req.user);
       next();
+    });
+    app.post(base + '/generate', adminOnly, aiLimit, async (req, res) => {
+      if (!generate)
+        throw new HttpError(501, 'AI funnel generation is not enabled on this server.');
+      const p = getProject(db, positiveId(req.params.projectId), req.user);
+      const input = generateFunnelInputSchema.parse(req.body ?? {});
+
+      // Read published rubric snapshot if available, falling back to project.rubric.
+      let rubric = p.rubric;
+      if (p.active_version) {
+        const snapRow = db
+          .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+          .get(p.id, p.active_version) as { snapshot_json: string } | undefined;
+        if (snapRow) {
+          try {
+            const parsedSnap = JSON.parse(snapRow.snapshot_json) as { rubric?: Project['rubric'] };
+            if (parsedSnap?.rubric) rubric = parsedSnap.rubric;
+          } catch {
+            // Fall back to project.rubric when snapshot JSON cannot be read.
+          }
+        }
+      }
+
+      const mailbox = db
+        .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
+        .get(p.id) as { booking_link?: string } | undefined;
+      const hasBookingLink = Boolean((mailbox?.booking_link || '').trim());
+
+      const allowedMergeFields = [
+        'company',
+        'city',
+        'country',
+        'industry',
+        'website',
+        'sender_name',
+        'why_qualified',
+        'best_service',
+        ...(input.greeting_style === 'named'
+          ? ['contact_first_name', 'contact_name', 'contact_role']
+          : []),
+        ...(input.angle === 'web_refresh' ? ['site_health_issue'] : []),
+        ...(input.angle === 'signal_led'
+          ? ['signal_title', 'signal_source', 'signal_date', 'signal_quote']
+          : []),
+        ...(hasBookingLink ? ['booking_link'] : []),
+      ];
+      const allowedSet = new Set(allowedMergeFields);
+
+      const raw = await generate(getAiConfig(db, secrets), generateFunnelPrompt, {
+        project: {
+          name: p.name,
+          description: p.description,
+          website: p.website,
+          summary: rubric?.summary || '',
+          services: (rubric?.categories || []).map((c) => ({
+            name: c.name,
+            description: c.description,
+          })),
+          criteria: (rubric?.criteria || []).slice(0, 10),
+        },
+        request: {
+          service_focus: input.service_focus || 'All project services',
+          audience: input.audience || 'Qualified B2B leads',
+          angle: input.angle,
+          step_count: input.step_count,
+          include_ab_test: input.include_ab_test,
+          greeting_style: input.greeting_style,
+          fit_band: input.fit_band,
+          has_booking_link: hasBookingLink,
+        },
+        allowed_merge_fields: allowedMergeFields,
+      });
+
+      const parsed = generatedFunnelResponseSchema.safeParse(raw);
+      if (!parsed.success)
+        throw new HttpError(502, 'The AI returned an unusable funnel draft. Nothing was changed.');
+
+      const defaultDelays = [0, 3, 7];
+      const defaultTimes = ['09:30', '10:15', '11:00'];
+      const cleanSubject = (value: string) => value.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+      const checkTokens = (textVal: string) => {
+        for (const token of mergeFieldsIn(textVal)) {
+          if (!allowedSet.has(token)) {
+            throw new HttpError(
+              502,
+              `The AI used an unsupported merge field ({{${token}}}). Please try generating again.`,
+            );
+          }
+        }
+      };
+
+      const steps: FunnelStep[] = parsed.data.steps.slice(0, input.step_count).map((s, idx) => {
+        const subject = cleanSubject(s.subject);
+        const html = sanitizeEmailHtml(s.html, { projectId: p.id });
+        if (!subject || !hasContent(html)) {
+          throw new HttpError(
+            502,
+            `The AI returned an empty message for step ${idx + 1}. Nothing was changed.`,
+          );
+        }
+        checkTokens(subject);
+        checkTokens(html);
+        const body = emailText(parseEmailHtml(html, { projectId: p.id }))
+          .trim()
+          .slice(0, 10000);
+        const rawDelay = typeof s.delay_days === 'number' ? s.delay_days : defaultDelays[idx];
+        const delay_days = idx === 0 ? 0 : Math.max(1, Math.min(90, rawDelay || defaultDelays[idx]));
+        const send_time =
+          s.send_time && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.send_time.trim())
+            ? s.send_time.trim()
+            : defaultTimes[idx];
+
+        const step: FunnelStep = {
+          delay_days,
+          send_time,
+          to: '{{contact_email}}',
+          subject,
+          body,
+          html,
+        };
+
+        if (input.include_ab_test && idx === 0) {
+          const subjectB = s.subject_b ? cleanSubject(s.subject_b) : '';
+          const htmlB = s.html_b ? sanitizeEmailHtml(s.html_b, { projectId: p.id }) : '';
+          if (subjectB) checkTokens(subjectB);
+          if (htmlB && hasContent(htmlB)) checkTokens(htmlB);
+          if (subjectB || (htmlB && hasContent(htmlB))) {
+            if (subjectB) step.subject_b = subjectB;
+            if (htmlB && hasContent(htmlB)) {
+              step.html_b = htmlB;
+              step.body_b = emailText(parseEmailHtml(htmlB, { projectId: p.id }))
+                .trim()
+                .slice(0, 10000);
+            }
+          }
+        }
+        return step;
+      });
+
+      const draft: GeneratedFunnelDraft = {
+        name: cleanSubject(parsed.data.name).slice(0, 120),
+        audience: (parsed.data.audience || input.audience).trim().slice(0, 500),
+        fit_band: input.fit_band,
+        steps,
+        notes: parsed.data.notes.trim().slice(0, 600),
+      };
+      res.json(draft);
     });
     app.get(base, (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);

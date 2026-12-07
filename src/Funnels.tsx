@@ -20,6 +20,7 @@ import {
   EyeOff,
   CalendarDays,
   Split,
+  Sparkles,
 } from 'lucide-react';
 import type { Lead, Project, User, EmailTemplate } from '../shared/types';
 import type { EmailFile } from '../shared/email';
@@ -28,14 +29,19 @@ import type {
   FitBand,
   Funnel,
   FunnelCounts,
+  FunnelGenerateAngle,
+  FunnelGreetingStyle,
   FunnelProgress,
   FunnelStep,
+  GeneratedFunnelDraft,
   OutreachOutcome,
 } from '../shared/funnels';
 import {
   emptyCounts,
   fitBandLabels,
   funnelCompleted,
+  funnelGenerateAngleLabels,
+  funnelGenerateAngles,
   funnelHasAbTest,
   stepHasVariantB,
 } from '../shared/funnels';
@@ -457,7 +463,7 @@ export default function Funnels({
       {editing && (
         <FunnelEditor
           base={base}
-          projectId={project.id}
+          project={project}
           initial={editing === 'new' ? undefined : editing}
           onClose={() => setEditing(null)}
           onSaved={(f) => {
@@ -961,17 +967,22 @@ function FunnelToolbar({
 
 function FunnelEditor({
   base,
-  projectId,
+  project,
   initial,
   onClose,
   onSaved,
 }: {
   base: string;
-  projectId: number;
+  project: Project;
   initial?: Funnel;
   onClose: () => void;
   onSaved: (f: Funnel) => void;
 }) {
+  const projectId = project.id;
+  const projectServices = useMemo(
+    () => (project.rubric?.categories || []).map((c) => c.name).filter(Boolean),
+    [project.rubric],
+  );
   const [name, setName] = useState(initial?.name || ''),
     [audience, setAudience] = useState(initial?.audience || '');
   const [fitBand, setFitBand] = useState<FitBand>(initial?.fit_band || 'ANY'),
@@ -993,6 +1004,15 @@ function FunnelEditor({
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [aiOpen, setAiOpen] = useState(!initial);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiService, setAiService] = useState('');
+  const [aiAngle, setAiAngle] = useState<FunnelGenerateAngle>('general');
+  const [aiAudience, setAiAudience] = useState(initial?.audience || '');
+  const [aiStepCount, setAiStepCount] = useState<1 | 2 | 3>(3);
+  const [aiGreeting, setAiGreeting] = useState<FunnelGreetingStyle>('named');
+  const [aiIncludeAb, setAiIncludeAb] = useState(true);
+  const [aiNotes, setAiNotes] = useState('');
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [templateMenu, setTemplateMenu] = useState<number | null>(null);
@@ -1065,12 +1085,184 @@ function FunnelEditor({
       setUploading(null);
     }
   }
+  async function generateWithAi() {
+    setAiBusy(true);
+    setError('');
+    setAiNotes('');
+    try {
+      const draft = await api<GeneratedFunnelDraft>(base + '/generate', {
+        method: 'POST',
+        body: json({
+          service_focus: aiService,
+          audience: (aiAudience || audience).trim(),
+          angle: aiAngle,
+          step_count: aiStepCount,
+          include_ab_test: aiIncludeAb,
+          greeting_style: aiGreeting,
+          fit_band: fitBand,
+        }),
+      });
+      setName(draft.name);
+      if (draft.audience) setAudience(draft.audience);
+      setFitBand(draft.fit_band);
+      setSteps(
+        draft.steps.map((step) => ({
+          delay_days: step.delay_days,
+          send_time: step.send_time || '09:30',
+          to: step.to || '{{contact_email}}',
+          subject: step.subject,
+          html: stepHtml(step),
+          attachments: [],
+          ab_enabled: stepHasVariantB(step),
+          subject_b: step.subject_b || '',
+          html_b: stepHtmlB(step),
+        })),
+      );
+      setAiNotes(
+        draft.notes ||
+          'Sequence drafted from your project training. Review every message before saving.',
+      );
+      setAiOpen(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
   return (
     <Modal
       title={initial ? 'Edit funnel' : 'New email funnel'}
       wide
-      onClose={() => !busy && onClose()}
+      onClose={() => !busy && !aiBusy && onClose()}
     >
+      <div className="funnel-ai-panel">
+        <div className="funnel-ai-head">
+          <div>
+            <strong>
+              <Sparkles size={15} /> Generate funnel with AI
+            </strong>
+            <small>
+              Draft a multi-step sequence (with optional Step 1 A/B test) grounded in this project’s
+              approved services. Nothing is saved or sent until you review and save.
+            </small>
+          </div>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={busy || aiBusy}
+            onClick={() => setAiOpen((open) => !open)}
+          >
+            {aiOpen ? 'Hide options' : 'Generate with AI'}
+          </button>
+        </div>
+        {aiOpen && (
+          <div className="funnel-ai-body">
+            <div className="form-grid">
+              <label>
+                Service focus
+                <select
+                  value={aiService}
+                  disabled={aiBusy}
+                  onChange={(e) => setAiService(e.target.value)}
+                >
+                  <option value="">All project services</option>
+                  {projectServices.map((svc) => (
+                    <option key={svc} value={svc}>
+                      {svc}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Outreach angle
+                <select
+                  value={aiAngle}
+                  disabled={aiBusy}
+                  onChange={(e) => setAiAngle(e.target.value as FunnelGenerateAngle)}
+                >
+                  {funnelGenerateAngles.map((a) => (
+                    <option key={a} value={a}>
+                      {funnelGenerateAngleLabels[a]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="form-grid">
+              <label>
+                Target audience or region
+                <input
+                  value={aiAudience}
+                  disabled={aiBusy}
+                  maxLength={300}
+                  onChange={(e) => setAiAudience(e.target.value)}
+                  placeholder="e.g. UAE real estate & construction SMBs with outdated websites"
+                />
+              </label>
+              <div className="funnel-ai-inline">
+                <label>
+                  Emails
+                  <select
+                    value={aiStepCount}
+                    disabled={aiBusy}
+                    onChange={(e) => setAiStepCount(Number(e.target.value) as 1 | 2 | 3)}
+                  >
+                    <option value={3}>3 emails</option>
+                    <option value={2}>2 emails</option>
+                    <option value={1}>1 email</option>
+                  </select>
+                </label>
+                <label>
+                  Greeting
+                  <select
+                    value={aiGreeting}
+                    disabled={aiBusy}
+                    onChange={(e) => setAiGreeting(e.target.value as FunnelGreetingStyle)}
+                  >
+                    <option value="named">Named person</option>
+                    <option value="team">Company team (info@)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div className="funnel-ai-actions">
+              <label className="funnel-ai-check">
+                <input
+                  type="checkbox"
+                  checked={aiIncludeAb}
+                  disabled={aiBusy}
+                  onChange={(e) => setAiIncludeAb(e.target.checked)}
+                />
+                Include Step 1 A/B test (Variant B)
+              </label>
+              <button
+                type="button"
+                className="button primary small"
+                disabled={busy || aiBusy}
+                onClick={() => void generateWithAi()}
+              >
+                {aiBusy ? <Spinner /> : <Sparkles size={14} />}
+                {aiBusy ? 'Drafting sequence…' : 'Generate sequence'}
+              </button>
+            </div>
+          </div>
+        )}
+        {aiNotes && (
+          <div className="funnel-ai-notes" role="status">
+            <span>
+              <strong>AI draft ready:</strong> {aiNotes}
+            </span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setAiNotes('')}
+              aria-label="Dismiss AI note"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+      </div>
       <form
         className="form-stack"
         onSubmit={async (e) => {
