@@ -70,12 +70,14 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installCrm, leadCrm } from './crm';
 import {
   acceptSignal,
+  bulkSignalsAction,
   dismissSignal,
   generateSignalProposal,
   handleCreateSignal,
   listSignals,
   projectSignalMembers,
   signalEvidence,
+  updateSignalCompany,
   updateSignalWorkflow,
 } from './signals';
 import { createSignalPulls } from './signal-pulls';
@@ -534,6 +536,18 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({
       signal: updateSignalWorkflow(
+        db,
+        project,
+        positiveId(req.params.signalId),
+        req.user.name,
+        req.body,
+      ),
+    });
+  });
+  app.patch('/api/projects/:projectId/signals/:signalId/company', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json({
+      signal: updateSignalCompany(
         db,
         project,
         positiveId(req.params.signalId),
@@ -1945,6 +1959,18 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     stopGraceMs: options.stopGraceMs,
   });
   qualificationJobs.install(app);
+  app.post('/api/projects/:projectId/signals/bulk', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(
+      bulkSignalsAction(db, project, req.user.name, req.body, (leadIds) =>
+        qualificationJobs.start(project, req.user, {
+          scope: 'ids',
+          lead_ids: leadIds,
+          include_qualified: false,
+        }),
+      ),
+    );
+  });
   app.post('/api/projects/:projectId/leads/:leadId/review', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
