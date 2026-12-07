@@ -16,6 +16,7 @@ import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
+import { GooglePlacesSettings } from './GooglePlacesSettings';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
 
 export default function Settings({
@@ -105,6 +106,7 @@ export default function Settings({
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
+          {user.role === 'admin' && <GooglePlacesSettings notify={notify} />}
           <ExtensionSettings />
           <section className="panel">
             <div className="section-title">

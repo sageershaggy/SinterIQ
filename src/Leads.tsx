@@ -87,6 +87,7 @@ import {
 } from './LeadFilters';
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
 import { ImportModal } from './LeadImport';
+import { LeadDiscovery } from './LeadDiscovery';
 import {
   emptyFacets,
   facetParams,
@@ -152,7 +153,8 @@ export default function Leads({
   };
   const [selected, setSelected] = useState<number[]>([]),
     [create, setCreate] = useState(false),
-    [importing, setImporting] = useState(false);
+    [importing, setImporting] = useState(false),
+    [discovering, setDiscovering] = useState(false);
   const [busy, setBusy] = useState(''),
     mounted = useRef(true);
   const detail = detailId;
@@ -505,6 +507,12 @@ export default function Leads({
           </div>
           <div className="heading-actions">
             {!queue && <ArchiveTools project={project} onChange={reload} notify={notify} />}
+            {!queue && (
+              <button className="button secondary" onClick={() => setDiscovering(true)}>
+                <Search size={16} />
+                Discover companies
+              </button>
+            )}
             <button className="button secondary" onClick={() => setImporting(true)}>
               <Upload size={16} />
               Import leads
@@ -1072,6 +1080,17 @@ export default function Leads({
               reload();
               setDetail(lead.id);
               notify('Lead added to ' + project.name + '.');
+            }}
+          />
+        )}
+        {discovering && (
+          <LeadDiscovery
+            project={project}
+            onClose={() => setDiscovering(false)}
+            onImported={(message, startedJob) => {
+              if (startedJob) analysisChanged();
+              reload();
+              notify(message);
             }}
           />
         )}
