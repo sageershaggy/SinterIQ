@@ -1,11 +1,40 @@
 import { useState } from 'react';
-import { CalendarClock, CircleCheck, GitBranch, X } from 'lucide-react';
+import { CalendarClock, CircleCheck, GitBranch, MailCheck, X } from 'lucide-react';
 import type { Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
 import type { ContactCampaigns as Offer, ContactEnrolled } from '../shared/email';
 import { api, json, label } from './api';
 import { Spinner } from './ui';
 import './ContactCampaigns.css';
+
+/**
+ * Light callout shown when the lead's primary contact_email is blank while researched contacts
+ * already have verified emails ready to enroll in campaigns.
+ */
+export function ResearchedContactsPrompt({
+  lead,
+  contacts,
+}: {
+  lead: Lead;
+  contacts: LeadContact[];
+}) {
+  if (lead.contact_email?.trim()) return null;
+  const readyCount = contacts.filter((c) => Boolean(c.email?.trim())).length;
+  if (!readyCount) return null;
+  return (
+    <div className="researched-contacts-callout" role="status">
+      <MailCheck size={16} aria-hidden="true" />
+      <span>
+        <strong>
+          {readyCount} researched {readyCount === 1 ? 'contact is' : 'contacts are'} ready to
+          enroll.
+        </strong>{' '}
+        This company’s primary contact email is blank, so you can enroll verified website contacts
+        directly into an email campaign below.
+      </span>
+    </div>
+  );
+}
 
 type Enrollment = NonNullable<Lead['campaigns']>[number];
 const when = (value: string | number) =>
@@ -118,15 +147,20 @@ export function ContactCampaigns({
         // A person is in one running sequence at a time, so there is nothing to add them to yet.
         !open &&
         !running && (
-          <button
-            type="button"
-            className="text-button contact-campaign-add"
-            disabled={disabled}
-            onClick={() => void show()}
-          >
-            <GitBranch size={13} />
-            Add to campaign
-          </button>
+          <div className="contact-campaign-trigger">
+            <button
+              type="button"
+              className="text-button contact-campaign-add"
+              disabled={disabled}
+              onClick={() => void show()}
+            >
+              <GitBranch size={13} />
+              Add to campaign
+            </button>
+            {!lead.contact_email?.trim() && (
+              <span className="contact-campaign-ready">Ready to enroll</span>
+            )}
+          </div>
         )
       )}
       {open && (

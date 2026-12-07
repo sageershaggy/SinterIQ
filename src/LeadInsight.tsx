@@ -31,7 +31,7 @@ import {
 } from '../shared/research';
 import { label, safeHref } from './api';
 import { Badge, ExternalLink, Spinner } from './ui';
-import { ContactCampaigns } from './ContactCampaigns';
+import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import './LeadInsight.css';
 
 /** One sentence for a title attribute wherever a fit score appears without room for more. */
@@ -450,7 +450,9 @@ export function ContactsCard({
       {!profile ? (
         <Spinner text="Loading people…" />
       ) : contacts.length ? (
-        <ul className="contact-list">
+        <>
+          <ResearchedContactsPrompt lead={lead} contacts={contacts} />
+          <ul className="contact-list">
           {contacts.map((contact) => (
             <li className="contact-row" key={contact.id}>
               <div className="contact-main">
@@ -506,6 +508,7 @@ export function ContactsCard({
             </li>
           ))}
         </ul>
+        </>
       ) : (
         <p className="muted contacts-empty">
           {lead.website

@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from 'react';
-import { CalendarClock, Mail, Phone, PhoneCall, Search } from 'lucide-react';
+import { CalendarClock, Flame, Mail, Phone, PhoneCall, Search, UserPlus } from 'lucide-react';
 import type { Project, User } from '../shared/types';
-import type { CallQueue, CallQueueRow, CallStage } from '../shared/calls';
-import { api, date } from './api';
+import type { CallQueue, CallQueueRow, CallStage, WarmEmailLead } from '../shared/calls';
+import { api, date, json } from './api';
 import { leadLink } from './navigation';
 import { Alert, Empty, Modal, Spinner } from './ui';
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
@@ -45,6 +45,8 @@ export default function Calls({
   const datesId = useId();
   const [assignee, setAssignee] = useState(user.role === 'admin' ? 'all' : 'me');
   const [queue, setQueue] = useState<CallQueue | null>(null),
+    [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
+    [assigningId, setAssigningId] = useState<number | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
@@ -75,6 +77,38 @@ export default function Calls({
       cancelled = true;
     };
   }, [project.id, assignee, refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ leads: WarmEmailLead[] }>('/projects/' + project.id + '/calls/warm-leads')
+      .then((data) => {
+        if (!cancelled) setWarmLeads(data.leads || []);
+      })
+      .catch(() => {
+        if (!cancelled) setWarmLeads([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, refresh]);
+
+  async function assignWarmLead(lead: WarmEmailLead) {
+    setAssigningId(lead.lead_id);
+    setError('');
+    try {
+      await api('/projects/' + project.id + '/leads/' + lead.lead_id + '/assignment', {
+        method: 'PUT',
+        body: json({ account_id: user.id }),
+      });
+      setWarmLeads((current) => current.filter((item) => item.lead_id !== lead.lead_id));
+      notify(lead.name + ' assigned to you for calling.');
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAssigningId(null);
+    }
+  }
 
   const day = today();
   const rows = queue?.rows || [];
@@ -142,6 +176,87 @@ export default function Calls({
           ),
         )}
       </div>
+      {warmLeads.length > 0 && (
+        <section className="warm-leads-strip" aria-labelledby="warm-email-leads-heading">
+          <div className="warm-leads-head">
+            <div className="warm-leads-title">
+              <Flame size={17} aria-hidden="true" />
+              <div>
+                <h2 id="warm-email-leads-heading">
+                  Warm email leads to call
+                  <span className="warm-leads-count">{warmLeads.length}</span>
+                </h2>
+                <p>
+                  Unassigned prospects who opened your emails repeatedly or completed a sequence
+                  without replying yet.
+                </p>
+              </div>
+            </div>
+          </div>
+          <ul className="warm-leads-list">
+            {warmLeads.map((lead) => {
+              const phone = lead.contact_phone || lead.researched_phone;
+              const isResearchedPhone = !lead.contact_phone && Boolean(lead.researched_phone);
+              const location = [lead.city, lead.country].filter(Boolean).join(', ');
+              return (
+                <li className="warm-lead-card" key={lead.lead_id}>
+                  <div className="warm-lead-main">
+                    <div className="warm-lead-top">
+                      <a
+                        className="calls-company"
+                        href={leadLink(project.id, lead.lead_id, 'calls')}
+                      >
+                        {lead.name}
+                      </a>
+                      {lead.score !== null && (
+                        <span className="warm-lead-score">Fit {lead.score}</span>
+                      )}
+                    </div>
+                    <div className="warm-lead-meta">
+                      <span
+                        className={
+                          'warm-lead-badge' + (lead.open_count >= 2 ? ' is-hot' : '')
+                        }
+                      >
+                        {lead.reason}
+                      </span>
+                      {location && <span>{location}</span>}
+                      {lead.contact_name && <span>{lead.contact_name}</span>}
+                      {phone ? (
+                        <a
+                          className="calls-channel"
+                          href={'tel:' + phone.replace(/[^+\d]/g, '')}
+                        >
+                          <Phone size={12} />
+                          {phone}
+                          {isResearchedPhone ? ' (researched)' : ''}
+                        </a>
+                      ) : (
+                        <span className="calls-missing">No phone yet</span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="button secondary warm-lead-assign"
+                    disabled={assigningId === lead.lead_id}
+                    onClick={() => void assignWarmLead(lead)}
+                  >
+                    {assigningId === lead.lead_id ? (
+                      <Spinner text="Assigning…" />
+                    ) : (
+                      <>
+                        <UserPlus size={14} />
+                        Assign to me
+                      </>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <section className="calls-panel">
         <div className="calls-toolbar">
           <label className="search-input calls-search">

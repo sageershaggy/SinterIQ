@@ -54,6 +54,40 @@
   gap: 5px;
   font-size: 12px;
 }
+.contact-campaign-trigger {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.contact-campaign-ready {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 550;
+}
+.researched-contacts-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.researched-contacts-callout > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--brand);
+}
 .contact-campaign-none {
   font-size: 11px;
   color: var(--muted);
