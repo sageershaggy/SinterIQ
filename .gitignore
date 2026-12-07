@@ -38,3 +38,4 @@ playwright-report/
 # Temporary git worktrees Claude Code creates for parallel agents; their work reaches main
 # through their branches, never through these folders.
 .claude/worktrees/
+.worktrees/
