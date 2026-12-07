@@ -275,7 +275,7 @@ test('only project administrators can manage queries and project scope comes fir
     404,
   );
   assert.equal(
-    (await f.admin('post', f.first.path).send({ ...data, query: 'Unpublished' })).status,
+    (await f.admin('post', f.first.path).send({ ...data, query: '' })).status,
     400,
   );
   const created = await f.admin('post', f.first.path).send(data);

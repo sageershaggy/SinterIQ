@@ -12,16 +12,19 @@ import {
 } from '../shared/upwork';
 import type { AiConfig, Generate } from './ai';
 import { audit, type DB } from './database';
-import { checkedUrl } from './network';
+import { checkedUrl, fetchWebsite } from './network';
 import { createSignal, extractSignal, isLinkedInProfileUrl, stripPersonal } from './signals';
 import { hn } from './signal-sources/hn';
 import { ashby, greenhouse, lever } from './signal-sources/job-boards';
+import { rss } from './signal-sources/rss';
 import { upwork } from './signal-sources/upwork';
 import { web } from './signal-sources/web';
 import {
   pullSources,
   type Connector,
   type FetchJson,
+  type FetchPage,
+  type FetchText,
   type PullSource,
   type RawPost,
   type SourceQuery,
@@ -36,7 +39,7 @@ const connectors: Record<PullSource, Connector> = {
   greenhouse,
   lever,
   ashby,
-  rss: async () => [],
+  rss,
   web,
   upwork,
 };
@@ -169,23 +172,35 @@ function categories(db: DB, project: Project) {
   return snapshot.rubric.categories?.map(({ name }) => name) ?? [];
 }
 
-function validateInput(db: DB, project: Project, input: QueryInput) {
-  const { source, board_token, query } = input;
+function validateInput(_db: DB, _project: Project, input: QueryInput) {
+  const { source, board_token, feed_url, query } = input;
   if (boardSources.has(source) && !/^[A-Za-z0-9_-]{1,100}$/.test(board_token))
     throw new HttpError(400, 'Enter the board token from the public job board address.');
   if (!boardSources.has(source) && board_token)
     throw new HttpError(400, 'Only company job boards take a board token.');
+  if (source === 'rss') {
+    const parsedUrl = webUrl.safeParse(feed_url);
+    if (!parsedUrl.success || !parsedUrl.data)
+      throw new HttpError(400, 'Enter a valid public HTTPS RSS or Atom feed URL.');
+    let checked: URL;
+    try {
+      checked = checkedUrl(parsedUrl.data);
+    } catch {
+      throw new HttpError(400, 'Enter a valid public HTTPS RSS or Atom feed URL.');
+    }
+    if (checked.protocol !== 'https:')
+      throw new HttpError(400, 'RSS and Atom feeds must use HTTPS.');
+    input.feed_url = checked.href;
+  } else if (feed_url) {
+    throw new HttpError(400, 'Only RSS / Atom sources take a feed URL.');
+  }
   if (source === 'hn' && !query) throw new HttpError(400, 'Enter search terms for Hacker News.');
   if (source === 'upwork' && !query)
     throw new HttpError(400, 'Enter a service or search keywords for Upwork.');
+  if (source === 'web' && !query)
+    throw new HttpError(400, 'Enter search terms or a service category for web search.');
   if (stripPersonal(query) !== query)
     throw new HttpError(400, 'Remove contact details from the query.');
-  if (
-    source === 'web' &&
-    input.enabled &&
-    !categories(db, project).some((name) => categoryKey(name) === categoryKey(query))
-  )
-    throw new HttpError(400, 'Choose a published service category for web search.');
 }
 
 function cleanPost(post: RawPost) {
@@ -223,6 +238,8 @@ export function createSignalPulls(deps: {
   getAiConfig: () => AiConfig;
   generate: Generate;
   fetchJson: FetchJson;
+  fetchText?: FetchText;
+  fetchPage?: FetchPage;
   webSearch: WebSearch;
   upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   getDefaultUpworkInterval?: () => UpworkPullIntervalMinutes;
@@ -450,14 +467,13 @@ export function createSignalPulls(deps: {
       const project = deps.getProject(db, query.project_id);
       const names = categories(db, project);
       const config = deps.getAiConfig();
-      if (
-        query.source === 'web' &&
-        !names.some((name) => categoryKey(name) === categoryKey(query.query))
-      ) {
-        error = 'The service category is no longer in published training.';
-        return 0;
-      }
-      const posts = await connectors[query.source](query, deps);
+      const posts = await connectors[query.source](query, {
+        fetchJson: deps.fetchJson,
+        fetchText: deps.fetchText,
+        fetchPage: deps.fetchPage ?? fetchWebsite,
+        webSearch: deps.webSearch,
+        upworkGraphql: deps.upworkGraphql,
+      });
       let attempted = 0;
       for (const raw of posts) {
         if (!remainsCurrent(query, allowDisabled) || attempted >= maxPostsPerQuery) break;

@@ -79,7 +79,7 @@ import {
   updateSignalWorkflow,
 } from './signals';
 import { createSignalPulls } from './signal-pulls';
-import { fetchJson, type FetchJson } from './signal-sources/types';
+import { fetchJson, type FetchJson, type FetchPage, type FetchText } from './signal-sources/types';
 import {
   defaultUpworkGraphql,
   defaultUpworkTokenExchange,
@@ -351,6 +351,8 @@ export function createApp(options: {
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
   webSearch?: WebSearch;
   fetchJson?: FetchJson;
+  fetchText?: FetchText;
+  fetchPage?: FetchPage;
   upworkGraphql?: UpworkGraphqlRequest;
   upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
@@ -555,6 +557,8 @@ export function createApp(options: {
     getAiConfig: () => getAiConfig(db, secrets),
     generate: callAi,
     fetchJson: options.fetchJson ?? fetchJson,
+    fetchText: options.fetchText,
+    fetchPage: options.fetchPage ?? readWebsite,
     webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
