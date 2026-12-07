@@ -1,3 +1,6 @@
+import type { View } from '../shared/project-nav';
+export type { View } from '../shared/project-nav';
+
 export const leadTabs = [
   'overview',
   'reasoning',
@@ -10,18 +13,6 @@ export const leadTabs = [
   'comments',
 ] as const;
 export type LeadTab = (typeof leadTabs)[number];
-export type View =
-  | 'projects'
-  | 'overview'
-  | 'training'
-  | 'leads'
-  | 'signals'
-  | 'review'
-  | 'funnels'
-  | 'activity'
-  | 'settings'
-  | 'mailbox'
-  | 'calls';
 const views: View[] = [
   'projects',
   'overview',
