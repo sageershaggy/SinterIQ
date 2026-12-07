@@ -66,6 +66,7 @@ import {
   DEFAULT_JEV_MODEL,
 } from './decisions';
 import { installCalls, recordCall } from './calls';
+import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installCrm, leadCrm } from './crm';
 import {
@@ -485,6 +486,7 @@ export function createApp(options: {
   mailbox.install(app);
   installCalls(app, db, getProject);
   installCrm(app, db, getProject);
+  installAnalytics(app, { db, getProject });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
