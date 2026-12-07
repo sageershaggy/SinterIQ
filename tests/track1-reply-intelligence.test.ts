@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { detectReplyHeuristic } from '../server/reply-intelligence';
+import { classifyReplyWithAi, detectReplyHeuristic } from '../server/reply-intelligence';
 import type { ReadInbox, ReceivedMail } from '../server/imap';
 import type { Funnel, FunnelStep } from '../shared/funnels';
 import type { IncomingMessage } from '../shared/mailbox';
@@ -86,6 +86,32 @@ test('detectReplyHeuristic detects OOO dates, clamps >30d, defaults +4 business 
   );
   assert.equal(humanPast2.category, '');
   assert.equal(humanPast2.ooo_return_date, null);
+
+  // Polite human replies starting with "Thank you for your email" must NOT false-positive
+  const politePast = detectReplyHeuristic(
+    'Re: Quick question',
+    'Thank you for your email. I was out of office last week, happy to talk Thursday.',
+    received,
+  );
+  assert.equal(politePast.category, '');
+  assert.equal(politePast.ooo_return_date, null);
+
+  const politeAway = detectReplyHeuristic(
+    'Re: Quick question',
+    "Thank you for your email. Let's get started right away!",
+    received,
+  );
+  assert.equal(politeAway.category, '');
+  assert.equal(politeAway.ooo_return_date, null);
+
+  // Explicit future-tense OOO still detected
+  const futureOoo = detectReplyHeuristic(
+    'Re: Intro',
+    "I'll be out of the office until 2026-12-18.",
+    received,
+  );
+  assert.equal(futureOoo.category, 'OUT_OF_OFFICE');
+  assert.equal(futureOoo.ooo_return_date, '2026-12-18');
 
   // Explicit unsubscribe detection
   const unsub = detectReplyHeuristic(
@@ -322,8 +348,13 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     });
     assert.equal(enrolled.status, 201, enrolled.text);
 
-    // Deliver step 0 for both leads
-    const t0 = Date.now() + 1000;
+    // Deliver step 0 for both leads (use MAX(next_send_at) so test is weekend-safe)
+    const maxNext = (
+      f.instance.db
+        .prepare('SELECT MAX(next_send_at) AS t FROM funnel_enrollments WHERE funnel_id=?')
+        .get(funnel.id) as { t: number }
+    ).t;
+    const t0 = Math.max(Date.now() + 1000, maxNext);
     await f.instance.funnels.tick(t0);
     await f.instance.funnels.tick(t0 + 61_000);
     assert.equal(f.sentMessages.length, 2);
@@ -408,6 +439,12 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
       .body as IncomingMessage[];
     assert.equal(incoming2.length, 1);
     assert.equal(incoming2[0].reply_category, '');
+
+    // OOO must NOT inflate funnel replied counts (only Lead 2's human reply counts)
+    const funnelList = (await f.req('get', `/projects/${f.project.id}/funnels`)).body
+      .funnels as Funnel[];
+    const thisFunnel = funnelList.find((item) => item.id === funnel.id)!;
+    assert.equal(thisFunnel.counts?.replied, 1);
   } finally {
     f.dispose();
   }
@@ -485,7 +522,7 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       from_name: 'Lukas Weber',
       to_email: 'outreach@advisory.example.com',
       subject: 'Re: Automation intro for Gamma Robotics',
-      body: 'Sounds relevant — could we review our assembly line scope next Tuesday?',
+      body: 'Sounds relevant — could we review our assembly line scope after 2026-12-15?\n\nBest,\nLukas Weber\nlukas.direct@gamma-robotics.example\n+49 170 555 8899',
       received_at: new Date(Date.now() + 5000).toISOString(),
       attachment_count: 0,
       notice: '',
@@ -516,10 +553,13 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
     assert.equal(reloaded[0].reply_category, 'INTERESTED');
     assert.match(reloaded[0].reply_summary || '', /Operations Director/);
 
-    // Verify no contact_email or contact_phone sent to analyze AI
+    // Verify no contact_email, contact_phone, or inline signature PII sent to analyze AI (date kept)
     const analyzeJson = JSON.stringify(f.generateCalls[0].input);
+    assert.match(analyzeJson, /2026-12-15/);
     assert.doesNotMatch(analyzeJson, /lukas-private@gamma-robotics\.example/);
+    assert.doesNotMatch(analyzeJson, /lukas\.direct@gamma-robotics\.example/);
     assert.doesNotMatch(analyzeJson, /\+491701112233/);
+    assert.doesNotMatch(analyzeJson, /170 555 8899/);
 
     // 2. Suggest reply
     f.generateCalls.length = 0;
@@ -535,12 +575,15 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
     // Must NEVER auto-send
     assert.equal(f.sentMessages.length, sentBefore);
 
-    // Verify no contact_email or contact_phone sent to suggest-reply AI
+    // Verify no contact_email, contact_phone, or inline signature PII sent to suggest-reply AI
     const suggestJson = JSON.stringify(f.generateCalls[0].input);
     assert.match(suggestJson, /https:\/\/cal\.com\/advisory\/intro/);
     assert.match(suggestJson, /Gamma Robotics/);
+    assert.match(suggestJson, /2026-12-15/);
     assert.doesNotMatch(suggestJson, /lukas-private@gamma-robotics\.example/);
+    assert.doesNotMatch(suggestJson, /lukas\.direct@gamma-robotics\.example/);
     assert.doesNotMatch(suggestJson, /\+491701112233/);
+    assert.doesNotMatch(suggestJson, /170 555 8899/);
 
     // 3. Cross-lead messageId returns 404
     const crossLeadAnalyze = await f.req(
@@ -595,4 +638,33 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
   } finally {
     f.dispose();
   }
+});
+
+test('classifyReplyWithAi rejects impossible calendar dates like 2026-02-31 to null', async () => {
+  const result = await classifyReplyWithAi(
+    {
+      aiConfig: {
+        provider: 'openai_compatible',
+        preset: 'openai',
+        base_url: '',
+        api_key: '',
+        model: 'mock',
+        source: 'test',
+      },
+      generate: async () => ({
+        category: 'OUT_OF_OFFICE',
+        summary: 'Recipient is out of office.',
+        ooo_return_date: '2026-02-31',
+      }),
+    },
+    {
+      subject: 'Out of office',
+      body: 'Away until Feb 31',
+      received_at: '2026-02-10T10:00:00.000Z',
+      company: 'Acme',
+      project_name: 'Test',
+    },
+  );
+  assert.equal(result.category, 'OUT_OF_OFFICE');
+  assert.equal(result.ooo_return_date, null);
 });

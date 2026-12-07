@@ -2626,7 +2626,8 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     if (input.copy_to) assertAddress(input.copy_to, 'The copy address');
     if (input.booking_link) {
       const url = checkedUrl(input.booking_link);
-      if (url.protocol !== 'https:' || !url.hostname.includes('.'))
+      const host = url.hostname.replace(/\.$/, '');
+      if (url.protocol !== 'https:' || !/^[^.]+\.[^.]+/.test(host))
         throw new HttpError(400, 'The booking link must be a public https:// URL.');
     }
     if (input.host && !input.from_email)

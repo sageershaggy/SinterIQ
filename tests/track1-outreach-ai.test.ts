@@ -195,6 +195,7 @@ test('booking_link saves valid https URL, rejects invalid/http/private URLs, and
       'https://127.0.0.1/book',
       'https://localhost/book',
       'https://intranet/book',
+      'https://intranet./book',
       'javascript:alert(1)',
     ]) {
       const res = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {

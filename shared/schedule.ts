@@ -171,7 +171,7 @@ export function countryTimezoneOffsetHours(country: string): number | null {
     .replace(/\./g, '')
     .replace(/\s+/g, ' ');
   if (!key) return null;
-  return key in countryOffsets ? countryOffsets[key] : null;
+  return Object.hasOwn(countryOffsets, key) ? countryOffsets[key] : null;
 }
 
 export interface ScheduleOptions {

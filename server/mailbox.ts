@@ -186,7 +186,7 @@ export function createMailbox(options: {
          SET next_send_at=CASE WHEN next_send_at < ? THEN ? ELSE next_send_at END,
              reason=?,
              updated_at=?
-         WHERE project_id=? AND lead_id=? AND recipient=? AND status='QUEUED' AND created_at<=?`,
+         WHERE project_id=? AND lead_id=? AND recipient=lower(trim(?)) AND status='QUEUED' AND created_at<=?`,
       ).run(
         snoozeTarget,
         snoozeTarget,
@@ -729,6 +729,20 @@ export function createMailbox(options: {
         );
         const qual = currentQualificationContext(db, lead);
         const config = getEmailConfig(db, secrets, project.id);
+        let rubricSummary = project.rubric?.summary || '';
+        if (project.active_version) {
+          const snapRow = db
+            .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+            .get(project.id, project.active_version) as { snapshot_json: string } | undefined;
+          if (snapRow) {
+            try {
+              const snap = JSON.parse(snapRow.snapshot_json) as { rubric?: { summary?: string } };
+              if (snap?.rubric?.summary) rubricSummary = snap.rubric.summary;
+            } catch {
+              // Fall back to project.rubric summary when snapshot JSON is unreadable.
+            }
+          }
+        }
         const draft = await suggestReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
@@ -738,7 +752,7 @@ export function createMailbox(options: {
             project: {
               name: project.name,
               description: project.description,
-              summary: project.rubric?.summary || '',
+              summary: rubricSummary,
             },
             company: {
               name: lead.name,

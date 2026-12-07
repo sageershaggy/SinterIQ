@@ -23,6 +23,8 @@ test('countryTimezoneOffsetHours maps common B2B countries and returns null for 
   assert.equal(countryTimezoneOffsetHours('Australia'), 10);
   assert.equal(countryTimezoneOffsetHours(''), null);
   assert.equal(countryTimezoneOffsetHours('Atlantis'), null);
+  assert.equal(countryTimezoneOffsetHours('constructor'), null);
+  assert.equal(countryTimezoneOffsetHours('toString'), null);
 });
 
 test('scheduleNextSend skips weekends when enabled and preserves them when disabled', () => {

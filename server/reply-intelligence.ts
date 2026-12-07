@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
+import { stripPersonal } from './signals';
 import { HttpError, requiredText, text } from './validation';
 import { replyCategories, type ReplyCategory } from '../shared/mailbox';
 import { countryTimezoneOffsetHours, scheduleNextSend } from '../shared/schedule';
@@ -11,7 +12,7 @@ const oooSubjectPattern =
   /\b(out\s+of\s+(?:the\s+)?office|automatic\s+reply|auto[\s-]?reply|autoreply|abwesenheitsnotiz|absence\s+du\s+bureau|away\s+from\s+(?:the\s+)?office|on\s+annual\s+leave|vacation\s+reply)\b/i;
 
 const oooBodyPattern =
-  /\b(this\s+is\s+an\s+automatic\s+reply|auto[\s-]?generated\s+(?:reply|message|response)|thank\s+you\s+for\s+your\s+(?:email|message)[\s\S]{0,100}\b(?:out\s+of\s+(?:the\s+)?office|away|annual\s+leave|vacation|holiday)\b|i(?:'m|\s+am)\s+(?:currently\s+)?(?:out\s+of\s+(?:the\s+)?office|away\s+from\s+(?:the\s+)?office|on\s+(?:annual\s+)?leave|on\s+vacation|on\s+holiday|traveling\s+with\s+limited)|currently\s+out\s+of\s+(?:the\s+)?office|out\s+of\s+(?:the\s+)?office\s+(?:until|through|from|today)|(?:will\s+)?have\s+limited\s+access\s+to\s+(?:my\s+)?email|abwesenheitsnotiz|bin\s+(?:derzeit\s+)?nicht\s+im\s+(?:büro|buero|haus))\b/i;
+  /\b(this\s+is\s+an\s+automatic\s+reply|auto[\s-]?generated\s+(?:reply|message|response)|i(?:'m|\s+am)\s+(?:currently\s+)?(?:out\s+of\s+(?:the\s+)?office|away\s+from\s+(?:the\s+)?office|on\s+(?:annual\s+)?leave|on\s+vacation|on\s+holiday|traveling\s+with\s+limited)|i(?:'ll|\s+will)\s+be\s+(?:out\s+of\s+(?:the\s+)?office|away\s+from\s+(?:the\s+)?office|on\s+(?:annual\s+)?leave|on\s+vacation|on\s+holiday)|currently\s+out\s+of\s+(?:the\s+)?office|out\s+of\s+(?:the\s+)?office\s+(?:until|through|from|today)|(?:will\s+)?have\s+limited\s+access\s+to\s+(?:my\s+)?email|abwesenheitsnotiz|bin\s+(?:derzeit\s+)?nicht\s+im\s+(?:büro|buero|haus))\b/i;
 
 const unsubscribePattern =
   /\b(unsubscribe|remove\s+me|stop\s+emailing|take\s+me\s+off|opt\s+me\s+out|do\s+not\s+contact\s+me)\b/i;
@@ -225,6 +226,15 @@ const classifyPrompt = [
   'Do not classify a human reply mentioning past absence (e.g. "I was out last week") as OUT_OF_OFFICE.',
 ].join(' ');
 
+function validIsoDay(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  return validUtcDay(Number(match[1]), Number(match[2]) - 1, Number(match[3])) !== null
+    ? value
+    : null;
+}
+
 export async function classifyReplyWithAi(
   deps: { generate: Generate; aiConfig: AiConfig },
   input: {
@@ -236,8 +246,8 @@ export async function classifyReplyWithAi(
   },
 ): Promise<{ category: ReplyCategory; summary: string; ooo_return_date: string | null }> {
   const raw = await deps.generate(deps.aiConfig, classifyPrompt, {
-    subject: input.subject.slice(0, 300),
-    body: input.body.slice(0, 4000),
+    subject: stripPersonal(input.subject).slice(0, 300),
+    body: stripPersonal(input.body).slice(0, 4000),
     received_at: input.received_at,
     company: input.company,
     project_name: input.project_name,
@@ -249,7 +259,7 @@ export async function classifyReplyWithAi(
     category: parsed.data.category,
     summary: parsed.data.summary,
     ooo_return_date:
-      parsed.data.category === 'OUT_OF_OFFICE' ? (parsed.data.ooo_return_date ?? null) : null,
+      parsed.data.category === 'OUT_OF_OFFICE' ? validIsoDay(parsed.data.ooo_return_date) : null,
   };
 }
 
@@ -283,8 +293,8 @@ export async function suggestReplyWithAi(
   },
 ): Promise<{ reply: string; notes: string }> {
   const raw = await deps.generate(deps.aiConfig, suggestPrompt, {
-    inbound_subject: input.inbound_subject.slice(0, 300),
-    inbound_body: input.inbound_body.slice(0, 4000),
+    inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
+    inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
     reply_category: input.reply_category,
     project: input.project,
     company: input.company,

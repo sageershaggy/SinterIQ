@@ -48,6 +48,7 @@ export function ReplyForm({
 
   async function draftReply() {
     setDrafting(true);
+    setSent(false);
     setError('');
     try {
       const result = await api<{ reply: string; notes: string }>(
