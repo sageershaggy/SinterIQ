@@ -212,6 +212,7 @@ async function fixture(deliver?: Send) {
       const result = await req('post', `${base}/funnels`, {
         name: 'Engineering introduction',
         audience: 'Pump manufacturers',
+        skip_weekends: false,
         steps,
         ...body,
       });

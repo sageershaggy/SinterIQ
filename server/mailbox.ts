@@ -1,8 +1,11 @@
 import type { Express, Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import { generate as defaultGenerate, getAiConfig, type Generate } from './ai';
 import { adminOnly } from './auth';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { getEmailConfig, resolveMailHost } from './email';
+import { currentQualificationContext } from './email-blocks';
 import {
   readInbox,
   type InboxConfig,
@@ -13,8 +16,14 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
-import type { IncomingSettings, MailFolder, MailRow } from '../shared/mailbox';
-import type { Project, User } from '../shared/types';
+import {
+  classifyReplyWithAi,
+  detectReplyHeuristic,
+  snoozeTargetForDate,
+  suggestReplyWithAi,
+} from './reply-intelligence';
+import type { IncomingMessage, IncomingSettings, MailFolder, MailRow } from '../shared/mailbox';
+import type { Lead, Project, User } from '../shared/types';
 
 const settingsSchema = z
   .object({
@@ -48,16 +57,19 @@ interface StoredSettings extends InboxConfig {
   last_error: string;
 }
 const incomingColumns = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_email,i.from_name,
-  i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice`;
+  i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice,
+  i.reply_category,i.reply_summary,i.ooo_return_date`;
 
 export function createMailbox(options: {
   db: DB;
   secrets: Secrets;
   getProject: (db: DB, id: number, user: User) => Project;
   readInbox?: ReadInbox;
+  generate?: Generate;
 }) {
   const { db, secrets, getProject } = options;
   const receive = options.readInbox || readInbox;
+  const callAi = options.generate || defaultGenerate;
   // Single-flight per project: one project's slow provider must not block another's poll.
   const running = new Map<number, Promise<{ received: number }>>();
   function stored(projectId: number): StoredSettings {
@@ -141,11 +153,69 @@ export function createMailbox(options: {
     id: number,
     projectId: number,
     leadId: number,
-    mail: Pick<ReceivedMail, 'from_email' | 'received_at'>,
+    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'>,
   ) {
+    const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
     db.prepare(
-      'UPDATE incoming_messages SET project_id=?,lead_id=?,linked_at=? WHERE id=? AND project_id IS NULL AND lead_id IS NULL',
-    ).run(projectId, leadId, now(), id);
+      `UPDATE incoming_messages
+       SET project_id=?,lead_id=?,linked_at=?,
+           reply_category=CASE WHEN reply_category='' THEN ? ELSE reply_category END,
+           reply_summary=CASE WHEN reply_summary='' THEN ? ELSE reply_summary END,
+           ooo_return_date=COALESCE(ooo_return_date,?)
+       WHERE id=? AND project_id IS NULL AND lead_id IS NULL`,
+    ).run(
+      projectId,
+      leadId,
+      now(),
+      heuristic.category,
+      heuristic.summary,
+      heuristic.ooo_return_date,
+      id,
+    );
+    if (heuristic.category === 'OUT_OF_OFFICE') {
+      const leadRow = db
+        .prepare('SELECT country FROM leads WHERE project_id=? AND id=?')
+        .get(projectId, leadId) as { country?: string } | undefined;
+      const returnDate = heuristic.ooo_return_date || '';
+      const snoozeTarget = snoozeTargetForDate(returnDate, mail.received_at, leadRow?.country || '');
+      const snoozeNote = returnDate
+        ? 'Out-of-office reply detected; follow-up snoozed until ' + returnDate + '.'
+        : 'Out-of-office reply detected; follow-up snoozed.';
+      db.prepare(
+        `UPDATE funnel_enrollments
+         SET next_send_at=CASE WHEN next_send_at < ? THEN ? ELSE next_send_at END,
+             reason=?,
+             updated_at=?
+         WHERE project_id=? AND lead_id=? AND recipient=lower(trim(?)) AND status='QUEUED' AND created_at<=?`,
+      ).run(
+        snoozeTarget,
+        snoozeTarget,
+        snoozeNote,
+        now(),
+        projectId,
+        leadId,
+        mail.from_email,
+        mail.received_at,
+      );
+      db.prepare(
+        "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
+      ).run(
+        projectId,
+        leadId,
+        'Incoming message #' + id + ': ' + snoozeNote,
+        now(),
+      );
+      notifyLead(
+        db,
+        projectId,
+        leadId,
+        'email',
+        returnDate
+          ? 'Out-of-office reply received; follow-up snoozed until ' + returnDate
+          : 'Out-of-office reply received; follow-up snoozed',
+      );
+      return;
+    }
     db.prepare(
       "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
     ).run(
@@ -535,10 +605,17 @@ export function createMailbox(options: {
       const id = positiveId(req.params.id);
       const mail = db
         .prepare(
-          'SELECT from_email,received_at,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
+          'SELECT from_email,received_at,subject,body,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
         )
         .get(id, project.id) as
-        { from_email: string; received_at: string; project_id: number | null } | undefined;
+        | {
+            from_email: string;
+            received_at: string;
+            subject: string;
+            body: string;
+            project_id: number | null;
+          }
+        | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');
       if (mail.project_id !== null) throw new HttpError(409, 'This message is already linked.');
       db.transaction(() => linkedReply(id, project.id, input.lead_id, mail))();
@@ -563,6 +640,136 @@ export function createMailbox(options: {
           .all(projectId, leadId, before),
       );
     });
+    const aiLimit = rateLimit({
+      windowMs: 15 * 60_000,
+      limit: 30,
+      keyGenerator: (req) => String(req.user.id),
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'AI reply assistant limit reached. Please retry in 15 minutes.' },
+    });
+    const requireIncomingMessage = (
+      projectId: number,
+      leadId: number,
+      messageId: number,
+      user: User,
+    ) => {
+      const project = getProject(db, projectId, user);
+      const lead = db
+        .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
+        .get(project.id, leadId) as Lead | undefined;
+      if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+      const message = db
+        .prepare(
+          `SELECT ${incomingColumns} FROM incoming_messages i
+           JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+           WHERE i.id=? AND i.project_id=? AND i.lead_id=?`,
+        )
+        .get(messageId, project.id, lead.id) as IncomingMessage | undefined;
+      if (!message) throw new HttpError(404, 'Incoming reply not found for this lead.');
+      return { project, lead, message };
+    };
+    app.post(
+      '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
+      aiLimit,
+      async (req, res) => {
+        const projectId = positiveId(req.params.projectId);
+        const leadId = positiveId(req.params.leadId);
+        const messageId = positiveId(req.params.messageId);
+        const { project, lead, message } = requireIncomingMessage(
+          projectId,
+          leadId,
+          messageId,
+          req.user,
+        );
+        const result = await classifyReplyWithAi(
+          { generate: callAi, aiConfig: getAiConfig(db, secrets) },
+          {
+            subject: message.subject,
+            body: message.body,
+            received_at: message.received_at,
+            company: lead.name,
+            project_name: project.name,
+          },
+        );
+        db.prepare(
+          `UPDATE incoming_messages
+           SET reply_category=?,reply_summary=?,ooo_return_date=?
+           WHERE id=? AND project_id=? AND lead_id=?`,
+        ).run(
+          result.category,
+          result.summary,
+          result.ooo_return_date,
+          message.id,
+          project.id,
+          lead.id,
+        );
+        const updated = db
+          .prepare(
+            `SELECT ${incomingColumns} FROM incoming_messages i
+             JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+             WHERE i.id=? AND i.project_id=? AND i.lead_id=?`,
+          )
+          .get(message.id, project.id, lead.id) as IncomingMessage;
+        res.json(updated);
+      },
+    );
+    app.post(
+      '/api/projects/:projectId/leads/:leadId/incoming/:messageId/suggest-reply',
+      aiLimit,
+      async (req, res) => {
+        const projectId = positiveId(req.params.projectId);
+        const leadId = positiveId(req.params.leadId);
+        const messageId = positiveId(req.params.messageId);
+        const { project, lead, message } = requireIncomingMessage(
+          projectId,
+          leadId,
+          messageId,
+          req.user,
+        );
+        const qual = currentQualificationContext(db, lead);
+        const config = getEmailConfig(db, secrets, project.id);
+        let rubricSummary = project.rubric?.summary || '';
+        if (project.active_version) {
+          const snapRow = db
+            .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+            .get(project.id, project.active_version) as { snapshot_json: string } | undefined;
+          if (snapRow) {
+            try {
+              const snap = JSON.parse(snapRow.snapshot_json) as { rubric?: { summary?: string } };
+              if (snap?.rubric?.summary) rubricSummary = snap.rubric.summary;
+            } catch {
+              // Fall back to project.rubric summary when snapshot JSON is unreadable.
+            }
+          }
+        }
+        const draft = await suggestReplyWithAi(
+          { generate: callAi, aiConfig: getAiConfig(db, secrets) },
+          {
+            inbound_subject: message.subject,
+            inbound_body: message.body,
+            reply_category: message.reply_category || '',
+            project: {
+              name: project.name,
+              description: project.description,
+              summary: rubricSummary,
+            },
+            company: {
+              name: lead.name,
+              industry: lead.industry,
+              country: lead.country,
+              city: lead.city,
+              website: lead.website,
+            },
+            contact_role: lead.contact_role,
+            why_qualified: qual.why_qualified,
+            best_service: qual.best_service,
+            booking_link: config.booking_link || '',
+          },
+        );
+        res.json(draft);
+      },
+    );
   }
   /** A poll in flight for this project (project deletion waits for it). */
   const syncing = (projectId: number) => running.has(projectId);

@@ -1,9 +1,33 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Reply, RefreshCw, Send } from 'lucide-react';
-import type { IncomingMessage } from '../shared/mailbox';
+import { Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
+import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
 import './EmailTab.css';
+
+const categoryLabels: Record<ReplyCategory, string> = {
+  INTERESTED: 'Interested',
+  QUESTION: 'Question',
+  REFERRAL: 'Referral',
+  NOT_NOW: 'Not now',
+  NOT_INTERESTED: 'Not interested',
+  OUT_OF_OFFICE: 'Out of office',
+  UNSUBSCRIBE: 'Unsubscribe request',
+};
+
+function ReplyCategoryBadge({ message }: { message: IncomingMessage }) {
+  const category = message.reply_category;
+  if (!category) return null;
+  const text =
+    category === 'OUT_OF_OFFICE' && message.ooo_return_date
+      ? `Out of office · snoozed until ${message.ooo_return_date}`
+      : categoryLabels[category];
+  return (
+    <span className={'reply-badge reply-badge--' + category.toLowerCase()}>
+      {text}
+    </span>
+  );
+}
 
 export function ReplyForm({
   base,
@@ -15,10 +39,32 @@ export function ReplyForm({
   onSent: () => void;
 }) {
   const [opened, setOpened] = useState(false),
-    [body, setBody] = useState('');
+    [body, setBody] = useState(''),
+    [aiNotes, setAiNotes] = useState('');
   const [busy, setBusy] = useState(false),
+    [drafting, setDrafting] = useState(false),
     [error, setError] = useState('');
   const [sent, setSent] = useState(false);
+
+  async function draftReply() {
+    setDrafting(true);
+    setSent(false);
+    setError('');
+    try {
+      const result = await api<{ reply: string; notes: string }>(
+        `${base}/incoming/${message.id}/suggest-reply`,
+        { method: 'POST', body: json({}) },
+      );
+      setBody(result.reply);
+      setAiNotes(result.notes || '');
+      setOpened(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDrafting(false);
+    }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -36,6 +82,7 @@ export function ReplyForm({
       setSent(true);
       setOpened(false);
       setBody('');
+      setAiNotes('');
       onSent();
     } catch (e) {
       setError((e as Error).message);
@@ -48,16 +95,33 @@ export function ReplyForm({
       {sent && <p role="status">Reply sent and added to this lead’s email history.</p>}
       {error && <Alert>{error}</Alert>}
       {!opened ? (
-        <button
-          className="button secondary"
-          disabled={!message.from_email}
-          onClick={() => {
-            setOpened(true);
-            setSent(false);
-          }}
-        >
-          <Reply size={15} /> Reply
-        </button>
+        <div className="reply-form-triggers">
+          <button
+            className="button secondary"
+            disabled={!message.from_email}
+            onClick={() => {
+              setOpened(true);
+              setSent(false);
+            }}
+          >
+            <Reply size={15} /> Reply
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!message.from_email || drafting}
+            onClick={() => void draftReply()}
+            title="Drafts a suggested reply for your review. Nothing is sent until you click Send reply."
+          >
+            {drafting ? (
+              <Spinner text="Drafting…" />
+            ) : (
+              <>
+                <Sparkles size={15} /> Draft reply (AI)
+              </>
+            )}
+          </button>
+        </div>
       ) : (
         <form onSubmit={send}>
           <label>
@@ -72,23 +136,38 @@ export function ReplyForm({
               minLength={20}
               maxLength={20000}
               value={body}
-              disabled={busy}
+              disabled={busy || drafting}
               onChange={(e) => setBody(e.target.value)}
             />
           </label>
+          {aiNotes && <p className="reply-ai-note">AI draft note: {aiNotes}</p>}
           <p className="muted">
-            Sends through this project's mailbox. Recipient limits and opt-outs still apply.
+            Sends through this project&apos;s mailbox. Recipient limits and opt-outs still apply.
           </p>
           <div className="form-actions">
             <button
               className="button secondary"
               type="button"
-              disabled={busy}
+              disabled={busy || drafting}
+              onClick={() => void draftReply()}
+            >
+              {drafting ? (
+                <Spinner text="Drafting…" />
+              ) : (
+                <>
+                  <Sparkles size={14} /> Draft reply (AI)
+                </>
+              )}
+            </button>
+            <button
+              className="button secondary"
+              type="button"
+              disabled={busy || drafting}
               onClick={() => setOpened(false)}
             >
               Close reply
             </button>
-            <button className="button primary" disabled={busy || body.trim().length < 20}>
+            <button className="button primary" disabled={busy || drafting || body.trim().length < 20}>
               <Send size={15} />
               {busy ? 'Sending…' : 'Send reply'}
             </button>
@@ -105,6 +184,8 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
   const [loading, setLoading] = useState(true),
     [refresh, setRefresh] = useState(0);
   const [more, setMore] = useState(false);
+  const [analyzingId, setAnalyzingId] = useState<number | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     api<IncomingMessage[]>(base + '/incoming')
@@ -125,6 +206,25 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
       cancelled = true;
     };
   }, [base, refresh]);
+
+  async function classify(messageId: number) {
+    setAnalyzingId(messageId);
+    setError('');
+    try {
+      const updated = await api<IncomingMessage>(`${base}/incoming/${messageId}/analyze`, {
+        method: 'POST',
+        body: json({}),
+      });
+      setMessages((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAnalyzingId(null);
+    }
+  }
+
   return (
     <section className="incoming-replies">
       <div className="section-title">
@@ -139,20 +239,45 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
       ) : (
         !messages.length && (
           <p className="muted">
-            No linked incoming messages yet. An administrator connects this project's inbox on its
-            Mailbox screen.
+            No linked incoming messages yet. An administrator connects this project&apos;s inbox on
+            its Mailbox screen.
           </p>
         )
       )}
       {messages.map((message) => (
         <details className="mail-thread" key={message.id}>
           <summary>
-            <strong>{message.subject}</strong>
+            <div className="reply-summary-head">
+              <strong>{message.subject}</strong>
+              <ReplyCategoryBadge message={message} />
+            </div>
             <span>
               {message.from_name || message.from_email} ·{' '}
               {new Date(message.received_at).toLocaleString()}
             </span>
           </summary>
+          <div className="reply-meta-row">
+            {message.reply_summary ? (
+              <p className="reply-summary">{message.reply_summary}</p>
+            ) : (
+              <span className="muted">Not classified yet.</span>
+            )}
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={analyzingId === message.id}
+              onClick={() => void classify(message.id)}
+            >
+              {analyzingId === message.id ? (
+                <Spinner text="Classifying…" />
+              ) : (
+                <>
+                  <Sparkles size={13} />
+                  {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
+                </>
+              )}
+            </button>
+          </div>
           <p className="preserve-text">{message.body}</p>
           {message.notice && <p className="muted">{message.notice}</p>}
           <ReplyForm base={base} message={message} onSent={onSent} />

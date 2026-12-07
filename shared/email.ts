@@ -20,6 +20,7 @@ export interface CampaignOption {
   status: 'DRAFT' | 'ACTIVE' | 'PAUSED';
   fit_band: FitBand;
   stop_on_reply: boolean;
+  skip_weekends?: boolean;
   steps: Array<{
     subject: string;
     html: string;

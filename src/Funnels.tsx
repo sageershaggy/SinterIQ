@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Eye,
   EyeOff,
+  CalendarDays,
 } from 'lucide-react';
 import type { Lead, Project, User, EmailTemplate } from '../shared/types';
 import type { EmailFile } from '../shared/email';
@@ -610,6 +611,10 @@ function FunnelSummary({
           {funnel.track_opens ? <Eye size={12} /> : <EyeOff size={12} />}
           {funnel.track_opens ? 'Counts opens' : 'Opens not counted'}
         </span>
+        <span>
+          <CalendarDays size={12} />
+          {funnel.skip_weekends ? 'Mon–Fri · recipient hours' : 'Sends any day'}
+        </span>
       </div>
       <div className="funnel-summary-grid">
         <div>
@@ -896,6 +901,7 @@ function FunnelEditor({
     [audience, setAudience] = useState(initial?.audience || '');
   const [fitBand, setFitBand] = useState<FitBand>(initial?.fit_band || 'ANY'),
     [stopOnReply, setStopOnReply] = useState(initial?.stop_on_reply ?? true),
+    [skipWeekends, setSkipWeekends] = useState(initial?.skip_weekends ?? true),
     [trackOpens, setTrackOpens] = useState(initial?.track_opens ?? true);
   const [steps, setSteps] = useState<StepDraft[]>(() =>
     (initial?.steps || starterSteps).map((step) => ({
@@ -1002,6 +1008,7 @@ function FunnelEditor({
                   audience,
                   fit_band: fitBand,
                   stop_on_reply: stopOnReply,
+                  skip_weekends: skipWeekends,
                   track_opens: trackOpens,
                   steps: steps.map((step) => ({
                     delay_days: step.delay_days,
@@ -1075,20 +1082,36 @@ function FunnelEditor({
             </small>
           </label>
         </div>
-        <label className="funnel-toggle">
-          <span>
-            <input
-              type="checkbox"
-              checked={trackOpens}
-              onChange={(e) => setTrackOpens(e.target.checked)}
-            />
-            Count opens
-          </span>
-          <small>
-            Adds a 1×1 image to each message to see when it is opened. {opensNote} Opening your own
-            copy with images shown counts too.
-          </small>
-        </label>
+        <div className="form-grid">
+          <label className="funnel-toggle">
+            <span>
+              <input
+                type="checkbox"
+                checked={skipWeekends}
+                onChange={(e) => setSkipWeekends(e.target.checked)}
+              />
+              Skip weekends &amp; respect recipient hours
+            </span>
+            <small>
+              On: Saturday and Sunday sends roll forward to Monday, and preferred send times adjust
+              to the lead’s country time zone when known.
+            </small>
+          </label>
+          <label className="funnel-toggle">
+            <span>
+              <input
+                type="checkbox"
+                checked={trackOpens}
+                onChange={(e) => setTrackOpens(e.target.checked)}
+              />
+              Count opens
+            </span>
+            <small>
+              Adds a 1×1 image to each message to see when it is opened. {opensNote} Opening your
+              own copy with images shown counts too.
+            </small>
+          </label>
+        </div>
         <p className="muted">
           Write each message in the editor; it is delivered as email-safe HTML with a plain-text
           copy. Set each message’s To address (default {'{{contact_email}}'}). Missing merge fields

@@ -228,6 +228,7 @@ async function fixture() {
         name: 'Purchasing introduction',
         audience: 'Purchasing teams',
         stop_on_reply,
+        skip_weekends: false,
         steps,
       });
       assert.equal(result.status, 201, result.text);

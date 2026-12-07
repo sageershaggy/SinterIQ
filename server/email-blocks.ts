@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { text, requiredText, webUrl } from './validation';
-import type { Lead } from '../shared/types';
+import type { Evidence, Lead, LeadServiceFit, Qualification } from '../shared/types';
 import type { DB } from './database';
 import { latestAcceptedSignal } from './signals';
 
@@ -76,14 +76,138 @@ export const mergeFields = [
   'city',
   'country',
   'industry',
+  'website',
   'sender_name',
   'signal_title',
   'signal_source',
   'signal_date',
+  'signal_quote',
+  'why_qualified',
+  'best_service',
+  'site_health_issue',
+  'booking_link',
 ] as const;
 export type MergeContext = Record<(typeof mergeFields)[number], string>;
+
+export interface CurrentQualificationContext {
+  current: boolean;
+  why_qualified: string;
+  call_script: string;
+  opportunity_summary: string;
+  best_service: string;
+  service_fit: LeadServiceFit;
+  site_health_issue: string;
+  site_health_findings: string[];
+}
+
+function parseLeadServiceFit(value: unknown): LeadServiceFit {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is LeadServiceFit[number] =>
+        typeof item?.category === 'string' &&
+        (item.fit === 'GOOD' || item.fit === 'POSSIBLE'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Extracts verified qualification evidence for a lead only when its latest run is current
+ * against both the lead revision and the project's published training. Stale runs yield blanks
+ * so outdated claims are never merged into outreach emails or AI prompts.
+ */
+export function currentQualificationContext(db: DB, lead: Lead): CurrentQualificationContext {
+  const empty: CurrentQualificationContext = {
+    current: false,
+    why_qualified: '',
+    call_script: '',
+    opportunity_summary: '',
+    best_service: '',
+    service_fit: [],
+    site_health_issue: '',
+    site_health_findings: [],
+  };
+  if (!lead.latest_run_id) return empty;
+  const project = db
+    .prepare('SELECT active_version,revision,trained_revision FROM projects WHERE id=?')
+    .get(lead.project_id) as
+    | { active_version: number; revision: number; trained_revision: number }
+    | undefined;
+  if (
+    !project ||
+    !project.active_version ||
+    project.trained_revision !== project.revision ||
+    lead.qualified_revision !== lead.revision ||
+    lead.training_version !== project.active_version
+  ) {
+    return empty;
+  }
+  const run = db
+    .prepare(
+      'SELECT result_json,evidence_json FROM qualification_runs WHERE id=? AND project_id=? AND lead_id=?',
+    )
+    .get(lead.latest_run_id, lead.project_id, lead.id) as
+    | { result_json: string; evidence_json: string }
+    | undefined;
+  if (!run) return empty;
+  let result: Qualification | undefined;
+  let evidence: Evidence[] = [];
+  try {
+    result = JSON.parse(run.result_json) as Qualification;
+  } catch {
+    result = undefined;
+  }
+  try {
+    const parsed = JSON.parse(run.evidence_json);
+    if (Array.isArray(parsed)) evidence = parsed as Evidence[];
+  } catch {
+    evidence = [];
+  }
+  let fit = parseLeadServiceFit((lead as { service_fit?: unknown }).service_fit);
+  if (!fit.length && Array.isArray(result?.service_fit)) {
+    fit = result.service_fit
+      .filter(
+        (item): item is { category: string; fit: 'GOOD' | 'POSSIBLE'; reason: string; source_ids: string[] } =>
+          typeof item?.category === 'string' &&
+          (item.fit === 'GOOD' || item.fit === 'POSSIBLE'),
+      )
+      .map(({ category, fit: level }) => ({ category, fit: level }));
+  }
+  const best =
+    fit.find((item) => item.fit === 'GOOD')?.category ||
+    fit.find((item) => item.fit === 'POSSIBLE')?.category ||
+    '';
+  const siteHealthFindings = evidence
+    .filter((item) => item?.kind === 'site_health' && typeof item.content === 'string')
+    .flatMap((item) =>
+      item.content
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    );
+  const opportunitySummary = (result?.opportunity?.summary || '').trim();
+  const whyQualified = (result?.outreach?.why_qualified || opportunitySummary).trim();
+  return {
+    current: true,
+    why_qualified: whyQualified,
+    call_script: (result?.outreach?.call_script || '').trim(),
+    opportunity_summary: opportunitySummary,
+    best_service: best,
+    service_fit: fit,
+    site_health_issue: siteHealthFindings[0] || '',
+    site_health_findings: siteHealthFindings,
+  };
+}
+
 export function mergeContext(db: DB, lead: Lead, senderName: string): MergeContext {
   const signal = latestAcceptedSignal(db, lead.project_id, lead.id);
+  const qual = currentQualificationContext(db, lead);
+  const mailbox = db
+    .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
+    .get(lead.project_id) as { booking_link?: string } | undefined;
   return {
     company: lead.name,
     contact_name: lead.contact_name,
@@ -93,10 +217,16 @@ export function mergeContext(db: DB, lead: Lead, senderName: string): MergeConte
     city: lead.city,
     country: lead.country,
     industry: lead.industry,
+    website: lead.website,
     sender_name: senderName,
     signal_title: signal?.title ?? '',
     signal_source: signal?.source ?? '',
     signal_date: signal?.posted_at ?? '',
+    signal_quote: signal?.quote ?? '',
+    why_qualified: qual.why_qualified,
+    best_service: qual.best_service,
+    site_health_issue: qual.site_health_issue,
+    booking_link: (mailbox?.booking_link || '').trim(),
   };
 }
 /**

@@ -6,11 +6,13 @@ import { getAiConfig, type Generate } from './ai';
 import {
   applyMerge,
   checkBlocks,
+  currentQualificationContext,
   mergeContext,
   mergeFields,
   renderBlocks,
   validateBlocks,
 } from './email-blocks';
+import { latestAcceptedSignal } from './signals';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getEmailConfig, renderEmail } from './email';
 import { checkHtml, renderHtmlEmail } from './email-html';
@@ -60,6 +62,11 @@ const sendSchema = z
 const improveSchema = z
   .object({ subject: text(200).default(''), html: z.string().max(maxEmailHtml) })
   .strict();
+const draftAiSchema = z
+  .object({
+    angle: z.enum(['intro', 'follow_up', 'meeting', 'weak_website']).default('intro'),
+  })
+  .strict();
 const suggestionSchema = z.object({
   subject: requiredText(200),
   html: z.string().min(1).max(maxEmailHtml),
@@ -67,14 +74,86 @@ const suggestionSchema = z.object({
 });
 const improvePrompt = [
   'You edit short business outreach emails. Improve the draft for clarity, tone and structure',
-  'without changing what it says. Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+  'while grounding it in the verified research evidence supplied alongside the draft.',
+  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
   'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
   'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote, img.',
   'Keep every <img> tag and every link URL exactly as given.',
-  'Never add facts, figures, prices, claims, guarantees or promises that are not in the draft.',
+  'Never invent facts, figures, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
   'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
   'Keep it concise and plain. "notes" is one or two sentences on what you changed.',
 ].join(' ');
+const draftAiPrompt = [
+  'You write short, credible B2B outreach emails grounded strictly in verified research evidence.',
+  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+  'Rules: tailor the message to the requested angle (intro, follow_up, meeting, or weak_website).',
+  'Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, and booking_link fields.',
+  'Use merge fields such as {{contact_first_name}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
+  'If booking_link is supplied and fits the angle, include it as a clean link for scheduling a short call.',
+  'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
+  'Never invent metrics, case studies, prices, guarantees, or unverified claims.',
+  'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
+  'Keep it concise (under 140 words), direct, and human. "notes" is one or two sentences summarizing which verified facts were used.',
+].join(' ');
+
+/**
+ * Strictly non-PII verified evidence context for AI email drafting and rewriting.
+ * Never includes contact_name, contact_email, or contact_phone.
+ */
+export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
+  const qual = currentQualificationContext(db, lead);
+  const signal = latestAcceptedSignal(db, project.id, lead.id);
+  const mailbox = db
+    .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
+    .get(project.id) as { booking_link?: string } | undefined;
+  let rubric = project.rubric;
+  if (project.active_version) {
+    const row = db
+      .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+      .get(project.id, project.active_version) as { snapshot_json: string } | undefined;
+    if (row) {
+      try {
+        const snapshot = JSON.parse(row.snapshot_json) as { rubric?: Project['rubric'] };
+        if (snapshot?.rubric) rubric = snapshot.rubric;
+      } catch {
+        // Fall back to project.rubric when snapshot JSON cannot be read.
+      }
+    }
+  }
+  return {
+    company: {
+      name: lead.name,
+      industry: lead.industry,
+      city: lead.city,
+      country: lead.country,
+      website: lead.website,
+    },
+    contact_role: lead.contact_role,
+    project: {
+      name: project.name,
+      description: project.description,
+      summary: rubric?.summary || '',
+      categories: (rubric?.categories || []).map((c) => ({
+        name: c.name,
+        description: c.description,
+      })),
+    },
+    why_qualified: qual.why_qualified,
+    opportunity: qual.opportunity_summary,
+    best_service: qual.best_service,
+    service_fit: qual.service_fit,
+    site_health_findings: qual.site_health_findings,
+    signal: signal
+      ? {
+          title: signal.title,
+          source: signal.source,
+          quote: signal.quote || '',
+          matched_category: signal.matched_category || '',
+        }
+      : null,
+    booking_link: (mailbox?.booking_link || '').trim(),
+  };
+}
 
 export function installCompose(
   app: Express,
@@ -122,12 +201,8 @@ export function installCompose(
    */
   app.get(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    const run = lead.latest_run_id
-      ? (db
-          .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
-          .get(lead.latest_run_id, project.id) as { result_json: string } | undefined)
-      : undefined;
-    const result = run ? JSON.parse(run.result_json) : undefined;
+    const qual = currentQualificationContext(db, lead);
+    const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
     const document = saved.document as EmailDraftDocument | null;
     // A draft saved by the block editor opens in the rich-text editor as HTML.
@@ -142,7 +217,12 @@ export function installCompose(
           .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
       : undefined;
     res.json({
-      ...draftFor(lead, result?.outreach?.why_qualified || '', result?.outreach?.call_script || ''),
+      ...draftFor(lead, qual.why_qualified, qual.call_script, {
+        bestService: qual.best_service,
+        siteHealthIssue: qual.site_health_issue,
+        signalQuote: signal?.quote || '',
+        bookingLink: config.booking_link,
+      }),
       to: lead.contact_email,
       saved,
       mailbox: {
@@ -400,8 +480,7 @@ export function installCompose(
     const raw = await options.generate(getAiConfig(db, secrets), improvePrompt, {
       subject: input.subject,
       html: serializeEmailHtml(nodes),
-      company: { industry: lead.industry, country: lead.country, city: lead.city },
-      contact_role: lead.contact_role,
+      ...leadEmailEvidence(db, project, lead),
       merge_fields: mergeFields,
     });
     const parsed = suggestionSchema.safeParse(raw);
@@ -423,6 +502,33 @@ export function installCompose(
     for (const [id, image] of originals) if (!kept.has(id)) html += '<p>' + image + '</p>';
     if (!hasContent(html))
       throw new HttpError(502, 'The AI returned an empty suggestion. Nothing was changed.');
+    res.json({
+      subject: parsed.data.subject
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 200),
+      html,
+      notes: parsed.data.notes,
+    });
+  });
+
+  /**
+   * Drafts a fresh evidence-backed email for human review in the composer. Never sends or saves.
+   */
+  app.post(lead('/draft-ai'), aiLimit, async (req, res) => {
+    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    const input = draftAiSchema.parse(req.body ?? {});
+    const raw = await options.generate(getAiConfig(db, secrets), draftAiPrompt, {
+      angle: input.angle,
+      ...leadEmailEvidence(db, project, lead),
+      merge_fields: mergeFields,
+    });
+    const parsed = suggestionSchema.safeParse(raw);
+    if (!parsed.success)
+      throw new HttpError(502, 'The AI returned an unusable draft. Nothing was changed.');
+    const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
+    if (!hasContent(html))
+      throw new HttpError(502, 'The AI returned an empty draft. Nothing was changed.');
     res.json({
       subject: parsed.data.subject
         .replace(/[\r\n]+/g, ' ')

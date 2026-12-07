@@ -429,6 +429,7 @@ export interface EmailSettings {
   reply_to: string;
   copy_to?: string;
   signature: string;
+  booking_link?: string;
   configured: boolean;
   has_password: boolean;
 }

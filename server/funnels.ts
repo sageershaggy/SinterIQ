@@ -32,6 +32,7 @@ import {
 } from '../shared/email-html';
 import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens';
 import { emptyCounts, suggestCampaign } from '../shared/funnels';
+import { scheduleNextSend } from '../shared/schedule';
 import type { Funnel, FunnelCounts, FunnelProgress, FunnelStep } from '../shared/funnels';
 import type { CampaignOption } from '../shared/email';
 import type { LeadContact } from '../shared/research';
@@ -121,19 +122,7 @@ const sendTimeSchema = text(5)
   .default('')
   .refine((s) => !s || /^([01]\d|2[0-3]):[0-5]\d$/.test(s), 'Use a send time like 09:00.');
 
-/**
- * Due time for a funnel step: delay_days after `fromMs`, then the preferred clock time on
- * that calendar day (local). If that clock has already passed for a same-day step, send now.
- */
-export function scheduleNextSend(fromMs: number, delayDays: number, sendTime = ''): number {
-  const base = new Date(fromMs + Math.max(0, delayDays) * day);
-  if (!sendTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) return base.getTime();
-  const [hours, minutes] = sendTime.split(':').map(Number);
-  const due = new Date(base);
-  due.setHours(hours, minutes, 0, 0);
-  if (due.getTime() <= fromMs) return fromMs;
-  return due.getTime();
-}
+export { scheduleNextSend };
 
 /**
  * Reports a bad block the way the composer does. Left to the schema alone, a designed step
@@ -158,6 +147,8 @@ export const funnelSchema = z
     audience: text(500).default(''),
     /** A matched incoming reply stops the rest of the sequence. On unless someone turns it off. */
     stop_on_reply: z.boolean().default(true),
+    /** Skip Saturday/Sunday and honor recipient country business hours when scheduling sends. */
+    skip_weekends: z.boolean().default(true),
     /** "Count opens": each message's HTML carries a 1×1 image (server/funnel-opens.ts). */
     track_opens: z.boolean().default(true),
     /** Which fit scores this campaign is for; the composer pre-selects by it. */
@@ -198,9 +189,10 @@ export const funnelSchema = z
     (f) => f.steps.slice(1).every((s) => s.delay_days >= 1),
     'Follow-ups must be at least one day apart.',
   );
-type StoredFunnel = Omit<Funnel, 'steps' | 'stop_on_reply' | 'track_opens'> & {
+type StoredFunnel = Omit<Funnel, 'steps' | 'stop_on_reply' | 'skip_weekends' | 'track_opens'> & {
   steps_json: string;
   stop_on_reply: number;
+  skip_weekends: number;
   track_opens: number;
 };
 interface Job {
@@ -225,9 +217,16 @@ const selectFunnel = `SELECT f.*,
   (SELECT COUNT(*) FROM funnel_enrollments e WHERE e.funnel_id=f.id AND e.project_id=f.project_id AND e.status IN ('QUEUED','SENDING')) queued_count,
   (SELECT COUNT(*) FROM funnel_enrollments e WHERE e.funnel_id=f.id AND e.project_id=f.project_id AND e.status='CONVERTED') converted_count
   FROM funnels f`;
-const serialize = ({ steps_json, stop_on_reply, track_opens, ...row }: StoredFunnel): Funnel => ({
+const serialize = ({
+  steps_json,
+  stop_on_reply,
+  skip_weekends,
+  track_opens,
+  ...row
+}: StoredFunnel): Funnel => ({
   ...row,
   stop_on_reply: Boolean(stop_on_reply),
+  skip_weekends: Boolean(skip_weekends),
   track_opens: Boolean(track_opens),
   steps: JSON.parse(steps_json),
 });
@@ -329,7 +328,8 @@ export function createFunnels(options: {
             WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened,
           e.status IN ('REPLIED','INTERESTED','CONVERTED') OR EXISTS (SELECT 1 FROM incoming_messages i
             WHERE i.project_id=e.project_id AND i.lead_id=e.lead_id
-              AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at) replied,
+              AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at
+              AND i.reply_category<>'OUT_OF_OFFICE') replied,
           e.stop_cause='BOUNCED' OR EXISTS (SELECT 1 FROM email_bounces b
             WHERE b.recipient=e.recipient AND b.project_id=e.project_id AND b.lead_id=e.lead_id
               AND b.created_at>=e.created_at) bounced
@@ -691,6 +691,7 @@ export function createFunnels(options: {
         status: funnel.status,
         fit_band: funnel.fit_band,
         stop_on_reply: funnel.stop_on_reply,
+        skip_weekends: funnel.skip_weekends,
         steps: funnel.steps.map((step) => ({
           subject: step.subject,
           html: stepHtml(step),
@@ -738,7 +739,10 @@ export function createFunnels(options: {
       times = [];
       let previous = start;
       for (const step of funnel.steps.slice(1)) {
-        previous = scheduleNextSend(previous, step.delay_days, step.send_time);
+        previous = scheduleNextSend(previous, step.delay_days, step.send_time, {
+          skipWeekends: funnel.skip_weekends,
+          country: lead.country,
+        });
         times.push(previous);
       }
     } else {
@@ -819,6 +823,7 @@ export function createFunnels(options: {
         status: funnel.status,
         fit_band: funnel.fit_band,
         stop_on_reply: funnel.stop_on_reply,
+        skip_weekends: funnel.skip_weekends,
         steps: funnel.steps.map((step) => ({
           subject: step.subject,
           html: stepHtml(step),
@@ -859,7 +864,10 @@ export function createFunnels(options: {
       const schedule: number[] = [];
       let previous = Date.now();
       for (const step of funnel.steps) {
-        previous = scheduleNextSend(previous, step.delay_days, step.send_time);
+        previous = scheduleNextSend(previous, step.delay_days, step.send_time, {
+          skipWeekends: funnel.skip_weekends,
+          country: lead.country,
+        });
         schedule.push(previous);
       }
       db.prepare(
@@ -947,7 +955,7 @@ export function createFunnels(options: {
       const id = Number(
         db
           .prepare(
-            'INSERT INTO funnels (project_id,name,audience,steps_json,stop_on_reply,track_opens,fit_band,created_at,updated_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO funnels (project_id,name,audience,steps_json,stop_on_reply,skip_weekends,track_opens,fit_band,created_at,updated_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
           )
           .run(
             p.id,
@@ -955,6 +963,7 @@ export function createFunnels(options: {
             input.audience,
             JSON.stringify(steps),
             input.stop_on_reply ? 1 : 0,
+            input.skip_weekends ? 1 : 0,
             input.track_opens ? 1 : 0,
             input.fit_band,
             now(),
@@ -980,12 +989,13 @@ export function createFunnels(options: {
       const input = funnelSchema.parse(body);
       const steps = storedSteps(p.id, input.steps);
       db.prepare(
-        'UPDATE funnels SET name=?,audience=?,steps_json=?,stop_on_reply=?,track_opens=?,fit_band=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?',
+        'UPDATE funnels SET name=?,audience=?,steps_json=?,stop_on_reply=?,skip_weekends=?,track_opens=?,fit_band=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?',
       ).run(
         input.name,
         input.audience,
         JSON.stringify(steps),
         input.stop_on_reply ? 1 : 0,
+        input.skip_weekends ? 1 : 0,
         input.track_opens ? 1 : 0,
         input.fit_band,
         now(),
@@ -1151,7 +1161,10 @@ export function createFunnels(options: {
             p.active_version,
             req.user.id,
             req.user.name,
-            scheduleNextSend(Date.now(), f.steps[0].delay_days, f.steps[0].send_time),
+            scheduleNextSend(Date.now(), f.steps[0].delay_days, f.steps[0].send_time, {
+              skipWeekends: f.skip_weekends,
+              country: lead.country,
+            }),
             now(),
             now(),
           );
@@ -1391,6 +1404,7 @@ export function createFunnels(options: {
               Math.max(time, Date.now()),
               f.steps[next]?.delay_days || 0,
               f.steps[next]?.send_time,
+              { skipWeekends: f.skip_weekends, country: lead.country },
             ),
           now(),
           job.id,

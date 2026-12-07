@@ -219,6 +219,7 @@ async function fixture(
       const result = await req('post', `/projects/${target.id}/funnels`, {
         name: 'Engineering introduction',
         audience: 'Pump manufacturers',
+        skip_weekends: false,
         steps: messages,
       });
       assert.equal(result.status, 201, result.text);
@@ -1481,6 +1482,7 @@ test('a reply still counts on a funnel that keeps going, and so does a bounce re
       name: 'Keeps going',
       audience: 'Pump manufacturers',
       stop_on_reply: false,
+      skip_weekends: false,
       steps,
     });
     assert.equal(created.status, 201, created.text);
@@ -1681,6 +1683,7 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
       name: 'Quiet introduction',
       audience: 'Pump manufacturers',
       track_opens: false,
+      skip_weekends: false,
       steps,
     });
     assert.equal(created.status, 201, created.text);
@@ -1817,6 +1820,7 @@ test('the funnel list searches, filters and sorts by what the server counted', (
     queued_count: 0,
     converted_count: 0,
     stop_on_reply: true,
+    skip_weekends: true,
     track_opens: true,
     fit_band: 'ANY',
     ...values,

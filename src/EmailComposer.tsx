@@ -12,8 +12,10 @@ import {
   Smartphone,
   Sparkles,
   TriangleAlert,
+  Wand2,
   X,
 } from 'lucide-react';
+import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type {
   BounceNotice,
@@ -75,19 +77,21 @@ function localParts(ms: number): Followup {
 }
 const followupTime = (value: Followup) =>
   new Date(value.date + 'T' + (value.time || '09:00')).getTime();
-/** The same rule the server applies to a funnel's delays: the day, then the preferred clock. */
-function nextSend(from: number, delayDays: number, sendTime: string) {
-  const due = new Date(from + Math.max(0, delayDays) * 86_400_000);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) return due.getTime();
-  const [hours, minutes] = sendTime.split(':').map(Number);
-  due.setHours(hours, minutes, 0, 0);
-  return Math.max(due.getTime(), from);
-}
-function defaultFollowups(campaign: CampaignOption | undefined): Followup[] {
+type DraftAngle = 'intro' | 'follow_up' | 'meeting' | 'weak_website';
+const draftAngleLabels: Record<DraftAngle, string> = {
+  intro: 'Intro',
+  follow_up: 'Follow-up',
+  meeting: 'Meeting ask',
+  weak_website: 'Weak website',
+};
+function defaultFollowups(campaign: CampaignOption | undefined, country: string): Followup[] {
   if (!campaign) return [];
   let previous = Date.now();
   return campaign.steps.slice(1).map((step) => {
-    previous = nextSend(previous, Math.max(1, step.delay_days), step.send_time || '09:00');
+    previous = scheduleNextSend(previous, Math.max(1, step.delay_days), step.send_time || '09:00', {
+      skipWeekends: campaign.skip_weekends ?? true,
+      country,
+    });
     return localParts(previous);
   });
 }
@@ -147,6 +151,8 @@ export function EmailComposer({
   const [sending, setSending] = useState(false),
     [sent, setSent] = useState<SentResult | null>(null);
   const [improving, setImproving] = useState(false),
+    [draftingAi, setDraftingAi] = useState(false),
+    [angle, setAngle] = useState<DraftAngle>('intro'),
     [suggestion, setSuggestion] = useState<{ subject: string; html: string; notes: string } | null>(
       null,
     );
@@ -197,7 +203,7 @@ export function EmailComposer({
       : [];
     setDoc(next);
     setAttachments(files);
-    setFollowups(defaultFollowups(chosen));
+    setFollowups(defaultFollowups(chosen, lead.country));
     setCampaignId(id);
     seedJson.current = JSON.stringify([next, files.map((file) => file.id)]);
   }
@@ -231,7 +237,7 @@ export function EmailComposer({
           setFollowups(
             chosen && times.length === chosen.steps.length - 1 && times.every(Number.isFinite)
               ? times.map(localParts)
-              : defaultFollowups(chosen),
+              : defaultFollowups(chosen, lead.country),
           );
           seedJson.current = JSON.stringify([restored, loaded.files.map((file) => file.id)]);
           setSaveState('Draft restored');
@@ -336,7 +342,7 @@ export function EmailComposer({
     if (!touched) await seed(id, offer, templates);
     else {
       setCampaignId(id);
-      setFollowups(defaultFollowups(offer.campaigns.find((item) => item.id === id)));
+      setFollowups(defaultFollowups(offer.campaigns.find((item) => item.id === id), lead.country));
     }
   }
   function applyTemplate(template: EmailTemplate) {
@@ -387,6 +393,22 @@ export function EmailComposer({
       setError((e as Error).message);
     } finally {
       setImproving(false);
+    }
+  }
+  async function draftWithAi() {
+    setDraftingAi(true);
+    setError('');
+    try {
+      setSuggestion(
+        await api(base + '/email/draft-ai', {
+          method: 'POST',
+          body: json({ angle }),
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDraftingAi(false);
     }
   }
   const followupProblem = (() => {
@@ -877,10 +899,41 @@ export function EmailComposer({
         </section>
       )}
       <div className="compose-actions">
+        <div className="compose-ai-draft-group">
+          <select
+            aria-label="AI draft angle"
+            className="compose-ai-angle"
+            value={angle}
+            disabled={draftingAi || improving}
+            onChange={(e) => setAngle(e.target.value as DraftAngle)}
+          >
+            {(Object.keys(draftAngleLabels) as DraftAngle[]).map((key) => (
+              <option key={key} value={key}>
+                {draftAngleLabels[key]}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={draftingAi || improving}
+            onClick={() => void draftWithAi()}
+            title="Drafts a fresh evidence-backed email for your review. Nothing is sent or saved until you accept it."
+          >
+            {draftingAi ? (
+              <Spinner text="Drafting…" />
+            ) : (
+              <>
+                <Wand2 size={15} />
+                Draft with AI
+              </>
+            )}
+          </button>
+        </div>
         <button
           type="button"
           className="button secondary"
-          disabled={improving || !doc.html}
+          disabled={improving || draftingAi || !doc.html}
           onClick={() => void improve()}
           title="Suggests a clearer subject and message. Nothing is sent or saved until you accept it."
         >

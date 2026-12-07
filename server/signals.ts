@@ -731,13 +731,16 @@ function acceptedSignals(db: DB, projectId: number, leadId: number, limit: numbe
   return db
     .prepare(
       `
-    SELECT id, title, source, posted_at, captured_at, url, text FROM signals
+    SELECT id, title, source, posted_at, captured_at, url, text, quote, matched_category FROM signals
     WHERE project_id=? AND lead_id=? AND status='ACCEPTED'
     ORDER BY captured_at DESC, id DESC LIMIT ?
   `,
     )
     .all(projectId, leadId, limit) as Array<
-    Pick<Signal, 'id' | 'title' | 'source' | 'posted_at' | 'captured_at' | 'url'> & { text: string }
+    Pick<
+      Signal,
+      'id' | 'title' | 'source' | 'posted_at' | 'captured_at' | 'url' | 'quote' | 'matched_category'
+    > & { text: string }
   >;
 }
 

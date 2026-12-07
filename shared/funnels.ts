@@ -158,6 +158,8 @@ export interface Funnel {
   converted_count: number;
   /** Whether a matched incoming reply stops this sequence's remaining messages. */
   stop_on_reply: boolean;
+  /** Skip Saturday/Sunday and schedule follow-ups in recipient business hours. */
+  skip_weekends: boolean;
   /** "Count opens": messages not yet sent carry a 1×1 image that records when they are opened. */
   track_opens: boolean;
   fit_band: FitBand;

@@ -106,6 +106,7 @@ export const emailSettingsSchema = z
     reply_to: emailAddress.default(''),
     copy_to: emailAddress.default(''),
     signature: text(1000).default(''),
+    booking_link: webUrl.default(''),
   })
   .strict();
 export const emailSendSchema = z

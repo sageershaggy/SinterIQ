@@ -12,6 +12,17 @@ export interface IncomingSettings {
   last_sync: string;
   last_error: string;
 }
+export const replyCategories = [
+  'INTERESTED',
+  'QUESTION',
+  'REFERRAL',
+  'NOT_NOW',
+  'NOT_INTERESTED',
+  'OUT_OF_OFFICE',
+  'UNSUBSCRIBE',
+] as const;
+export type ReplyCategory = (typeof replyCategories)[number];
+
 export interface IncomingMessage {
   id: number;
   project_id: number | null;
@@ -26,6 +37,9 @@ export interface IncomingMessage {
   read_at: string | null;
   attachment_count: number;
   notice: string;
+  reply_category?: ReplyCategory | '';
+  reply_summary?: string;
+  ooo_return_date?: string | null;
 }
 export type MailFolder = 'inbox' | 'outbox' | 'sent' | 'drafts';
 export interface MailRow {
