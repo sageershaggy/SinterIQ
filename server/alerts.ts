@@ -55,8 +55,11 @@ export function validateWebhookUrl(raw: string): string {
   if (url.protocol !== 'https:') {
     throw new HttpError(400, 'Webhook URLs must use HTTPS.');
   }
-  const cleanHost = url.hostname.replace(/\.$/, '');
-  if (!/^[^.]+\.[^.]+/.test(cleanHost)) {
+  if (url.port && url.port !== '443') {
+    throw new HttpError(400, 'Webhook URLs must use the standard HTTPS port (443).');
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (host.endsWith('.') || !/^[^.]+\.[^.]+/.test(host)) {
     throw new HttpError(400, 'Webhook URL must use a public domain name.');
   }
   return url.href;
@@ -179,7 +182,7 @@ export async function dispatchProjectAlert(
     if (event === 'hot_open' && !row.on_hot_open) return false;
     if (event === 'high_upwork') {
       if (!row.on_high_upwork) return false;
-      if (input.upwork_score !== undefined && input.upwork_score < row.min_upwork_score) {
+      if (input.upwork_score === undefined || input.upwork_score < row.min_upwork_score) {
         return false;
       }
     }

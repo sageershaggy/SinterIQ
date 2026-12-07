@@ -496,9 +496,14 @@ export function createApp(options: {
   installOpenTracking(app, db, {
     onHotOpen: (event) => {
       if (!db.open) return;
-      const leadRow = db
-        .prepare('SELECT name FROM leads WHERE project_id=? AND id=?')
-        .get(event.projectId, event.leadId) as { name: string } | undefined;
+      let leadRow: { name: string } | undefined;
+      try {
+        leadRow = db
+          .prepare('SELECT name FROM leads WHERE project_id=? AND id=?')
+          .get(event.projectId, event.leadId) as { name: string } | undefined;
+      } catch {
+        return;
+      }
       const leadName = leadRow?.name || 'Lead #' + event.leadId;
       void dispatchProjectAlert(
         db,

@@ -80,6 +80,7 @@ export default function Calls({
 
   useEffect(() => {
     let cancelled = false;
+    setWarmLeads([]);
     api<{ leads: WarmEmailLead[] }>('/projects/' + project.id + '/calls/warm-leads')
       .then((data) => {
         if (!cancelled) setWarmLeads(data.leads || []);

@@ -82,12 +82,13 @@ export function AlertSettings({
     setBusy('save');
     setError('');
     try {
+      const safeScore = Number.isFinite(minUpworkScore) ? minUpworkScore : 75;
       const payload: Record<string, unknown> = {
         enabled,
         on_reply: onReply,
         on_hot_open: onHotOpen,
         on_high_upwork: onHighUpwork,
-        min_upwork_score: Math.max(0, Math.min(100, Math.round(minUpworkScore))),
+        min_upwork_score: Math.max(0, Math.min(100, Math.round(safeScore))),
       };
       if (webhookUrl.trim()) payload.webhook_url = webhookUrl.trim();
       const saved = await api<ProjectAlertSettings>('/projects/' + projectId + '/alerts', {
@@ -282,8 +283,12 @@ export function AlertSettings({
                       type="number"
                       min={0}
                       max={100}
-                      value={minUpworkScore}
-                      onChange={(e) => setMinUpworkScore(Number(e.target.value))}
+                      value={Number.isFinite(minUpworkScore) ? minUpworkScore : ''}
+                      onChange={(e) =>
+                        setMinUpworkScore(
+                          e.target.value === '' ? Number.NaN : Number(e.target.value),
+                        )
+                      }
                       disabled={!!busy}
                     />
                   </label>

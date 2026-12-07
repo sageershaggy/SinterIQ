@@ -451,7 +451,9 @@ export function ContactsCard({
         <Spinner text="Loading people…" />
       ) : contacts.length ? (
         <>
-          <ResearchedContactsPrompt lead={lead} contacts={contacts} />
+          {base && !lead.archived_at && (
+            <ResearchedContactsPrompt lead={lead} contacts={contacts} />
+          )}
           <ul className="contact-list">
           {contacts.map((contact) => (
             <li className="contact-row" key={contact.id}>
