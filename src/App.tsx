@@ -40,6 +40,7 @@ import { ProjectSwitcher } from './ProjectSwitcher';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
+import { ConversionDashboard } from './ConversionDashboard';
 import { readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
@@ -628,6 +629,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   <ProjectUsage
                     key={activeProject.id}
                     projectId={activeProject.id}
+                    refresh={refresh}
+                  />
+                  <ConversionDashboard
+                    key={'conv-' + activeProject.id}
+                    project={activeProject}
                     refresh={refresh}
                   />
                   {/* Ready training needs no announcement: the badge above says it and the

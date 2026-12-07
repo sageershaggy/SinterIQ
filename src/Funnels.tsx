@@ -19,6 +19,7 @@ import {
   Eye,
   EyeOff,
   CalendarDays,
+  Split,
 } from 'lucide-react';
 import type { Lead, Project, User, EmailTemplate } from '../shared/types';
 import type { EmailFile } from '../shared/email';
@@ -31,7 +32,13 @@ import type {
   FunnelStep,
   OutreachOutcome,
 } from '../shared/funnels';
-import { emptyCounts, fitBandLabels, funnelCompleted } from '../shared/funnels';
+import {
+  emptyCounts,
+  fitBandLabels,
+  funnelCompleted,
+  funnelHasAbTest,
+  stepHasVariantB,
+} from '../shared/funnels';
 import {
   activeFunnelFilterCount,
   emptyFunnelFilters,
@@ -117,6 +124,8 @@ function funnelTemplateOrder(a: EmailTemplate, b: EmailTemplate): number {
 /** A step's body as the rich-text editor shows it, however it was first written. */
 const stepHtml = (step: FunnelStep) =>
   step.html || (step.blocks?.length ? blocksToHtml(step.blocks) : textToHtml(step.body));
+const stepHtmlB = (step: FunnelStep) =>
+  step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
 /** The lead data a funnel relies on: every merge field its messages and recipients use. */
 const funnelFields = (funnel: Pick<Funnel, 'steps'>) =>
   mergeFieldsIn(
@@ -124,6 +133,8 @@ const funnelFields = (funnel: Pick<Funnel, 'steps'>) =>
       step.to || '{{contact_email}}',
       step.subject,
       stepHtml(step),
+      ...(step.subject_b ? [step.subject_b] : []),
+      ...(step.html_b || step.body_b ? [stepHtmlB(step)] : []),
     ]),
   );
 const emptyProgress: FunnelProgress = {
@@ -146,6 +157,9 @@ interface StepDraft {
   subject: string;
   html: string;
   attachments: EmailFile[];
+  ab_enabled: boolean;
+  subject_b: string;
+  html_b: string;
 }
 
 export default function Funnels({
@@ -417,6 +431,17 @@ export default function Funnels({
                   </span>
                 </summary>
                 <p className="preserve-text">{htmlToText(stepHtml(step))}</p>
+                {stepHasVariantB(step) && (
+                  <div className="funnel-step-variant-b">
+                    <span className="funnel-variant-pill">Variant B</span>
+                    <strong>{step.subject_b || step.subject}</strong>
+                    <p className="preserve-text">
+                      {step.html_b || step.body_b
+                        ? htmlToText(stepHtmlB(step))
+                        : 'Uses Variant A message body.'}
+                    </p>
+                  </div>
+                )}
               </details>
             ))}
           </div>
@@ -518,6 +543,19 @@ function FunnelReach({ counts, trackOpens }: { counts: FunnelCounts; trackOpens:
   const nothingSent = 'Nothing has been sent yet.';
   // A funnel that never counted opens has no open rate, not a rate of 0%.
   const uncounted = !trackOpens && !counts.opened;
+  const variants = counts.variants;
+  const leader: 'A' | 'B' | null = (() => {
+    if (!variants || variants.A.sent < 5 || variants.B.sent < 5) return null;
+    const replyA = variants.A.reply_rate ?? -1;
+    const replyB = variants.B.reply_rate ?? -1;
+    if (replyA !== replyB) return replyA > replyB ? 'A' : 'B';
+    if (!uncounted) {
+      const openA = variants.A.open_rate ?? -1;
+      const openB = variants.B.open_rate ?? -1;
+      if (openA !== openB) return openA > openB ? 'A' : 'B';
+    }
+    return null;
+  })();
   return (
     <div className="funnel-reach">
       <ol className="funnel-counts" aria-label="Leads at each stage">
@@ -552,6 +590,36 @@ function FunnelReach({ counts, trackOpens }: { counts: FunnelCounts; trackOpens:
           Reply rate <strong>{percent(counts.reply_rate)}</strong>
         </span>
       </p>
+      {variants && (
+        <div className="funnel-ab-strip" aria-label="A/B variant performance">
+          {(['A', 'B'] as const).map((key) => {
+            const stats = variants[key];
+            const isLeader = leader === key;
+            return (
+              <div
+                key={key}
+                className={'funnel-ab-pill' + (isLeader ? ' is-leader' : '')}
+              >
+                <span className="funnel-ab-pill-head">
+                  <strong>Variant {key}</strong>
+                  {isLeader && <span className="funnel-ab-leader">Leading</span>}
+                </span>
+                <span className="funnel-ab-metrics">
+                  <span>
+                    Sent <strong>{stats.sent}</strong>
+                  </span>
+                  <span>
+                    Open <strong>{uncounted ? '—' : percent(stats.open_rate)}</strong>
+                  </span>
+                  <span>
+                    Reply <strong>{percent(stats.reply_rate)}</strong>
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -615,6 +683,12 @@ function FunnelSummary({
           <CalendarDays size={12} />
           {funnel.skip_weekends ? 'Mon–Fri · recipient hours' : 'Sends any day'}
         </span>
+        {funnelHasAbTest(funnel.steps) && (
+          <span className="funnel-ab-tag">
+            <Split size={12} />
+            A/B test (50/50)
+          </span>
+        )}
       </div>
       <div className="funnel-summary-grid">
         <div>
@@ -633,6 +707,7 @@ function FunnelSummary({
                   {step.attachment_ids?.length
                     ? ' · ' + step.attachment_ids.length + ' file(s)'
                     : ''}
+                  {stepHasVariantB(step) ? ' · A/B test' : ''}
                 </small>
               </li>
             ))}
@@ -911,6 +986,9 @@ function FunnelEditor({
       subject: step.subject,
       html: stepHtml(step),
       attachments: [],
+      ab_enabled: stepHasVariantB(step),
+      subject_b: step.subject_b || '',
+      html_b: stepHtmlB(step),
     })),
   );
   const [busy, setBusy] = useState(false),
@@ -1010,16 +1088,24 @@ function FunnelEditor({
                   stop_on_reply: stopOnReply,
                   skip_weekends: skipWeekends,
                   track_opens: trackOpens,
-                  steps: steps.map((step) => ({
-                    delay_days: step.delay_days,
-                    send_time: step.send_time?.trim() || '',
-                    to: step.to?.trim() || '{{contact_email}}',
-                    subject: step.subject,
-                    // The plain-text alternative travels with the rich text it came from.
-                    body: htmlToText(step.html).slice(0, 10000),
-                    html: step.html,
-                    attachment_ids: step.attachments.map((file) => file.id),
-                  })),
+                  steps: steps.map((step) => {
+                    const textB = htmlToText(step.html_b).trim();
+                    const subjectB = step.subject_b.trim();
+                    return {
+                      delay_days: step.delay_days,
+                      send_time: step.send_time?.trim() || '',
+                      to: step.to?.trim() || '{{contact_email}}',
+                      subject: step.subject,
+                      // The plain-text alternative travels with the rich text it came from.
+                      body: htmlToText(step.html).slice(0, 10000),
+                      html: step.html,
+                      attachment_ids: step.attachments.map((file) => file.id),
+                      ...(step.ab_enabled && subjectB ? { subject_b: subjectB } : {}),
+                      ...(step.ab_enabled && textB
+                        ? { body_b: textB.slice(0, 10000), html_b: step.html_b }
+                        : {}),
+                    };
+                  }),
                   ...(initial ? { revision: initial.revision } : {}),
                 }),
               }),
@@ -1248,6 +1334,43 @@ function FunnelEditor({
               mergeFields={mergeFields}
               onError={setError}
             />
+            <div className="funnel-ab-section">
+              <label className="funnel-ab-toggle">
+                <input
+                  type="checkbox"
+                  checked={step.ab_enabled}
+                  onChange={(e) => update(i, { ab_enabled: e.target.checked })}
+                />
+                <Split size={14} aria-hidden="true" />
+                Add A/B test variant B
+              </label>
+              {step.ab_enabled && (
+                <div className="funnel-ab-editor">
+                  <small className="funnel-ab-hint">
+                    Enrolled leads split 50/50 between Variant A and Variant B. Any blank field
+                    falls back to Variant A. Merge fields in both variants are validated before
+                    enrollment.
+                  </small>
+                  <label>
+                    Subject B
+                    <input
+                      value={step.subject_b}
+                      maxLength={200}
+                      placeholder="Alternative subject line for Variant B (optional)"
+                      onChange={(e) => update(i, { subject_b: e.target.value })}
+                    />
+                  </label>
+                  <RichEmailEditor
+                    label={'Message ' + (i + 1) + ' — Variant B (optional)'}
+                    value={step.html_b}
+                    onChange={(html_b) => update(i, { html_b })}
+                    projectId={projectId}
+                    mergeFields={mergeFields}
+                    onError={setError}
+                  />
+                </div>
+              )}
+            </div>
             <div className="funnel-attachments">
               <label className="button secondary small funnel-attach">
                 <Paperclip size={14} />
@@ -1303,6 +1426,9 @@ function FunnelEditor({
                     subject: starter.subject,
                     html: stepHtml(starter),
                     attachments: [],
+                    ab_enabled: false,
+                    subject_b: '',
+                    html_b: '',
                   },
                 ];
               })
@@ -1614,6 +1740,9 @@ function FunnelQueue({
                 <tr key={row.id}>
                   <td>
                     <strong>{row.lead_name}</strong>
+                    {funnelHasAbTest(funnel.steps) && row.variant && (
+                      <span className="funnel-variant-pill">Variant {row.variant}</span>
+                    )}
                     <small className="table-subtext">{row.recipient}</small>
                   </td>
                   <td>
