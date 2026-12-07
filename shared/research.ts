@@ -178,6 +178,7 @@ export interface FieldCitation {
   value: string;
   evidence: string;
   source_url: string;
+  source_kind?: 'website' | 'google_places';
   created_at: string;
   created_by: string;
 }

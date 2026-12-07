@@ -150,7 +150,7 @@ export const leadStatusSql = pipelineStatusSql;
 export const emailStatusSql = 'l.outreach_status';
 /** Analysed by AI, or has at least one value filled in from its own website. */
 export const researchedSql =
-  '(l.latest_run_id IS NOT NULL OR EXISTS (SELECT 1 FROM lead_research_citations r WHERE r.project_id=l.project_id AND r.lead_id=l.id))';
+  "(l.latest_run_id IS NOT NULL OR EXISTS (SELECT 1 FROM lead_research_citations r WHERE r.project_id=l.project_id AND r.lead_id=l.id AND r.source_kind='website'))";
 /** The facts a qualification leans on — the same test as the NEEDS_RESEARCH view. */
 export const missingDetailsSql = "(l.website='' OR l.industry='' OR (l.city='' AND l.country=''))";
 /** The same test as the NO_WEBSITE view. */

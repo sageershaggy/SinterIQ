@@ -63,9 +63,14 @@ const datesAndAmounts = new RegExp(
   ].join('|'),
   'gi',
 );
+/** Google Maps URLs carry 15–20 digit CIDs that are place identifiers, never phone numbers. */
+const googleMapsUrl = /^https:\/\/(?:www\.google\.com\/maps\/|maps\.google\.com\/)\S+$/i;
+const isSafeGoogleMapsUrl = (value: string) =>
+  googleMapsUrl.test(value) && !value.includes('@') && !/linkedin\.com\/in\//i.test(value);
 /** An email address, a phone-like run of digits or a personal profile link. */
 const personalValue = (value: string) =>
-  personalDetail.test(value.replace(datesAndAmounts, ' ')) || /linkedin\.com\/in\//i.test(value);
+  !isSafeGoogleMapsUrl(value) &&
+  (personalDetail.test(value.replace(datesAndAmounts, ' ')) || /linkedin\.com\/in\//i.test(value));
 /** A normalized header as people read it: "funding_round" → "Funding round". */
 function columnLabel(key: string) {
   const words = key.replace(/_/g, ' ');
