@@ -54,7 +54,7 @@ test('google_places citation is isolated from website evidence, researchedSql, a
     dataDir,
     runJobs: false,
     createDecision: async ({ state }) => {
-      capturedJevState = state;
+      capturedJevState = typeof state === 'string' ? state : JSON.stringify(state);
       return {
         model: 'test-jev',
         latency_ms: 10,
