@@ -375,4 +375,69 @@ test('POST /leads/discover/import stores phone citation, non-PII list_data, skip
   assert.equal(imp2.body.skipped_count, 1);
   assert.equal(imp2.body.job_id, null);
   assert.ok(imp2.body.qualify_warning.length > 0);
+
+  // discover/import refuses private/localhost/internal website URLs with 400
+  for (const badSite of [
+    'http://127.0.0.1:8080',
+    'http://localhost/admin',
+    'https://db.internal',
+    'https://intranet',
+  ]) {
+    const refused = await f.admin('post', `/projects/${f.p1.id}/leads/discover/import`).send({
+      leads: [{ place_id: 'bad_1', name: 'Bad Site Co', website: badSite }],
+      qualify: false,
+    });
+    assert.equal(
+      refused.status,
+      400,
+      `Expected 400 for ${badSite}, got ${refused.status}: ${refused.text}`,
+    );
+  }
+});
+
+test('POST /leads/discover blanks private/unusable websiteUri from Places preview and never fetches it', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-track2-disc-ssrf-'));
+  const fetchedUrls: string[] = [];
+  const app = createApp({
+    dataDir,
+    runJobs: false,
+    googlePlacesSearch: async () => [
+      {
+        id: 'place_local',
+        displayName: { text: 'Internal Host Clinic' },
+        websiteUri: 'http://127.0.0.1:8080/secret',
+        businessStatus: 'OPERATIONAL',
+      },
+    ],
+    fetchWebsite: async (url) => {
+      fetchedUrls.push(url);
+      throw new Error('Should not be called');
+    },
+  });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Admin',
+    username: 'ssrf-admin',
+    password,
+  });
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+  await admin('put', '/settings/google-places').send({ api_key: 'AIzaSyTestSecretKey1234' });
+  const proj = (await admin('post', '/projects').send({ name: 'SSRF Guard' })).body as Project;
+
+  const preview = await admin('post', `/projects/${proj.id}/leads/discover`).send({
+    query: 'clinics',
+    location: 'Dubai',
+    max_results: 20,
+    check_site_health: true,
+  });
+  assert.equal(preview.status, 200, preview.text);
+  assert.equal(preview.body.candidates.length, 1);
+  assert.equal(preview.body.candidates[0].website, '');
+  assert.deepEqual(preview.body.candidates[0].site_health_findings, ['No website']);
+  assert.deepEqual(fetchedUrls, []);
 });

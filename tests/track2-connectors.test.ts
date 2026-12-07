@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { hn } from '../server/signal-sources/hn';
-import { rss } from '../server/signal-sources/rss';
+import { parseFeedXml, rss } from '../server/signal-sources/rss';
 import type { SourceQuery } from '../server/signal-sources/types';
 import { web } from '../server/signal-sources/web';
 
@@ -253,6 +253,18 @@ test('rss connector parses RSS 2.0 and Atom feeds, filters by terms, and handles
     },
   );
   assert.deepEqual(brokenPosts, []);
+
+  // Adversarial unclosed tags complete linearly without ReDoS stalling
+  const adversarialXml =
+    '<!DOCTYPE foo ['.repeat(5_000) +
+    '<item><title>x'.repeat(25_000) +
+    '<entry><summary>y'.repeat(15_000) +
+    '<![CDATA[abc'.repeat(15_000);
+  const t0 = performance.now();
+  const adversarialPosts = parseFeedXml(adversarialXml, '');
+  const elapsedMs = performance.now() - t0;
+  assert.deepEqual(adversarialPosts, []);
+  assert.ok(elapsedMs < 500, `Expected linear O(N) scan < 500ms, took ${elapsedMs.toFixed(1)}ms`);
 });
 
 test('RSS query creation refuses non-https and private IPs, and web accepts custom intent queries', async (t: TestContext) => {

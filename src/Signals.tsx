@@ -10,6 +10,7 @@ import {
 } from '../shared/upwork';
 import type { Project } from '../shared/types';
 import { api, date, json, label, safeHref } from './api';
+import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
 import { Alert, NewBadge, Spinner } from './ui';
 import { SignalSources } from './SignalSources';
@@ -186,7 +187,10 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         parts.push(`Dismissed ${res.succeeded} signal${res.succeeded === 1 ? '' : 's'}.`);
       } else {
         parts.push(`Accepted ${res.succeeded} signal${res.succeeded === 1 ? '' : 's'}.`);
-        if (res.job_id) parts.push(`Started qualification job #${res.job_id}.`);
+        if (res.job_id) {
+          analysisChanged();
+          parts.push(`Started qualification job #${res.job_id}.`);
+        }
       }
       if (res.skipped.length) {
         parts.push(

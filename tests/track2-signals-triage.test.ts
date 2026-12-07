@@ -120,16 +120,20 @@ test('PATCH /signals/:id/company unblocks accept, refuses non-NEW signals, and v
   // Accept fails 409 because company_name is blank
   assert.equal((await f.admin('post', `${base}/${sigId}/accept`)).status, 409);
 
-  // Invalid URL -> 400
-  assert.equal(
-    (
-      await f.admin('patch', `${base}/${sigId}/company`).send({
-        company_name: 'Kestrel Robotics',
-        company_website: 'ftp://kestrel.example',
-      })
-    ).status,
-    400,
-  );
+  // Invalid and private/localhost URLs -> 400
+  for (const badSite of [
+    'ftp://kestrel.example',
+    'http://127.0.0.1:8080',
+    'http://localhost/admin',
+    'https://secret.internal',
+    'https://intranet',
+  ]) {
+    const res = await f.admin('patch', `${base}/${sigId}/company`).send({
+      company_name: 'Kestrel Robotics',
+      company_website: badSite,
+    });
+    assert.equal(res.status, 400, `Expected 400 for ${badSite}, got ${res.status}: ${res.text}`);
+  }
 
   // Valid PATCH sets company_name and company_website
   const edited = await f.admin('patch', `${base}/${sigId}/company`).send({

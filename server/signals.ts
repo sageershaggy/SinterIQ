@@ -11,7 +11,23 @@ import type { AiConfig, Generate } from './ai';
 import { audit, now, type DB } from './database';
 import { personalDetail } from './enrich';
 import { findDuplicate, importLeads } from './lead-import';
+import { checkedUrl } from './network';
 import { categoryKey, HttpError, leadSchema, requiredText, text, webUrl } from './validation';
+
+function assertPublicWebsite(url: string) {
+  const checked = checkedUrl(url);
+  if (!checked.hostname.includes('.')) {
+    throw new HttpError(400, 'Enter a valid public website URL.');
+  }
+}
+
+function isPublicWebsite(url: string): boolean {
+  try {
+    return checkedUrl(url).hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
 
 export function stripPersonal(text: string): string {
   return (
@@ -75,7 +91,13 @@ function groundedCompany(
     (' ' + words(part.replace(companyWebAddress, ' ')) + ' ').includes(' ' + nameWords + ' '),
   );
   const site = webUrl.safeParse(company.company_website ?? '');
-  const website = site.success && stripPersonal(site.data) === site.data ? site.data : '';
+  const website =
+    site.success &&
+    site.data &&
+    stripPersonal(site.data) === site.data &&
+    isPublicWebsite(site.data)
+      ? site.data
+      : '';
   const websiteAddress = capturedAddress(website);
   const containsWebsite =
     websiteAddress &&
@@ -528,6 +550,7 @@ export function updateSignalCompany(
     if (isLinkedInProfileUrl(rawWebsite) || stripPersonal(rawWebsite) !== rawWebsite) {
       throw new HttpError(400, 'Enter a valid company website URL.');
     }
+    assertPublicWebsite(rawWebsite);
   }
 
   return db.transaction(() => {
@@ -571,11 +594,14 @@ export function acceptSignal(db: DB, project: Project, signalId: number, actor: 
         stripPersonal(parsedSite.data) === parsedSite.data
           ? parsedSite.data
           : '';
+      if (cleanWebsite) assertPublicWebsite(cleanWebsite);
       company = { name: cleanName, website: cleanWebsite };
     } else {
       const identity = groundedCompany(details, details.title, post);
       company = { name: identity.company_name, website: identity.company_website };
     }
+
+    if (company.website) assertPublicWebsite(company.website);
 
     const existing = findDuplicate(db, project.id, company);
     if (!existing && !company.name)

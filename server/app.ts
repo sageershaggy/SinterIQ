@@ -2027,7 +2027,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       }),
     limit: upworkPullLimit,
   });
-  app.post('/api/projects/:projectId/signals/bulk', (req, res) => {
+  app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(
       bulkSignalsAction(db, project, req.user.name, req.body, (leadIds) =>

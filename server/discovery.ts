@@ -14,9 +14,24 @@ import {
 } from './google-places';
 import { listData, storedListData } from './import';
 import { findDuplicate, importLeads } from './lead-import';
-import type { fetchWebsite, WebsitePage } from './network';
+import { checkedUrl, type fetchWebsite, type WebsitePage } from './network';
 import { siteHealth } from './site-health';
 import { HttpError, leadSchema, positiveId, requiredText, text, webUrl } from './validation';
+
+function isPublicWebsite(url: string): boolean {
+  try {
+    return checkedUrl(url).hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
+
+function assertPublicWebsite(url: string) {
+  const checked = checkedUrl(url);
+  if (!checked.hostname.includes('.')) {
+    throw new HttpError(400, 'Enter a valid public website URL.');
+  }
+}
 
 const discoverSchema = z
   .object({
@@ -132,7 +147,10 @@ export function installDiscovery(
       seenIds.add(placeId);
 
       const parsedWebsite = webUrl.safeParse(place.websiteUri || '');
-      const website = parsedWebsite.success ? parsedWebsite.data : '';
+      const website =
+        parsedWebsite.success && parsedWebsite.data && isPublicWebsite(parsedWebsite.data)
+          ? parsedWebsite.data
+          : '';
       const phone = (place.internationalPhoneNumber || place.nationalPhoneNumber || '')
         .trim()
         .slice(0, 80);
@@ -209,11 +227,12 @@ export function installDiscovery(
     res.json(body);
   });
 
-  app.post('/api/projects/:projectId/leads/discover/import', (req, res) => {
+  app.post('/api/projects/:projectId/leads/discover/import', ...limitMiddleware, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = importSchema.parse(req.body);
 
     const mapped = input.leads.map((row) => {
+      if (row.website) assertPublicWebsite(row.website);
       const parsedPhone = leadSchema.shape.contact_phone.safeParse(row.phone || '');
       const cleanPhone = parsedPhone.success ? parsedPhone.data : '';
       const rawList: Record<string, unknown> = {};
