@@ -328,7 +328,8 @@ export function createFunnels(options: {
             WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened,
           e.status IN ('REPLIED','INTERESTED','CONVERTED') OR EXISTS (SELECT 1 FROM incoming_messages i
             WHERE i.project_id=e.project_id AND i.lead_id=e.lead_id
-              AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at) replied,
+              AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at
+              AND i.reply_category<>'OUT_OF_OFFICE') replied,
           e.stop_cause='BOUNCED' OR EXISTS (SELECT 1 FROM email_bounces b
             WHERE b.recipient=e.recipient AND b.project_id=e.project_id AND b.lead_id=e.lead_id
               AND b.created_at>=e.created_at) bounced

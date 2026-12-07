@@ -43,6 +43,9 @@ export function installMailboxSchema(db: DB) {
   for (const [table, column, definition] of [
     ['project_mailboxes', 'booking_link', "TEXT NOT NULL DEFAULT ''"],
     ['incoming_messages', 'mailbox_project_id', 'INTEGER REFERENCES projects(id)'],
+    ['incoming_messages', 'reply_category', "TEXT NOT NULL DEFAULT ''"],
+    ['incoming_messages', 'reply_summary', "TEXT NOT NULL DEFAULT ''"],
+    ['incoming_messages', 'ooo_return_date', 'TEXT'],
     ['email_messages', 'from_email', "TEXT NOT NULL DEFAULT ''"],
   ] as const)
     if (

@@ -13,6 +13,7 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
+import { detectReplyHeuristic, snoozeTargetForDate } from './reply-intelligence';
 import type { IncomingSettings, MailFolder, MailRow } from '../shared/mailbox';
 import type { Project, User } from '../shared/types';
 
@@ -48,7 +49,8 @@ interface StoredSettings extends InboxConfig {
   last_error: string;
 }
 const incomingColumns = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_email,i.from_name,
-  i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice`;
+  i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice,
+  i.reply_category,i.reply_summary,i.ooo_return_date`;
 
 export function createMailbox(options: {
   db: DB;
@@ -141,11 +143,69 @@ export function createMailbox(options: {
     id: number,
     projectId: number,
     leadId: number,
-    mail: Pick<ReceivedMail, 'from_email' | 'received_at'>,
+    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'>,
   ) {
+    const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
     db.prepare(
-      'UPDATE incoming_messages SET project_id=?,lead_id=?,linked_at=? WHERE id=? AND project_id IS NULL AND lead_id IS NULL',
-    ).run(projectId, leadId, now(), id);
+      `UPDATE incoming_messages
+       SET project_id=?,lead_id=?,linked_at=?,
+           reply_category=CASE WHEN reply_category='' THEN ? ELSE reply_category END,
+           reply_summary=CASE WHEN reply_summary='' THEN ? ELSE reply_summary END,
+           ooo_return_date=COALESCE(ooo_return_date,?)
+       WHERE id=? AND project_id IS NULL AND lead_id IS NULL`,
+    ).run(
+      projectId,
+      leadId,
+      now(),
+      heuristic.category,
+      heuristic.summary,
+      heuristic.ooo_return_date,
+      id,
+    );
+    if (heuristic.category === 'OUT_OF_OFFICE') {
+      const leadRow = db
+        .prepare('SELECT country FROM leads WHERE project_id=? AND id=?')
+        .get(projectId, leadId) as { country?: string } | undefined;
+      const returnDate = heuristic.ooo_return_date || '';
+      const snoozeTarget = snoozeTargetForDate(returnDate, mail.received_at, leadRow?.country || '');
+      const snoozeNote = returnDate
+        ? 'Out-of-office reply detected; follow-up snoozed until ' + returnDate + '.'
+        : 'Out-of-office reply detected; follow-up snoozed.';
+      db.prepare(
+        `UPDATE funnel_enrollments
+         SET next_send_at=CASE WHEN next_send_at < ? THEN ? ELSE next_send_at END,
+             reason=?,
+             updated_at=?
+         WHERE project_id=? AND lead_id=? AND recipient=? AND status='QUEUED' AND created_at<=?`,
+      ).run(
+        snoozeTarget,
+        snoozeTarget,
+        snoozeNote,
+        now(),
+        projectId,
+        leadId,
+        mail.from_email,
+        mail.received_at,
+      );
+      db.prepare(
+        "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
+      ).run(
+        projectId,
+        leadId,
+        'Incoming message #' + id + ': ' + snoozeNote,
+        now(),
+      );
+      notifyLead(
+        db,
+        projectId,
+        leadId,
+        'email',
+        returnDate
+          ? 'Out-of-office reply received; follow-up snoozed until ' + returnDate
+          : 'Out-of-office reply received; follow-up snoozed',
+      );
+      return;
+    }
     db.prepare(
       "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
     ).run(
@@ -535,10 +595,17 @@ export function createMailbox(options: {
       const id = positiveId(req.params.id);
       const mail = db
         .prepare(
-          'SELECT from_email,received_at,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
+          'SELECT from_email,received_at,subject,body,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
         )
         .get(id, project.id) as
-        { from_email: string; received_at: string; project_id: number | null } | undefined;
+        | {
+            from_email: string;
+            received_at: string;
+            subject: string;
+            body: string;
+            project_id: number | null;
+          }
+        | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');
       if (mail.project_id !== null) throw new HttpError(409, 'This message is already linked.');
       db.transaction(() => linkedReply(id, project.id, input.lead_id, mail))();
