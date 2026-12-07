@@ -93,6 +93,12 @@ import {
   type UpworkTokenExchange,
 } from './upwork';
 import {
+  installGooglePlacesSettings,
+  searchGooglePlaces,
+  type GooglePlacesSearchFn,
+} from './google-places';
+import { installDiscovery } from './discovery';
+import {
   facetWhere,
   installLeadFilters,
   leadFacetShape,
@@ -357,6 +363,7 @@ export function createApp(options: {
   fetchText?: FetchText;
   fetchPage?: FetchPage;
   discoverAtsBoards?: DiscoverAtsBoardsFn;
+  googlePlacesSearch?: GooglePlacesSearchFn;
   upworkGraphql?: UpworkGraphqlRequest;
   upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
@@ -1959,6 +1966,28 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     stopGraceMs: options.stopGraceMs,
   });
   qualificationJobs.install(app);
+  const googlePlacesSearch: GooglePlacesSearchFn =
+    options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
+  installGooglePlacesSettings(app, {
+    db,
+    secrets,
+    search: googlePlacesSearch,
+    limit: upworkPullLimit,
+  });
+  installDiscovery(app, {
+    db,
+    secrets,
+    getProject,
+    searchPlaces: googlePlacesSearch,
+    fetchPage: readWebsite,
+    startQualificationJob: (project, user, leadIds) =>
+      qualificationJobs.start(project, user, {
+        scope: 'ids',
+        lead_ids: leadIds,
+        include_qualified: false,
+      }),
+    limit: upworkPullLimit,
+  });
   app.post('/api/projects/:projectId/signals/bulk', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(
