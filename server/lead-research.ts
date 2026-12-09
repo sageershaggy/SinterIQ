@@ -23,15 +23,8 @@ import {
   type TrainingSnapshot,
   type User,
 } from '../shared/types';
-import {
-  rolesSought,
-  type FieldCitation,
-  type LeadContact,
-  type QualificationResearch,
-  type ResearchFact,
-  type ResearchProfile,
-  type ResearchRunSummary,
-} from '../shared/research';
+import { classifyRole, rolesSought, type FieldCitation, type LeadContact, type QualificationResearch, type ResearchFact, type ResearchProfile, type ResearchRunSummary } from '../shared/research';
+import { recordExtensionCapture } from './extension-usage';
 
 /** Comparison form for a person's name, so one person found twice is listed once. */
 const nameKey = (value: string) =>
@@ -683,7 +676,7 @@ export function createLeadResearch(deps: {
     return (
       db
         .prepare(
-          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,profile_url,source_url,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
         )
         .all(project.id, leadId) as LeadContact[]
     )
@@ -722,6 +715,124 @@ export function createLeadResearch(deps: {
     app.get('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
       const { project, lead } = scope(req);
       res.json(contactsOf(project, lead.id));
+    });
+    /**
+     * Adds a decision-maker contact directly to a lead (manual entry or Chrome Extension capture).
+     * Personal names are never written into the audit trail; the row stays erasable via DELETE.
+     */
+    const addContactSchema = z
+      .object({
+        name: z.string().trim().min(2).max(120),
+        role: z.string().trim().max(120).optional().default(''),
+        email: z.string().trim().max(200).optional().default(''),
+        phone: z.string().trim().max(60).optional().default(''),
+        profile_url: z.string().trim().max(500).optional().default(''),
+        source_url: z.string().trim().max(2000).optional().default(''),
+        source_kind: z.enum(['manual', 'extension']).optional().default('manual'),
+      })
+      .strict();
+    app.post('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
+      const { project, lead } = scope(req);
+      const isChrome = req.get('X-Innovista-Capture') === 'chrome';
+      const input = addContactSchema.parse(req.body ?? {});
+      const cleanEmail = input.email.trim();
+      if (cleanEmail) {
+        const checked = checkEmail(cleanEmail, lead.website);
+        if (!checked.ok) throw new HttpError(400, 'Invalid email address: ' + checked.reason + '.');
+      }
+      const cleanPhone = input.phone.trim();
+      if (cleanPhone) {
+        const checked = checkPhone(cleanPhone);
+        if (!checked.ok) throw new HttpError(400, 'Invalid phone number: ' + checked.reason + '.');
+      }
+      const safeHttp = (raw: string, fieldName: string) => {
+        const val = raw.trim();
+        if (!val) return '';
+        try {
+          const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
+          if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
+            throw new Error();
+          return u.href;
+        } catch {
+          throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
+        }
+      };
+      const profileUrl = safeHttp(input.profile_url, 'Profile URL');
+      const sourceUrl = safeHttp(input.source_url, 'Source URL');
+      const sourceKind = isChrome ? 'extension' : input.source_kind;
+      const key = nameKey(input.name);
+      if (!key) throw new HttpError(400, 'Enter a valid contact name.');
+
+      let duplicate = false;
+      db.transaction(() => {
+        const inserted = db
+          .prepare(
+            `INSERT OR IGNORE INTO lead_contacts
+              (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(
+            project.id,
+            lead.id,
+            input.name,
+            key,
+            input.role,
+            classifyRole(input.role),
+            cleanEmail,
+            cleanPhone,
+            profileUrl,
+            sourceUrl,
+            sourceKind,
+            sourceKind === 'extension'
+              ? 'Captured via Chrome extension by ' + req.user.name + '.'
+              : 'Added manually by ' + req.user.name + '.',
+            now(),
+            req.user.name,
+          );
+        if (!inserted.changes) {
+          duplicate = true;
+          const existing = db
+            .prepare(
+              'SELECT id,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
+            )
+            .get(project.id, lead.id, key) as
+            | { id: number; role: string; email: string; phone: string; profile_url: string }
+            | undefined;
+          if (existing) {
+            const nextRole = existing.role || input.role;
+            db.prepare(
+              'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=? WHERE id=?',
+            ).run(
+              nextRole,
+              classifyRole(nextRole),
+              existing.email || cleanEmail,
+              existing.phone || cleanPhone,
+              existing.profile_url || profileUrl,
+              existing.id,
+            );
+          }
+        }
+        if (isChrome) {
+          recordExtensionCapture(
+            db,
+            req.user.id,
+            project.id,
+            duplicate ? 'duplicate' : 'saved',
+            null,
+            lead.id,
+          );
+        }
+        audit(
+          db,
+          project.id,
+          req.user.name,
+          'lead.contact_added',
+          lead.name + ' (' + sourceKind + ')',
+        );
+      })();
+      const list = contactsOf(project, lead.id);
+      const saved = list.find((c) => nameKey(c.name) === key) ?? null;
+      res.status(duplicate ? 200 : 201).json({ contact: saved, duplicate, contacts: list });
     });
     // Erasure. The row holds the quote that names the person, so deleting it deletes the
     // citation too; nothing about them is left behind in the research log. Whatever campaign

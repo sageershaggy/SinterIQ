@@ -1,0 +1,459 @@
+import { useEffect, useState } from 'react';
+import { Check, Mail, Send, SkipForward, Sparkles } from 'lucide-react';
+import { api, json } from './api';
+import { RichEmailEditor } from './RichEmailEditor';
+import { Alert, Badge, Modal, Spinner } from './ui';
+import './BulkEmailDrafts.css';
+
+interface TemplateOption {
+  id: string;
+  name: string;
+  category: string;
+  custom?: boolean;
+}
+
+interface BatchDraftItem {
+  lead_id: number;
+  lead_name: string;
+  to: string;
+  contacts: Array<{ id: number; name: string; role: string; email: string }>;
+  subject: string;
+  html: string;
+  notes: string;
+  draft_revision: number;
+  status: 'generated' | 'existing' | 'skipped' | 'failed';
+  error?: string;
+  sent?: boolean;
+  send_error?: string;
+}
+
+interface BatchDraftResponse {
+  drafts: BatchDraftItem[];
+  mailbox: { configured: boolean; from_email: string; from_name: string };
+}
+
+const angles = [
+  { value: 'intro', label: 'First introduction' },
+  { value: 'weak_website', label: 'Website / digital gap pitch' },
+  { value: 'meeting', label: 'Short discovery call' },
+  { value: 'follow_up', label: 'Follow-up note' },
+] as const;
+
+export function BulkEmailDrafts({
+  projectId,
+  leadIds,
+  onClose,
+  onSent,
+}: {
+  projectId: number;
+  leadIds: number[];
+  onClose: () => void;
+  onSent: (message: string) => void;
+}) {
+  const [templates, setTemplates] = useState<TemplateOption[]>([]);
+  const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [templateId, setTemplateId] = useState('');
+  const [angle, setAngle] = useState<'intro' | 'follow_up' | 'meeting' | 'weak_website'>('intro');
+  const [instruction, setInstruction] = useState('');
+  const [overwrite, setOverwrite] = useState(false);
+
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
+  const [mailbox, setMailbox] = useState<{
+    configured: boolean;
+    from_email: string;
+    from_name: string;
+  } | null>(null);
+  const [items, setItems] = useState<BatchDraftItem[] | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [sending, setSending] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>; merge_fields: string[] }>(
+      `/projects/${projectId}/email/templates`,
+    )
+      .then((res) => {
+        if (!alive) return;
+        setTemplates(
+          (res.templates || []).map((t) => ({
+            id: t.custom ? `project:${t.id}` : String(t.id),
+            name: t.name,
+            category: t.category,
+            custom: t.custom,
+          })),
+        );
+        setMergeFields(res.merge_fields || []);
+      })
+      .catch(() => {
+        // Templates are optional; batch drafting works without them.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [projectId]);
+
+  const active = items?.find((d) => d.lead_id === activeId) ?? items?.[0] ?? null;
+
+  function updateItem(leadId: number, patch: Partial<BatchDraftItem>) {
+    setItems((prev) =>
+      prev ? prev.map((d) => (d.lead_id === leadId ? { ...d, ...patch } : d)) : prev,
+    );
+  }
+
+  function advanceFrom(leadId: number) {
+    if (!items) return;
+    const idx = items.findIndex((d) => d.lead_id === leadId);
+    const next =
+      items.slice(idx + 1).find((d) => !d.sent && d.status !== 'skipped') ??
+      items.find((d) => d.lead_id !== leadId && !d.sent && d.status !== 'skipped');
+    if (next) setActiveId(next.lead_id);
+  }
+
+  async function generateBatch() {
+    setGenerating(true);
+    setError('');
+    try {
+      const res = await api<BatchDraftResponse>(`/projects/${projectId}/email/draft-ai/batch`, {
+        method: 'POST',
+        body: json({
+          lead_ids: leadIds.slice(0, 50),
+          angle,
+          template_id: templateId,
+          custom_instruction: instruction.trim(),
+          overwrite_existing: overwrite,
+        }),
+      });
+      setMailbox(res.mailbox);
+      setItems(res.drafts);
+      const firstReady = res.drafts.find((d) => d.status === 'generated' || d.status === 'existing');
+      setActiveId(firstReady?.lead_id ?? res.drafts[0]?.lead_id ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function saveDraft(item: BatchDraftItem) {
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await api<{ revision: number }>(
+        `/projects/${projectId}/leads/${item.lead_id}/email/draft`,
+        {
+          method: 'PUT',
+          body: json({
+            revision: item.draft_revision,
+            document: {
+              to: item.to,
+              subject: item.subject,
+              preview_text: '',
+              html: item.html,
+              attachment_ids: [],
+            },
+          }),
+        },
+      );
+      updateItem(item.lead_id, { draft_revision: saved.revision, send_error: '' });
+    } catch (err) {
+      updateItem(item.lead_id, { send_error: (err as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function sendDraft(item: BatchDraftItem) {
+    if (!item.to.trim()) {
+      updateItem(item.lead_id, { send_error: 'Enter or select a recipient email address first.' });
+      return;
+    }
+    setSending(true);
+    setError('');
+    try {
+      await api(`/projects/${projectId}/leads/${item.lead_id}/email`, {
+        method: 'POST',
+        body: json({
+          to: item.to.trim(),
+          subject: item.subject.trim(),
+          html: item.html,
+          clear_draft: true,
+        }),
+      });
+      updateItem(item.lead_id, { sent: true, send_error: '' });
+      onSent(`Email sent to ${item.lead_name}.`);
+      advanceFrom(item.lead_id);
+    } catch (err) {
+      updateItem(item.lead_id, { send_error: (err as Error).message });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const sentCount = items ? items.filter((d) => d.sent).length : 0;
+  const readyCount = items
+    ? items.filter((d) => !d.sent && (d.status === 'generated' || d.status === 'existing')).length
+    : 0;
+
+  return (
+    <Modal title="Batch AI email drafts & review queue" onClose={onClose} wide>
+      <div className="bulk-drafts">
+        {error && <Alert>{error}</Alert>}
+
+        {!items ? (
+          <div className="bulk-drafts-setup">
+            <p className="muted">
+              Generate tailored, evidence-backed outreach drafts for{' '}
+              <strong>
+                {Math.min(leadIds.length, 50)} selected{' '}
+                {leadIds.length === 1 ? 'lead' : 'leads'}
+              </strong>{' '}
+              in one pass. Each draft uses verified qualification facts without sending personal
+              contact details to the AI, and nothing is sent until you review and click Send.
+            </p>
+            <div className="bulk-drafts-grid">
+              <label>
+                Base email template (optional)
+                <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                  <option value="">None — write fresh from qualification evidence</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.custom ? `Project: ${t.name}` : `Starter: ${t.name}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Outreach angle
+                <select
+                  value={angle}
+                  onChange={(e) => setAngle(e.target.value as typeof angle)}
+                >
+                  {angles.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label>
+              Extra guidance for this batch (optional)
+              <input
+                type="text"
+                maxLength={400}
+                placeholder="e.g. Mention our Dubai trading digital transformation & AI automation services"
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+              />
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={overwrite}
+                onChange={(e) => setOverwrite(e.target.checked)}
+              />
+              Overwrite existing saved drafts for these leads
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button primary"
+                disabled={generating}
+                onClick={() => void generateBatch()}
+              >
+                {generating ? (
+                  <Spinner text={`Drafting ${Math.min(leadIds.length, 50)} leads…`} />
+                ) : (
+                  <>
+                    <Sparkles size={15} />
+                    Generate AI drafts
+                  </>
+                )}
+              </button>
+              <button type="button" className="button secondary" onClick={onClose}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="bulk-drafts-bar">
+              <span>
+                <strong>{sentCount}</strong> sent · <strong>{readyCount}</strong> ready for review
+                {mailbox?.configured ? (
+                  <small className="muted">
+                    {' '}
+                    · Sending via {mailbox.from_name || mailbox.from_email} ({mailbox.from_email})
+                  </small>
+                ) : (
+                  <small className="muted">
+                    {' '}
+                    · Project mailbox not configured yet (drafts are saved; configure Mailbox to
+                    send)
+                  </small>
+                )}
+              </span>
+              <button type="button" className="button secondary" onClick={onClose}>
+                Done
+              </button>
+            </div>
+
+            <div className="bulk-drafts-split">
+              <ul className="bulk-drafts-list" role="listbox" aria-label="Drafted leads">
+                {items.map((item) => {
+                  const selected = active?.lead_id === item.lead_id;
+                  return (
+                    <li key={item.lead_id}>
+                      <button
+                        type="button"
+                        className={'bulk-drafts-item' + (selected ? ' is-active' : '')}
+                        onClick={() => setActiveId(item.lead_id)}
+                      >
+                        <strong>{item.lead_name}</strong>
+                        <small>{item.to || 'No email on record'}</small>
+                        <div className="bulk-drafts-item-meta">
+                          {item.sent ? (
+                            <Badge value="QUALIFIED">Sent</Badge>
+                          ) : item.status === 'failed' ? (
+                            <Badge value="NOT_A_TARGET">Failed</Badge>
+                          ) : item.status === 'skipped' ? (
+                            <Badge value="UNREVIEWED">Skipped</Badge>
+                          ) : !item.to ? (
+                            <Badge value="NEEDS_REVIEW">Needs email</Badge>
+                          ) : item.status === 'existing' ? (
+                            <Badge value="UNREVIEWED">Existing draft</Badge>
+                          ) : (
+                            <Badge value="QUALIFIED">AI drafted</Badge>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {active && (
+                <div className="bulk-drafts-editor">
+                  <div className="bulk-drafts-editor-head">
+                    <h3>{active.lead_name}</h3>
+                    {active.notes && <small className="muted">{active.notes}</small>}
+                  </div>
+                  {(active.error || active.send_error) && (
+                    <Alert>{active.send_error || active.error}</Alert>
+                  )}
+                  {active.sent && (
+                    <div className="bulk-drafts-sent-banner">
+                      <Check size={16} /> Email sent through project mailbox.
+                    </div>
+                  )}
+
+                  {active.status !== 'skipped' && (
+                    <>
+                      <div className="bulk-drafts-recipient">
+                        <label>
+                          Recipient email
+                          <input
+                            type="email"
+                            value={active.to}
+                            disabled={Boolean(active.sent)}
+                            placeholder="name@company.com"
+                            onChange={(e) =>
+                              updateItem(active.lead_id, { to: e.target.value, send_error: '' })
+                            }
+                          />
+                        </label>
+                        {active.contacts.length > 0 && (
+                          <label>
+                            Pick decision-maker
+                            <select
+                              value={active.to}
+                              disabled={Boolean(active.sent)}
+                              onChange={(e) =>
+                                updateItem(active.lead_id, { to: e.target.value, send_error: '' })
+                              }
+                            >
+                              <option value="">Choose contact…</option>
+                              {active.contacts.map((c) => (
+                                <option key={c.id} value={c.email}>
+                                  {c.name}
+                                  {c.role ? ` (${c.role})` : ''} — {c.email}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+
+                      <label>
+                        Subject
+                        <input
+                          type="text"
+                          value={active.subject}
+                          disabled={Boolean(active.sent)}
+                          onChange={(e) => updateItem(active.lead_id, { subject: e.target.value })}
+                        />
+                      </label>
+
+                      <RichEmailEditor
+                        key={active.lead_id}
+                        projectId={projectId}
+                        value={active.html}
+                        mergeFields={mergeFields}
+                        label="Email body (supports fallbacks like {{contact_first_name|there}})"
+                        onChange={(html) => updateItem(active.lead_id, { html })}
+                        onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
+                      />
+
+                      <div className="form-actions">
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={
+                            sending ||
+                            Boolean(active.sent) ||
+                            !mailbox?.configured ||
+                            !active.to.trim() ||
+                            !active.subject.trim()
+                          }
+                          onClick={() => void sendDraft(active)}
+                        >
+                          {sending ? (
+                            <Spinner text="Sending…" />
+                          ) : (
+                            <>
+                              <Send size={15} />
+                              Send &amp; next
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="button secondary"
+                          disabled={saving || Boolean(active.sent)}
+                          onClick={() => void saveDraft(active)}
+                        >
+                          <Mail size={15} />
+                          {saving ? 'Saving…' : 'Save draft'}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => advanceFrom(active.lead_id)}
+                        >
+                          <SkipForward size={15} />
+                          Next lead
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

@@ -714,6 +714,17 @@ export function createApp(options: {
       parts: 7,
     },
   });
+  // Dedicated larger limit for lead CSV / multi-sheet XLSX pre-import slicing (Apollo exports).
+  const importUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 50_000_000,
+      files: 1,
+      fields: 12,
+      fieldSize: 4000,
+      parts: 15,
+    },
+  });
   const expensiveLimit = rateLimit({
     windowMs: 15 * 60_000,
     // Raised from 100 on request: reviewers working a list by hand were hitting the ceiling and
@@ -1405,7 +1416,7 @@ export function createApp(options: {
     generate: callAi,
     aiReady: () => Boolean(options.generate || getAiConfig(db, secrets).api_key),
     screenWithJev: quickDecisions.screenWithJev,
-    upload: upload.single('file'),
+    upload: importUpload.single('file'),
     fileLimit,
   });
   app.post(
@@ -1477,7 +1488,8 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     // Export follows the same filter as the table, so "export what I am looking at" holds.
     // ?lead=<id> narrows it to one, which is the lead page's own Export: the same columns and
     // the same code, so a single lead's file and the list's file can never disagree.
-    const { lead: one, ...query } = req.query as Record<string, unknown>;
+    const { lead: one, mode: rawMode, ...query } = req.query as Record<string, unknown>;
+    const exportMode = rawMode === 'contacts' ? 'contacts' : 'leads';
     const single = one === undefined ? null : positiveId(one);
     const input = leadQuerySchema.parse(query);
     // One lead is asked for by id and nothing else: the page it is exported from has no filters,
@@ -1497,6 +1509,160 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       .all(...params) as Lead[];
     // Formulas are neutralized by the one rule the import dialog's download uses too.
     const cell = csvCell;
+    const slug = (value: string) =>
+      value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+    if (exportMode === 'contacts') {
+      const contactRows: unknown[][] = [
+        [
+          'company_name',
+          'company_website',
+          'industry',
+          'city',
+          'country',
+          'company_phone',
+          'full_name',
+          'designation',
+          'role_category',
+          'email',
+          'direct_phone',
+          'linkedin_url',
+          'contact_source',
+          'decision',
+          'score',
+          'service_fit',
+          'outreach_status',
+          'why_qualified',
+        ],
+      ];
+      for (const row of rows) {
+        const run = row.latest_run_id
+          ? (db
+              .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
+              .get(row.latest_run_id, project.id) as { result_json: string } | undefined)
+          : undefined;
+        const result = run ? JSON.parse(run.result_json) : undefined;
+        const serialized = serializeLead(row, project);
+        const serviceFitText = (serialized.service_fit || [])
+          .map((item) => item.category + ' (' + item.fit.toLowerCase() + ')')
+          .join('; ');
+        const people = db
+          .prepare(
+            'SELECT name,name_key,role,role_category,email,phone,profile_url,source_kind FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+          )
+          .all(project.id, row.id) as Array<{
+          name: string;
+          name_key: string;
+          role: string;
+          role_category: string;
+          email: string;
+          phone: string;
+          profile_url: string;
+          source_kind?: string;
+        }>;
+        const seenKeys = new Set<string>();
+        const combined: Array<{
+          name: string;
+          role: string;
+          role_category: string;
+          email: string;
+          phone: string;
+          profile_url: string;
+          source_kind: string;
+        }> = [];
+        const normKey = (s: string) =>
+          s
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}]+/gu, ' ')
+            .trim();
+
+        for (const p of people) {
+          const k = p.email.trim().toLowerCase() || p.name_key || normKey(p.name);
+          if (k) seenKeys.add(k);
+          combined.push({
+            name: p.name,
+            role: p.role,
+            role_category: p.role_category,
+            email: p.email,
+            phone: p.phone,
+            profile_url: p.profile_url,
+            source_kind: p.source_kind || 'website',
+          });
+        }
+
+        const primaryName = (row.contact_name || '').trim();
+        const primaryEmail = (row.contact_email || '').trim();
+        if (primaryName || primaryEmail) {
+          const pKey = primaryEmail.toLowerCase() || normKey(primaryName);
+          const matchByName = combined.find(
+            (c) =>
+              (primaryEmail && c.email.trim().toLowerCase() === primaryEmail.toLowerCase()) ||
+              (primaryName && normKey(c.name) === normKey(primaryName)),
+          );
+          if (matchByName) {
+            if (!matchByName.email && primaryEmail) matchByName.email = primaryEmail;
+            if (!matchByName.phone && row.contact_phone) matchByName.phone = row.contact_phone;
+            if (!matchByName.role && row.contact_role) matchByName.role = row.contact_role;
+          } else if (!seenKeys.has(pKey)) {
+            combined.unshift({
+              name: primaryName,
+              role: row.contact_role || '',
+              role_category: '',
+              email: primaryEmail,
+              phone: row.contact_phone || '',
+              profile_url: '',
+              source_kind: 'primary',
+            });
+          }
+        }
+
+        if (!combined.length) {
+          combined.push({
+            name: '',
+            role: '',
+            role_category: '',
+            email: '',
+            phone: '',
+            profile_url: '',
+            source_kind: '',
+          });
+        }
+
+        for (const person of combined) {
+          contactRows.push([
+            titleCase(row.name),
+            row.website,
+            titleCase(row.industry),
+            titleCase(row.city),
+            titleCase(row.country),
+            row.contact_phone,
+            titleCase(person.name),
+            titleCase(person.role),
+            person.role_category,
+            person.email,
+            person.phone,
+            person.profile_url,
+            person.source_kind,
+            row.status,
+            row.score,
+            serviceFitText,
+            serialized.outreach_status || 'NOT_CONTACTED',
+            result?.outreach?.why_qualified || result?.summary || '',
+          ]);
+        }
+      }
+      const contactCsv = contactRows.map((r) => r.map(cell).join(',')).join('\r\n');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="innovista-' +
+          (single === null
+            ? input.status.toLowerCase() + '-contacts'
+            : (slug(rows[0]?.name || 'lead') || 'lead') + '-contacts') +
+          '.csv"',
+      );
+      return void res.type('text/csv').send('\uFEFF' + contactCsv);
+    }
+
     const csv = [
       [
         'name',
@@ -1613,8 +1779,6 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     ]
       .map((row) => row.map(cell).join(','))
       .join('\r\n');
-    const slug = (value: string) =>
-      value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
     res.setHeader(
       'Content-Disposition',
       'attachment; filename="innovista-' +

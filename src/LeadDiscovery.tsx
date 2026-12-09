@@ -43,11 +43,16 @@ export function LeadDiscovery({
     setError('');
     setWarning('');
     try {
+      const zones = location
+        .split(/[;\n]+/)
+        .map((z) => z.trim())
+        .filter(Boolean)
+        .slice(0, 6);
       const res = await api<DiscoveryPreviewResponse>(`/projects/${project.id}/leads/discover`, {
         method: 'POST',
         body: json({
           query: query.trim(),
-          location: location.trim(),
+          ...(zones.length > 1 ? { locations: zones } : { location: zones[0] || location.trim() }),
           max_results: maxResults,
           check_site_health: checkHealth,
         }),
@@ -174,13 +179,13 @@ export function LeadDiscovery({
             />
           </label>
           <label>
-            Location
+            Location(s) — separate multiple zones with ;
             <input
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               required
-              maxLength={120}
-              placeholder="e.g. Dubai, UAE or Austin, TX"
+              maxLength={400}
+              placeholder="e.g. Deira, Dubai; Al Quoz, Dubai; Jebel Ali, Dubai"
             />
           </label>
           <label>
@@ -221,6 +226,12 @@ export function LeadDiscovery({
 
         {preview && (
           <>
+            {preview.zones_searched && preview.zones_searched.length > 1 && (
+              <p className="muted">
+                Searched {preview.zones_searched.length} zones ({preview.zones_searched.join(' · ')})
+                — {preview.total} unique companies found.
+              </p>
+            )}
             {!preview.weak_site_opportunity && (
               <div className="discovery-tip">
                 <strong>Tip:</strong> “A missing or weak website is an opportunity” is off in

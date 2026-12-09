@@ -433,7 +433,21 @@ const legalForms = new Set([
   'fzc',
   'fzllc',
 ]);
-/** The name as a phrase, legal form and single letters ("L.L.C") left out. */
+/**
+ * Strips trailing or parenthesized legal entity forms (e.g. "(L.L.C)", "EST.", "FZE", "GmbH")
+ * before building a web search query so SMBs in directories aren't missed by overly literal queries.
+ */
+export function cleanSearchName(name: string) {
+  const cleaned = name
+    .replace(/\(\s*(?:l\.?\s*l\.?\s*c\.?|f\.?\s*z\.?\s*(?:e|c|co|llc)|w\.?\s*l\.?\s*l\.?|p\.?\s*j\.?\s*s\.?\s*c\.?|est\.?|ltd\.?|limited|inc\.?|co\.?|corp\.?|gmbh|pvt\.?\s*ltd\.?|pte\.?\s*ltd\.?|s\.?\s*a\.?\s*r\.?\s*l\.?)\s*\)/gi, ' ')
+    .replace(
+      /(?:,|\s)+(?:l\.?\s*l\.?\s*c\.?|f\.?\s*z\.?\s*(?:e|c|co|llc)|w\.?\s*l\.?\s*l\.?|p\.?\s*j\.?\s*s\.?\s*c\.?|est\.?|ltd\.?|limited|inc\.?|corp\.?|gmbh|mbh|pvt\.?\s*ltd\.?|pte\.?\s*ltd\.?)\.?$/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length >= 3 ? cleaned : name.replace(/\s+/g, ' ').trim();
+}
 export function namePhrase(name: string) {
   return flatten(name)
     .split(' ')
@@ -893,8 +907,9 @@ export async function researchMissing(options: {
           outcome.notes.push('The web search found nothing for this person.');
       } else {
         const where = [lead.city, lead.country].filter(Boolean).join(' ');
+        const cleaned = cleanSearchName(lead.name);
         const { record, hits } = await runSearch(
-          lead.name + (where ? ' ' + where : '') + ' official website',
+          cleaned + (where ? ' ' + where : '') + ' official website',
           'website',
         );
         const hosts = companyHosts(hits);
@@ -905,8 +920,33 @@ export async function researchMissing(options: {
             break;
           }
         }
-        if (!hosts.length && !record.error)
+        // When a rigid "official website" query finds nothing for a long SMB name, a stripped
+        // legal entity name, or a UAE/GCC listing, retry once with a broader query.
+        const shouldRetryBroad =
+          !page &&
+          !record.error &&
+          hosts.length === 0 &&
+          (cleaned !== lead.name.trim() ||
+            cleaned.split(/\s+/).length >= 4 ||
+            /\b(dubai|abu dhabi|sharjah|ajman|uae|united arab emirates)\b/i.test(where));
+        if (shouldRetryBroad) {
+          const fallback = await runSearch(
+            '"' + cleaned + '"' + (where ? ' ' + where : ''),
+            'website',
+          );
+          const fallbackHosts = companyHosts(fallback.hits);
+          for (const host of fallbackHosts) {
+            page = await verify(host);
+            if (page) {
+              fallback.record.verified = host;
+              break;
+            }
+          }
+          if (!page && !fallbackHosts.length && !fallback.record.error)
+            outcome.notes.push('The broader web search found no candidate company website.');
+        } else if (!hosts.length && !record.error) {
           outcome.notes.push('The web search found no candidate company website.');
+        }
       }
     } else if (!page && options.searchOff) outcome.notes.push(options.searchOff);
     if (!page) {

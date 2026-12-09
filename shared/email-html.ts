@@ -460,7 +460,7 @@ export function fileIds(nodes: EmailNode[], projectId?: number): number[] {
 export function mergeFieldsIn(...values: string[]) {
   const found = new Set<string>();
   for (const value of values)
-    for (const match of value.matchAll(/\{\{\s*([a-z_]{1,40})\s*\}\}/gi))
+    for (const match of value.matchAll(/\{\{\s*([a-z_]{1,40})(?:\|[^}]{0,80})?\s*\}\}/gi))
       found.add(match[1].toLowerCase());
   return [...found];
 }

@@ -88,6 +88,7 @@ import {
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
 import { ImportModal } from './LeadImport';
 import { LeadDiscovery } from './LeadDiscovery';
+import { BulkEmailDrafts } from './BulkEmailDrafts';
 import {
   emptyFacets,
   facetParams,
@@ -169,6 +170,7 @@ export default function Leads({
     [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
     [assigning, setAssigning] = useState<number[] | null>(null),
     [enrolling, setEnrolling] = useState(false),
+    [batchDrafting, setBatchDrafting] = useState(false),
     [assignees, setAssignees] = useState<User[]>([]);
   const ready = project.active_version && project.revision === project.trained_revision;
   const reload = () => {
@@ -612,6 +614,33 @@ export default function Leads({
                     </small>
                   </a>
                   <div className="export-divider" />
+                  <a
+                    role="menuitem"
+                    href={
+                      '/api' +
+                      base +
+                      '/leads/export?' +
+                      new URLSearchParams([
+                        ['mode', 'contacts'],
+                        ['status', status],
+                        ['search', query],
+                        ...facetParams(facets),
+                      ])
+                    }
+                    onClick={() => setExportOpen(false)}
+                  >
+                    <strong>Decision-makers (1 row per contact)</strong>
+                    <small>Current filter · Company + Name, Designation, Email, Phone, LinkedIn</small>
+                  </a>
+                  <a
+                    role="menuitem"
+                    href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
+                    onClick={() => setExportOpen(false)}
+                  >
+                    <strong>Qualified decision-makers (1 row per contact)</strong>
+                    <small>All qualified leads expanded by contact for outreach sheets</small>
+                  </a>
+                  <div className="export-divider" />
                   {exportLists.map((item) => (
                     <a
                       key={item.value}
@@ -727,6 +756,15 @@ export default function Leads({
               >
                 <UserPlus size={15} />
                 Assign for calling
+              </button>
+              <button
+                className="button secondary"
+                disabled={!!busy}
+                title="Generate AI-personalized email drafts for the selected leads and review/send them in one queue"
+                onClick={() => setBatchDrafting(true)}
+              >
+                <Sparkles size={15} />
+                Draft emails with AI
               </button>
               <button
                 className="button secondary"
@@ -1080,6 +1118,17 @@ export default function Leads({
               reload();
               setDetail(lead.id);
               notify('Lead added to ' + project.name + '.');
+            }}
+          />
+        )}
+        {batchDrafting && selected.length > 0 && (
+          <BulkEmailDrafts
+            projectId={project.id}
+            leadIds={selected}
+            onClose={() => setBatchDrafting(false)}
+            onSent={(message) => {
+              reload();
+              notify(message);
             }}
           />
         )}

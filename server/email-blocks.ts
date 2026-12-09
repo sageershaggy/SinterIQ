@@ -231,23 +231,30 @@ export function mergeContext(db: DB, lead: Lead, senderName: string): MergeConte
 }
 /**
  * Substitution happens on the raw text, before escaping, so a value containing HTML is
- * still escaped by the renderer. An unresolved field is reported, never silently dropped.
+ * still escaped by the renderer. Supports optional fallback values like {{contact_first_name|there}}:
+ * if the merge field is valid and empty, the fallback is substituted instead of failing as missing.
+ * Unknown field names or empty fields without a fallback are reported, never silently dropped.
  */
 export function applyMerge(value: string, context: MergeContext) {
   const missing = new Set<string>();
-  const merged = value.replace(/\{\{\s*([a-z_]{1,40})\s*\}\}/gi, (whole, rawKey: string) => {
-    const key = rawKey.toLowerCase() as (typeof mergeFields)[number];
-    if (!mergeFields.includes(key)) {
+  const merged = value.replace(
+    /\{\{\s*([a-z_]{1,40})(?:\|([^}]{0,80}))?\s*\}\}/gi,
+    (whole, rawKey: string, rawFallback?: string) => {
+      const key = rawKey.toLowerCase() as (typeof mergeFields)[number];
+      if (!mergeFields.includes(key)) {
+        missing.add(rawKey);
+        return whole;
+      }
+      const replacement = context[key];
+      if (replacement) return replacement;
+      if (rawFallback !== undefined) {
+        const fallback = rawFallback.trim();
+        if (fallback) return fallback;
+      }
       missing.add(rawKey);
       return whole;
-    }
-    const replacement = context[key];
-    if (!replacement) {
-      missing.add(rawKey);
-      return whole;
-    }
-    return replacement;
-  });
+    },
+  );
   return { merged, missing: [...missing] };
 }
 

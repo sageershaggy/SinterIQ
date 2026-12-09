@@ -145,6 +145,13 @@ export function ImportModal({
     unscreened: false,
   });
   const [onDuplicate, setOnDuplicate] = useState<'skip' | 'update'>('skip');
+  const [sheet, setSheet] = useState('');
+  const [filterCity, setFilterCity] = useState('');
+  const [filterIndustry, setFilterIndustry] = useState('');
+  const [filterRole, setFilterRole] = useState('');
+  const [rowStart, setRowStart] = useState('');
+  const [rowEnd, setRowEnd] = useState('');
+  const [slicerOpen, setSlicerOpen] = useState(false);
   const [result, setResult] = useState<(ImportRowsResult & { summary: string }) | null>(null);
   const stop = useRef(false),
     mounted = useRef(true);
@@ -178,8 +185,38 @@ export function ImportModal({
     (a, b) => a.row - b.row,
   );
 
-  async function read(next: File) {
-    setFile(next);
+  async function read(
+    next: File,
+    overrides?: {
+      sheet?: string;
+      filterCity?: string;
+      filterIndustry?: string;
+      filterRole?: string;
+      rowStart?: string;
+      rowEnd?: string;
+    },
+  ) {
+    const isNewFile = next !== file;
+    const opts = isNewFile
+      ? { sheet: '', filterCity: '', filterIndustry: '', filterRole: '', rowStart: '', rowEnd: '' }
+      : {
+          sheet: overrides?.sheet ?? sheet,
+          filterCity: overrides?.filterCity ?? filterCity,
+          filterIndustry: overrides?.filterIndustry ?? filterIndustry,
+          filterRole: overrides?.filterRole ?? filterRole,
+          rowStart: overrides?.rowStart ?? rowStart,
+          rowEnd: overrides?.rowEnd ?? rowEnd,
+        };
+    if (isNewFile) {
+      setFile(next);
+      setSheet('');
+      setFilterCity('');
+      setFilterIndustry('');
+      setFilterRole('');
+      setRowStart('');
+      setRowEnd('');
+      setSlicerOpen(false);
+    }
     setPreview(null);
     setResult(null);
     setVerdicts({});
@@ -189,9 +226,17 @@ export function ImportModal({
     try {
       const data = new FormData();
       data.set('file', next);
+      if (opts.sheet) data.set('sheet', opts.sheet);
+      if (opts.filterCity.trim()) data.set('filter_city', opts.filterCity.trim());
+      if (opts.filterIndustry.trim()) data.set('filter_industry', opts.filterIndustry.trim());
+      if (opts.filterRole.trim()) data.set('filter_role', opts.filterRole.trim());
+      if (opts.rowStart.trim()) data.set('row_start', opts.rowStart.trim());
+      if (opts.rowEnd.trim()) data.set('row_end', opts.rowEnd.trim());
       const loaded = await api<ImportPreview>(base + '/preview', { method: 'POST', body: data });
       if (!mounted.current) return;
       setPreview(loaded);
+      if (loaded.active_sheet) setSheet(loaded.active_sheet);
+      if (loaded.truncated || (loaded.sheets && loaded.sheets.length > 1)) setSlicerOpen(true);
       setScreenOn(loaded.screening.available);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
@@ -259,9 +304,11 @@ export function ImportModal({
       if (!mounted.current) return;
       const kept = [number(imported.created) + ' imported'];
       if (imported.updated) kept.push(number(imported.updated) + ' updated');
+      if (imported.contacts_added)
+        kept.push(plural(imported.contacts_added, 'decision-maker contact') + ' saved');
       if (imported.skipped) kept.push(number(imported.skipped) + ' already in this project');
       if (groups.repeated.length)
-        kept.push(plural(groups.repeated.length, 'repeated row') + ' counted once');
+        kept.push(plural(groups.repeated.length, 'repeated row') + ' grouped/counted once');
       const out = [
         leftOut.rejected.length ? number(leftOut.rejected.length) + ' rejected' : '',
         leftOut.unclear.length ? number(leftOut.unclear.length) + ' not enough information' : '',
@@ -318,9 +365,10 @@ export function ImportModal({
         {!preview && (
           <>
             <p className="muted">
-              Import up to 5,000 leads from CSV, TSV, plain text, JSON or Excel (.xlsx). The file is
-              checked first and nothing is saved until you choose what to import. A lead already in
-              this project is matched on company name or website domain.
+              Import up to 5,000 leads per batch from CSV, TSV, plain text, JSON or multi-sheet
+              Excel (.xlsx) files up to 50 MB (including Apollo exports and large directories). Filter
+              by city, industry, title, sheet, or row range before importing — nothing is saved until
+              you confirm.
             </p>
             <div className="csv-example">
               <strong>CSV column headers</strong>
@@ -328,10 +376,10 @@ export function ImportModal({
                 name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
               </code>
               <small>
-                Use a company name or a business email address. Common export headings are
-                recognised too — Company Name, Company Website, Company Size, Full Name, Job Title,
-                Emails, Phone Numbers, Locality. Other columns, such as an event or a funding round,
-                are kept with the lead as your list data; contact details in them are left out.
+                Apollo &amp; directory columns are recognised automatically: Company Name, First Name
+                + Last Name, Title / Designation, Category / Business Activity, # Employees,
+                Mobile/Direct/Corporate Phone, Person LinkedIn URL. Multiple rows for the same company
+                are grouped into decision-maker contacts automatically.
               </small>
             </div>
             <a className="text-button" href="/branding/leads-template.csv" download>
@@ -340,8 +388,8 @@ export function ImportModal({
             </a>
             <label className="upload-zone">
               <Upload size={27} />
-              <strong>{file?.name || 'Choose a CSV file'}</strong>
-              <small>CSV · TSV · TXT · JSON · XLSX — up to 4 MB, 5,000 rows</small>
+              <strong>{file?.name || 'Choose a CSV or XLSX file'}</strong>
+              <small>CSV · TSV · TXT · JSON · XLSX — up to 50 MB, sliced to 5,000 rows/batch</small>
               <input
                 type="file"
                 accept=".csv,.tsv,.txt,.json,.xlsx,text/csv,application/json"
@@ -361,11 +409,28 @@ export function ImportModal({
               <FileText size={17} />
               <span>
                 <strong>{file.name}</strong>
-                <small>{plural(preview.total, 'row')} read</small>
+                <small>
+                  {plural(preview.total, 'row')} loaded
+                  {preview.total_in_file && preview.total_in_file !== preview.total
+                    ? ` (of ${number(preview.total_in_file)} in ${preview.active_sheet || 'file'})`
+                    : ''}
+                  {preview.grouped_contacts
+                    ? ` · ${plural(preview.grouped_contacts, 'extra decision-maker')} grouped onto companies`
+                    : ''}
+                </small>
                 {listColumns.length > 0 && (
                   <small>Also kept with each lead: {listColumns.join(', ')}</small>
                 )}
               </span>
+              {screenState !== 'running' && !busy && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setSlicerOpen((open) => !open)}
+                >
+                  {slicerOpen ? 'Hide sheet & filters' : 'Filter / slice file'}
+                </button>
+              )}
               {screenState !== 'running' && !busy && (
                 <label className="text-button import-file-change">
                   Choose another file
@@ -380,6 +445,114 @@ export function ImportModal({
                 </label>
               )}
             </div>
+            {preview.truncated && (
+              <Alert>
+                Showing the first {number(preview.total)} of{' '}
+                {number(preview.matched_count ?? preview.total)} matching rows. Use the filters or
+                row range below to target a specific slice without editing the file in Excel.
+              </Alert>
+            )}
+            {slicerOpen && screenState !== 'running' && (
+              <div className="import-slicer">
+                {preview.sheets && preview.sheets.length > 1 && (
+                  <label>
+                    Worksheet
+                    <select
+                      value={sheet || preview.active_sheet || preview.sheets[0]}
+                      onChange={(e) => {
+                        const nextSheet = e.target.value;
+                        setSheet(nextSheet);
+                        void read(file, { sheet: nextSheet });
+                      }}
+                    >
+                      {preview.sheets.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  City / Country contains
+                  <input
+                    type="text"
+                    placeholder="e.g. Dubai"
+                    value={filterCity}
+                    onChange={(e) => setFilterCity(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Industry / Category contains
+                  <input
+                    type="text"
+                    placeholder="e.g. trading"
+                    value={filterIndustry}
+                    onChange={(e) => setFilterIndustry(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Role / Title contains (comma-separated)
+                  <input
+                    type="text"
+                    placeholder="e.g. CEO, Managing Director, GM"
+                    value={filterRole}
+                    onChange={(e) => setFilterRole(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Row start
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="1"
+                    value={rowStart}
+                    onChange={(e) => setRowStart(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Row end
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder={preview.total_in_file ? String(preview.total_in_file) : '5000'}
+                    value={rowEnd}
+                    onChange={(e) => setRowEnd(e.target.value)}
+                  />
+                </label>
+                <div className="import-slicer-actions">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={Boolean(busy)}
+                    onClick={() => void read(file)}
+                  >
+                    Apply filters
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      setFilterCity('');
+                      setFilterIndustry('');
+                      setFilterRole('');
+                      setRowStart('');
+                      setRowEnd('');
+                      void read(file, {
+                        filterCity: '',
+                        filterIndustry: '',
+                        filterRole: '',
+                        rowStart: '',
+                        rowEnd: '',
+                      });
+                    }}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+            )}
             <ProblemList
               summary={plural(preview.problems.length, 'row') + ' cannot be imported'}
               items={preview.problems}

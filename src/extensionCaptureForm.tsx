@@ -4,7 +4,17 @@ import { label } from './api';
 import { leadLink } from './navigation';
 import { Alert } from './ui';
 
-export type CaptureMode = 'signal' | 'lead';
+export type CaptureMode = 'signal' | 'lead' | 'contact';
+
+export interface ContactCaptureFields {
+  companyName: string;
+  companyWebsite: string;
+  name: string;
+  role: string;
+  email: string;
+  phone: string;
+  profileUrl: string;
+}
 
 export interface CaptureProject {
   id: number;
@@ -40,10 +50,13 @@ export function Capture({
   onCompanyWebsiteChange,
   duplicateLead,
   checkingDup,
+  contact,
+  onContactChange,
   result,
   busy,
   onSaveSignal,
   onSaveLead,
+  onSaveContact,
 }: {
   post: CapturedPost | null;
   projects: CaptureProject[];
@@ -57,12 +70,30 @@ export function Capture({
   onCompanyWebsiteChange: (value: string) => void;
   duplicateLead: DuplicateLeadInfo | null;
   checkingDup: boolean;
+  contact: ContactCaptureFields;
+  onContactChange: (patch: Partial<ContactCaptureFields>) => void;
   result?: CaptureResult;
   busy: boolean;
   onSaveSignal: (data: { url: string; title: string; text: string }) => void;
   onSaveLead: (qualify: boolean) => void;
+  onSaveContact: () => void;
 }) {
   if (result) {
+    if (result.kind === 'contact' && result.leadId) {
+      return (
+        <>
+          <p role="status">
+            {result.duplicate
+              ? 'Contact updated on existing lead in'
+              : 'Decision-maker contact saved to'}{' '}
+            {result.project.name}.
+          </p>
+          <a className="button primary" href={leadLink(result.project.id, result.leadId)}>
+            Open lead
+          </a>
+        </>
+      );
+    }
     if (result.kind === 'lead' && result.leadId) {
       return (
         <>
@@ -139,6 +170,15 @@ export function Capture({
         >
           Save as Lead
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'contact'}
+          className={'button' + (mode === 'contact' ? ' primary' : ' secondary')}
+          onClick={() => onModeChange('contact')}
+        >
+          Save as Contact
+        </button>
       </div>
 
       <label>
@@ -180,6 +220,118 @@ export function Capture({
           <div className="form-actions">
             <button className="button primary" disabled={busy || !projectId}>
               {busy ? 'Saving…' : 'Save post'}
+            </button>
+            <a href="#projects" className="button">
+              Cancel
+            </a>
+          </div>
+        </form>
+      ) : mode === 'contact' ? (
+        <form
+          className="extension-capture-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSaveContact();
+          }}
+        >
+          <p className="muted">
+            Save a decision-maker from a LinkedIn profile, directory, or company page. Matches an
+            existing company in this project automatically or creates one on save.
+          </p>
+          <label>
+            Company name
+            <input
+              name="contact_company"
+              required
+              maxLength={160}
+              value={contact.companyName}
+              onChange={(e) => onContactChange({ companyName: e.target.value })}
+              placeholder="e.g. Al Noor Trading LLC"
+            />
+          </label>
+          <label>
+            Company website (optional)
+            <input
+              name="contact_website"
+              type="url"
+              maxLength={500}
+              value={contact.companyWebsite}
+              onChange={(e) => onContactChange({ companyWebsite: e.target.value })}
+              placeholder="https://example.com"
+            />
+          </label>
+          {checkingDup && <p className="muted">Matching existing company…</p>}
+          {duplicateLead && projectId && (
+            <Alert>
+              Will attach to existing lead: <strong>{duplicateLead.name}</strong> (
+              {label(duplicateLead.status)}
+              {duplicateLead.score !== null ? ` · score ${duplicateLead.score}` : ''}).
+            </Alert>
+          )}
+          <label>
+            Full name
+            <input
+              name="contact_name"
+              required
+              maxLength={120}
+              value={contact.name}
+              onChange={(e) => onContactChange({ name: e.target.value })}
+              placeholder="e.g. Ahmed Al Maktoum"
+            />
+          </label>
+          <label>
+            Designation / Role
+            <input
+              name="contact_role"
+              maxLength={120}
+              value={contact.role}
+              onChange={(e) => onContactChange({ role: e.target.value })}
+              placeholder="e.g. Managing Director"
+            />
+          </label>
+          <label>
+            Email (optional)
+            <input
+              name="contact_email"
+              type="email"
+              maxLength={200}
+              value={contact.email}
+              onChange={(e) => onContactChange({ email: e.target.value })}
+              placeholder="name@company.ae"
+            />
+          </label>
+          <label>
+            Direct / Mobile phone (optional)
+            <input
+              name="contact_phone"
+              maxLength={60}
+              value={contact.phone}
+              onChange={(e) => onContactChange({ phone: e.target.value })}
+              placeholder="+971 50 000 0000"
+            />
+          </label>
+          <label>
+            LinkedIn / Profile URL (optional)
+            <input
+              name="contact_profile_url"
+              type="url"
+              maxLength={500}
+              value={contact.profileUrl}
+              onChange={(e) => onContactChange({ profileUrl: e.target.value })}
+              placeholder="https://www.linkedin.com/in/..."
+            />
+          </label>
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="button primary"
+              disabled={busy || !projectId || !contact.companyName.trim() || !contact.name.trim()}
+            >
+              {busy
+                ? 'Saving…'
+                : duplicateLead
+                  ? 'Attach contact to lead'
+                  : 'Create lead & save contact'}
             </button>
             <a href="#projects" className="button">
               Cancel

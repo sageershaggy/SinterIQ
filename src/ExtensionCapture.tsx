@@ -4,6 +4,7 @@ import {
   type CaptureMode,
   type CaptureProject,
   type CaptureResult,
+  type ContactCaptureFields,
   type DuplicateLeadInfo,
 } from './extensionCaptureForm';
 import type { CapturedPost } from '../shared/extension-capture';
@@ -24,7 +25,45 @@ const SIGNAL_BOARD_SOURCES = new Set([
 ]);
 
 function defaultModeForUrl(url: string): CaptureMode {
+  if (/linkedin\.com\/in\//i.test(url)) return 'contact';
   return SIGNAL_BOARD_SOURCES.has(sourceFromUrl(url)) ? 'signal' : 'lead';
+}
+
+function extractContactFromCapture(post: CapturedPost): ContactCaptureFields {
+  const isLinkedinProfile = /linkedin\.com\/in\//i.test(post.url);
+  let name = '';
+  let role = '';
+  let companyName = '';
+  const cleanTitle = post.title.replace(/\s*\|\s*LinkedIn.*$/i, '').trim();
+  if (isLinkedinProfile && cleanTitle) {
+    const parts = cleanTitle.split(/\s+[-–—]\s+/);
+    name = (parts[0] || '').trim().slice(0, 120);
+    if (parts.length >= 3) {
+      role = parts[1].trim().slice(0, 120);
+      companyName = parts.slice(2).join(' - ').trim().slice(0, 160);
+    } else if (parts.length === 2) {
+      const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(parts[1]);
+      if (atMatch) {
+        role = atMatch[1].trim().slice(0, 120);
+        companyName = atMatch[2].trim().slice(0, 160);
+      } else {
+        role = parts[1].trim().slice(0, 120);
+      }
+    }
+  } else {
+    companyName = defaultCompanyName(post.title, post.url);
+  }
+  const emailMatch = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/.exec(post.text);
+  const phoneMatch = /(?:\+?\d[\d\s().-]{7,18}\d)/.exec(post.text);
+  return {
+    companyName,
+    companyWebsite: isLinkedinProfile ? '' : defaultWebsiteForUrl(post.url),
+    name,
+    role,
+    email: emailMatch ? emailMatch[0] : '',
+    phone: phoneMatch ? phoneMatch[0].trim() : '',
+    profileUrl: isLinkedinProfile ? post.url : '',
+  };
 }
 
 function defaultWebsiteForUrl(raw: string): string {
@@ -78,6 +117,15 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
   const [mode, setMode] = useState<CaptureMode>('signal');
   const [companyName, setCompanyName] = useState('');
   const [companyWebsite, setCompanyWebsite] = useState('');
+  const [contact, setContact] = useState<ContactCaptureFields>({
+    companyName: '',
+    companyWebsite: '',
+    name: '',
+    role: '',
+    email: '',
+    phone: '',
+    profileUrl: '',
+  });
   const [duplicateLead, setDuplicateLead] = useState<DuplicateLeadInfo | null>(null);
   const [checkingDup, setCheckingDup] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -107,6 +155,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
           setMode(defaultModeForUrl(claimed.url));
           setCompanyName(defaultCompanyName(claimed.title, claimed.url));
           setCompanyWebsite(defaultWebsiteForUrl(claimed.url));
+          setContact(extractContactFromCapture(claimed));
         }
       })
       .catch((err: Error) => {
@@ -121,7 +170,13 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
   }, [claim, reload]);
 
   useEffect(() => {
-    if (mode !== 'lead' || !projectId || (!companyName.trim() && !companyWebsite.trim())) {
+    const activeName = mode === 'contact' ? contact.companyName : companyName;
+    const activeSite = mode === 'contact' ? contact.companyWebsite : companyWebsite;
+    if (
+      (mode !== 'lead' && mode !== 'contact') ||
+      !projectId ||
+      (!activeName.trim() && !activeSite.trim())
+    ) {
       setDuplicateLead(null);
       setCheckingDup(false);
       return;
@@ -130,8 +185,8 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     setCheckingDup(true);
     const timer = setTimeout(() => {
       const qs = new URLSearchParams({
-        name: companyName.trim(),
-        website: companyWebsite.trim(),
+        name: activeName.trim(),
+        website: activeSite.trim(),
       });
       api<{ duplicate: boolean; lead: DuplicateLeadInfo | null }>(
         `/projects/${projectId}/leads/check-duplicate?${qs}`,
@@ -150,7 +205,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
       active = false;
       clearTimeout(timer);
     };
-  }, [mode, projectId, companyName, companyWebsite]);
+  }, [mode, projectId, companyName, companyWebsite, contact.companyName, contact.companyWebsite]);
 
   function handleProjectChange(nextId: string) {
     setProjectId(nextId);
@@ -226,11 +281,72 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     }
   }
 
+  async function saveContact() {
+    if (busy || !post) return;
+    const project = projects.find(({ id }) => String(id) === projectId);
+    if (!project) return;
+    storeProjectId(project.id);
+    setBusy(true);
+    setError('');
+    try {
+      let targetLeadId = duplicateLead?.id;
+      if (!targetLeadId) {
+        const created = await api<{ id: number; name: string }>(`/projects/${project.id}/leads`, {
+          method: 'POST',
+          body: json({
+            name: contact.companyName.trim(),
+            website: contact.companyWebsite.trim(),
+            contact_name: contact.name.trim(),
+            contact_role: contact.role.trim(),
+            contact_email: contact.email.trim(),
+            contact_phone: contact.phone.trim(),
+          }),
+        });
+        targetLeadId = created.id;
+      }
+      const saved = await api<{ duplicate: boolean }>(
+        `/projects/${project.id}/leads/${targetLeadId}/contacts`,
+        {
+          method: 'POST',
+          headers: { 'X-Innovista-Capture': 'chrome' },
+          body: json({
+            name: contact.name.trim(),
+            role: contact.role.trim(),
+            email: contact.email.trim(),
+            phone: contact.phone.trim(),
+            profile_url: contact.profileUrl.trim(),
+            source_url: post.url,
+            source_kind: 'extension',
+          }),
+        },
+      );
+      setResult({
+        kind: 'contact',
+        project,
+        duplicate: saved.duplicate === true,
+        leadId: targetLeadId,
+      });
+      setPost(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'The contact could not be saved. Try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="extension-capture">
       <Brand />
       <section className="panel">
-        <h1>{mode === 'lead' ? 'Save company as lead' : 'Review captured post'}</h1>
+        <h1>
+          {mode === 'lead'
+            ? 'Save company as lead'
+            : mode === 'contact'
+              ? 'Save decision-maker contact'
+              : 'Review captured post'}
+        </h1>
         {error && <Alert>{error}</Alert>}
         {loading ? (
           <Spinner text="Opening capture" />
@@ -259,10 +375,13 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
             onCompanyWebsiteChange={setCompanyWebsite}
             duplicateLead={duplicateLead}
             checkingDup={checkingDup}
+            contact={contact}
+            onContactChange={(patch) => setContact((prev) => ({ ...prev, ...patch }))}
             result={result}
             busy={busy}
             onSaveSignal={saveSignal}
             onSaveLead={saveLead}
+            onSaveContact={saveContact}
           />
         )}
       </section>

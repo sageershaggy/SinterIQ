@@ -53,6 +53,35 @@
 .import-file-change:focus-within {
   text-decoration: underline;
 }
+.import-slicer {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+.import-slicer label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.import-slicer input,
+.import-slicer select {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.import-slicer-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
 .import-problems {
   font-size: 11px;
   color: var(--ink-secondary);

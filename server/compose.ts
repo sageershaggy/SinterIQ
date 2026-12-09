@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import type { DB, Secrets } from './database';
+import { now, type DB, type Secrets } from './database';
 import { getAiConfig, type Generate } from './ai';
 import {
   applyMerge,
@@ -67,6 +67,27 @@ const draftAiSchema = z
     angle: z.enum(['intro', 'follow_up', 'meeting', 'weak_website']).default('intro'),
   })
   .strict();
+const batchDraftAiSchema = z
+  .object({
+    lead_ids: z.array(z.number().int().positive()).min(1).max(50),
+    angle: z.enum(['intro', 'follow_up', 'meeting', 'weak_website']).default('intro'),
+    template_id: z.string().trim().max(80).optional().default(''),
+    custom_instruction: text(400).optional().default(''),
+    overwrite_existing: z.boolean().default(false),
+  })
+  .strict();
+const batchDraftAiPrompt = [
+  'You write short, credible B2B outreach emails grounded strictly in verified research evidence.',
+  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+  'Rules: if a base_template is provided, preserve its core value proposition and structure while tailoring it specifically to this company using verified facts in company, project, qualification, site_health_findings, signal, and booking_link.',
+  'If no base_template is provided, tailor the message to the requested angle (intro, follow_up, meeting, or weak_website).',
+  'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
+  'If booking_link is supplied and fits the angle, include it as a clean link for scheduling a short call.',
+  'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
+  'Never invent metrics, case studies, prices, guarantees, or unverified claims.',
+  'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
+  'Keep it concise (under 160 words), direct, and human. "notes" is one or two sentences summarizing which verified facts were used.',
+].join(' ');
 const suggestionSchema = z.object({
   subject: requiredText(200),
   html: z.string().min(1).max(maxEmailHtml),
@@ -536,6 +557,214 @@ export function installCompose(
         .slice(0, 200),
       html,
       notes: parsed.data.notes,
+    });
+  });
+
+  /**
+   * Generates personalized, evidence-backed AI drafts for a batch of selected leads (up to 50)
+   * and saves each into email_drafts for human review in the Draft Review Queue. Never sends
+   * anything automatically and never sends PII (contact name/email/phone) to the AI model.
+   */
+  app.post('/api/projects/:projectId/email/draft-ai/batch', aiLimit, async (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const input = batchDraftAiSchema.parse(req.body ?? {});
+    const uniqueIds = [...new Set(input.lead_ids)];
+    const aiConfig = getAiConfig(db, secrets);
+    const mailConfig = getEmailConfig(db, secrets, project.id);
+
+    // Optional base template (project template "project:<id>" or built-in starter template id).
+    let baseTemplate: { name: string; subject: string; html: string } | null = null;
+    if (input.template_id) {
+      if (input.template_id.startsWith('project:')) {
+        const tplId = Number(input.template_id.slice('project:'.length));
+        if (Number.isInteger(tplId) && tplId > 0) {
+          const row = db
+            .prepare(
+              'SELECT name,subject,html,blocks_json FROM project_email_templates WHERE id=? AND project_id=?',
+            )
+            .get(tplId, project.id) as
+            | { name: string; subject: string; html?: string | null; blocks_json?: string | null }
+            | undefined;
+          if (row) {
+            let tplHtml = row.html || '';
+            if (!tplHtml && row.blocks_json) {
+              try {
+                tplHtml = blocksToHtml(JSON.parse(row.blocks_json));
+              } catch {
+                tplHtml = '';
+              }
+            }
+            baseTemplate = { name: row.name, subject: row.subject, html: tplHtml };
+          }
+        }
+      } else {
+        const starter = starterTemplates.find((t) => t.id === input.template_id);
+        if (starter) {
+          baseTemplate = { name: starter.name, subject: starter.subject, html: starter.html };
+        }
+      }
+    }
+
+    const drafts: Array<{
+      lead_id: number;
+      lead_name: string;
+      to: string;
+      contacts: Array<{ id: number; name: string; role: string; email: string }>;
+      subject: string;
+      html: string;
+      notes: string;
+      draft_revision: number;
+      status: 'generated' | 'existing' | 'skipped' | 'failed';
+      error?: string;
+    }> = [];
+
+    for (const leadId of uniqueIds) {
+      let leadRow: Lead;
+      try {
+        leadRow = getLead(db, project, leadId);
+      } catch {
+        continue;
+      }
+      const contacts = db
+        .prepare(
+          "SELECT id,name,role,email FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' ORDER BY id",
+        )
+        .all(project.id, leadRow.id) as Array<{
+        id: number;
+        name: string;
+        role: string;
+        email: string;
+      }>;
+      const defaultTo = (leadRow.contact_email || contacts[0]?.email || '').trim();
+
+      if ((leadRow as Lead & { archived_at?: string | null }).archived_at) {
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: defaultTo,
+          contacts,
+          subject: '',
+          html: '',
+          notes: '',
+          draft_revision: 0,
+          status: 'skipped',
+          error: 'Lead is archived.',
+        });
+        continue;
+      }
+
+      const existing = savedDraft(db, project.id, leadRow.id, req.user.id);
+      const existingDoc = existing.document as EmailDraftDocument | null;
+      if (!input.overwrite_existing && existingDoc && (existingDoc.html || existingDoc.subject)) {
+        const existingHtml =
+          existingDoc.html ??
+          (Array.isArray(existingDoc.blocks)
+            ? blocksToHtml(existingDoc.blocks as Parameters<typeof blocksToHtml>[0])
+            : '');
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: (existingDoc.to || defaultTo).trim(),
+          contacts,
+          subject: existingDoc.subject || '',
+          html: existingHtml,
+          notes: 'Loaded existing saved draft.',
+          draft_revision: existing.revision,
+          status: 'existing',
+        });
+        continue;
+      }
+
+      try {
+        const raw = await options.generate(aiConfig, batchDraftAiPrompt, {
+          angle: input.angle,
+          ...(baseTemplate ? { base_template: baseTemplate } : {}),
+          ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
+          ...leadEmailEvidence(db, project, leadRow),
+          merge_fields: mergeFields,
+        });
+        const parsed = suggestionSchema.safeParse(raw);
+        if (!parsed.success) {
+          drafts.push({
+            lead_id: leadRow.id,
+            lead_name: leadRow.name,
+            to: defaultTo,
+            contacts,
+            subject: '',
+            html: '',
+            notes: '',
+            draft_revision: existing.revision,
+            status: 'failed',
+            error: 'AI returned an unusable draft.',
+          });
+          continue;
+        }
+        const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
+        if (!hasContent(html)) {
+          drafts.push({
+            lead_id: leadRow.id,
+            lead_name: leadRow.name,
+            to: defaultTo,
+            contacts,
+            subject: '',
+            html: '',
+            notes: '',
+            draft_revision: existing.revision,
+            status: 'failed',
+            error: 'AI returned an empty draft.',
+          });
+          continue;
+        }
+        const subject = parsed.data.subject
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 200);
+        const nextDoc: EmailDraftDocument = {
+          to: defaultTo,
+          subject,
+          preview_text: '',
+          html,
+          attachment_ids: [],
+        };
+        const nextRevision = existing.revision + 1;
+        db.prepare(
+          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at) VALUES (?,?,?,?,?,?)
+           ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET revision=excluded.revision,document_json=excluded.document_json,updated_at=excluded.updated_at`,
+        ).run(project.id, leadRow.id, req.user.id, nextRevision, JSON.stringify(nextDoc), now());
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: defaultTo,
+          contacts,
+          subject,
+          html,
+          notes: parsed.data.notes,
+          draft_revision: nextRevision,
+          status: 'generated',
+        });
+      } catch (err) {
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: defaultTo,
+          contacts,
+          subject: '',
+          html: '',
+          notes: '',
+          draft_revision: existing.revision,
+          status: 'failed',
+          error: err instanceof HttpError ? err.message : 'Draft generation failed.',
+        });
+      }
+    }
+
+    res.json({
+      drafts,
+      mailbox: {
+        configured: mailConfig.configured,
+        from_email: mailConfig.from_email,
+        from_name: mailConfig.from_name,
+      },
     });
   });
 }

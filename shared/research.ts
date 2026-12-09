@@ -75,7 +75,9 @@ export function rolesSought(texts: string[]): { categories: RoleCategory[]; phra
   return { categories: [...categories], phrases: [...phrases].slice(0, 12) };
 }
 
-/** A person published on the company's own website, kept with the sentence that names them. */
+export type ContactSourceKind = 'website' | 'import' | 'manual' | 'extension';
+
+/** A person associated with a company (from its website, imported list, manual entry, or Chrome capture). */
 export interface LeadContact {
   id: number;
   project_id: number;
@@ -85,9 +87,11 @@ export interface LeadContact {
   role_category: RoleCategory;
   email: string;
   phone: string;
-  /** The person's own profile page, where the company's site links one. '' otherwise. */
+  /** The person's own profile page (e.g., LinkedIn or company bio). '' otherwise. */
   profile_url: string;
   source_url: string;
+  /** Where this contact came from: website research, CSV/Apollo import, manual form, or Chrome capture. */
+  source_kind?: ContactSourceKind;
   evidence: string;
   created_at: string;
   created_by: string;

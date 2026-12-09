@@ -32,6 +32,8 @@ export interface DiscoveryPreviewResponse {
   candidates: DiscoveryCandidate[];
   total: number;
   weak_site_opportunity: boolean;
+  /** Zones actually searched when multi-zone discovery was used. */
+  zones_searched?: string[];
 }
 
 export interface SelectedDiscoveryRow {

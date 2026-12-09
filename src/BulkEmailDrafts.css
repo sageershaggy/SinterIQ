@@ -1,0 +1,104 @@
+.bulk-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.bulk-drafts-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bulk-drafts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.bulk-drafts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 13px;
+}
+.bulk-drafts-split {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 14px;
+  min-height: 420px;
+}
+@media (max-width: 760px) {
+  .bulk-drafts-split {
+    grid-template-columns: 1fr;
+  }
+}
+.bulk-drafts-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 520px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.bulk-drafts-item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.bulk-drafts-item.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.bulk-drafts-item strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+.bulk-drafts-item small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.bulk-drafts-item-meta {
+  margin-top: 2px;
+}
+.bulk-drafts-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.bulk-drafts-editor-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.bulk-drafts-recipient {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.bulk-drafts-sent-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+}

@@ -10,9 +10,12 @@ import {
   importLimits,
   listData,
   mapImportRows,
-  readImportRows,
+  readImportFile,
   storedListData,
+  type ImportReadOptions,
 } from './import';
+import { checkEmail, checkPhone } from '../shared/contact-check';
+import { classifyRole } from '../shared/research';
 import { screenFingerprint, screenRows, type ScreenResult } from './import-screen';
 import { titleCase, titleCasedFields } from '../shared/text-format';
 import { createScreenCache } from './screen-cache';
@@ -20,6 +23,7 @@ import { HttpError, leadSchema, positiveId } from './validation';
 import { importMayReplace, recordFieldChanges } from './field-history';
 import {
   screenBatchSize,
+  type ImportedContact,
   type ImportLead,
   type ImportPreview,
   type ImportProblem,
@@ -52,9 +56,249 @@ const fieldLabels: Record<string, string> = {
  * same rule as a file read (listData), so a hand-made request cannot store personal details.
  */
 const listDataSchema = z.record(z.string(), z.union([z.string(), z.number()])).transform(listData);
-/** A row as the import path accepts it: the lead form's fields plus its list data. */
-const importLeadSchema = leadSchema.extend({ list_data: listDataSchema.default({}) });
+const profileUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((val) => {
+    if (!val) return true;
+    try {
+      const u = new URL(val);
+      return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.includes('.');
+    } catch {
+      return false;
+    }
+  }, 'Profile URL must be a valid http(s) URL.')
+  .optional()
+  .default('');
+
+const importedContactSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    role: z.string().trim().max(120).default(''),
+    email: z.string().trim().max(200).default(''),
+    phone: z.string().trim().max(60).default(''),
+    profile_url: profileUrlSchema,
+  })
+  .strict();
+
+/** A row as the import path accepts it: the lead form's fields plus list data and Apollo contacts. */
+const importLeadSchema = leadSchema.extend({
+  contact_linkedin: profileUrlSchema.optional(),
+  list_data: listDataSchema.default({}),
+  extra_contacts: z.array(importedContactSchema).max(50).optional(),
+});
 type NormalizedImportLead = ImportLead & { derived_name?: true };
+
+const contactKey = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/** Higher rank = more senior decision-maker, promoted to the lead's primary contact slot. */
+function seniorityRank(role: string, hasContact: boolean): number {
+  if (!hasContact) return 0;
+  const r = role.trim().toLowerCase();
+  if (!r) return 1;
+  if (/\b(ceo|chief executive|founder|co-founder|owner|managing director|\bmd\b|president|chairman)\b/.test(r))
+    return 5;
+  if (/\b(general manager|\bgm\b|coo|cfo|cto|cmo|chief|partner|principal)\b/.test(r)) return 4;
+  if (/\b(director|vp|vice president|head of|procurement head|commercial head)\b/.test(r)) return 3;
+  if (/\b(manager|lead|procurement|purchasing|buyer)\b/.test(r)) return 2;
+  return 1;
+}
+
+/**
+ * Groups multiple decision-maker rows for the same company (e.g., Apollo CSV exports) onto the
+ * primary row's `extra_contacts` so none of the company's contacts are discarded on import.
+ */
+export function groupRepeatedContacts(
+  leads: NormalizedImportLead[],
+  lines: number[],
+  repeats: Array<number | null>,
+): number {
+  const lineToIndex = new Map<number, number>();
+  lines.forEach((line, idx) => lineToIndex.set(line, idx));
+  let grouped = 0;
+
+  for (let i = 0; i < leads.length; i++) {
+    const parentLine = repeats[i];
+    if (parentLine === null) continue;
+    const parentIdx = lineToIndex.get(parentLine);
+    if (parentIdx === undefined) continue;
+    const primary = leads[parentIdx];
+    const extra = leads[i];
+
+    // Fill blank company details on the primary row if a later row carries them.
+    if (!primary.website && extra.website) primary.website = extra.website;
+    if (!primary.country && extra.country) primary.country = extra.country;
+    if (!primary.city && extra.city) primary.city = extra.city;
+    if (!primary.industry && extra.industry) primary.industry = extra.industry;
+    if (!primary.employee_count && extra.employee_count)
+      primary.employee_count = extra.employee_count;
+
+    const personName = extra.contact_name.trim();
+    if (!personName) continue;
+
+    const existingList: ImportedContact[] = primary.extra_contacts
+      ? [...primary.extra_contacts]
+      : [];
+    const primaryRank = seniorityRank(
+      primary.contact_role,
+      Boolean(primary.contact_name.trim() || primary.contact_email.trim()),
+    );
+    const extraRank = seniorityRank(extra.contact_role, true);
+
+    const candidate: ImportedContact = {
+      name: personName,
+      role: extra.contact_role.trim(),
+      email: extra.contact_email.trim(),
+      phone: extra.contact_phone.trim(),
+      profile_url: (extra.contact_linkedin || '').trim(),
+    };
+
+    const primaryKey = contactKey(primary.contact_name);
+    const candKey = contactKey(candidate.name);
+
+    if (primaryKey && primaryKey === candKey) {
+      if (!primary.contact_role && candidate.role) primary.contact_role = candidate.role;
+      if (!primary.contact_email && candidate.email) primary.contact_email = candidate.email;
+      if (!primary.contact_phone && candidate.phone) primary.contact_phone = candidate.phone;
+      if (!primary.contact_linkedin && candidate.profile_url)
+        primary.contact_linkedin = candidate.profile_url;
+      continue;
+    }
+
+    if (extraRank > primaryRank) {
+      // Promote higher-seniority decision-maker to primary; preserve previous primary in extra_contacts.
+      if (primary.contact_name.trim()) {
+        existingList.push({
+          name: primary.contact_name.trim(),
+          role: primary.contact_role.trim(),
+          email: primary.contact_email.trim(),
+          phone: primary.contact_phone.trim(),
+          profile_url: (primary.contact_linkedin || '').trim(),
+        });
+        grouped++;
+      }
+      primary.contact_name = candidate.name;
+      primary.contact_role = candidate.role;
+      primary.contact_email = candidate.email;
+      primary.contact_phone = candidate.phone;
+      primary.contact_linkedin = candidate.profile_url || undefined;
+    } else {
+      const existing = existingList.find((c) => contactKey(c.name) === candKey);
+      if (existing) {
+        if (!existing.role && candidate.role) existing.role = candidate.role;
+        if (!existing.email && candidate.email) existing.email = candidate.email;
+        if (!existing.phone && candidate.phone) existing.phone = candidate.phone;
+        if (!existing.profile_url && candidate.profile_url)
+          existing.profile_url = candidate.profile_url;
+      } else if (existingList.length < 50) {
+        existingList.push(candidate);
+        grouped++;
+      }
+    }
+    if (existingList.length) primary.extra_contacts = existingList;
+  }
+  return grouped;
+}
+
+function upsertImportedContacts(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  website: string,
+  contacts: ImportedContact[],
+  actor: string,
+): number {
+  let added = 0;
+  for (const raw of contacts) {
+    const cleanName = titleCase(raw.name.trim()).slice(0, 120);
+    const key = contactKey(cleanName);
+    if (!key) continue;
+    const role = titleCase((raw.role || '').trim()).slice(0, 120);
+    const emailRes = checkEmail(raw.email || '', website);
+    const email = emailRes.ok ? (raw.email || '').trim().slice(0, 200) : '';
+    const phoneRes = checkPhone(raw.phone || '');
+    const phone = phoneRes.ok ? (raw.phone || '').trim().slice(0, 60) : '';
+    const profileUrl = (raw.profile_url || '').trim().slice(0, 500);
+    const roleCategory = classifyRole(role);
+
+    const inserted = db
+      .prepare(
+        `INSERT OR IGNORE INTO lead_contacts
+          (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,'import',?,?,?)`,
+      )
+      .run(
+        projectId,
+        leadId,
+        cleanName,
+        key,
+        role,
+        roleCategory,
+        email,
+        phone,
+        profileUrl,
+        '',
+        'Imported from lead list.',
+        now(),
+        actor,
+      );
+    if (inserted.changes > 0) {
+      added++;
+      continue;
+    }
+    // Fill any blank fields on an existing imported contact without overwriting website-researched data.
+    const existing = db
+      .prepare(
+        "SELECT id,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=? AND source_kind='import'",
+      )
+      .get(projectId, leadId, key) as
+      | { id: number; role: string; email: string; phone: string; profile_url: string }
+      | undefined;
+    if (existing) {
+      const nextRole = existing.role || role;
+      const nextEmail = existing.email || email;
+      const nextPhone = existing.phone || phone;
+      const nextProfile = existing.profile_url || profileUrl;
+      if (
+        nextRole !== existing.role ||
+        nextEmail !== existing.email ||
+        nextPhone !== existing.phone ||
+        nextProfile !== existing.profile_url
+      ) {
+        db.prepare(
+          'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=? WHERE id=?',
+        ).run(nextRole, classifyRole(nextRole), nextEmail, nextPhone, nextProfile, existing.id);
+      }
+    }
+  }
+  return added;
+}
+
+function contactsFromLead(lead: ImportLead, includePrimary: boolean): ImportedContact[] {
+  const list: ImportedContact[] = [];
+  if (
+    includePrimary &&
+    lead.contact_name.trim() &&
+    (lead.contact_linkedin || lead.extra_contacts?.length || includePrimary)
+  ) {
+    list.push({
+      name: lead.contact_name.trim(),
+      role: lead.contact_role.trim(),
+      email: lead.contact_email.trim(),
+      phone: lead.contact_phone.trim(),
+      profile_url: (lead.contact_linkedin || '').trim(),
+    });
+  }
+  if (lead.extra_contacts?.length) {
+    list.push(...lead.extra_contacts);
+  }
+  return list;
+}
 
 /** Turns a validator issue into something a person reading a spreadsheet can act on. */
 function friendlyIssue(path: string, message: string) {
@@ -280,12 +524,41 @@ export function importLeads(
   const { project, leads } = options;
   return db.transaction(() => {
     let updated = 0;
+    let contactsAdded = 0;
     const createdIds: number[] = [];
+    const createdSet = new Set<number>();
     const duplicates: string[] = [];
     for (const lead of leads) {
       const result = insertLead(db, project.id, lead, { origin: 'import', actor: options.actor });
       if (!result.duplicate) {
         createdIds.push(result.id);
+        createdSet.add(result.id);
+        // Save decision-makers to lead_contacts when the row carries a LinkedIn URL or grouped extra contacts.
+        if (lead.contact_linkedin || lead.extra_contacts?.length) {
+          contactsAdded += upsertImportedContacts(
+            db,
+            project.id,
+            result.id,
+            lead.website,
+            contactsFromLead(lead, Boolean(lead.contact_name.trim())),
+            options.actor,
+          );
+        }
+        continue;
+      }
+      // If a later row in the SAME upload matches a company created earlier in this batch (e.g.
+      // multi-contact Apollo CSV uploaded directly via /leads/import), store its decision-maker.
+      if (createdSet.has(result.duplicate.id)) {
+        const addedHere = upsertImportedContacts(
+          db,
+          project.id,
+          result.duplicate.id,
+          lead.website,
+          contactsFromLead(lead, Boolean(lead.contact_name.trim())),
+          options.actor,
+        );
+        contactsAdded += addedHere;
+        if (!addedHere) duplicates.push(lead.name);
         continue;
       }
       // A company already in the project is never created twice, and nothing here touches its
@@ -298,6 +571,26 @@ export function importLeads(
       const current = db
         .prepare('SELECT * FROM leads WHERE id=? AND project_id=?')
         .get(result.duplicate.id, project.id) as Omit<Lead, 'list_data'> & { list_data: string };
+      // Enrich existing lead with decision-makers from the CSV without overwriting qualification.
+      const contactsForDup = contactsFromLead(
+        lead,
+        Boolean(
+          lead.contact_name.trim() &&
+            (lead.contact_linkedin ||
+              contactKey(lead.contact_name) !== contactKey(current.contact_name || '')),
+        ),
+      );
+      const addedForDup = contactsForDup.length
+        ? upsertImportedContacts(
+            db,
+            project.id,
+            current.id,
+            current.website || lead.website,
+            contactsForDup,
+            options.actor,
+          )
+        : 0;
+      contactsAdded += addedForDup;
       const stored = storedListData(current.list_data);
       // A value research verified on the company's website, or one a person typed, outranks the
       // list: the same file imported again must not put the old imported value back.
@@ -326,7 +619,8 @@ export function importLeads(
         merged.notes !== current.notes ||
         merged.list_data !== JSON.stringify(stored);
       if (!changedFields) {
-        duplicates.push(lead.name);
+        if (addedForDup > 0) updated++;
+        else duplicates.push(lead.name);
         continue;
       }
       db.prepare(
@@ -362,6 +656,7 @@ export function importLeads(
         created + ' created',
         updated + ' updated',
         duplicates.length + ' unchanged duplicates skipped',
+        ...(contactsAdded ? [contactsAdded + ' contacts added'] : []),
         ...options.notes,
       ].join('; ') + '.',
     );
@@ -372,7 +667,14 @@ export function importLeads(
         'leads_imported',
         `Leads imported: ${created} new, ${updated} updated`,
       );
-    return { updated, created, skipped: duplicates.length, duplicates, created_ids: createdIds };
+    return {
+      updated,
+      created,
+      skipped: duplicates.length,
+      duplicates,
+      created_ids: createdIds,
+      contacts_added: contactsAdded,
+    };
   })();
 }
 
@@ -444,13 +746,37 @@ export function installLeadImport(
     async (req, res) => {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       if (!req.file) throw new HttpError(400, 'Choose a file to import.');
-      const raw = await readImportRows(req.file.originalname, req.file.buffer);
-      const { leads, lines, problems, warnings } = mapImportRows(raw, checkImportLead);
+      const parsePositive = (v: unknown) => {
+        const n = Number(v);
+        return Number.isInteger(n) && n > 0 ? n : undefined;
+      };
+      const str = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
+      const readOpts: ImportReadOptions = {
+        sheet: str(req.body?.sheet) || undefined,
+        rowStart: parsePositive(req.body?.row_start),
+        rowEnd: parsePositive(req.body?.row_end),
+        filterCity: str(req.body?.filter_city) || undefined,
+        filterIndustry: str(req.body?.filter_industry) || undefined,
+        filterRole: str(req.body?.filter_role) || undefined,
+        filterQuery: str(req.body?.filter_query) || undefined,
+        sliceToLimit: true,
+      };
+      const fileData = await readImportFile(req.file.originalname, req.file.buffer, readOpts);
+      const raw = fileData.rows;
+      const { leads, lines: localLines, problems, warnings } = mapImportRows(raw, checkImportLead);
+      // Map local row index back to original file line numbers so filtered slices keep real line refs.
+      const lines = localLines.map((localLine) => fileData.lineNumbers[localLine - 2] ?? localLine);
       requireImportable(leads.length, problems);
       const columns = [...new Set(raw.flatMap((row) => Object.keys(row)))].filter(Boolean);
       const repeats = repeatedRows(leads, lines);
+      const groupedContacts = groupRepeatedContacts(leads, lines, repeats);
       const preview: ImportPreview = {
         total: raw.length,
+        total_in_file: fileData.totalInFile,
+        matched_count: fileData.matchedCount,
+        truncated: fileData.truncated,
+        ...(fileData.sheets ? { sheets: fileData.sheets, active_sheet: fileData.activeSheet } : {}),
+        ...(groupedContacts ? { grouped_contacts: groupedContacts } : {}),
         columns,
         rows: leads.map(({ derived_name, ...lead }, i) => {
           const duplicate = findDuplicate(db, project.id, lead);
@@ -458,8 +784,7 @@ export function installLeadImport(
             row: lines[i],
             lead,
             ...(derived_name && { derived_name }),
-            // Header is line 1, so line n is raw row n - 2.
-            cells: columns.map((column) => raw[lines[i] - 2][column] ?? ''),
+            cells: columns.map((column) => raw[localLines[i] - 2][column] ?? ''),
             // With its current status and score, which the import keeps.
             duplicate: duplicate ? existingStanding(db, project, duplicate) : null,
             repeat_of: repeats[i],

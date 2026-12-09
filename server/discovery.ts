@@ -36,11 +36,16 @@ function assertPublicWebsite(url: string) {
 const discoverSchema = z
   .object({
     query: requiredText(120),
-    location: requiredText(120),
+    location: text(120).optional().default(''),
+    locations: z.array(requiredText(120)).min(1).max(6).optional(),
     max_results: z.union([z.literal(20), z.literal(40), z.literal(60)]).default(20),
     check_site_health: z.boolean().default(false),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => Boolean(data.location.trim() || (data.locations && data.locations.length > 0)),
+    'Enter at least one location to search.',
+  );
 
 const selectedRowSchema = z
   .object({
@@ -59,7 +64,7 @@ const selectedRowSchema = z
 
 const importSchema = z
   .object({
-    leads: z.array(selectedRowSchema).min(1).max(60),
+    leads: z.array(selectedRowSchema).min(1).max(180),
     qualify: z.boolean().default(false),
   })
   .strict();
@@ -128,23 +133,34 @@ export function installDiscovery(
       throw new HttpError(409, 'Configure a Google Places API key in Settings first.');
     }
 
-    const places = await searchPlaces({
-      apiKey: key,
-      query: input.query,
-      location: input.location,
-      maxResults: input.max_results,
-    });
+    const zones = input.locations?.length
+      ? [...new Set(input.locations.map((z) => z.trim()).filter(Boolean))].slice(0, 6)
+      : [input.location.trim()];
+
+    const places: Awaited<ReturnType<GooglePlacesSearchFn>> = [];
+    for (const zone of zones) {
+      const hits = await searchPlaces({
+        apiKey: key,
+        query: input.query,
+        location: zone,
+        maxResults: input.max_results,
+      });
+      places.push(...hits);
+    }
 
     const candidates: DiscoveryCandidate[] = [];
     const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
 
     for (const place of places) {
       if (place.businessStatus === 'CLOSED_PERMANENTLY') continue;
       const name = (place.displayName?.text || '').trim().slice(0, 160);
       if (!name) continue;
       const placeId = (place.id || name.toLowerCase()).trim();
-      if (seenIds.has(placeId)) continue;
+      const normName = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (seenIds.has(placeId) || (normName && seenNames.has(normName))) continue;
       seenIds.add(placeId);
+      if (normName) seenNames.add(normName);
 
       const parsedWebsite = webUrl.safeParse(place.websiteUri || '');
       const website =
@@ -223,6 +239,7 @@ export function installDiscovery(
       candidates,
       total: candidates.length,
       weak_site_opportunity: Boolean(project.weak_site_opportunity),
+      ...(zones.length > 1 ? { zones_searched: zones } : {}),
     };
     res.json(body);
   });

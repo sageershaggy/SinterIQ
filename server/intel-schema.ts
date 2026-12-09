@@ -59,4 +59,8 @@ export function installIntelSchema(db: DB) {
     );
   if (!has('lead_contacts', 'profile_url'))
     db.exec("ALTER TABLE lead_contacts ADD COLUMN profile_url TEXT NOT NULL DEFAULT ''");
+  if (!has('lead_contacts', 'source_kind'))
+    db.exec(
+      "ALTER TABLE lead_contacts ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'website' CHECK(source_kind IN ('website','import','manual','extension'))",
+    );
 }

@@ -20,6 +20,15 @@ export const notScreened = 'Not screened';
  */
 export type ListData = Record<string, string>;
 
+/** An additional decision-maker grouped under the same company from a multi-contact CSV (e.g. Apollo). */
+export interface ImportedContact {
+  name: string;
+  role: string;
+  email: string;
+  phone: string;
+  profile_url: string;
+}
+
 /** One company as the importer validated it: the fields the lead form saves, and the list data. */
 export interface ImportLead {
   name: string;
@@ -32,9 +41,13 @@ export interface ImportLead {
   contact_role: string;
   contact_email: string;
   contact_phone: string;
+  /** Optional profile URL (e.g. Person Linkedin Url from Apollo); stored in lead_contacts. */
+  contact_linkedin?: string;
   notes: string;
   /** Import only: the lead form never sends it, so an edit can never wipe it. */
   list_data?: ListData;
+  /** Additional people at the same company grouped from repeated rows in the same file. */
+  extra_contacts?: ImportedContact[];
 }
 /** A row that cannot be imported, or that imports with something dropped. */
 export interface ImportProblem {
@@ -74,8 +87,20 @@ export interface ExistingLead {
   archived?: boolean;
 }
 export interface ImportPreview {
-  /** Data rows read from the file. */
+  /** Data rows read from the file (after any pre-import filter/slice). */
   total: number;
+  /** Total data rows in the uploaded file/sheet before filtering or slicing. */
+  total_in_file?: number;
+  /** Rows matching the active pre-import filters before the 5,000-row batch cap. */
+  matched_count?: number;
+  /** True when matched_count exceeded the 5,000-row batch cap and was sliced. */
+  truncated?: boolean;
+  /** Worksheet names when the uploaded file is a multi-sheet .xlsx workbook. */
+  sheets?: string[];
+  /** Active worksheet name for .xlsx uploads. */
+  active_sheet?: string;
+  /** Distinct contacts grouped onto primary rows from repeated company rows. */
+  grouped_contacts?: number;
   /** The file's columns, as the importer reads them. */
   columns: string[];
   /** Every row that can be imported, in file order. */
@@ -110,6 +135,8 @@ export interface ImportRowsResult {
   duplicates: string[];
   /** The new leads, so the detailed qualification can be started on exactly these. */
   created_ids: number[];
+  /** Decision-makers saved into lead_contacts from multi-contact / LinkedIn rows. */
+  contacts_added?: number;
   warned: number;
   warnings: ImportProblem[];
 }

@@ -5,23 +5,128 @@ import { emailDomainCandidate, personalDetail } from './enrich';
 import { titleCase } from '../shared/text-format';
 import type { ListData } from '../shared/lead-import';
 
-export const importLimits = { rows: 5000, bytes: 4_000_000 };
+export const importLimits = { rows: 5000, bytes: 4_000_000, maxUploadBytes: 50_000_000 };
 export const supportedImports = ['.csv', '.tsv', '.txt', '.json', '.xlsx'] as const;
 
-/** Header text -> canonical field. Covers the exports people actually have to hand. */
+/** Header text -> canonical field. Covers Apollo exports, UAE directories, and CRM exports. */
 const columnAliases: Record<string, string[]> = {
-  name: ['name', 'company_name', 'company', 'organisation', 'organization', 'account_name'],
-  website: ['website', 'company_website', 'url', 'domain', 'web'],
+  name: ['name', 'company_name', 'company', 'organisation', 'organization', 'account_name', 'company_name_for_emails'],
+  website: ['website', 'company_website', 'url', 'domain', 'web', 'company_url'],
   country: ['country', 'company_country'],
   city: ['city', 'locality', 'town', 'company_city'],
-  industry: ['industry', 'company_industry', 'sector', 'industry_2'],
-  employee_count: ['employee_count', 'employees', 'company_size', 'headcount', 'size'],
+  industry: [
+    'industry',
+    'company_industry',
+    'sector',
+    'industry_2',
+    'category',
+    'business_activity',
+    'activity',
+    'company_category',
+    'sub_industry',
+  ],
+  employee_count: [
+    'employee_count',
+    'employees',
+    'company_size',
+    'headcount',
+    'size',
+    'num_employees',
+    'employees_count',
+    'company_employees',
+  ],
   contact_name: ['contact_name', 'contact_person', 'full_name', 'person_name', 'contact'],
-  contact_role: ['contact_role', 'job_title', 'title', 'role', 'position'],
-  contact_email: ['contact_email', 'email', 'emails', 'email_address', 'work_email'],
-  contact_phone: ['contact_phone', 'phone', 'phones', 'phone_numbers', 'mobile', 'telephone'],
-  notes: ['notes', 'description', 'note', 'comment', 'summary'],
+  contact_role: [
+    'contact_role',
+    'job_title',
+    'title',
+    'role',
+    'position',
+    'designation',
+    'person_title',
+    'contact_title',
+  ],
+  contact_email: [
+    'contact_email',
+    'email',
+    'emails',
+    'email_address',
+    'work_email',
+    'corporate_email',
+    'personal_email',
+    'direct_email',
+    'business_email',
+  ],
+  contact_phone: [
+    'mobile_phone',
+    'work_direct_phone',
+    'direct_phone',
+    'direct_mobile',
+    'contact_phone',
+    'mobile',
+    'phone',
+    'corporate_phone',
+    'company_phone',
+    'phones',
+    'phone_numbers',
+    'telephone',
+  ],
+  contact_linkedin: [
+    'person_linkedin_url',
+    'linkedin_url',
+    'contact_linkedin',
+    'linkedin_profile',
+    'linkedin_profile_url',
+    'linkedin',
+    'profile_url',
+  ],
+  notes: ['notes', 'description', 'note', 'comment', 'summary', 'short_description'],
 };
+const firstNameAliases = ['first_name', 'contact_first_name', 'given_name'];
+const lastNameAliases = ['last_name', 'contact_last_name', 'family_name', 'surname'];
+
+const uaeCities = new Set([
+  'dubai',
+  'abu dhabi',
+  'sharjah',
+  'ajman',
+  'ras al khaimah',
+  'fujairah',
+  'umm al quwain',
+  'al ain',
+  'jebel ali',
+  'deira',
+  'bur dubai',
+  'business bay',
+  'al quoz',
+]);
+
+/** Infer UAE country when a directory row lists a UAE emirate/city without a Country column. */
+export function inferCountryFromCity(city: string): string {
+  const key = city.trim().toLowerCase().replace(/\s+/g, ' ');
+  return uaeCities.has(key) ? 'United Arab Emirates' : '';
+}
+
+function pickName(row: Record<string, string>) {
+  const full = pick(row, 'contact_name');
+  if (full) return full;
+  const first = firstNameAliases.map((k) => (row[k] ?? '').trim()).find(Boolean) ?? '';
+  const last = lastNameAliases.map((k) => (row[k] ?? '').trim()).find(Boolean) ?? '';
+  return [first, last].filter(Boolean).join(' ').trim();
+}
+
+function cleanLinkedinUrl(raw: string): string {
+  const value = firstOf(raw);
+  if (!value) return '';
+  const withScheme = /^https?:\/\//i.test(value) ? value : 'https://' + value;
+  try {
+    const parsed = new URL(withScheme);
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname.includes('.')) return '';
+    return parsed.href.slice(0, 500);
+  } catch {
+    return '';
+  }
+}
 const normalizeHeader = (header: string) =>
   header
     .replace(/^﻿/, '')
@@ -252,40 +357,42 @@ function partName(target: string) {
     else if (segment && segment !== '.') segments.push(segment);
   return segments.join('/');
 }
-/**
- * The part holding the workbook's first worksheet. It is only called sheet1.xml in a
- * workbook nobody has touched: Excel keeps a part's original name when sheets are added,
- * renamed or reordered, so the ordered <sheet> list in xl/workbook.xml has to be resolved
- * through the workbook relationships. Where those parts are missing or unreadable, the
- * lowest-numbered worksheet is the best guess left.
- */
-function firstWorksheet(workbook: string | undefined, rels: string | undefined, names: string[]) {
+/** Resolves every named worksheet in xl/workbook.xml to its archive part path. */
+function workbookSheets(workbook: string | undefined, rels: string | undefined, names: string[]) {
   const sheetNumber = (name: string) =>
     Number(/(\d+)\.xml$/.exec(name)?.[1] ?? Number.MAX_SAFE_INTEGER);
   const worksheets = names
     .filter((name) => /^xl\/worksheets\/[^/]+\.xml$/.test(name))
     .sort((a, b) => sheetNumber(a) - sheetNumber(b) || a.localeCompare(b));
-  // Any prefix, because a generator may bind the relationship namespace under its own name.
-  const relationship = /<(?:\w+:)?sheet\s[^>]*?\b\w+:id="([^"]+)"/.exec(workbook || '')?.[1];
-  // Matched by scanning rather than by a built regex: the archive is untrusted, and an id
-  // interpolated into a pattern is an id that can rewrite the pattern.
-  const target = relationship
-    ? [...(rels || '').matchAll(/<(?:\w+:)?Relationship\s[^>]*?>/g)].find(
-        (match) => /\bId="([^"]*)"/.exec(match[0])?.[1] === relationship,
-      )?.[0]
-    : undefined;
-  const resolved = target && partName(unescapeXml(/\bTarget="([^"]*)"/.exec(target)?.[1] || ''));
-  return resolved && worksheets.includes(resolved) ? resolved : worksheets[0];
+  const relMap = new Map<string, string>();
+  for (const match of (rels || '').matchAll(/<(?:\w+:)?Relationship\s[^>]*?>/g)) {
+    const id = /\bId="([^"]*)"/.exec(match[0])?.[1];
+    const target = /\bTarget="([^"]*)"/.exec(match[0])?.[1];
+    if (id && target) {
+      const resolved = partName(unescapeXml(target));
+      if (worksheets.includes(resolved)) relMap.set(id, resolved);
+    }
+  }
+  const listed: Array<{ name: string; part: string }> = [];
+  for (const match of (workbook || '').matchAll(/<(?:\w+:)?sheet\s[^>]*?>/g)) {
+    const rawName = /\bname="([^"]*)"/.exec(match[0])?.[1];
+    const relId = /\b\w+:id="([^"]+)"/.exec(match[0])?.[1];
+    const resolved = relId ? relMap.get(relId) : undefined;
+    if (rawName && resolved) listed.push({ name: unescapeXml(rawName), part: resolved });
+  }
+  if (listed.length) return listed;
+  return worksheets.map((part, idx) => ({ name: 'Sheet' + (idx + 1), part }));
 }
 /**
- * Reads the first worksheet of an XLSX. Parsed here rather than through a spreadsheet
- * library so the untrusted archive stays under the same bounds as document uploads.
+ * Reads a worksheet of an XLSX (first by default, or the named sheet). Parsed here rather than
+ * through a third-party spreadsheet library so untrusted archives stay under strict zip bounds.
  */
-export async function parseWorkbook(buffer: Buffer) {
+export async function parseWorkbookWithSheets(
+  buffer: Buffer,
+  options?: { sheet?: string; maxRows?: number },
+): Promise<{ rows: Record<string, string>[]; sheets: string[]; activeSheet: string }> {
   if (!buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])))
     throw new HttpError(400, 'That file is not a valid .xlsx workbook.');
-  // Which part is the first worksheet is only known once the workbook index has been read,
-  // so the archive is walked again for that one part rather than held in memory wholesale.
   const index = await readZipEntries(
     buffer,
     (name) =>
@@ -293,12 +400,16 @@ export async function parseWorkbook(buffer: Buffer) {
       name === 'xl/workbook.xml' ||
       name === 'xl/_rels/workbook.xml.rels',
   );
-  const part = firstWorksheet(
+  const allSheets = workbookSheets(
     index.files['xl/workbook.xml'],
     index.files['xl/_rels/workbook.xml.rels'],
     index.names,
   );
-  const sheet = part ? (await readZipEntries(buffer, (name) => name === part)).files[part] : '';
+  if (!allSheets.length) throw new HttpError(400, 'That workbook has no readable first worksheet.');
+  const chosen = options?.sheet
+    ? allSheets.find((s) => s.name === options.sheet) ?? allSheets[0]
+    : allSheets[0];
+  const sheet = (await readZipEntries(buffer, (name) => name === chosen.part)).files[chosen.part] ?? '';
   if (!sheet) throw new HttpError(400, 'That workbook has no readable first worksheet.');
   const shared = [
     ...(index.files['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g),
@@ -307,6 +418,7 @@ export async function parseWorkbook(buffer: Buffer) {
       [...match[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((piece) => piece[1]).join(''),
     ),
   );
+  const rowCap = options?.maxRows ?? importLimits.rows + 1;
   const rows: string[][] = [];
   for (const rowMatch of sheet.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
     const cells: string[] = [];
@@ -324,46 +436,179 @@ export async function parseWorkbook(buffer: Buffer) {
       cells[reference ? columnIndex(reference) : cells.length] = value;
     }
     rows.push([...cells].map((cell) => (cell ?? '').trim()));
-    if (rows.length > importLimits.rows + 1) break;
+    if (rows.length > rowCap) break;
   }
   if (!rows.length) throw new HttpError(400, 'That worksheet is empty.');
   const headers = rows[0].map(normalizeHeader);
-  return rows.slice(1).map((cells) => {
+  const mapped = rows.slice(1).map((cells) => {
     const row: Record<string, string> = {};
-    headers.forEach((header, index) => {
-      if (header) row[header] = cells[index] ?? '';
+    headers.forEach((header, idx) => {
+      if (header) row[header] = cells[idx] ?? '';
     });
     return row;
   });
+  return {
+    rows: mapped,
+    sheets: allSheets.map((s) => s.name),
+    activeSheet: chosen.name,
+  };
 }
 
-/** Turns any supported upload into normalized rows keyed by canonical field name. */
-export async function readImportRows(filename: string, buffer: Buffer) {
+export async function parseWorkbook(buffer: Buffer, sheet?: string) {
+  return (await parseWorkbookWithSheets(buffer, { sheet })).rows;
+}
+
+export interface ImportReadOptions {
+  sheet?: string;
+  rowStart?: number;
+  rowEnd?: number;
+  filterCity?: string;
+  filterIndustry?: string;
+  filterRole?: string;
+  filterQuery?: string;
+  /** When true, slices matching rows to importLimits.rows instead of rejecting >5,000 rows. */
+  sliceToLimit?: boolean;
+}
+
+export interface ImportFileReadResult {
+  rows: Record<string, string>[];
+  /** Original 1-based data row indices (2 = first row after header) for each returned row. */
+  lineNumbers: number[];
+  totalInFile: number;
+  matchedCount: number;
+  truncated: boolean;
+  sheets?: string[];
+  activeSheet?: string;
+}
+
+function matchesFilter(row: Record<string, string>, options: ImportReadOptions): boolean {
+  const cityNeed = (options.filterCity || '').trim().toLowerCase();
+  if (cityNeed) {
+    const cityVal = (pick(row, 'city') + ' ' + pick(row, 'country')).toLowerCase();
+    if (!cityVal.includes(cityNeed)) return false;
+  }
+  const indNeed = (options.filterIndustry || '').trim().toLowerCase();
+  if (indNeed) {
+    const indVal = (
+      pick(row, 'industry') +
+      ' ' +
+      (row.keywords ?? '') +
+      ' ' +
+      pick(row, 'notes')
+    ).toLowerCase();
+    if (!indVal.includes(indNeed)) return false;
+  }
+  const roleNeed = (options.filterRole || '').trim().toLowerCase();
+  if (roleNeed) {
+    const roleVal = (pick(row, 'contact_role') + ' ' + (row.seniority ?? '')).toLowerCase();
+    const terms = roleNeed
+      .split(/[,;|]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (terms.length && !terms.some((term) => roleVal.includes(term))) return false;
+  }
+  const qNeed = (options.filterQuery || '').trim().toLowerCase();
+  if (qNeed) {
+    const joined = Object.values(row).join(' ').toLowerCase();
+    if (!joined.includes(qNeed)) return false;
+  }
+  return true;
+}
+
+/**
+ * Reads an uploaded lead file with optional sheet selection, pre-import row filters, and
+ * row-range slicing so large Apollo CSVs (up to 50 MB) or multi-sheet directories can be
+ * filtered cleanly into a 5,000-row working batch without slicing files in Excel.
+ */
+export async function readImportFile(
+  filename: string,
+  buffer: Buffer,
+  options: ImportReadOptions = {},
+): Promise<ImportFileReadResult> {
   const extension = (/\.[a-z0-9]+$/i.exec(filename)?.[0] || '').toLowerCase();
   if (!supportedImports.includes(extension as (typeof supportedImports)[number]))
     throw new HttpError(
       400,
       'Supported lead files are CSV, TSV, plain text, JSON and Excel (.xlsx). Save your file as one of those and try again.',
     );
-  if (buffer.length > importLimits.bytes)
-    throw new HttpError(413, 'Lead files must be smaller than 4 MB.');
-  const raw =
-    extension === '.json'
-      ? parseJson(buffer)
-      : extension === '.xlsx'
-        ? await parseWorkbook(buffer)
-        : parseDelimited(buffer, extension === '.tsv' ? ['\t'] : [',', ';', '\t', '|']);
+  const maxBytes = options.sliceToLimit ? importLimits.maxUploadBytes : importLimits.bytes;
+  if (buffer.length > maxBytes)
+    throw new HttpError(
+      413,
+      `Lead files must be smaller than ${Math.round(maxBytes / 1_000_000)} MB.`,
+    );
+  let raw: Record<string, string>[];
+  let sheets: string[] | undefined;
+  let activeSheet: string | undefined;
+  if (extension === '.json') {
+    raw = parseJson(buffer);
+  } else if (extension === '.xlsx') {
+    // Allow reading up to 100,000 rows from a large sheet when slicing/filtering is enabled.
+    const wb = await parseWorkbookWithSheets(buffer, {
+      sheet: options.sheet,
+      maxRows: options.sliceToLimit ? 100_000 : importLimits.rows + 1,
+    });
+    raw = wb.rows;
+    sheets = wb.sheets;
+    activeSheet = wb.activeSheet;
+  } else {
+    raw = parseDelimited(buffer, extension === '.tsv' ? ['\t'] : [',', ';', '\t', '|']);
+  }
   if (!raw.length) throw new HttpError(400, 'That file has a header row but no data rows.');
-  if (raw.length > importLimits.rows)
+
+  const totalInFile = raw.length;
+  const startIdx = Math.max(1, options.rowStart || 1);
+  const endIdx = options.rowEnd && options.rowEnd >= startIdx ? options.rowEnd : totalInFile;
+  const hasFilters = Boolean(
+    options.filterCity?.trim() ||
+      options.filterIndustry?.trim() ||
+      options.filterRole?.trim() ||
+      options.filterQuery?.trim() ||
+      options.rowStart ||
+      options.rowEnd,
+  );
+
+  const matchedRows: Record<string, string>[] = [];
+  const matchedLines: number[] = [];
+  for (let i = startIdx - 1; i < Math.min(endIdx, totalInFile); i++) {
+    const row = raw[i];
+    if (hasFilters && !matchesFilter(row, options)) continue;
+    matchedRows.push(row);
+    matchedLines.push(i + 2);
+  }
+
+  if (!matchedRows.length) {
+    throw new HttpError(
+      400,
+      'No rows matched those filters. Clear or widen the filters and try again.',
+    );
+  }
+
+  const matchedCount = matchedRows.length;
+  if (!options.sliceToLimit && matchedCount > importLimits.rows)
     throw new HttpError(
       400,
       'Import up to ' +
         importLimits.rows.toLocaleString('en-US') +
         ' leads at a time. This file has ' +
-        raw.length.toLocaleString('en-US') +
+        matchedCount.toLocaleString('en-US') +
         ' rows — split it and import in batches.',
     );
-  return raw;
+
+  const truncated = matchedCount > importLimits.rows;
+  return {
+    rows: truncated ? matchedRows.slice(0, importLimits.rows) : matchedRows,
+    lineNumbers: truncated ? matchedLines.slice(0, importLimits.rows) : matchedLines,
+    totalInFile,
+    matchedCount,
+    truncated,
+    ...(sheets ? { sheets, activeSheet } : {}),
+  };
+}
+
+/** Turns any supported upload into normalized rows keyed by canonical field name. */
+export async function readImportRows(filename: string, buffer: Buffer) {
+  return (await readImportFile(filename, buffer, { sliceToLimit: false })).rows;
 }
 
 /** Normalise a missing name the same way for file and chosen-row imports. */
@@ -411,17 +656,21 @@ export function mapImportRows<T>(
   rows.forEach((row, index) => {
     let website = pick(row, 'website');
     if (website && !/^https?:\/\//i.test(website)) website = 'https://' + website;
+    const city = pick(row, 'city');
+    const country = pick(row, 'country') || inferCountryFromCity(city);
+    const contactLinkedin = cleanLinkedinUrl(pick(row, 'contact_linkedin'));
     const candidate = {
       name: pick(row, 'name'),
       website,
-      country: pick(row, 'country'),
-      city: pick(row, 'city'),
+      country,
+      city,
       industry: pick(row, 'industry'),
       employee_count: pick(row, 'employee_count'),
-      contact_name: pick(row, 'contact_name'),
+      contact_name: pickName(row),
       contact_role: pick(row, 'contact_role'),
       contact_email: firstOf(pick(row, 'contact_email')),
       contact_phone: firstOf(pick(row, 'contact_phone')),
+      ...(contactLinkedin ? { contact_linkedin: contactLinkedin } : {}),
       notes: pick(row, 'notes'),
       list_data: listData(row),
     };
