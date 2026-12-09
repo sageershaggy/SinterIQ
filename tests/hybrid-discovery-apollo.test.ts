@@ -1,0 +1,337 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import request from 'supertest';
+import { createApp } from '../server/app';
+import type { PlaceResult } from '../server/google-places';
+import type { LeadContact } from '../shared/research';
+import type { Project } from '../shared/types';
+
+const password = 'Disposable-hybrid-2026';
+type Agent = ReturnType<typeof request.agent>;
+
+function call(
+  agent: Agent,
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+  url: string,
+  csrf: string,
+) {
+  return agent[method]('/api' + url)
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', csrf);
+}
+
+test('Service-routed hybrid discovery (Tavily B2B vs Google Places No-Website Only), usage tracker & hard monthly caps', async (t: TestContext) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-hybrid-disc-'));
+  let tavilyCalls = 0;
+  let placesCalls = 0;
+
+  const app = createApp({
+    dataDir,
+    runJobs: false,
+    tavilySearch: async () => {
+      tavilyCalls++;
+      return [
+        {
+          url: 'https://www.gulftrading.example.ae/about',
+          title: 'Gulf Trading LLC | Building Materials Dubai',
+          content: 'Leading building materials trading company in Dubai. Call +971 4 333 4444.',
+        },
+        {
+          url: 'https://www.linkedin.com/company/gulftrading',
+          title: 'Gulf Trading | LinkedIn',
+          content: 'Directory/social profile that must be filtered out.',
+        },
+        {
+          url: 'https://desertmetals.example.ae/',
+          title: 'Desert Metals Trading - Home',
+          content: 'Industrial metals supplier in Jebel Ali, Dubai.',
+        },
+      ];
+    },
+    googlePlacesSearch: async () => {
+      placesCalls++;
+      const places: PlaceResult[] = [
+        {
+          id: 'p_no_site',
+          displayName: { text: 'Al Baraka Hardware Trading' },
+          formattedAddress: 'Deira, Dubai, UAE',
+          addressComponents: [
+            { longText: 'Dubai', types: ['locality'] },
+            { longText: 'United Arab Emirates', types: ['country'] },
+          ],
+          websiteUri: '',
+          internationalPhoneNumber: '+971 4 222 1111',
+          primaryTypeDisplayName: { text: 'Hardware store' },
+          rating: 4.6,
+          userRatingCount: 84,
+          businessStatus: 'OPERATIONAL',
+          googleMapsUri: 'https://maps.google.com/?cid=999111222333444',
+        },
+        {
+          id: 'p_has_site',
+          displayName: { text: 'Modern Web Co' },
+          formattedAddress: 'Business Bay, Dubai, UAE',
+          websiteUri: 'https://modernweb.example.ae',
+          businessStatus: 'OPERATIONAL',
+        },
+      ];
+      return places;
+    },
+  });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Hybrid Admin',
+    username: 'hybrid-admin',
+    password,
+  });
+  assert.equal(setup.status, 201);
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+
+  const project = (await admin('post', '/projects').send({ name: 'Dubai Hybrid' })).body as Project;
+
+  // Configure Tavily & Google Places keys
+  assert.equal(
+    (await admin('put', '/settings/tavily').send({ api_key: 'tvly-test-key-123456789' })).status,
+    200,
+  );
+  assert.equal(
+    (await admin('put', '/settings/google-places').send({ api_key: 'AIzaSyTestHybrid12345' }))
+      .status,
+    200,
+  );
+
+  // 1. Default / web_services mode -> uses Tavily, strips LinkedIn, records 1 Tavily credit
+  const webRes = await admin('post', `/projects/${project.id}/leads/discover`).send({
+    mode: 'web_services',
+    query: 'building materials trading',
+    location: 'Dubai, UAE',
+    max_results: 20,
+    check_site_health: false,
+  });
+  assert.equal(webRes.status, 200, webRes.text);
+  assert.equal(webRes.body.provider, 'tavily');
+  assert.equal(webRes.body.credits_used, 1);
+  assert.equal(webRes.body.candidates.length, 2); // LinkedIn filtered out
+  assert.equal(tavilyCalls, 1);
+  assert.equal(placesCalls, 0);
+
+  // 2. website_design mode -> uses Google Places and returns ONLY businesses with NO website
+  const designRes = await admin('post', `/projects/${project.id}/leads/discover`).send({
+    mode: 'website_design',
+    query: 'hardware trading',
+    location: 'Deira, Dubai',
+    max_results: 20,
+    check_site_health: false,
+  });
+  assert.equal(designRes.status, 200, designRes.text);
+  assert.equal(designRes.body.provider, 'google_places');
+  assert.equal(designRes.body.candidates.length, 1);
+  assert.equal(designRes.body.candidates[0].name, 'Al Baraka Hardware Trading');
+  assert.equal(designRes.body.candidates[0].website, '');
+  assert.equal(designRes.body.filtered_out_with_website, 1);
+  assert.equal(placesCalls, 1);
+
+  // 3. Usage tracker reports exact monthly consumption & breakdown
+  const usageRes = await admin('get', '/settings/api-usage');
+  assert.equal(usageRes.status, 200);
+  const tavilyCard = usageRes.body.providers.find(
+    (p: { provider: string }) => p.provider === 'tavily',
+  );
+  const placesCard = usageRes.body.providers.find(
+    (p: { provider: string }) => p.provider === 'google_places',
+  );
+  assert.equal(tavilyCard.used, 1);
+  assert.equal(placesCard.used, 1);
+  assert.equal(usageRes.body.breakdown.length, 2);
+
+  // 4. Hard monthly stop cap blocks further calls with 429 once reached
+  assert.equal(
+    (await admin('put', '/settings/api-usage/caps').send({ tavily: 1, google_places: 6500 }))
+      .status,
+    200,
+  );
+  const blocked = await admin('post', `/projects/${project.id}/leads/discover`).send({
+    mode: 'web_services',
+    query: 'logistics',
+    location: 'Dubai',
+    max_results: 10,
+  });
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.body.error, /monthly cap reached/i);
+});
+
+test('Local Apollo Contact Index auto-matches newly discovered leads & on-demand matching at $0 API cost', async (t: TestContext) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-apollo-idx-'));
+  const app = createApp({ dataDir, runJobs: false });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Index Admin',
+    username: 'idx-admin',
+    password,
+  });
+  assert.equal(setup.status, 201);
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+
+  const project = (await admin('post', '/projects').send({ name: 'UAE Outreach' })).body as Project;
+
+  // Upload offline Apollo CSV into workspace Local Contact Database once
+  const apolloDbCsv = [
+    'Company Name,Website,First Name,Last Name,Title,Email,Mobile Phone,Person Linkedin Url',
+    'Gulf Trading LLC,https://gulftrading.example.ae,Rashid,Al Nuaimi,Managing Director,rashid@gulftrading.example.ae,+971501234567,https://www.linkedin.com/in/rashid-nuaimi',
+    'Gulf Trading LLC,https://gulftrading.example.ae,Priya,Nair,Procurement Head,priya@gulftrading.example.ae,+971551234567,https://www.linkedin.com/in/priya-nair',
+    'Al Baraka Hardware Trading,,Omar,Farooq,Owner,omar@albaraka.example.ae,+971521112222,https://www.linkedin.com/in/omar-farooq',
+  ].join('\n');
+
+  const uploadRes = await admin('post', '/settings/apollo-index/upload').attach(
+    'file',
+    Buffer.from(apolloDbCsv),
+    'apollo-uae-master.csv',
+  );
+  assert.equal(uploadRes.status, 201, uploadRes.text);
+  assert.equal(uploadRes.body.total_contacts, 3);
+  assert.equal(uploadRes.body.total_companies, 2);
+
+  // Import discovered companies (without any contacts in payload) -> auto-matched from local Apollo DB!
+  const discImport = await admin('post', `/projects/${project.id}/leads/discover/import`).send({
+    leads: [
+      {
+        place_id: 'tavily:gulftrading.example.ae',
+        name: 'Gulf Trading',
+        website: 'https://www.gulftrading.example.ae',
+        city: 'Dubai',
+        country: 'United Arab Emirates',
+      },
+      {
+        place_id: 'p_no_site',
+        name: 'Al Baraka Hardware Trading',
+        website: '',
+        phone: '+971 4 222 1111',
+        city: 'Dubai',
+        country: 'United Arab Emirates',
+        google_maps_url: 'https://maps.google.com/?cid=999111222333444',
+      },
+    ],
+    qualify: false,
+  });
+  assert.equal(discImport.status, 200, discImport.text);
+  assert.equal(discImport.body.created_ids.length, 2);
+  assert.equal(discImport.body.apollo_matched_contacts, 3);
+
+  const [gulfId, barakaId] = discImport.body.created_ids as number[];
+  const gulfContacts = (await admin('get', `/projects/${project.id}/leads/${gulfId}/contacts`))
+    .body as LeadContact[];
+  assert.equal(gulfContacts.length, 2);
+  assert.ok(gulfContacts.some((c) => c.email === 'rashid@gulftrading.example.ae'));
+  assert.ok(gulfContacts.some((c) => c.profile_url === 'https://www.linkedin.com/in/priya-nair'));
+
+  // Confirmed no-website marker stored on Google Places lead without website
+  const barakaLead = (await admin('get', `/projects/${project.id}/leads/${barakaId}`)).body;
+  assert.equal(
+    barakaLead.list_data['Website presence'],
+    'Confirmed no website (Google Places)',
+  );
+
+  // Clear index removes contacts cleanly
+  const clearRes = await admin('delete', '/settings/apollo-index');
+  assert.equal(clearRes.status, 200);
+  assert.equal(clearRes.body.total_contacts, 0);
+});
+
+test('Tavily-first waterfall powers Lead Research and falls back to OpenRouter when Tavily hits cap', async (t: TestContext) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-waterfall-'));
+  let tavilyCalls = 0;
+  let openRouterCalls = 0;
+
+  const app = createApp({
+    dataDir,
+    runJobs: false,
+    generate: async () => ({ fields: [], contacts: [], facts: [], opportunities: [], notes: [] }),
+    tavilySearch: async () => {
+      tavilyCalls++;
+      return [{ url: 'https://kestrel-uae.example.ae/', title: 'Kestrel Trading UAE', content: '' }];
+    },
+    webSearch: async () => {
+      openRouterCalls++;
+      return [{ url: 'https://falcon-uae.example.ae/', title: 'Falcon Trading UAE' }];
+    },
+    fetchWebsite: async (url) => ({
+      url,
+      content: url.includes('kestrel')
+        ? 'Kestrel Trading supplies industrial pumps in Dubai.'
+        : 'Falcon Trading supplies pipes in Dubai.',
+      truncated: false,
+      links: [],
+    }),
+  });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  app.db
+    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_provider', 'openai_compatible')")
+    .run();
+  app.db
+    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_api_key', 'test-dummy-key')")
+    .run();
+
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Waterfall Admin',
+    username: 'wf-admin',
+    password,
+  });
+  assert.equal(setup.status, 201);
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+
+  const project = (await admin('post', '/projects').send({ name: 'Waterfall Project' }))
+    .body as Project;
+
+  // Set BOTH Tavily (cap=1) and OpenRouter/Jev key
+  await admin('put', '/settings/tavily').send({ api_key: 'tvly-waterfall-123456' });
+  await admin('put', '/settings/api-usage/caps').send({ tavily: 1 });
+  const jevRes = await admin('put', '/settings/jev').send({
+    api_key: 'sk-or-v1-fallbackkey1234567890',
+  });
+  assert.equal(jevRes.status, 200, jevRes.text);
+
+  // Lead 1 -> uses Tavily (free credit 1 of 1), OpenRouter stays at 0
+  const l1 = (
+    await admin('post', `/projects/${project.id}/leads`).send({
+      name: 'Kestrel Trading',
+      city: 'Dubai',
+    })
+  ).body;
+  const r1 = await admin('post', `/projects/${project.id}/leads/${l1.id}/research`);
+  assert.equal(r1.status, 200, r1.text);
+  assert.equal(tavilyCalls, 1);
+  assert.equal(openRouterCalls, 0);
+
+  // Lead 2 -> Tavily is at cap (1/1), so waterfall falls back cleanly to OpenRouter!
+  const l2 = (
+    await admin('post', `/projects/${project.id}/leads`).send({
+      name: 'Falcon Trading',
+      city: 'Dubai',
+    })
+  ).body;
+  const r2 = await admin('post', `/projects/${project.id}/leads/${l2.id}/research`);
+  assert.equal(r2.status, 200, r2.text);
+  assert.equal(tavilyCalls, 1);
+  assert.equal(openRouterCalls, 1);
+});

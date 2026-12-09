@@ -2,6 +2,49 @@
   display: grid;
   gap: 0.9rem;
 }
+.discovery-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.discovery-mode-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  cursor: pointer;
+}
+.discovery-mode-btn strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+.discovery-mode-btn small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.discovery-mode-btn.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.discovery-mode-btn.is-active strong {
+  color: var(--brand);
+}
+.discovery-apollo-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: 6px;
+  background: var(--brand-soft);
+  font-size: 12px;
+  color: var(--ink);
+}
 .discovery-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));

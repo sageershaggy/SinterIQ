@@ -2,21 +2,96 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type {
   DiscoveryCandidate,
+  DiscoveryCapabilities,
   DiscoveryImportResponse,
+  DiscoveryMode,
   DiscoveryPreviewResponse,
+  DiscoveryProvider,
 } from '../shared/discovery';
 import type { Project, User } from '../shared/types';
+import {
+  assertWithinMonthlyCap,
+  recordApiUsage,
+  remainingMonthlyBudget,
+} from './api-usage';
+import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
 import {
   getGooglePlacesConfig,
   type GooglePlacesSearchFn,
   type PlaceAddressComponent,
 } from './google-places';
-import { listData, storedListData } from './import';
+import { inferCountryFromCity, listData, storedListData } from './import';
 import { findDuplicate, importLeads } from './lead-import';
 import { checkedUrl, type fetchWebsite, type WebsitePage } from './network';
 import { siteHealth } from './site-health';
+import { getTavilyConfig, searchTavily, type TavilySearchFn } from './tavily';
 import { HttpError, leadSchema, positiveId, requiredText, text, webUrl } from './validation';
+
+const DIRECTORY_DOMAINS =
+  /(^|\.)(linkedin\.com|xing\.com|facebook\.com|fb\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com|pinterest\.com|wikipedia\.org|crunchbase\.com|zoominfo\.com|dnb\.com|bloomberg\.com|reuters\.com|kompass\.com|yelp\.[a-z.]+|yellowpages\.[a-z.]+|clutch\.co|goodfirms\.co|sortlist\.com|trustpilot\.com|europages\.[a-z.]+|alibaba\.com|made-in-china\.com|indiamart\.com|reddit\.com|quora\.com|medium\.com|tripadvisor\.[a-z.]+|booking\.com|google\.[a-z.]+|bing\.com|duckduckgo\.com|dubaionline\.ae|arabplaces\.com|sooqpages\.com|hidubai\.com|2gis\.ae|atninfo\.com|dubaiyellowpagesonline\.com|uaeresults\.com|reachuae\.com|yellowpages-uae\.com|bayut\.com|dubizzle\.com|glassdoor\.[a-z.]+|indeed\.[a-z.]+)$/i;
+
+const EXCLUDE_TAVILY_DOMAINS = [
+  'linkedin.com',
+  'facebook.com',
+  'instagram.com',
+  'twitter.com',
+  'x.com',
+  'youtube.com',
+  'wikipedia.org',
+  'yelp.com',
+  'yellowpages.com',
+  'yellowpages-uae.com',
+  'clutch.co',
+  'crunchbase.com',
+  'zoominfo.com',
+  'dnb.com',
+  'kompass.com',
+  'hidubai.com',
+  '2gis.ae',
+  'atninfo.com',
+  'reachuae.com',
+  'dubizzle.com',
+  'reddit.com',
+];
+
+function cleanTitleToCompanyName(title: string, hostname: string): string {
+  const cleaned = title
+    .replace(/\s*[|–—•·]\s*.*$/, '')
+    .replace(/\s+-\s+(?:Home|Official Site|Official Website|About|Contact|Welcome|Dubai|UAE).*$/i, '')
+    .replace(/^(?:Home|Welcome to)\s*[-:–—]?\s*/i, '')
+    .trim();
+  if (cleaned.length >= 3 && cleaned.length <= 120) return cleaned;
+  const stem = hostname.replace(/^www\./i, '').split('.')[0] || hostname;
+  return stem
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .slice(0, 120);
+}
+
+function parseZonePlace(zone: string): { city: string; country: string } {
+  const parts = zone
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) return { city: '', country: '' };
+  const last = parts[parts.length - 1];
+  const inferredLast = inferCountryFromCity(last);
+  if (inferredLast) {
+    return { city: last, country: inferredLast };
+  }
+  if (parts.length >= 2) {
+    const city = parts[parts.length - 2];
+    const country = /^uae$/i.test(last) ? 'United Arab Emirates' : last;
+    return { city, country };
+  }
+  return { city: parts[0], country: inferCountryFromCity(parts[0]) };
+}
+
+function extractPhoneFromText(raw: string): string {
+  const m = /(?:\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?)?\d[\d\s.-]{6,13}\d)/.exec(raw);
+  return m ? m[0].trim().slice(0, 40) : '';
+}
 
 function isPublicWebsite(url: string): boolean {
   try {
@@ -38,8 +113,10 @@ const discoverSchema = z
     query: requiredText(120),
     location: text(120).optional().default(''),
     locations: z.array(requiredText(120)).min(1).max(6).optional(),
-    max_results: z.union([z.literal(20), z.literal(40), z.literal(60)]).default(20),
+    max_results: z.union([z.literal(10), z.literal(20), z.literal(40), z.literal(60)]).default(20),
     check_site_health: z.boolean().default(false),
+    mode: z.enum(['web_services', 'website_design']).optional(),
+    include_weak_websites: z.boolean().default(false),
   })
   .strict()
   .refine(
@@ -117,38 +194,211 @@ export function installDiscovery(
     secrets: Secrets;
     getProject: (db: DB, id: number, user?: User) => Project;
     searchPlaces: GooglePlacesSearchFn;
+    searchTavily?: TavilySearchFn;
     fetchPage: typeof fetchWebsite;
     startQualificationJob: (project: Project, user: User, leadIds: number[]) => number;
     limit?: RequestHandler;
   },
 ) {
   const { db, secrets, getProject, searchPlaces, fetchPage, startQualificationJob } = deps;
+  const tavilySearch: TavilySearchFn = deps.searchTavily ?? ((params) => searchTavily(params));
   const limitMiddleware: RequestHandler[] = deps.limit ? [deps.limit] : [];
+
+  /** Discovery provider status, live monthly usage & caps, and local Apollo DB size. */
+  app.get('/api/projects/:projectId/leads/discover/status', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const tavilyKey = Boolean(getTavilyConfig(db, secrets).key);
+    const placesKey = Boolean(getGooglePlacesConfig(db, secrets).key);
+    const tBudget = remainingMonthlyBudget(db, 'tavily');
+    const pBudget = remainingMonthlyBudget(db, 'google_places');
+    const apollo = apolloIndexStats(db);
+    const body: DiscoveryCapabilities = {
+      tavily: {
+        configured: tavilyKey,
+        usage: { provider: 'tavily', ...tBudget },
+      },
+      google_places: {
+        configured: placesKey,
+        usage: { provider: 'google_places', ...pBudget },
+      },
+      apollo_index_contacts: apollo.total_contacts,
+      weak_site_opportunity: Boolean(project.weak_site_opportunity),
+    };
+    res.json(body);
+  });
 
   app.post('/api/projects/:projectId/leads/discover', ...limitMiddleware, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = discoverSchema.parse(req.body);
-    const { key } = getGooglePlacesConfig(db, secrets);
-    if (!key) {
-      throw new HttpError(409, 'Configure a Google Places API key in Settings first.');
-    }
+    const tavilyKey = getTavilyConfig(db, secrets).key;
+    const placesKey = getGooglePlacesConfig(db, secrets).key;
+
+    const explicitMode = input.mode;
+    const useProvider: DiscoveryProvider =
+      explicitMode === 'web_services'
+        ? 'tavily'
+        : explicitMode === 'website_design'
+          ? 'google_places'
+          : tavilyKey
+            ? 'tavily'
+            : 'google_places';
+    const effectiveMode: DiscoveryMode =
+      explicitMode ?? (useProvider === 'tavily' ? 'web_services' : 'website_design');
 
     const zones = input.locations?.length
       ? [...new Set(input.locations.map((z) => z.trim()).filter(Boolean))].slice(0, 6)
       : [input.location.trim()];
 
+    if (useProvider === 'tavily') {
+      if (!tavilyKey) {
+        throw new HttpError(
+          409,
+          'Configure a free Tavily API key in Workspace Settings → Tavily Web Search first (1,000 free credits/month, no credit card).',
+        );
+      }
+      assertWithinMonthlyCap(db, 'tavily', zones.length);
+
+      const candidates: DiscoveryCandidate[] = [];
+      const seenHosts = new Set<string>();
+      const seenNames = new Set<string>();
+      let creditsUsed = 0;
+
+      for (const zone of zones) {
+        const hits = await tavilySearch({
+          apiKey: tavilyKey,
+          query: `${input.query.trim()} ${zone}`,
+          maxResults: Math.min(20, input.max_results),
+          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
+        });
+        creditsUsed += 1;
+        recordApiUsage(db, {
+          provider: 'tavily',
+          action: 'discovery',
+          units: 1,
+          projectId: project.id,
+          actor: req.user.name,
+          detail: `${input.query.trim()} · ${zone}`,
+        });
+
+        const place = parseZonePlace(zone);
+        for (const hit of hits) {
+          let origin = '';
+          let host = '';
+          try {
+            const parsed = checkedUrl(hit.url);
+            if (!parsed.hostname.includes('.')) continue;
+            host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+            origin = parsed.origin;
+          } catch {
+            continue;
+          }
+          if (!host || DIRECTORY_DOMAINS.test(host) || seenHosts.has(host)) continue;
+
+          const name = cleanTitleToCompanyName(hit.title, host);
+          const normName = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          if (!normName || seenNames.has(normName)) continue;
+          seenHosts.add(host);
+          seenNames.add(normName);
+
+          const dup = findDuplicate(db, project.id, { name, website: origin });
+          let existingStatus: string | null = null;
+          let existingScore: number | null = null;
+          if (dup) {
+            const row = db
+              .prepare('SELECT status, score FROM leads WHERE id=? AND project_id=?')
+              .get(dup.id, project.id) as { status: string; score: number | null } | undefined;
+            existingStatus = row?.status ?? null;
+            existingScore = row?.score ?? null;
+          }
+
+          candidates.push({
+            place_id: 'tavily:' + host,
+            name,
+            website: origin,
+            phone: extractPhoneFromText(hit.content),
+            city: place.city,
+            country: place.country,
+            address: zone,
+            industry: input.query.trim().slice(0, 120),
+            rating: null,
+            review_count: null,
+            google_maps_url: '',
+            existing_lead_id: dup?.id ?? null,
+            existing_status: existingStatus,
+            existing_score: existingScore,
+            site_health_findings: [],
+            site_health_checked: false,
+          });
+        }
+      }
+
+      if (input.check_site_health) {
+        const toCheck = candidates.filter((c) => Boolean(c.website)).slice(0, 20);
+        let cursor = 0;
+        async function worker() {
+          while (cursor < toCheck.length) {
+            const item = toCheck[cursor++];
+            try {
+              const page = await fetchWithTimeout(fetchPage, item.website, 5_000);
+              const report = siteHealth(page);
+              item.site_health_findings = report.findings.map(
+                (f) => findingLabels[f.id] || f.text,
+              );
+              if (!item.phone) item.phone = extractPhoneFromText(page.content.slice(0, 6000));
+            } catch {
+              item.site_health_findings = ['Unreachable'];
+            } finally {
+              item.site_health_checked = true;
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(4, toCheck.length) }, worker));
+      }
+
+      const usage = remainingMonthlyBudget(db, 'tavily');
+      const body: DiscoveryPreviewResponse = {
+        candidates,
+        total: candidates.length,
+        weak_site_opportunity: Boolean(project.weak_site_opportunity),
+        provider: 'tavily',
+        mode: 'web_services',
+        credits_used: creditsUsed,
+        usage: { provider: 'tavily', ...usage },
+        ...(zones.length > 1 ? { zones_searched: zones } : {}),
+      };
+      return void res.json(body);
+    }
+
+    if (!placesKey) {
+      throw new HttpError(409, 'Configure a Google Places API key in Settings first.');
+    }
+    const maxPerZone = Math.min(60, Math.max(20, input.max_results));
+    const estPages = zones.length * Math.ceil(maxPerZone / 20);
+    assertWithinMonthlyCap(db, 'google_places', estPages);
+
     const places: Awaited<ReturnType<GooglePlacesSearchFn>> = [];
+    let requestsUsed = 0;
     for (const zone of zones) {
       const hits = await searchPlaces({
-        apiKey: key,
+        apiKey: placesKey,
         query: input.query,
         location: zone,
-        maxResults: input.max_results,
+        maxResults: maxPerZone,
+      });
+      const pagesThisZone = Math.max(1, Math.ceil(hits.length / 20));
+      requestsUsed += pagesThisZone;
+      recordApiUsage(db, {
+        provider: 'google_places',
+        action: 'discovery',
+        units: pagesThisZone,
+        projectId: project.id,
+        actor: req.user.name,
+        detail: `${input.query.trim()} · ${zone}`,
       });
       places.push(...hits);
     }
 
-    const candidates: DiscoveryCandidate[] = [];
+    let candidates: DiscoveryCandidate[] = [];
     const seenIds = new Set<string>();
     const seenNames = new Set<string>();
 
@@ -213,7 +463,9 @@ export function installDiscovery(
       });
     }
 
-    if (input.check_site_health) {
+    const shouldCheckHealth =
+      input.check_site_health || (explicitMode === 'website_design' && input.include_weak_websites);
+    if (shouldCheckHealth) {
       const toCheck = candidates.filter((c) => Boolean(c.website)).slice(0, 20);
       let cursor = 0;
       async function worker() {
@@ -235,10 +487,29 @@ export function installDiscovery(
       await Promise.all(Array.from({ length: Math.min(4, toCheck.length) }, worker));
     }
 
+    // In explicit Website Design mode, keep ONLY companies without a website presence
+    // (or weak/broken sites if include_weak_websites is enabled).
+    let filteredOutWithWebsite = 0;
+    if (explicitMode === 'website_design') {
+      const before = candidates.length;
+      candidates = candidates.filter((c) =>
+        input.include_weak_websites
+          ? !c.website || c.site_health_findings.length > 0
+          : !c.website,
+      );
+      filteredOutWithWebsite = before - candidates.length;
+    }
+
+    const usage = remainingMonthlyBudget(db, 'google_places');
     const body: DiscoveryPreviewResponse = {
       candidates,
       total: candidates.length,
       weak_site_opportunity: Boolean(project.weak_site_opportunity),
+      provider: 'google_places',
+      mode: effectiveMode,
+      credits_used: requestsUsed,
+      usage: { provider: 'google_places', ...usage },
+      ...(filteredOutWithWebsite ? { filtered_out_with_website: filteredOutWithWebsite } : {}),
       ...(zones.length > 1 ? { zones_searched: zones } : {}),
     };
     res.json(body);
@@ -259,6 +530,9 @@ export function installDiscovery(
       if (row.industry) rawList['Google category'] = row.industry;
       const safeMaps = safeGoogleMapsUrl(row.google_maps_url);
       if (safeMaps) rawList['Google maps'] = safeMaps;
+      if (!row.website && (safeMaps || !row.place_id.startsWith('tavily:'))) {
+        rawList['Website presence'] = 'Confirmed no website (Google Places)';
+      }
 
       return {
         ...leadSchema.parse({
@@ -326,6 +600,7 @@ export function installDiscovery(
       skipped_count: outcome.skipped,
       job_id: jobId,
       qualify_warning: qualifyWarning,
+      ...(outcome.contacts_added ? { apollo_matched_contacts: outcome.contacts_added } : {}),
     };
     res.json(body);
   });

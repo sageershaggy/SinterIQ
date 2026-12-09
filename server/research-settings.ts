@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { audit, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getJevKey } from './jev';
+import { canSpendWithinCap, recordApiUsage } from './api-usage';
+import { getTavilyConfig, searchTavily, type TavilySearchFn } from './tavily';
 import { searchMaxResults, searchModel, type SearchHit, type WebSearch } from './web-search';
 import type { ResearchSearchSettings } from '../shared/research';
 
@@ -18,7 +20,7 @@ export function researchSearchSettings(db: DB, secrets: Secrets): ResearchSearch
     | { value: string }
     | undefined;
   const enabled = row?.value !== '0';
-  const has_key = Boolean(getJevKey(db, secrets).key);
+  const has_key = Boolean(getTavilyConfig(db, secrets).key || getJevKey(db, secrets).key);
   return {
     enabled,
     has_key,
@@ -34,17 +36,68 @@ export interface ResearchSearch {
   /** Said in the research notes when search is not used. */
   off: string;
 }
-export function researchSearch(db: DB, secrets: Secrets, search: WebSearch): ResearchSearch {
+/**
+ * Tavily-first web search waterfall for Lead Research:
+ * 1. Uses Tavily (1 free credit/search out of 1,000/mo) whenever configured and under its monthly cap.
+ * 2. Falls back to OpenRouter web search if Tavily is not configured or has reached its monthly cap.
+ * Records every consumed search in api_usage_events.
+ */
+export function researchSearch(
+  db: DB,
+  secrets: Secrets,
+  search: WebSearch,
+  tavily: TavilySearchFn = searchTavily,
+  context?: { projectId?: number | null; actor?: string },
+): ResearchSearch {
   const settings = researchSearchSettings(db, secrets);
   if (!settings.enabled)
     return { off: 'Web search is turned off in Settings, so only the record’s own clues were checked.' };
-  const { key } = getJevKey(db, secrets);
-  if (!key)
+
+  const tavilyKey = getTavilyConfig(db, secrets).key;
+  const openRouterKey = getJevKey(db, secrets).key;
+
+  if (!tavilyKey && !openRouterKey) {
     return {
-      off: 'No OpenRouter key is set up for web search, so likely addresses were checked instead.',
+      off: 'No OpenRouter key is set up for web search (and no Tavily key is configured), so likely addresses were checked instead.',
     };
-  // The key is read here and handed only to the search, which sends it to OpenRouter alone.
-  return { search: (query) => search({ query, apiKey: key }), off: '' };
+  }
+
+  if (tavilyKey && !canSpendWithinCap(db, 'tavily', 1) && !openRouterKey) {
+    return {
+      off: 'Tavily reached its monthly credit cap in Settings and no OpenRouter fallback key is configured, so likely addresses were checked instead.',
+    };
+  }
+
+  return {
+    search: async (query) => {
+      if (tavilyKey && canSpendWithinCap(db, 'tavily', 1)) {
+        const results = await tavily({ apiKey: tavilyKey, query, maxResults: searchMaxResults });
+        recordApiUsage(db, {
+          provider: 'tavily',
+          action: 'lead_research',
+          units: 1,
+          projectId: context?.projectId ?? null,
+          actor: context?.actor ?? '',
+          detail: query.slice(0, 120),
+        });
+        return results.map((r) => ({ url: r.url, title: r.title }));
+      }
+      if (openRouterKey && canSpendWithinCap(db, 'openrouter_web', 1)) {
+        const hits = await search({ query, apiKey: openRouterKey });
+        recordApiUsage(db, {
+          provider: 'openrouter_web',
+          action: 'lead_research',
+          units: 1,
+          projectId: context?.projectId ?? null,
+          actor: context?.actor ?? '',
+          detail: query.slice(0, 120),
+        });
+        return hits;
+      }
+      return [];
+    },
+    off: '',
+  };
 }
 
 export function installResearchSettings(app: Express, deps: { db: DB; secrets: Secrets }) {

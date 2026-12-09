@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react';
-import { ExternalLink, Globe, Phone, Search } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Database, ExternalLink, Globe, Phone, Search } from 'lucide-react';
 import type {
   DiscoveryCandidate,
+  DiscoveryCapabilities,
   DiscoveryImportResponse,
+  DiscoveryMode,
   DiscoveryPreviewResponse,
 } from '../shared/discovery';
 import type { Project } from '../shared/types';
@@ -26,9 +28,12 @@ export function LeadDiscovery({
   onClose: () => void;
   onImported: (message: string, startedJob: boolean) => void;
 }) {
+  const [mode, setMode] = useState<DiscoveryMode>('web_services');
+  const [includeWeakSites, setIncludeWeakSites] = useState(false);
+  const [caps, setCaps] = useState<DiscoveryCapabilities | null>(null);
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
-  const [maxResults, setMaxResults] = useState<20 | 40 | 60>(20);
+  const [maxResults, setMaxResults] = useState<10 | 20 | 40 | 60>(20);
   const [checkHealth, setCheckHealth] = useState(true);
   const [preview, setPreview] = useState<DiscoveryPreviewResponse | null>(null);
   const [filter, setFilter] = useState<DiscoveryFilter>('all');
@@ -36,6 +41,25 @@ export function LeadDiscovery({
   const [busy, setBusy] = useState<'search' | 'import' | ''>('');
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    api<DiscoveryCapabilities>(`/projects/${project.id}/leads/discover/status`)
+      .then((res) => {
+        if (!alive) return;
+        setCaps(res);
+        // Default to Tavily (web_services); only pre-select website_design if only Google Places is configured.
+        if (!res.tavily.configured && res.google_places.configured) {
+          setMode('website_design');
+        }
+      })
+      .catch(() => {
+        // Status banner is informational; discovery still works.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [project.id]);
 
   async function runSearch(event: FormEvent) {
     event.preventDefault();
@@ -51,13 +75,28 @@ export function LeadDiscovery({
       const res = await api<DiscoveryPreviewResponse>(`/projects/${project.id}/leads/discover`, {
         method: 'POST',
         body: json({
+          mode,
           query: query.trim(),
           ...(zones.length > 1 ? { locations: zones } : { location: zones[0] || location.trim() }),
-          max_results: maxResults,
-          check_site_health: checkHealth,
+          max_results: mode === 'web_services' ? Math.min(20, maxResults) : maxResults,
+          check_site_health: mode === 'website_design' ? includeWeakSites : checkHealth,
+          ...(mode === 'website_design' ? { include_weak_websites: includeWeakSites } : {}),
         }),
       });
       setPreview(res);
+      if (res.usage) {
+        setCaps((prev) =>
+          prev
+            ? {
+                ...prev,
+                [res.usage!.provider]: {
+                  ...prev[res.usage!.provider],
+                  usage: res.usage!,
+                },
+              }
+            : prev,
+        );
+      }
       setFilter('all');
       setSelected(
         new Set(res.candidates.filter((c) => c.existing_lead_id === null).map((c) => c.place_id)),
@@ -136,6 +175,9 @@ export function LeadDiscovery({
       const parts = [
         `Imported ${count} ${count === 1 ? 'company' : 'companies'}` +
           (res.skipped_count ? ` (${res.skipped_count} already in project)` : '') +
+          (res.apollo_matched_contacts
+            ? ` · ${res.apollo_matched_contacts} decision-maker(s) auto-matched from Apollo DB`
+            : '') +
           '.',
       ];
       if (res.job_id) parts.push(`Started qualification job #${res.job_id}.`);
@@ -163,10 +205,58 @@ export function LeadDiscovery({
   return (
     <Modal title="Discover companies" onClose={onClose}>
       <div className="discovery-modal">
-        <p className="muted">
-          Find local businesses via Google Places, inspect missing or weak websites, and import
-          selected companies directly into {project.name}.
-        </p>
+        <div className="discovery-modes" role="tablist" aria-label="Discovery routing mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'web_services'}
+            className={'discovery-mode-btn' + (mode === 'web_services' ? ' is-active' : '')}
+            onClick={() => {
+              setMode('web_services');
+              setPreview(null);
+              setError('');
+            }}
+          >
+            <strong>Digital Marketing / AI / B2B (Tavily)</strong>
+            <small>
+              Primary · Finds active companies with websites
+              {caps
+                ? ` · ${caps.tavily.usage.used}/${caps.tavily.usage.cap || '∞'} credits this month`
+                : ''}
+            </small>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'website_design'}
+            className={'discovery-mode-btn' + (mode === 'website_design' ? ' is-active' : '')}
+            onClick={() => {
+              setMode('website_design');
+              setPreview(null);
+              setError('');
+            }}
+          >
+            <strong>Website Design — No Website Only (Google Places)</strong>
+            <small>
+              Shows only businesses with NO website presence
+              {caps
+                ? ` · ${caps.google_places.usage.used}/${caps.google_places.usage.cap || '∞'} requests this month`
+                : ''}
+            </small>
+          </button>
+        </div>
+
+        {caps && caps.apollo_index_contacts > 0 && (
+          <div className="discovery-apollo-banner">
+            <Database size={14} />
+            <span>
+              <strong>Local Apollo Auto-Match active:</strong>{' '}
+              {caps.apollo_index_contacts.toLocaleString('en-US')} indexed decision-makers will be
+              cross-matched automatically on import ($0 API cost).
+            </span>
+          </div>
+        )}
+
         <form className="discovery-form" onSubmit={runSearch}>
           <label>
             Business type / niche
@@ -175,7 +265,11 @@ export function LeadDiscovery({
               onChange={(e) => setQuery(e.target.value)}
               required
               maxLength={120}
-              placeholder="e.g. dental clinics, HVAC contractors, law firms"
+              placeholder={
+                mode === 'website_design'
+                  ? 'e.g. small trading companies, clinics, salons, restaurants'
+                  : 'e.g. building materials trading companies, logistics companies'
+              }
             />
           </label>
           <label>
@@ -189,24 +283,44 @@ export function LeadDiscovery({
             />
           </label>
           <label>
-            Max results
+            Max results per zone
             <select
-              value={maxResults}
-              onChange={(e) => setMaxResults(Number(e.target.value) as 20 | 40 | 60)}
+              value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
+              onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
             >
-              <option value={20}>20</option>
-              <option value={40}>40</option>
-              <option value={60}>60</option>
+              {mode === 'web_services' ? (
+                <>
+                  <option value={10}>10 (1 credit/zone)</option>
+                  <option value={20}>20 (1 credit/zone)</option>
+                </>
+              ) : (
+                <>
+                  <option value={20}>20 (1 req/zone)</option>
+                  <option value={40}>40 (2 req/zone)</option>
+                  <option value={60}>60 (3 req/zone)</option>
+                </>
+              )}
             </select>
           </label>
-          <label className="discovery-check">
-            <input
-              type="checkbox"
-              checked={checkHealth}
-              onChange={(e) => setCheckHealth(e.target.checked)}
-            />
-            <span>Run quick website health check (first 20 websites)</span>
-          </label>
+          {mode === 'website_design' ? (
+            <label className="discovery-check">
+              <input
+                type="checkbox"
+                checked={includeWeakSites}
+                onChange={(e) => setIncludeWeakSites(e.target.checked)}
+              />
+              <span>Also include weak / broken websites (otherwise strictly NO website only)</span>
+            </label>
+          ) : (
+            <label className="discovery-check">
+              <input
+                type="checkbox"
+                checked={checkHealth}
+                onChange={(e) => setCheckHealth(e.target.checked)}
+              />
+              <span>Run free website health &amp; phone check (first 20 websites)</span>
+            </label>
+          )}
           <div className="discovery-search-action">
             <button type="submit" className="button primary" disabled={!!busy}>
               {busy === 'search' ? (
@@ -226,13 +340,22 @@ export function LeadDiscovery({
 
         {preview && (
           <>
-            {preview.zones_searched && preview.zones_searched.length > 1 && (
-              <p className="muted">
-                Searched {preview.zones_searched.length} zones ({preview.zones_searched.join(' · ')})
-                — {preview.total} unique companies found.
-              </p>
-            )}
-            {!preview.weak_site_opportunity && (
+            <p className="muted">
+              Provider: <strong>{preview.provider === 'tavily' ? 'Tavily Web Search' : 'Google Places (No-Website Mode)'}</strong>
+              {preview.credits_used
+                ? ` · ${preview.credits_used} ${preview.provider === 'tavily' ? 'credit(s)' : 'request(s)'} used`
+                : ''}
+              {preview.usage && preview.usage.cap > 0
+                ? ` (${preview.usage.used}/${preview.usage.cap} this month)`
+                : ''}
+              {preview.filtered_out_with_website
+                ? ` · Filtered out ${preview.filtered_out_with_website} companies that already have a website`
+                : ''}
+              {preview.zones_searched && preview.zones_searched.length > 1
+                ? ` · ${preview.zones_searched.length} zones (${preview.zones_searched.join(' · ')})`
+                : ''}
+            </p>
+            {!preview.weak_site_opportunity && mode === 'website_design' && (
               <div className="discovery-tip">
                 <strong>Tip:</strong> “A missing or weak website is an opportunity” is off in
                 Project settings. Ask an administrator to enable it if you want qualification to

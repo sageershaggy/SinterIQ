@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
 import type { GooglePlacesSettings } from '../shared/discovery';
 import { adminOnly } from './auth';
+import { recordApiUsage } from './api-usage';
 import { audit, hash, type DB, type Secrets } from './database';
 import { publicRequest, type NetworkResponse } from './network';
 import { HttpError } from './validation';
@@ -215,7 +216,7 @@ export function installGooglePlacesSettings(
     res.json(googlePlacesSettings(db, secrets));
   });
 
-  app.post('/api/settings/google-places/test', adminOnly, ...limitMiddleware, async (_req, res) => {
+  app.post('/api/settings/google-places/test', adminOnly, ...limitMiddleware, async (req, res) => {
     const { key } = getGooglePlacesConfig(db, secrets);
     if (!key) {
       throw new HttpError(409, 'Save a Google Places API key before testing.');
@@ -227,6 +228,13 @@ export function installGooglePlacesSettings(
         query: 'coffee',
         location: 'London',
         maxResults: 1,
+      });
+      recordApiUsage(db, {
+        provider: 'google_places',
+        action: 'test',
+        units: 1,
+        actor: req.user.name,
+        detail: 'Connection test',
       });
       recordStatus(db, key, {
         ok: true,

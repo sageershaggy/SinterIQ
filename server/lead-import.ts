@@ -16,6 +16,7 @@ import {
 } from './import';
 import { checkEmail, checkPhone } from '../shared/contact-check';
 import { classifyRole } from '../shared/research';
+import { matchApolloForLead } from './apollo-index';
 import { screenFingerprint, screenRows, type ScreenResult } from './import-screen';
 import { titleCase, titleCasedFields } from '../shared/text-format';
 import { createScreenCache } from './screen-cache';
@@ -544,6 +545,8 @@ export function importLeads(
             options.actor,
           );
         }
+        // Automatically attach any matching decision-makers from the workspace local Apollo DB ($0 cost).
+        contactsAdded += matchApolloForLead(db, project.id, result.id, options.actor);
         continue;
       }
       // If a later row in the SAME upload matches a company created earlier in this batch (e.g.

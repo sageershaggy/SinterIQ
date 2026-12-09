@@ -28,10 +28,38 @@ export interface DiscoveryCandidate {
   site_health_checked: boolean;
 }
 
+export type DiscoveryMode = 'web_services' | 'website_design';
+export type DiscoveryProvider = 'tavily' | 'google_places';
+
+export interface DiscoveryUsageSnapshot {
+  provider: DiscoveryProvider;
+  used: number;
+  cap: number;
+  remaining: number | null;
+  capped: boolean;
+}
+
+export interface DiscoveryCapabilities {
+  tavily: { configured: boolean; usage: DiscoveryUsageSnapshot };
+  google_places: { configured: boolean; usage: DiscoveryUsageSnapshot };
+  apollo_index_contacts: number;
+  weak_site_opportunity: boolean;
+}
+
 export interface DiscoveryPreviewResponse {
   candidates: DiscoveryCandidate[];
   total: number;
   weak_site_opportunity: boolean;
+  /** Which discovery provider fulfilled this search. */
+  provider?: DiscoveryProvider;
+  /** Which service routing mode ran. */
+  mode?: DiscoveryMode;
+  /** API credits/requests consumed by this search. */
+  credits_used?: number;
+  /** Remaining monthly budget for the provider used. */
+  usage?: DiscoveryUsageSnapshot;
+  /** In website_design mode, how many Google Places results were filtered out because they already have a website. */
+  filtered_out_with_website?: number;
   /** Zones actually searched when multi-zone discovery was used. */
   zones_searched?: string[];
 }
@@ -59,4 +87,6 @@ export interface DiscoveryImportResponse {
   skipped_count: number;
   job_id: number | null;
   qualify_warning: string;
+  /** Contacts automatically attached from the workspace local Apollo database. */
+  apollo_matched_contacts?: number;
 }

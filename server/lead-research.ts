@@ -6,6 +6,7 @@ import type { AiConfig, Generate, ResearchContext } from './ai';
 import type { WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
+import { storedListData } from './import';
 import { HttpError, leadSchema, positiveId } from './validation';
 import { checkEmail, checkPhone, emailDomain, type ContactCheck } from '../shared/contact-check';
 import { mailDomains, type MailDomain } from './mail-domain';
@@ -67,7 +68,7 @@ export function createLeadResearch(deps: {
   generate: Generate;
   fetchPage?: (url: string) => Promise<WebsitePage>;
   /** Web search for this pass, read when it starts (the key or the setting may have changed). */
-  search?: () => ResearchSearch;
+  search?: (context?: { projectId?: number; actor?: string }) => ResearchSearch;
 }) {
   const { db } = deps;
 
@@ -140,7 +141,7 @@ export function createLeadResearch(deps: {
     onPages?: (pages: CrawledPage[]) => void;
   }) {
     const { project, lead, actor, origin, config } = options;
-    const searching = deps.search?.() ?? { off: '' };
+    const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
     const outcome: ResearchOutcome = await researchMissing({
       lead,
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
@@ -517,6 +518,16 @@ export function createLeadResearch(deps: {
       currentOrigin(db, project.id, lead.id, 'name', lead.name) !== 'import'
     )
       return { research: null, facts: [], opportunities: [], pages: [] };
+    // Hybrid optimization: leads imported from Google Places in Website Design (No-Website) mode
+    // already confirmed they have no website presence. Skip redundant web searches when
+    // weak_site_opportunity is enabled so Qualification scores the opportunity directly.
+    if (
+      !lead.website.trim() &&
+      project.weak_site_opportunity &&
+      storedListData(lead.list_data)['Website presence'] === 'Confirmed no website (Google Places)'
+    ) {
+      return { research: null, facts: [], opportunities: [], pages: [] };
+    }
     let pages: CrawledPage[] = [];
     const outcome = await run({
       ...options,

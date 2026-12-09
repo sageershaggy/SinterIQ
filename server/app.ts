@@ -99,6 +99,14 @@ import {
   searchGooglePlaces,
   type GooglePlacesSearchFn,
 } from './google-places';
+import { installApiUsageRoutes, canSpendWithinCap, recordApiUsage } from './api-usage';
+import { installApolloIndex } from './apollo-index';
+import {
+  getTavilyConfig,
+  installTavilySettings,
+  searchTavily,
+  type TavilySearchFn,
+} from './tavily';
 import { installDiscovery } from './discovery';
 import {
   facetWhere,
@@ -367,6 +375,7 @@ export function createApp(options: {
   fetchPage?: FetchPage;
   discoverAtsBoards?: DiscoverAtsBoardsFn;
   googlePlacesSearch?: GooglePlacesSearchFn;
+  tavilySearch?: TavilySearchFn;
   upworkGraphql?: UpworkGraphqlRequest;
   upworkTokenExchange?: UpworkTokenExchange;
   extractDocument?: typeof extractDocument;
@@ -644,6 +653,8 @@ export function createApp(options: {
     legacyHeaders: false,
     message: { error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.' },
   });
+  const tavilySearch: TavilySearchFn =
+    options.tavilySearch ?? ((params) => searchTavily(params));
   const signalPulls = createSignalPulls({
     db,
     getProject,
@@ -653,7 +664,31 @@ export function createApp(options: {
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
     discoverAtsBoards: options.discoverAtsBoards,
-    webSearch: ({ query }) => searchWeb({ query, apiKey: getJevKey(db, secrets).key }),
+    // Tavily-first waterfall for Buying Signals web pulls (falls back to OpenRouter when off/capped).
+    webSearch: async ({ query }) => {
+      const tKey = getTavilyConfig(db, secrets).key;
+      if (tKey && canSpendWithinCap(db, 'tavily', 1)) {
+        const res = await tavilySearch({ apiKey: tKey, query, maxResults: 5 });
+        recordApiUsage(db, {
+          provider: 'tavily',
+          action: 'signals',
+          units: 1,
+          detail: query.slice(0, 120),
+        });
+        return res.map((r) => ({ url: r.url, title: r.title }));
+      }
+      const orKey = getJevKey(db, secrets).key;
+      const hits = await searchWeb({ query, apiKey: orKey });
+      if (orKey) {
+        recordApiUsage(db, {
+          provider: 'openrouter_web',
+          action: 'signals',
+          units: 1,
+          detail: query.slice(0, 120),
+        });
+      }
+      return hits;
+    },
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
       graphql: upworkGraphql,
@@ -688,7 +723,7 @@ export function createApp(options: {
     getProject,
     generate: callAi,
     fetchPage: readWebsite,
-    search: () => researchSearch(db, secrets, searchWeb),
+    search: (ctx) => researchSearch(db, secrets, searchWeb, tavilySearch, ctx),
   });
   leadResearch.install(app);
   // "Use website value" for a detail the latest qualification found stated differently.
@@ -2261,6 +2296,19 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
   qualificationJobs.install(app);
   const googlePlacesSearch: GooglePlacesSearchFn =
     options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
+  installApiUsageRoutes(app, { db });
+  installTavilySettings(app, {
+    db,
+    secrets,
+    search: tavilySearch,
+    limit: upworkPullLimit,
+  });
+  installApolloIndex(app, {
+    db,
+    getProject,
+    upload: importUpload.single('file'),
+    fileLimit,
+  });
   installGooglePlacesSettings(app, {
     db,
     secrets,
@@ -2272,6 +2320,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     secrets,
     getProject,
     searchPlaces: googlePlacesSearch,
+    searchTavily: tavilySearch,
     fetchPage: readWebsite,
     startQualificationJob: (project, user, leadIds) =>
       qualificationJobs.start(project, user, {

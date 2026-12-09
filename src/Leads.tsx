@@ -171,6 +171,7 @@ export default function Leads({
     [assigning, setAssigning] = useState<number[] | null>(null),
     [enrolling, setEnrolling] = useState(false),
     [batchDrafting, setBatchDrafting] = useState(false),
+    [matchingApollo, setMatchingApollo] = useState(false),
     [assignees, setAssignees] = useState<User[]>([]);
   const ready = project.active_version && project.revision === project.trained_revision;
   const reload = () => {
@@ -756,6 +757,37 @@ export default function Leads({
               >
                 <UserPlus size={15} />
                 Assign for calling
+              </button>
+              <button
+                className="button secondary"
+                disabled={!!busy || matchingApollo}
+                title="Cross-match selected leads against your workspace Local Apollo Contact Database ($0 API cost)"
+                onClick={async () => {
+                  setMatchingApollo(true);
+                  setError('');
+                  try {
+                    const res = await api<{
+                      leads_checked: number;
+                      leads_enriched: number;
+                      contacts_added: number;
+                    }>(base + '/leads/match-apollo', {
+                      method: 'POST',
+                      body: json({ lead_ids: selected }),
+                    });
+                    reload();
+                    notify(
+                      res.contacts_added > 0
+                        ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} lead(s) from Local Apollo DB.`
+                        : `Checked ${res.leads_checked} lead(s) against Local Apollo DB — no new contacts found.`,
+                    );
+                  } catch (err) {
+                    setError((err as Error).message);
+                  } finally {
+                    setMatchingApollo(false);
+                  }
+                }}
+              >
+                {matchingApollo ? 'Matching Apollo…' : 'Match Apollo DB'}
               </button>
               <button
                 className="button secondary"
