@@ -217,13 +217,18 @@ export function LeadDiscovery({
               setError('');
             }}
           >
-            <strong>Digital Marketing / AI / B2B (Tavily)</strong>
-            <small>
+            <span className="discovery-mode-head">
+              <strong>Digital Marketing / AI / B2B (Tavily)</strong>
+              <span className="discovery-mode-indicator" aria-hidden="true" />
+            </span>
+            <span className="discovery-mode-desc">
               Primary · Finds active companies with websites
-              {caps
-                ? ` · ${caps.tavily.usage.used}/${caps.tavily.usage.cap || '∞'} credits this month`
-                : ''}
-            </small>
+            </span>
+            {caps && (
+              <span className="discovery-mode-quota">
+                {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} credits this month
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -236,13 +241,19 @@ export function LeadDiscovery({
               setError('');
             }}
           >
-            <strong>Website Design — No Website Only (Google Places)</strong>
-            <small>
+            <span className="discovery-mode-head">
+              <strong>Website Design — No Website Only (Google Places)</strong>
+              <span className="discovery-mode-indicator" aria-hidden="true" />
+            </span>
+            <span className="discovery-mode-desc">
               Shows only businesses with NO website presence
-              {caps
-                ? ` · ${caps.google_places.usage.used}/${caps.google_places.usage.cap || '∞'} requests this month`
-                : ''}
-            </small>
+            </span>
+            {caps && (
+              <span className="discovery-mode-quota">
+                {caps.google_places.usage.used}/{caps.google_places.usage.cap || '∞'} requests this
+                month
+              </span>
+            )}
           </button>
         </div>
 
@@ -258,22 +269,47 @@ export function LeadDiscovery({
         )}
 
         <form className="discovery-form" onSubmit={runSearch}>
-          <label>
-            Business type / niche
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              required
-              maxLength={120}
-              placeholder={
-                mode === 'website_design'
-                  ? 'e.g. small trading companies, clinics, salons, restaurants'
-                  : 'e.g. building materials trading companies, logistics companies'
-              }
-            />
-          </label>
-          <label>
-            Location(s) — separate multiple zones with ;
+          <div className="discovery-form-row">
+            <label className="discovery-field">
+              <span>Business type / niche</span>
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                required
+                maxLength={120}
+                placeholder={
+                  mode === 'website_design'
+                    ? 'e.g. small trading companies, clinics, salons, restaurants'
+                    : 'e.g. building materials trading companies, logistics companies'
+                }
+              />
+            </label>
+            <label className="discovery-field">
+              <span>Max results per zone</span>
+              <select
+                value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
+                onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
+              >
+                {mode === 'web_services' ? (
+                  <>
+                    <option value={10}>10 (1 credit/zone)</option>
+                    <option value={20}>20 (1 credit/zone)</option>
+                  </>
+                ) : (
+                  <>
+                    <option value={20}>20 (1 req/zone)</option>
+                    <option value={40}>40 (2 req/zone)</option>
+                    <option value={60}>60 (3 req/zone)</option>
+                  </>
+                )}
+              </select>
+            </label>
+          </div>
+          <label className="discovery-field">
+            <span className="discovery-label-row">
+              <span>Location(s)</span>
+              <span className="discovery-label-hint">Separate multiple zones with ;</span>
+            </span>
             <input
               value={location}
               onChange={(e) => setLocation(e.target.value)}
@@ -281,26 +317,6 @@ export function LeadDiscovery({
               maxLength={400}
               placeholder="e.g. Deira, Dubai; Al Quoz, Dubai; Jebel Ali, Dubai"
             />
-          </label>
-          <label>
-            Max results per zone
-            <select
-              value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
-              onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
-            >
-              {mode === 'web_services' ? (
-                <>
-                  <option value={10}>10 (1 credit/zone)</option>
-                  <option value={20}>20 (1 credit/zone)</option>
-                </>
-              ) : (
-                <>
-                  <option value={20}>20 (1 req/zone)</option>
-                  <option value={40}>40 (2 req/zone)</option>
-                  <option value={60}>60 (3 req/zone)</option>
-                </>
-              )}
-            </select>
           </label>
           {mode === 'website_design' ? (
             <label className="discovery-check">
@@ -322,6 +338,11 @@ export function LeadDiscovery({
             </label>
           )}
           <div className="discovery-search-action">
+            {!preview && (
+              <button type="button" className="button secondary" onClick={onClose} disabled={!!busy}>
+                Cancel
+              </button>
+            )}
             <button type="submit" className="button primary" disabled={!!busy}>
               {busy === 'search' ? (
                 <Spinner text="Searching…" />
@@ -339,9 +360,14 @@ export function LeadDiscovery({
         {warning && <Alert>{warning}</Alert>}
 
         {preview && (
-          <>
-            <p className="muted">
-              Provider: <strong>{preview.provider === 'tavily' ? 'Tavily Web Search' : 'Google Places (No-Website Mode)'}</strong>
+          <div className="discovery-results">
+            <p className="discovery-summary">
+              Provider:{' '}
+              <strong>
+                {preview.provider === 'tavily'
+                  ? 'Tavily Web Search'
+                  : 'Google Places (No-Website Mode)'}
+              </strong>
               {preview.credits_used
                 ? ` · ${preview.credits_used} ${preview.provider === 'tavily' ? 'credit(s)' : 'request(s)'} used`
                 : ''}
@@ -429,7 +455,9 @@ export function LeadDiscovery({
                         </div>
                         <div className="discovery-row-meta">
                           {(c.city || c.country || c.address) && (
-                            <span>{[c.city, c.country].filter(Boolean).join(', ') || c.address}</span>
+                            <span>
+                              {[c.city, c.country].filter(Boolean).join(', ') || c.address}
+                            </span>
                           )}
                           {c.website ? (
                             <a href={safeHref(c.website)} target="_blank" rel="noreferrer">
@@ -469,7 +497,7 @@ export function LeadDiscovery({
               <span className="muted">
                 {selectedCount} {selectedCount === 1 ? 'company' : 'companies'} selected for import
               </span>
-              <div className="form-actions">
+              <div className="discovery-footer-actions">
                 <button
                   type="button"
                   className="button secondary"
@@ -488,7 +516,7 @@ export function LeadDiscovery({
                 </button>
               </div>
             </div>
-          </>
+          </div>
         )}
       </div>
     </Modal>
