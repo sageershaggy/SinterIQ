@@ -335,3 +335,86 @@ test('Tavily-first waterfall powers Lead Research and falls back to OpenRouter w
   assert.equal(tavilyCalls, 1);
   assert.equal(openRouterCalls, 1);
 });
+
+test('Tavily discovery drops list articles, directories and job pages, and never calls an unreachable site weak', async (t: TestContext) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-disc-listings-'));
+  const app = createApp({
+    dataDir,
+    runJobs: false,
+    tavilySearch: async () => [
+      {
+        url: 'https://brightsmile.example.ae/',
+        title: 'Bright Smile Dental Clinic | Dubai',
+        content: 'Family dental clinic in Jumeirah.',
+      },
+      {
+        url: 'https://blockedsite.example.ae/',
+        title: 'Pearl Dental Centre',
+        content: 'Cosmetic dentistry in Dubai Marina.',
+      },
+      {
+        url: 'https://www.healthguide.example.com/blog/best-dentists-dubai',
+        title: 'Top 10 Best Dental Clinics in Dubai (2026)',
+        content: 'Our list of the best dentists.',
+      },
+      {
+        url: 'https://www.cliniclist.example.com/dental-clinics/dubai',
+        title: 'Dental Clinics in Dubai - Directory of 240 listings',
+        content: 'Find a dentist near you.',
+      },
+      {
+        url: 'https://www.naukrigulf.com/dentist-jobs-in-dubai',
+        title: 'Dentist Jobs in Dubai - 52 vacancies',
+        content: 'Apply now.',
+      },
+      {
+        url: 'https://careers.example.ae/jobs/dental-assistant',
+        title: 'Dental Assistant job - Dubai',
+        content: 'We are hiring.',
+      },
+    ],
+    fetchPage: async (url: string) => {
+      if (url.includes('blockedsite')) throw new Error('403 Forbidden');
+      return {
+        url,
+        title: 'Bright Smile',
+        content: 'Bright Smile Dental Clinic',
+        html: '<html><head><meta name="viewport" content="width=device-width"></head><body><a href="https://instagram.com/brightsmile">ig</a> © 2026</body></html>',
+        bytes: 2000,
+        durationMs: 200,
+        health: { viewport: true, socialLink: true, bytes: 2000, durationMs: 200, copyrightYear: 2026 },
+      } as never;
+    },
+  });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Listing Admin',
+    username: 'listing-admin',
+    password,
+  });
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+  const project = (await admin('post', '/projects').send({ name: 'Dubai Dental' })).body as Project;
+  await admin('put', '/settings/tavily').send({ api_key: 'tvly-test-key-123456789' });
+
+  const res = await admin('post', `/projects/${project.id}/leads/discover`).send({
+    mode: 'web_services',
+    query: 'dental clinics',
+    location: 'Dubai, UAE',
+    max_results: 20,
+    check_site_health: true,
+  });
+  assert.equal(res.status, 200, res.text);
+  const names = res.body.candidates.map((c: { name: string }) => c.name).sort();
+  assert.deepEqual(names, ['Bright Smile Dental Clinic', 'Pearl Dental Centre']);
+  assert.equal(res.body.filtered_out_listings, 4);
+
+  const blocked = res.body.candidates.find((c: { name: string }) => c.name === 'Pearl Dental Centre');
+  assert.equal(blocked.site_unreachable, true);
+  assert.deepEqual(blocked.site_health_findings, []);
+  assert.equal(blocked.site_health_checked, true);
+});

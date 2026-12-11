@@ -9,11 +9,7 @@ import type {
   DiscoveryProvider,
 } from '../shared/discovery';
 import type { Project, User } from '../shared/types';
-import {
-  assertWithinMonthlyCap,
-  recordApiUsage,
-  remainingMonthlyBudget,
-} from './api-usage';
+import { assertWithinMonthlyCap, recordApiUsage, remainingMonthlyBudget } from './api-usage';
 import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
 import {
@@ -55,10 +51,29 @@ const EXCLUDE_TAVILY_DOMAINS = [
   'reddit.com',
 ];
 
+// Job boards a web search for "<business type> <city>" keeps returning.
+const JOB_BOARD_DOMAINS =
+  /(^|\.)(naukrigulf\.com|naukri\.com|bayt\.com|gulftalent\.com|monstergulf\.com|ziprecruiter\.com|monster\.[a-z.]+|jooble\.org|careerjet\.[a-z.]+|simplyhired\.[a-z.]+|jobstreet\.[a-z.]+|seek\.[a-z.]+|reed\.co\.uk|totaljobs\.com|stepstone\.[a-z.]+)$/i;
+
+/** Ranked lists, directories, articles and job posts: pages about companies, not a company. */
+const LISTING_TITLE =
+  /^\s*(?:the\s+)?(?:top|best)\s+[\w\s&'-]*?\b(?:companies|clinics|firms|agencies|providers|services|shops|stores|restaurants|places|businesses|brands|suppliers|manufacturers|contractors|dentists|doctors|lawyers|consultants|schools|hotels|salons|gyms)\s+(?:in|near|for|around|across)\b|\b(?:top|best)\s+\d+\b|\b\d+\s+(?:best|top|leading)\b|\blist of\b|\bdirector(?:y|ies)\b|\blistings?\b|\bnear me\b|\bjobs?\b|\bvacanc(?:y|ies)\b|\bhiring\b|\breviews? of\b|\branking\b/i;
+const LISTING_PATH =
+  /\/(?:blog|blogs|news|article|articles|post|posts|magazine|directory|directories|listing|listings|category|categories|tag|tags|jobs?|careers?|vacanc(?:y|ies))(?:\/|$)|\/(?:top|best)-\d|-jobs-in-/i;
+
+export function looksLikeListingPage(title: string, url: URL): boolean {
+  if (JOB_BOARD_DOMAINS.test(url.hostname.replace(/^www\./i, ''))) return true;
+  if (/^(?:jobs|careers)\./i.test(url.hostname)) return true;
+  return LISTING_TITLE.test(title) || LISTING_PATH.test(url.pathname);
+}
+
 function cleanTitleToCompanyName(title: string, hostname: string): string {
   const cleaned = title
     .replace(/\s*[|–—•·]\s*.*$/, '')
-    .replace(/\s+-\s+(?:Home|Official Site|Official Website|About|Contact|Welcome|Dubai|UAE).*$/i, '')
+    .replace(
+      /\s+-\s+(?:Home|Official Site|Official Website|About|Contact|Welcome|Dubai|UAE).*$/i,
+      '',
+    )
     .replace(/^(?:Home|Welcome to)\s*[-:–—]?\s*/i, '')
     .trim();
   if (cleaned.length >= 3 && cleaned.length <= 120) return cleaned;
@@ -156,7 +171,10 @@ const findingLabels: Record<string, string> = {
   no_social: 'No social links',
 };
 
-function extractAddressPart(components: PlaceAddressComponent[] | undefined, types: string[]): string {
+function extractAddressPart(
+  components: PlaceAddressComponent[] | undefined,
+  types: string[],
+): string {
   if (!components?.length) return '';
   for (const type of types) {
     const match = components.find((c) => Array.isArray(c.types) && c.types.includes(type));
@@ -167,7 +185,10 @@ function extractAddressPart(components: PlaceAddressComponent[] | undefined, typ
 
 function safeGoogleMapsUrl(raw: string | undefined): string {
   const val = (raw || '').trim();
-  if (/^https:\/\/(?:www\.google\.com\/maps\/|maps\.google\.com\/)\S+$/i.test(val) && !val.includes('@')) {
+  if (
+    /^https:\/\/(?:www\.google\.com\/maps\/|maps\.google\.com\/)\S+$/i.test(val) &&
+    !val.includes('@')
+  ) {
     return val;
   }
   return '';
@@ -262,6 +283,7 @@ export function installDiscovery(
       const seenHosts = new Set<string>();
       const seenNames = new Set<string>();
       let creditsUsed = 0;
+      let filteredListings = 0;
 
       for (const zone of zones) {
         const hits = await tavilySearch({
@@ -284,8 +306,9 @@ export function installDiscovery(
         for (const hit of hits) {
           let origin = '';
           let host = '';
+          let parsed: URL;
           try {
-            const parsed = checkedUrl(hit.url);
+            parsed = checkedUrl(hit.url);
             if (!parsed.hostname.includes('.')) continue;
             host = parsed.hostname.toLowerCase().replace(/^www\./, '');
             origin = parsed.origin;
@@ -293,9 +316,16 @@ export function installDiscovery(
             continue;
           }
           if (!host || DIRECTORY_DOMAINS.test(host) || seenHosts.has(host)) continue;
+          if (looksLikeListingPage(hit.title, parsed)) {
+            filteredListings += 1;
+            continue;
+          }
 
           const name = cleanTitleToCompanyName(hit.title, host);
-          const normName = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          const normName = name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
           if (!normName || seenNames.has(normName)) continue;
           seenHosts.add(host);
           seenNames.add(normName);
@@ -341,12 +371,12 @@ export function installDiscovery(
             try {
               const page = await fetchWithTimeout(fetchPage, item.website, 5_000);
               const report = siteHealth(page);
-              item.site_health_findings = report.findings.map(
-                (f) => findingLabels[f.id] || f.text,
-              );
+              item.site_health_findings = report.findings.map((f) => findingLabels[f.id] || f.text);
               if (!item.phone) item.phone = extractPhoneFromText(page.content.slice(0, 6000));
             } catch {
-              item.site_health_findings = ['Unreachable'];
+              // A site that refuses an automated check is unknown, not weak.
+              item.site_health_findings = [];
+              item.site_unreachable = true;
             } finally {
               item.site_health_checked = true;
             }
@@ -364,6 +394,7 @@ export function installDiscovery(
         mode: 'web_services',
         credits_used: creditsUsed,
         usage: { provider: 'tavily', ...usage },
+        ...(filteredListings ? { filtered_out_listings: filteredListings } : {}),
         ...(zones.length > 1 ? { zones_searched: zones } : {}),
       };
       return void res.json(body);
@@ -407,7 +438,10 @@ export function installDiscovery(
       const name = (place.displayName?.text || '').trim().slice(0, 160);
       if (!name) continue;
       const placeId = (place.id || name.toLowerCase()).trim();
-      const normName = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const normName = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
       if (seenIds.has(placeId) || (normName && seenNames.has(normName))) continue;
       seenIds.add(placeId);
       if (normName) seenNames.add(normName);
@@ -449,7 +483,8 @@ export function installDiscovery(
         country,
         address: (place.formattedAddress || '').trim().slice(0, 300),
         industry,
-        rating: typeof place.rating === 'number' && Number.isFinite(place.rating) ? place.rating : null,
+        rating:
+          typeof place.rating === 'number' && Number.isFinite(place.rating) ? place.rating : null,
         review_count:
           typeof place.userRatingCount === 'number' && Number.isFinite(place.userRatingCount)
             ? Math.round(place.userRatingCount)
@@ -474,11 +509,11 @@ export function installDiscovery(
           try {
             const page = await fetchWithTimeout(fetchPage, item.website, 5_000);
             const report = siteHealth(page);
-            item.site_health_findings = report.findings.map(
-              (f) => findingLabels[f.id] || f.text,
-            );
+            item.site_health_findings = report.findings.map((f) => findingLabels[f.id] || f.text);
           } catch {
-            item.site_health_findings = ['Unreachable'];
+            // A site that refuses an automated check is unknown, not weak.
+            item.site_health_findings = [];
+            item.site_unreachable = true;
           } finally {
             item.site_health_checked = true;
           }
@@ -493,9 +528,7 @@ export function installDiscovery(
     if (explicitMode === 'website_design') {
       const before = candidates.length;
       candidates = candidates.filter((c) =>
-        input.include_weak_websites
-          ? !c.website || c.site_health_findings.length > 0
-          : !c.website,
+        input.include_weak_websites ? !c.website || c.site_health_findings.length > 0 : !c.website,
       );
       filteredOutWithWebsite = before - candidates.length;
     }
@@ -524,7 +557,8 @@ export function installDiscovery(
       const parsedPhone = leadSchema.shape.contact_phone.safeParse(row.phone || '');
       const cleanPhone = parsedPhone.success ? parsedPhone.data : '';
       const rawList: Record<string, unknown> = {};
-      if (row.rating !== undefined && row.rating !== null) rawList['Google rating'] = String(row.rating);
+      if (row.rating !== undefined && row.rating !== null)
+        rawList['Google rating'] = String(row.rating);
       if (row.review_count !== undefined && row.review_count !== null)
         rawList['Google reviews'] = String(row.review_count);
       if (row.industry) rawList['Google category'] = row.industry;
@@ -567,15 +601,9 @@ export function installDiscovery(
           .prepare('SELECT contact_phone, list_data FROM leads WHERE id=? AND project_id=?')
           .get(leadId, project.id) as { contact_phone: string; list_data: string } | undefined;
         if (created?.contact_phone) {
-          const maps = storedListData(created.list_data)['Google maps'] || 'https://maps.google.com/';
-          insertCitation.run(
-            project.id,
-            leadId,
-            created.contact_phone,
-            maps,
-            stamp,
-            req.user.name,
-          );
+          const maps =
+            storedListData(created.list_data)['Google maps'] || 'https://maps.google.com/';
+          insertCitation.run(project.id, leadId, created.contact_phone, maps, stamp, req.user.name);
         }
       }
       return imported;

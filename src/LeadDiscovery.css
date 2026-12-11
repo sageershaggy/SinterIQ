@@ -396,6 +396,12 @@
   background: var(--brand-soft);
 }
 
+.discovery-health-pill.is-unknown {
+  border-style: dashed;
+  font-weight: 500;
+  background: transparent;
+}
+
 .discovery-footer {
   display: flex;
   flex-wrap: wrap;

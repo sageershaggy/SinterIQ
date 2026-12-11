@@ -377,6 +377,9 @@ export function LeadDiscovery({
               {preview.filtered_out_with_website
                 ? ` · Filtered out ${preview.filtered_out_with_website} companies that already have a website`
                 : ''}
+              {preview.filtered_out_listings
+                ? ` · Skipped ${preview.filtered_out_listings} list articles, directories and job pages`
+                : ''}
               {preview.zones_searched && preview.zones_searched.length > 1
                 ? ` · ${preview.zones_searched.length} zones (${preview.zones_searched.join(' · ')})`
                 : ''}
@@ -477,15 +480,24 @@ export function LeadDiscovery({
                             </a>
                           )}
                         </div>
-                        {c.site_health_findings.length > 0 && c.website && (
-                          <div className="discovery-findings">
-                            {c.site_health_findings.map((finding) => (
-                              <span key={finding} className="discovery-health-pill">
-                                {finding}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        {(c.site_health_findings.length > 0 || c.site_unreachable) &&
+                          c.website && (
+                            <div className="discovery-findings">
+                              {c.site_health_findings.map((finding) => (
+                                <span key={finding} className="discovery-health-pill">
+                                  {finding}
+                                </span>
+                              ))}
+                              {c.site_unreachable && (
+                                <span
+                                  className="discovery-health-pill is-unknown"
+                                  title="The site blocked or did not answer the automated check. Open it yourself before calling it weak."
+                                >
+                                  Couldn't check site
+                                </span>
+                              )}
+                            </div>
+                          )}
                       </div>
                     </li>
                   );

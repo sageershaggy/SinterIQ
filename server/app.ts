@@ -251,7 +251,10 @@ function serializeLead(row: Lead, project: Project): Lead {
     service_fit: storedServiceFit(row.service_fit),
     list_data: storedListData(row.list_data),
     ...('quick_raw' in row
-      ? { quick: readQuickSummary((row as { quick_raw?: unknown }).quick_raw, row, project), quick_raw: undefined }
+      ? {
+          quick: readQuickSummary((row as { quick_raw?: unknown }).quick_raw, row, project),
+          quick_raw: undefined,
+        }
       : {}),
   };
 }
@@ -286,7 +289,8 @@ export const leadQuerySchema = z.object({
 function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, viewerId: number) {
   let where = 'l.project_id=?';
   const params: (string | number)[] = [project.id];
-  where += input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
+  where +=
+    input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
   if (input.search) {
     where +=
       " AND (l.name LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
@@ -531,7 +535,9 @@ export function createApp(options: {
           text: `Hot email open: ${leadName} opened step ${event.step + 1} (${event.openCount}×)`,
           lead_id: event.leadId,
           lead_name: leadName,
-          ...(origin ? { link: `${origin}/projects/${event.projectId}/leads/${event.leadId}` } : {}),
+          ...(origin
+            ? { link: `${origin}/projects/${event.projectId}/leads/${event.leadId}` }
+            : {}),
           details: {
             open_count: event.openCount,
             step: event.step + 1,
@@ -560,7 +566,8 @@ export function createApp(options: {
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
-      download_url: production && existsSync('dist/dist-extension.zip') ? '/dist-extension.zip' : '',
+      download_url:
+        production && existsSync('dist/dist-extension.zip') ? '/dist-extension.zip' : '',
     });
   });
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
@@ -612,7 +619,9 @@ export function createApp(options: {
   });
   app.post('/api/projects/:projectId/signals/:signalId/dismiss', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({ signal: dismissSignal(db, project, positiveId(req.params.signalId), req.user.name) });
+    res.json({
+      signal: dismissSignal(db, project, positiveId(req.params.signalId), req.user.name),
+    });
   });
   app.post('/api/projects/:projectId/signals/:signalId/accept', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -651,10 +660,11 @@ export function createApp(options: {
     keyGenerator: (req) => String(req.user.id),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    message: { error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.' },
+    message: {
+      error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.',
+    },
   });
-  const tavilySearch: TavilySearchFn =
-    options.tavilySearch ?? ((params) => searchTavily(params));
+  const tavilySearch: TavilySearchFn = options.tavilySearch ?? ((params) => searchTavily(params));
   const signalPulls = createSignalPulls({
     db,
     getProject,
@@ -792,7 +802,9 @@ export function createApp(options: {
     keyGenerator: (req) => String(req.user.id),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    message: { error: 'Fast decision limit reached (200 requests per 15 minutes). Wait, then continue.' },
+    message: {
+      error: 'Fast decision limit reached (200 requests per 15 minutes). Wait, then continue.',
+    },
   });
   installJevSettings(app, { db, secrets, decide, limit: decisionLimit });
   installUpworkSettings(app, {
@@ -802,17 +814,21 @@ export function createApp(options: {
     graphql: upworkGraphql,
     tokenExchange: upworkTokenExchange,
   });
-  app.post('/api/projects/:projectId/signals/:signalId/proposal', expensiveLimit, async (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({
-      signal: await generateSignalProposal(
-        { db, generate: callAi, config: () => getAiConfig(db, secrets) },
-        project,
-        positiveId(req.params.signalId),
-        req.user.name,
-      ),
-    });
-  });
+  app.post(
+    '/api/projects/:projectId/signals/:signalId/proposal',
+    expensiveLimit,
+    async (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      res.json({
+        signal: await generateSignalProposal(
+          { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+          project,
+          positiveId(req.params.signalId),
+          req.user.name,
+        ),
+      });
+    },
+  );
   installResearchSettings(app, { db, secrets });
   const quickDecisions = installQuickDecisions(app, {
     db,
@@ -851,6 +867,32 @@ export function createApp(options: {
    * "Three analyses are already running" while trying to attach a file, and concluded the upload
    * was broken. A network outage must not present as a broken uploader.
    */
+  /*
+   * Which step each slot's work is on, and how long the steps before it took. A reclaimed slot
+   * used to log only its key and 900s, which says that a lead stalled but not where: every step
+   * of a qualification is bounded, so a stall is many bounded steps adding up, and only the
+   * timeline tells which ones.
+   */
+  const workStages = new Map<string, { stage: string; since: number; done: string[] }>();
+  function markStage(key: string, stage: string) {
+    const entry = workStages.get(key);
+    if (!entry) return;
+    entry.done.push(entry.stage + ' ' + Math.round((Date.now() - entry.since) / 1000) + 's');
+    entry.stage = stage;
+    entry.since = Date.now();
+  }
+  function describeStage(key: string) {
+    const entry = workStages.get(key);
+    if (!entry) return '';
+    return (
+      ' — stuck in ' +
+      entry.stage +
+      ' for ' +
+      Math.round((Date.now() - entry.since) / 1000) +
+      's' +
+      (entry.done.length ? ' after ' + entry.done.join(', ') : '')
+    );
+  }
   function pool(limit: number, sameKey: string, atCapacity: string, deadlineMs: number) {
     const busy = new Set<string>();
     return async function run<T>(key: string, work: () => Promise<T>) {
@@ -858,6 +900,7 @@ export function createApp(options: {
       if (busy.size >= limit) throw new HttpError(429, atCapacity);
       busy.add(key);
       const started = Date.now();
+      workStages.set(key, { stage: 'start', since: started, done: [] });
       let timer: ReturnType<typeof setTimeout> | undefined;
       // The slot is released when the work settles — so work that never settles held it for
       // ever. Three of those and the pool was shut permanently: every later request got "Three
@@ -878,7 +921,9 @@ export function createApp(options: {
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               const held = Math.round((Date.now() - started) / 1000);
-              console.error('[pool] Reclaimed a slot held ' + held + 's by ' + key);
+              console.error(
+                '[pool] Reclaimed a slot held ' + held + 's by ' + key + describeStage(key),
+              );
               reject(
                 new HttpError(
                   504,
@@ -893,6 +938,7 @@ export function createApp(options: {
       } finally {
         clearTimeout(timer);
         busy.delete(key);
+        workStages.delete(key);
       }
     };
   }
@@ -1402,8 +1448,7 @@ export function createApp(options: {
     const row = db
       .prepare('SELECT id, name, status, score FROM leads WHERE id=? AND project_id=?')
       .get(match.id, project.id) as
-      | { id: number; name: string; status: string; score: number | null }
-      | undefined;
+      { id: number; name: string; status: string; score: number | null } | undefined;
     if (!row) return res.json({ duplicate: false, lead: null });
     res.json({ duplicate: true, lead: row });
   });
@@ -1489,34 +1534,34 @@ export function createApp(options: {
       });
     },
   );
-/**
- * The people research found for a lead, as five aligned columns: names, roles, addresses, phone
- * numbers and profile links, each a semicolon-separated list in the same order. A contact with no
- * address still takes its place in the email column, so the lists line up and the third name is
- * always the third email. Empty strings where nothing was found.
- */
-function contactColumns(db: DB, projectId: number, leadId: number) {
-  const rows = db
-    .prepare(
-      'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
-    )
-    .all(projectId, leadId) as Array<{
-    name: string;
-    role: string;
-    email: string;
-    phone: string;
-    profile_url: string;
-  }>;
-  const column = (pick: (row: (typeof rows)[number]) => string) =>
-    rows.length ? rows.map((row) => (pick(row) || '').replace(/;/g, ',')).join('; ') : '';
-  return [
-    column((row) => row.name),
-    column((row) => row.role),
-    column((row) => row.email),
-    column((row) => row.phone),
-    column((row) => row.profile_url),
-  ];
-}
+  /**
+   * The people research found for a lead, as five aligned columns: names, roles, addresses, phone
+   * numbers and profile links, each a semicolon-separated list in the same order. A contact with no
+   * address still takes its place in the email column, so the lists line up and the third name is
+   * always the third email. Empty strings where nothing was found.
+   */
+  function contactColumns(db: DB, projectId: number, leadId: number) {
+    const rows = db
+      .prepare(
+        'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+      )
+      .all(projectId, leadId) as Array<{
+      name: string;
+      role: string;
+      email: string;
+      phone: string;
+      profile_url: string;
+    }>;
+    const column = (pick: (row: (typeof rows)[number]) => string) =>
+      rows.length ? rows.map((row) => (pick(row) || '').replace(/;/g, ',')).join('; ') : '';
+    return [
+      column((row) => row.name),
+      column((row) => row.role),
+      column((row) => row.email),
+      column((row) => row.phone),
+      column((row) => row.profile_url),
+    ];
+  }
 
   app.get('/api/projects/:projectId/leads/export', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1532,7 +1577,10 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     const filter =
       single === null
         ? leadFilter(project, input, req.user.id)
-        : { where: 'l.project_id=? AND l.id=?', params: [project.id, getLead(db, project, single).id] };
+        : {
+            where: 'l.project_id=? AND l.id=?',
+            params: [project.id, getLead(db, project, single).id],
+          };
     const { where, params } = filter;
     const rows = db
       .prepare(
@@ -1545,7 +1593,11 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     // Formulas are neutralized by the one rule the import dialog's download uses too.
     const cell = csvCell;
     const slug = (value: string) =>
-      value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+      value
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 60);
 
     if (exportMode === 'contacts') {
       const contactRows: unknown[][] = [
@@ -2028,6 +2080,8 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
        * finish in the background — its writes are transactional and additive — so the next run
        * on this lead starts from what it found.
        */
+      const stageKey = 'lead:' + before.id;
+      markStage(stageKey, 'research');
       const researched = await Promise.race([
         leadResearch
           .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate })
@@ -2082,6 +2136,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       // The company's own site: the home page and up to seven about, services, products,
       // industries, careers, news, case-study and contact pages (server/crawl.ts). The pages the
       // research pass just read are used as they are rather than fetched a second time.
+      markStage(stageKey, researched.ranOut ? 'website read (research ran out)' : 'website read');
       const fetchFailures: string[] = [];
       let oversizedHome = false;
       const readForQualification = async (url: string) => {
@@ -2161,6 +2216,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
+      markStage(stageKey, 'AI qualification');
       const qualified = await qualify(config, snapshot, lead, evidence, meteredGenerate, {
         research: found.context,
         origin: found.origin,
@@ -2321,7 +2377,7 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
     getProject,
     searchPlaces: googlePlacesSearch,
     searchTavily: tavilySearch,
-    fetchPage: readWebsite,
+    fetchPage: options.fetchPage ?? readWebsite,
     startQualificationJob: (project, user, leadIds) =>
       qualificationJobs.start(project, user, {
         scope: 'ids',
@@ -2543,7 +2599,12 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
         req.user.name,
         'lead.decision',
         changing.length === 1
-          ? changing[0].name + ': ' + input.decision + ' (moved by hand, was ' + changing[0].status + ')'
+          ? changing[0].name +
+              ': ' +
+              input.decision +
+              ' (moved by hand, was ' +
+              changing[0].status +
+              ')'
           : changing.length + ' leads moved to ' + input.decision + ' by hand',
       );
       const said = input.decision === 'QUALIFIED' ? 'Qualified' : 'Disqualified';
@@ -2646,6 +2707,11 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
           lead.id,
           project.id,
         );
+        // A signal accepted into this lead goes back to New: it stays as evidence and can be
+        // accepted again, instead of showing as accepted into a lead that no longer exists.
+        db.prepare(
+          "UPDATE signals SET status='NEW', lead_id=NULL WHERE project_id=? AND lead_id=? AND status='ACCEPTED'",
+        ).run(project.id, lead.id);
         db.prepare('DELETE FROM leads WHERE id=? AND project_id=?').run(lead.id, project.id);
       }
       audit(
@@ -2882,14 +2948,14 @@ function contactColumns(db: DB, projectId: number, leadId: number) {
       if (savedSetup)
         recordStatus(db, current, {
           ok: false,
-          message: error instanceof HttpError ? error.message : 'The provider could not be reached.',
+          message:
+            error instanceof HttpError ? error.message : 'The provider could not be reached.',
           latency_ms: null,
         });
       throw error;
     }
     const latency_ms = Date.now() - start;
-    if (savedSetup)
-      recordStatus(db, current, { ok: true, message: 'Connected', latency_ms });
+    if (savedSetup) recordStatus(db, current, { ok: true, message: 'Connected', latency_ms });
     res.json({
       ok: true,
       mode: 'chat',

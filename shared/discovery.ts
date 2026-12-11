@@ -26,6 +26,8 @@ export interface DiscoveryCandidate {
   existing_score: number | null;
   site_health_findings: string[];
   site_health_checked: boolean;
+  /** The site refused or timed out on the automated check: unknown, never counted as weak. */
+  site_unreachable?: boolean;
 }
 
 export type DiscoveryMode = 'web_services' | 'website_design';
@@ -60,6 +62,8 @@ export interface DiscoveryPreviewResponse {
   usage?: DiscoveryUsageSnapshot;
   /** In website_design mode, how many Google Places results were filtered out because they already have a website. */
   filtered_out_with_website?: number;
+  /** In web search, how many results were list articles, directories or job pages and were dropped. */
+  filtered_out_listings?: number;
   /** Zones actually searched when multi-zone discovery was used. */
   zones_searched?: string[];
 }

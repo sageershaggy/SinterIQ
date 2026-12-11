@@ -11,7 +11,7 @@ const quote = 'We need help integrating our CRM.';
 const post = { url: 'https://www.linkedin.com/jobs/view/1', title: 'CRM project', text: quote };
 const password = 'Disposable-signals-user-2026';
 type Agent = ReturnType<typeof request.agent>;
-const call = (agent: Agent, method: 'post' | 'get', url: string, csrf: string, body?: object) => {
+const call = (agent: Agent, method: 'post' | 'get' | 'delete', url: string, csrf: string, body?: object) => {
   const pending = agent[method]('/api' + url)
     .set('X-Requested-With', 'Innovista')
     .set('X-CSRF-Token', csrf);
@@ -45,7 +45,7 @@ async function fixture(t: TestContext, returnedQuote = quote) {
     password,
   });
   assert.equal(setup.status, 201, setup.text);
-  const admin = (method: 'post' | 'get', url: string, body?: object) =>
+  const admin = (method: 'post' | 'get' | 'delete', url: string, body?: object) =>
     call(agent, method, url, setup.body.csrf_token, body);
   async function project(name: string) {
     const created = await admin('post', '/projects', { name });
@@ -180,4 +180,36 @@ test('sourceFromUrl', async () => {
   assert.equal(sourceFromUrl('https://boards.greenhouse.io/x/jobs/1'), 'greenhouse');
   assert.equal(sourceFromUrl('https://example.com'), 'other');
   assert.equal(sourceFromUrl('https://linkedin.com.example.com'), 'other');
+});
+
+test('deleting a lead returns its accepted signal to New so it can be accepted again', async (t) => {
+  const f = await fixture(t);
+  const created = await f.admin('post', f.url, {
+    ...post,
+    url: 'https://www.linkedin.com/jobs/view/42',
+    title: 'Acme CRM project',
+    text: 'Acme is hiring. ' + quote,
+  });
+  assert.equal(created.status, 201, created.text);
+  const signalId = created.body.signal.id as number;
+  const accepted = await f.admin('post', f.url + '/' + signalId + '/accept');
+  assert.equal(accepted.status, 200, accepted.text);
+  const leadId = accepted.body.lead_id as number;
+  const projectPath = f.url.replace(/\/signals$/, '');
+
+  const removed = await f.admin('delete', projectPath + '/leads/' + leadId);
+  assert.ok(removed.status < 300, removed.text);
+
+  const row = f.db.prepare('SELECT status, lead_id FROM signals WHERE id=?').get(signalId) as {
+    status: string;
+    lead_id: number | null;
+  };
+  assert.deepEqual(row, { status: 'NEW', lead_id: null });
+
+  const again = await f.admin('post', f.url + '/' + signalId + '/accept');
+  assert.equal(again.status, 200, again.text);
+  assert.equal(
+    f.db.prepare('SELECT COUNT(*) FROM leads WHERE id=?').pluck().get(again.body.lead_id),
+    1,
+  );
 });

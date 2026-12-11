@@ -105,7 +105,9 @@ export function installSignalsSchema(db: DB) {
     db.exec("UPDATE signals SET workflow_status='DISMISSED' WHERE status='DISMISSED'");
   }
   if (!columns.has('assigned_to'))
-    db.exec('ALTER TABLE signals ADD COLUMN assigned_to INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+    db.exec(
+      'ALTER TABLE signals ADD COLUMN assigned_to INTEGER REFERENCES accounts(id) ON DELETE SET NULL',
+    );
   if (!columns.has('proposal_draft'))
     db.exec("ALTER TABLE signals ADD COLUMN proposal_draft TEXT NOT NULL DEFAULT ''");
   if (!columns.has('company_edited'))
@@ -115,4 +117,6 @@ export function installSignalsSchema(db: DB) {
   db.exec(
     'CREATE INDEX IF NOT EXISTS signals_project_captured ON signals(project_id, captured_at DESC, id DESC);',
   );
+  // Before lead deletion reset them, a deleted lead left its signal accepted with no lead.
+  db.exec("UPDATE signals SET status='NEW' WHERE status='ACCEPTED' AND lead_id IS NULL");
 }

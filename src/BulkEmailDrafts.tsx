@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Mail, Send, SkipForward, Sparkles } from 'lucide-react';
+import type { EmailDraftDocument } from '../shared/email';
 import { api, json } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { Alert, Badge, Modal, Spinner } from './ui';
@@ -71,9 +72,10 @@ export function BulkEmailDrafts({
 
   useEffect(() => {
     let alive = true;
-    api<{ templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>; merge_fields: string[] }>(
-      `/projects/${projectId}/email/templates`,
-    )
+    api<{
+      templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>;
+      merge_fields: string[];
+    }>(`/projects/${projectId}/email/templates`)
       .then((res) => {
         if (!alive) return;
         setTemplates(
@@ -127,7 +129,9 @@ export function BulkEmailDrafts({
       });
       setMailbox(res.mailbox);
       setItems(res.drafts);
-      const firstReady = res.drafts.find((d) => d.status === 'generated' || d.status === 'existing');
+      const firstReady = res.drafts.find(
+        (d) => d.status === 'generated' || d.status === 'existing',
+      );
       setActiveId(firstReady?.lead_id ?? res.drafts[0]?.lead_id ?? null);
     } catch (err) {
       setError((err as Error).message);
@@ -144,15 +148,17 @@ export function BulkEmailDrafts({
         `/projects/${projectId}/leads/${item.lead_id}/email/draft`,
         {
           method: 'PUT',
+          // The draft endpoint takes the document fields flat beside the revision, the same
+          // shape the single-lead composer saves.
           body: json({
             revision: item.draft_revision,
-            document: {
+            ...({
               to: item.to,
               subject: item.subject,
               preview_text: '',
               html: item.html,
               attachment_ids: [],
-            },
+            } satisfies EmailDraftDocument),
           }),
         },
       );
@@ -206,8 +212,7 @@ export function BulkEmailDrafts({
             <p className="muted">
               Generate tailored, evidence-backed outreach drafts for{' '}
               <strong>
-                {Math.min(leadIds.length, 50)} selected{' '}
-                {leadIds.length === 1 ? 'lead' : 'leads'}
+                {Math.min(leadIds.length, 50)} selected {leadIds.length === 1 ? 'lead' : 'leads'}
               </strong>{' '}
               in one pass. Each draft uses verified qualification facts without sending personal
               contact details to the AI, and nothing is sent until you review and click Send.
@@ -226,10 +231,7 @@ export function BulkEmailDrafts({
               </label>
               <label>
                 Outreach angle
-                <select
-                  value={angle}
-                  onChange={(e) => setAngle(e.target.value as typeof angle)}
-                >
+                <select value={angle} onChange={(e) => setAngle(e.target.value as typeof angle)}>
                   {angles.map((a) => (
                     <option key={a.value} value={a.value}>
                       {a.label}
