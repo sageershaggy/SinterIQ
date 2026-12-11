@@ -39,3 +39,4 @@ playwright-report/
 # through their branches, never through these folders.
 .claude/worktrees/
 .worktrees/
+.superpowers/
