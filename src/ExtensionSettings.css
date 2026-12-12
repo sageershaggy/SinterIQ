@@ -29,3 +29,7 @@
   display: grid;
   gap: 0.35rem;
 }
+
+.plib + .panel {
+  margin-top: 1.5rem;
+}

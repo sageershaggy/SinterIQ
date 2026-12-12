@@ -42,6 +42,7 @@ import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
 import { NoProject } from './NoProject';
+import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
@@ -584,6 +585,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     onCreate={() => setNewProject(true)}
                     onDelete={setDeleting}
                   />
+                  {user.role !== 'admin' && projects.length > 0 && (
+                    <ExtensionSettings title="Get the Chrome extension" />
+                  )}
                 </>
               )}
               {activeProject && view === 'overview' && (

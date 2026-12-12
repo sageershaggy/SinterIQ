@@ -7,7 +7,7 @@ import { pingExtension } from './extensionBridge';
 import { Alert, NewBadge, Spinner } from './ui';
 import './ExtensionSettings.css';
 
-export function ExtensionSettings() {
+export function ExtensionSettings({ title = 'Chrome extension' }: { title?: string } = {}) {
   const [installed, setInstalled] = useState<boolean>();
   const [installLinks, setInstallLinks] = useState<{ store_url: string; download_url: string }>();
   useEffect(() => {
@@ -29,7 +29,7 @@ export function ExtensionSettings() {
     <section className="panel">
       <div className="section-title">
         <h2>
-          <Puzzle size={19} /> Chrome extension <NewBadge feature="extension" />
+          <Puzzle size={19} /> {title} <NewBadge feature="extension" />
         </h2>
       </div>
       {installed === undefined ? (

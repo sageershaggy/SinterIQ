@@ -250,6 +250,16 @@ It prints the username and a one-time random password, and **refuses to run if a
 
 Finally, sign in and set the AI provider under **Workspace settings** if you left `GEMINI_API_KEY` blank.
 
+### First run with team access
+
+After signing in as an administrator, open **Workspace settings** and complete these steps:
+
+1. **System email** — Enter the **SMTP host**, **Port**, **Username**, **Password**, **From name** and **From address**, click **Save**, then use **Send test email** to verify delivery. System email sends sign-up and password links only; lead outreach still uses each project's own **Mailbox**.
+2. **Sign-up domains** — Review the allowed self-sign-up domains (`signup_domains`, seeded with `zengineering.in` and `innovista.com`). Add or remove domains so only your organisation's addresses can create their own accounts.
+3. **Research team → Edit email** — Set an email address on any existing account that does not have one so password reset links and email sign-in work for it.
+4. **Research team → Make member** — Demote any existing **Administrator** account that should be a **Researcher**, then use **Projects** to assign only the projects they should reach.
+5. **Research team → Invite member** — Invite the rest of the team and assign their projects (or use **Copy link** if **System email** is not ready yet). People who self-sign up appear under **Waiting for a project** until an administrator assigns them via **Projects**.
+
 ---
 
 ## 7. Verify the deployment
