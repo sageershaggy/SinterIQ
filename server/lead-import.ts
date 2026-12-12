@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
-import { notifyLead } from './workspace';
+import { notifyLeadAssignment } from './workspace';
 import { checkedUrl } from './network';
 import {
   importCompanyName,
@@ -722,14 +722,7 @@ export function importLeads(
         `Leads imported: ${created} new, ${updated} updated`,
       );
     if (assignTo !== null && assignedIds.length > 0)
-      notifyLead(
-        db,
-        project.id,
-        assignedIds[0],
-        'assignment',
-        `${options.actor} assigned you ${assignedIds.length} ${assignedIds.length === 1 ? 'lead' : 'leads'} in ${project.name}.`,
-        assignTo,
-      );
+      notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
     return {
       updated,
       created,

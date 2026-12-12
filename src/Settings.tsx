@@ -248,6 +248,13 @@ export default function Settings({
                         {account.status === 'invited' && !account.link_pending && (
                           <small className="table-subtext">Link expired</small>
                         )}
+                        {account.status === 'invited' &&
+                          account.link_pending &&
+                          account.link_delivered === false && (
+                            <small className="table-subtext">
+                              Link not delivered — use Copy link
+                            </small>
+                          )}
                       </td>
                       <td>
                         {account.role === 'admin' ? (

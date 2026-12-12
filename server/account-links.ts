@@ -92,12 +92,13 @@ export async function sendAccountLink(
   account: { id: number; name: string; email: string },
   purpose: LinkPurpose,
 ): Promise<boolean> {
-  const link = linkUrl(ctx.origin, issueLink(ctx.db, account.id, purpose));
+  const token = issueLink(ctx.db, account.id, purpose);
+  const link = linkUrl(ctx.origin, token);
   const subject =
     purpose === 'invite' ? 'Set your Innovista password' : 'Reset your Innovista password';
   const expiry = purpose === 'invite' ? '72 hours' : '60 minutes';
   const lead = [
-    `Hello ${account.name},`,
+    'Hello,',
     '',
     `Use this link to set your password and open Innovista Research. It works once and expires in ${expiry}.`,
     '',
@@ -109,7 +110,23 @@ export async function sendAccountLink(
     `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>`,
     ...tail.map(escapeHtml),
   ].join('<br />\n');
-  return sendSystemEmail(ctx.db, ctx.secrets, ctx.deliver, account.email, subject, text, html);
+  let delivered = false;
+  try {
+    delivered = await sendSystemEmail(
+      ctx.db,
+      ctx.secrets,
+      ctx.deliver,
+      account.email,
+      subject,
+      text,
+      html,
+    );
+  } finally {
+    ctx.db
+      .prepare('UPDATE account_tokens SET delivered=? WHERE token_hash=?')
+      .run(delivered ? 1 : 0, hash(token));
+  }
+  return delivered;
 }
 
 interface TokenRow {

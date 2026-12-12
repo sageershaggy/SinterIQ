@@ -22,7 +22,8 @@ export function installAccountSchema(db: DB) {
     CREATE TABLE IF NOT EXISTS account_tokens (
       token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id),
       purpose TEXT NOT NULL CHECK(purpose IN ('invite','reset')),
-      expires_at INTEGER NOT NULL, used_at INTEGER, created_at TEXT NOT NULL
+      expires_at INTEGER NOT NULL, used_at INTEGER, created_at TEXT NOT NULL,
+      delivered INTEGER
     );
     CREATE TABLE IF NOT EXISTS signup_domains (
       domain TEXT PRIMARY KEY, added_by TEXT NOT NULL, added_at TEXT NOT NULL
@@ -33,6 +34,8 @@ export function installAccountSchema(db: DB) {
       last_error TEXT, updated_at TEXT
     );
   `);
+  if (!hasColumn(db, 'account_tokens', 'delivered'))
+    db.exec('ALTER TABLE account_tokens ADD COLUMN delivered INTEGER');
   if (!db.prepare("SELECT 1 FROM meta WHERE key='signup_domains_v1'").get()) {
     const insert = db.prepare(
       'INSERT OR IGNORE INTO signup_domains (domain, added_by, added_at) VALUES (?,?,?)',

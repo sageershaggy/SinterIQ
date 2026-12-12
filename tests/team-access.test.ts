@@ -39,6 +39,7 @@ test('account schema installs once and seeds domains once', () => {
   assert.deepEqual(domains(), ['zengineering.in']);
   for (const t of ['account_tokens', 'system_email'])
     assert.ok(columns(db, t).length > 0, t);
+  assert.ok(columns(db, 'account_tokens').includes('delivered'));
 });
 
 /** An admin and a researcher on one app whose sender is a recording fake. */
@@ -309,7 +310,8 @@ test('signup on an allowed domain emails a working invite', async () => {
   const [message] = f.mail;
   assert.equal(message.to, 'new@zengineering.in');
   assert.equal(message.subject, 'Set your Innovista password');
-  assert.ok(message.text.startsWith('Hello New Person,\n\n'), message.text);
+  assert.ok(message.text.startsWith('Hello,\n\n'), message.text);
+  assert.ok(!message.text.includes('New Person'), message.text);
   assert.ok(message.text.includes('It works once and expires in 72 hours.'), message.text);
   assert.ok(message.text.includes('https://team.example.com/#set-password='), message.text);
   assert.ok(message.html.includes('<a href="https://team.example.com/#set-password='), message.html);
@@ -340,9 +342,10 @@ test('signup on an allowed domain emails a working invite', async () => {
   const login = await f.anon('/auth/login', { username: 'new@zengineering.in', password: NEW_PASSWORD });
   assert.equal(login.status, 200, login.text);
   const events = f.db
-    .prepare("SELECT detail FROM audit_events WHERE action='account.signed_up'")
-    .all() as Array<{ detail: string }>;
+    .prepare("SELECT actor, detail FROM audit_events WHERE action='account.signed_up'")
+    .all() as Array<{ actor: string; detail: string }>;
   assert.equal(events.length, 1);
+  assert.equal(events[0].actor, 'self sign-up');
   assert.ok(events[0].detail.includes('new@zengineering.in'));
   assert.ok(!JSON.stringify(f.db.prepare('SELECT detail FROM audit_events').all()).includes(f.tokenOf(message)));
 });
@@ -398,7 +401,8 @@ test('email casing and whitespace match the existing account', async () => {
       ['ali@zengineering.in', 'Reset your Innovista password'],
     ],
   );
-  assert.ok(f.mail[0].text.startsWith('Hello Team Researcher,'), f.mail[0].text);
+  assert.ok(f.mail[0].text.startsWith('Hello,\n\n'), f.mail[0].text);
+  assert.ok(!f.mail[0].text.includes('Team Researcher'), f.mail[0].text);
   assert.ok(f.mail[0].text.includes('expires in 60 minutes'), f.mail[0].text);
   const login = await f.anon('/auth/login', {
     username: ' Ali@ZEngineering.IN ',
@@ -1070,6 +1074,117 @@ test('assigning to a non-member is refused with 400 and imports nothing', async 
   assert.equal(countLeads(), 0);
 });
 
+test('failing mailer records link_delivered=false while keeping signup and forgot responses unchanged', async () => {
+  const f = await systemEmailFixture(async () => {
+    throw new Error('550 mailbox unavailable');
+  });
+  assert.equal((await f.admin('put', '/settings/system-email', systemMail)).status, 200);
+  f.db.prepare("UPDATE accounts SET email='active@zengineering.in' WHERE username='team-researcher'").run();
+
+  const invited = await f.admin('post', '/users/invite', {
+    name: 'Undelivered Invitee',
+    email: 'undelivered@zengineering.in',
+    role: 'researcher',
+    project_ids: [],
+  });
+  assert.equal(invited.status, 201, invited.text);
+  assert.equal(invited.body.emailed, false);
+
+  const usersAfterInvite = (await f.admin('get', '/users')).body as Array<{
+    id: number;
+    email: string | null;
+    link_pending: boolean;
+    link_delivered: boolean | null;
+  }>;
+  const inviteeRow = usersAfterInvite.find((u) => u.id === invited.body.id);
+  assert.ok(inviteeRow);
+  assert.equal(inviteeRow.link_pending, true);
+  assert.equal(inviteeRow.link_delivered, false);
+
+  // Copy link replaces the undelivered token with an unemailed one (link_delivered=null).
+  const copied = await f.admin('post', `/users/${invited.body.id}/link`, { deliver: false });
+  assert.equal(copied.status, 200, copied.text);
+  const afterCopy = (
+    (await f.admin('get', '/users')).body as Array<{
+      id: number;
+      link_pending: boolean;
+      link_delivered: boolean | null;
+    }>
+  ).find((u) => u.id === invited.body.id);
+  assert.equal(afterCopy?.link_pending, true);
+  assert.equal(afterCopy?.link_delivered, null);
+
+  // Public signup and forgot keep the exact same 202 body even when delivery fails.
+  const guest = request.agent(f.app);
+  const signup = await guest
+    .post('/api/auth/signup')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Self Signup', email: 'self-fail@zengineering.in' });
+  assert.equal(signup.status, 202, signup.text);
+  assert.deepEqual(signup.body, { ok: true });
+
+  const forgot = await guest
+    .post('/api/auth/forgot')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ email: 'active@zengineering.in' });
+  assert.equal(forgot.status, 202, forgot.text);
+  assert.deepEqual(forgot.body, { ok: true });
+
+  await settle();
+
+  const usersAfterPublic = (await f.admin('get', '/users')).body as Array<{
+    email: string | null;
+    link_pending: boolean;
+    link_delivered: boolean | null;
+  }>;
+  const selfRow = usersAfterPublic.find((u) => u.email === 'self-fail@zengineering.in');
+  assert.ok(selfRow);
+  assert.equal(selfRow.link_pending, true);
+  assert.equal(selfRow.link_delivered, false);
+
+  const forgotRow = usersAfterPublic.find((u) => u.email === 'active@zengineering.in');
+  assert.ok(forgotRow);
+  assert.equal(forgotRow.link_pending, true);
+  assert.equal(forgotRow.link_delivered, false);
+});
+
+test('bulk assign sends one summary notification per assignee and skips self-assignment', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}/leads`;
+  const id1 = (await f.admin('post', base, { name: 'Bulk One' })).body.id as number;
+  const id2 = (await f.admin('post', base, { name: 'Bulk Two' })).body.id as number;
+  const id3 = (await f.admin('post', base, { name: 'Bulk Three' })).body.id as number;
+
+  const bulk = await f.admin('post', `${base}/assign`, {
+    ids: [id1, id2, id3],
+    account_id: f.member1Id,
+  });
+  assert.equal(bulk.status, 200, bulk.text);
+  assert.equal(bulk.body.assigned, 3);
+
+  const notes = f.db
+    .prepare("SELECT lead_id, kind, title FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(f.member1Id) as Array<{ lead_id: number; kind: string; title: string }>;
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].title, 'Team QA assigned you 3 leads in Ownership Project.');
+
+  // Assigning leads to oneself produces no notification.
+  const adminId = (
+    f.db.prepare("SELECT id FROM accounts WHERE username='team-qa'").get() as { id: number }
+  ).id;
+  const selfBulk = await f.admin('post', `${base}/assign`, {
+    ids: [id1, id2],
+    account_id: adminId,
+  });
+  assert.equal(selfBulk.status, 200, selfBulk.text);
+  const selfNotes = f.db
+    .prepare("SELECT id FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(adminId);
+  assert.equal(selfNotes.length, 0);
+});
+
 test('a researcher cannot use assign_to', async () => {
   const f = await ownershipFixture();
   const importBase = `/projects/${f.projectId}/leads/import`;
@@ -1103,4 +1218,115 @@ test('a researcher cannot use assign_to', async () => {
   assert.equal(r4.status, 403, r4.text);
 
   assert.equal(countLeads(), 0);
+});
+
+test('failing mailer records link_delivered=false while keeping signup and forgot responses unchanged', async () => {
+  const f = await systemEmailFixture(async () => {
+    throw new Error('550 mailbox unavailable');
+  });
+  assert.equal((await f.admin('put', '/settings/system-email', systemMail)).status, 200);
+  f.db.prepare("UPDATE accounts SET email='active@zengineering.in' WHERE username='team-researcher'").run();
+
+  const invited = await f.admin('post', '/users/invite', {
+    name: 'Undelivered Invitee',
+    email: 'undelivered@zengineering.in',
+    role: 'researcher',
+    project_ids: [],
+  });
+  assert.equal(invited.status, 201, invited.text);
+  assert.equal(invited.body.emailed, false);
+
+  const usersAfterInvite = (await f.admin('get', '/users')).body as Array<{
+    id: number;
+    email: string | null;
+    link_pending: boolean;
+    link_delivered: boolean | null;
+  }>;
+  const inviteeRow = usersAfterInvite.find((u) => u.id === invited.body.id);
+  assert.ok(inviteeRow);
+  assert.equal(inviteeRow.link_pending, true);
+  assert.equal(inviteeRow.link_delivered, false);
+
+  // Copy link replaces the undelivered token with an unemailed one (link_delivered=null).
+  const copied = await f.admin('post', `/users/${invited.body.id}/link`, { deliver: false });
+  assert.equal(copied.status, 200, copied.text);
+  const afterCopy = (
+    (await f.admin('get', '/users')).body as Array<{
+      id: number;
+      link_pending: boolean;
+      link_delivered: boolean | null;
+    }>
+  ).find((u) => u.id === invited.body.id);
+  assert.equal(afterCopy?.link_pending, true);
+  assert.equal(afterCopy?.link_delivered, null);
+
+  // Public signup and forgot keep the exact same 202 body even when delivery fails.
+  const guest = request.agent(f.app);
+  const signup = await guest
+    .post('/api/auth/signup')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Self Signup', email: 'self-fail@zengineering.in' });
+  assert.equal(signup.status, 202, signup.text);
+  assert.deepEqual(signup.body, { ok: true });
+
+  const forgot = await guest
+    .post('/api/auth/forgot')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ email: 'active@zengineering.in' });
+  assert.equal(forgot.status, 202, forgot.text);
+  assert.deepEqual(forgot.body, { ok: true });
+
+  await settle();
+
+  const usersAfterPublic = (await f.admin('get', '/users')).body as Array<{
+    email: string | null;
+    link_pending: boolean;
+    link_delivered: boolean | null;
+  }>;
+  const selfRow = usersAfterPublic.find((u) => u.email === 'self-fail@zengineering.in');
+  assert.ok(selfRow);
+  assert.equal(selfRow.link_pending, true);
+  assert.equal(selfRow.link_delivered, false);
+
+  const forgotRow = usersAfterPublic.find((u) => u.email === 'active@zengineering.in');
+  assert.ok(forgotRow);
+  assert.equal(forgotRow.link_pending, true);
+  assert.equal(forgotRow.link_delivered, false);
+});
+
+test('bulk assign sends one summary notification per assignee and skips self-assignment', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}/leads`;
+  const id1 = (await f.admin('post', base, { name: 'Bulk One' })).body.id as number;
+  const id2 = (await f.admin('post', base, { name: 'Bulk Two' })).body.id as number;
+  const id3 = (await f.admin('post', base, { name: 'Bulk Three' })).body.id as number;
+
+  const bulk = await f.admin('post', `${base}/assign`, {
+    ids: [id1, id2, id3],
+    account_id: f.member1Id,
+  });
+  assert.equal(bulk.status, 200, bulk.text);
+  assert.equal(bulk.body.assigned, 3);
+
+  const notes = f.db
+    .prepare("SELECT lead_id, kind, title FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(f.member1Id) as Array<{ lead_id: number; kind: string; title: string }>;
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].title, 'Team QA assigned you 3 leads in Ownership Project.');
+
+  // Assigning leads to oneself produces no notification.
+  const adminId = (
+    f.db.prepare("SELECT id FROM accounts WHERE username='team-qa'").get() as { id: number }
+  ).id;
+  const selfBulk = await f.admin('post', `${base}/assign`, {
+    ids: [id1, id2],
+    account_id: adminId,
+  });
+  assert.equal(selfBulk.status, 200, selfBulk.text);
+  const selfNotes = f.db
+    .prepare("SELECT id FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(adminId);
+  assert.equal(selfNotes.length, 0);
 });

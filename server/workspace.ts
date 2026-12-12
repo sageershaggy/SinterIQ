@@ -111,6 +111,26 @@ export function notifyLead(
   );
 }
 
+/** One summary notification when an administrator hands leads to a colleague. */
+export function notifyLeadAssignment(
+  db: DB,
+  project: { id: number; name: string },
+  leadId: number,
+  count: number,
+  assigneeId: number,
+  actorName: string,
+) {
+  if (count <= 0) return;
+  notifyLead(
+    db,
+    project.id,
+    leadId,
+    'assignment',
+    `${actorName} assigned you ${count} ${count === 1 ? 'lead' : 'leads'} in ${project.name}.`,
+    assigneeId,
+  );
+}
+
 export function installWorkspace(
   app: Express,
   db: DB,

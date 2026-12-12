@@ -42,6 +42,7 @@ export interface Account extends User {
   project_ids: number[];
   last_seen_at: string | null;
   link_pending: boolean;
+  link_delivered: boolean | null;
 }
 export interface Rubric {
   summary: string;

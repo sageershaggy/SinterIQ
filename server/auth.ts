@@ -379,7 +379,7 @@ export function installAuth(
         `INSERT INTO accounts (username,name,email,password_hash,role,password_set,created_at)
           VALUES (?,?,?,?,'researcher',0,?)`,
       ).run(email, name, email, unusable, now());
-      audit(db, null, name, 'account.signed_up', 'Signed up with ' + email + '.');
+      audit(db, null, 'self sign-up', 'account.signed_up', 'Signed up with ' + email + '.');
       return linkFor(accountByEmail(email));
     })();
     res.status(202).json(accepted);
@@ -473,15 +473,16 @@ export function installAuth(
     const memberships = db
       .prepare('SELECT account_id,project_id FROM project_members')
       .all() as Array<{ account_id: number; project_id: number }>;
-    const pending = new Set(
-      (
-        db
-          .prepare(
-            'SELECT DISTINCT account_id FROM account_tokens WHERE used_at IS NULL AND expires_at > ?',
-          )
-          .all(Date.now()) as Array<{ account_id: number }>
-      ).map((row) => row.account_id),
-    );
+    const openTokens = new Map<number, boolean | null>();
+    for (const row of db
+      .prepare(
+        'SELECT account_id, delivered FROM account_tokens WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at DESC',
+      )
+      .all(Date.now()) as Array<{ account_id: number; delivered: number | null }>) {
+      if (!openTokens.has(row.account_id)) {
+        openTokens.set(row.account_id, row.delivered === null ? null : Boolean(row.delivered));
+      }
+    }
     res.json(
       accounts.map((account) => ({
         id: account.id,
@@ -494,7 +495,8 @@ export function installAuth(
           .filter((row) => row.account_id === account.id)
           .map((row) => row.project_id),
         last_seen_at: account.last_seen_at,
-        link_pending: pending.has(account.id),
+        link_pending: openTokens.has(account.id),
+        link_delivered: openTokens.get(account.id) ?? null,
       })),
     );
   });
@@ -665,14 +667,16 @@ export function installAuth(
     if (id === req.user.id)
       throw new HttpError(400, 'Change your own password under Your password instead.');
     const account = db
-      .prepare('SELECT id,name,active,removed_at FROM accounts WHERE id=?')
+      .prepare('SELECT id,name,email,active,removed_at FROM accounts WHERE id=?')
       .get(id) as
-      | { id: number; name: string; active: number; removed_at: string | null }
+      | { id: number; name: string; email: string | null; active: number; removed_at: string | null }
       | undefined;
     if (!account) throw new HttpError(404, 'Account not found.');
     if (account.removed_at) throw new HttpError(400, 'This account has been removed.');
     if (!account.active)
       throw new HttpError(400, 'Activate this account before issuing a new password.');
+    if (account.email)
+      throw new HttpError(400, 'Use Send reset link for accounts with an email address.');
     const password = await resetAccountPassword(db, account, req.user.name);
     res.json({ id: account.id, name: account.name, password });
   });

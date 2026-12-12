@@ -431,6 +431,7 @@ test('invite emails a link and assigns projects', async () => {
     assert.deepEqual(row.project_ids, [p1.id]);
     assert.equal(row.last_seen_at, null);
     assert.equal(row.link_pending, true);
+    assert.equal(row.link_delivered, true);
 
     const guest = request.agent(f.app);
     const set = await guest
@@ -446,6 +447,7 @@ test('invite emails a link and assigns projects', async () => {
     assert.ok(activeRow);
     assert.equal(activeRow.status, 'active');
     assert.equal(activeRow.link_pending, false);
+    assert.equal(activeRow.link_delivered, null);
   } finally {
     f.dispose();
   }
@@ -727,6 +729,12 @@ test('remove hides the account, ends sessions, voids links and keeps names on hi
     assert.equal(removedRow.status, 'removed');
     assert.equal(removedRow.link_pending, false);
 
+    // Project list member_count excludes removed accounts.
+    const listedProjects = (await f.admin('get', '/projects')).body as Project[];
+    const listed = listedProjects.find((p) => p.id === project.id);
+    assert.ok(listed);
+    assert.equal(listed.member_count, 0);
+
     // Session is ended and assignment released.
     assert.equal((await memberAgent.get('/api/auth/me')).body.user, null);
     assert.equal((await memberAgent.get('/api/projects')).status, 401);
@@ -857,6 +865,29 @@ test("changing an invited account's email voids its old link and its old address
 
     const newLogin = await signIn(f.app, 'correct@zengineering.in', password);
     assert.equal((await newLogin.agent.get('/api/auth/me')).body.user.id, id);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('generated-password reset is refused for an account that has an email address', async () => {
+  const f = await fixture();
+  try {
+    const researcher = await f.addResearcher('with-email', 'Email Researcher', []);
+    assert.equal(
+      (await f.admin('patch', '/users/' + researcher.id, { email: 'with-email@zengineering.in' }))
+        .status,
+      200,
+    );
+    const before = f.db.prepare('SELECT password_hash FROM accounts WHERE id=?').get(researcher.id);
+    const refused = await f.admin('post', '/users/' + researcher.id + '/password');
+    assert.equal(refused.status, 400, refused.text);
+    assert.match(refused.body.error, /Send reset link/i);
+    assert.deepEqual(
+      f.db.prepare('SELECT password_hash FROM accounts WHERE id=?').get(researcher.id),
+      before,
+    );
+    assert.deepEqual(f.events('account.password_reset'), []);
   } finally {
     f.dispose();
   }

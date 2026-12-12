@@ -16,7 +16,7 @@ import { createMailbox } from './mailbox';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
-import { installWorkspace, notifyLead } from './workspace';
+import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace';
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
@@ -173,7 +173,7 @@ const projectSelect = `SELECT p.*,
   (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind='contacts') preserved_contact_count,
   (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind<>'contacts') preserved_activity_count,
   (SELECT COUNT(*) FROM sources WHERE project_id=p.id) source_count,
-  (SELECT COUNT(*) FROM project_members WHERE project_id=p.id) member_count,
+  (SELECT COUNT(*) FROM project_members m JOIN accounts a ON a.id=m.account_id WHERE m.project_id=p.id AND a.removed_at IS NULL) member_count,
   (SELECT COUNT(*) FROM lead_feedback WHERE project_id=p.id AND applied_version IS NULL) pending_feedback_count,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL) lead_count,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status='QUALIFIED' AND training_version=p.active_version AND qualified_revision=revision AND p.trained_revision=p.revision) qualified_count,
@@ -2589,15 +2589,18 @@ export function createApp(options: {
       );
       for (const lead of found) {
         update.run(accountId, accountId === null ? null : now(), now(), lead.id, project.id);
-        if (accountId !== null)
+      }
+      if (accountId !== null && found.length > 0 && accountId !== user.id) {
+        if (found.length === 1)
           notifyLead(
             db,
             project.id,
-            lead.id,
+            found[0].id,
             'assignment',
-            lead.name + ' was assigned to you for calling.',
+            found[0].name + ' was assigned to you for calling.',
             accountId,
           );
+        else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
       }
       audit(
         db,
