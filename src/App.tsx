@@ -20,7 +20,7 @@ import {
   PhoneCall,
   Trash2,
 } from 'lucide-react';
-import type { Project, User } from '../shared/types';
+import type { Account, Project, User } from '../shared/types';
 import { shortBuild, type BuildInfo } from '../shared/build';
 import {
   defaultNavGroupState,
@@ -148,7 +148,8 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     [menu, setMenu] = useState(false),
     [deleting, setDeleting] = useState<Project | null>(null);
   const [refresh, setRefresh] = useState(0),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [waitingCount, setWaitingCount] = useState(0);
   const project = projects.find((p) => p.id === selected);
   const routeProject =
     route.projectId !== null ? projects.find((p) => p.id === route.projectId) : undefined;
@@ -210,6 +211,26 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       cancelled = true;
     };
   }, [refresh]);
+  useEffect(() => {
+    if (user.role !== 'admin') {
+      setWaitingCount(0);
+      return;
+    }
+    let cancelled = false;
+    api<Account[]>('/users')
+      .then((items) => {
+        if (!cancelled)
+          setWaitingCount(
+            items.filter(
+              (a) => a.role === 'researcher' && a.status === 'active' && a.project_ids.length === 0,
+            ).length,
+          );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [refresh, user.role]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 5000);
@@ -435,6 +456,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             >
               <SettingsIcon size={17} aria-hidden="true" />
               <span>Workspace settings</span>
+              {user.role === 'admin' && waitingCount > 0 && (
+                <span className="nav-count" title="Waiting for a project">
+                  {waitingCount}
+                </span>
+              )}
             </button>
           </nav>
         </div>
@@ -724,6 +750,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   projects={projects}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
+                  onWaitingCount={setWaitingCount}
                 />
               )}
             </Suspense>

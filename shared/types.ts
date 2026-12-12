@@ -35,9 +35,13 @@ export interface User {
   name: string;
   role: 'admin' | 'researcher';
 }
+export type AccountStatus = 'invited' | 'active' | 'revoked' | 'removed';
 export interface Account extends User {
-  active: boolean;
+  email: string | null;
+  status: AccountStatus;
   project_ids: number[];
+  last_seen_at: string | null;
+  link_pending: boolean;
 }
 export interface Rubric {
   summary: string;

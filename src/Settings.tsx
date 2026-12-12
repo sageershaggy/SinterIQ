@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
-  BookOpen,
+  Check,
   CheckCircle2,
+  Copy,
   FolderPlus,
+  Link2,
   LockKeyhole,
   Mail,
+  Pencil,
   Plus,
   ShieldCheck,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type { Account, Project, User } from '../shared/types';
-import { api, json, setSession, type Session } from './api';
+import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
@@ -23,28 +27,52 @@ import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
 
+function lastActive(value: string | null) {
+  if (!value) return 'Never';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return 'Never';
+  const mins = Math.floor((Date.now() - ms) / 60_000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return mins + 'm ago';
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + 'h ago';
+  return date(value);
+}
+
+const statusBadge: Record<Account['status'], { value: string; label: string }> = {
+  active: { value: 'active', label: 'Active' },
+  invited: { value: 'draft', label: 'Invited' },
+  revoked: { value: 'blocked', label: 'Revoked' },
+  removed: { value: 'blocked', label: 'Removed' },
+};
+
 export default function Settings({
   user,
   projects,
   notify,
   onCreateProject,
+  onWaitingCount,
 }: {
   user: User;
   projects: Project[];
   notify: (message: string) => void;
   onCreateProject: () => void;
+  onWaitingCount?: (count: number) => void;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]),
-    [adding, setAdding] = useState(false),
+    [inviting, setInviting] = useState(false),
     [assigning, setAssigning] = useState<Account | null>(null),
+    [editingEmail, setEditingEmail] = useState<Account | null>(null),
+    [removing, setRemoving] = useState<Account | null>(null),
     // Held only until the administrator closes the dialog: the server will not show it again.
-    [issued, setIssued] = useState<{ name: string; password: string } | null>(null);
+    [issued, setIssued] = useState<{ name: string; password: string } | null>(null),
+    [copiedLink, setCopiedLink] = useState<{ name: string; link: string } | null>(null);
   const [busy, setBusy] = useState(''),
     [error, setError] = useState('');
-  const loadUsers = () => api<typeof accounts>('/users').then(setAccounts);
+  const loadUsers = () => api<Account[]>('/users').then(setAccounts);
   useEffect(() => {
     let cancelled = false;
-    (user.role === 'admin' ? api<typeof accounts>('/users') : Promise.resolve([]))
+    (user.role === 'admin' ? api<Account[]>('/users') : Promise.resolve([]))
       .then((users) => {
         if (!cancelled) setAccounts(users);
       })
@@ -54,7 +82,34 @@ export default function Settings({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user.role]);
+
+  const waiting = accounts.filter(
+    (account) =>
+      account.role === 'researcher' &&
+      account.status === 'active' &&
+      account.project_ids.length === 0,
+  );
+  const activeAdminCount = accounts.filter(
+    (account) => account.role === 'admin' && account.status === 'active',
+  ).length;
+
+  useEffect(() => {
+    if (user.role === 'admin') onWaitingCount?.(waiting.length);
+  }, [user.role, waiting.length, onWaitingCount]);
+
+  async function runUserAction(key: string, action: () => Promise<void>) {
+    setBusy(key);
+    setError('');
+    try {
+      await action();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   return (
     <>
       <div className="page-heading">
@@ -70,6 +125,320 @@ export default function Settings({
         <Badge value="ready">{user.role === 'admin' ? 'Administrator' : 'Researcher'}</Badge>
       </div>
       {error && <Alert>{error}</Alert>}
+      {user.role === 'admin' && (
+        <section className="panel team-panel">
+          <div className="section-title">
+            <h2>
+              <Users size={19} />
+              Research team
+            </h2>
+            <button className="button primary" onClick={() => setInviting(true)}>
+              <Plus size={15} />
+              Invite member
+            </button>
+          </div>
+          <p className="muted">
+            A researcher reaches only the projects assigned to them. Administrators reach every
+            project and also manage provider settings, project creation and team access.
+          </p>
+          {waiting.length > 0 && (
+            <div className="team-waiting">
+              <div className="team-waiting-head">
+                <strong>Waiting for a project ({waiting.length})</strong>
+                <span className="muted">
+                  These people have signed in and cannot open any project yet.
+                </span>
+              </div>
+              <div className="team-waiting-list">
+                {waiting.map((account) => (
+                  <div className="team-waiting-item" key={account.id}>
+                    <div>
+                      <strong>{account.name}</strong>
+                      <small className="muted">{account.email || '@' + account.username}</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setAssigning(account)}
+                    >
+                      <FolderPlus size={14} />
+                      Projects
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="table-scroll">
+            <table className="team-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Projects</th>
+                  <th>Last active</th>
+                  <th>Leads (30 days)</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accounts.map((account) => {
+                  const isSelf = account.id === user.id;
+                  const isLastAdmin =
+                    account.role === 'admin' &&
+                    account.status === 'active' &&
+                    activeAdminCount <= 1;
+                  const badge = statusBadge[account.status];
+                  const projectNames = projects
+                    .filter((p) => account.project_ids.includes(p.id))
+                    .map((p) => p.name);
+                  return (
+                    <tr key={account.id}>
+                      <td>
+                        <div className="team-member-cell">
+                          <span className="user-avatar">{initials(account.name)}</span>
+                          <div>
+                            <strong>
+                              {account.name}
+                              {isSelf && <small className="muted"> (you)</small>}
+                            </strong>
+                            {account.username !== account.email && (
+                              <small className="table-subtext">@{account.username}</small>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        {account.email ? (
+                          account.email
+                        ) : (
+                          <span className="muted">No email</span>
+                        )}
+                      </td>
+                      <td>{account.role === 'admin' ? 'Administrator' : 'Researcher'}</td>
+                      <td>
+                        <Badge value={badge.value}>{badge.label}</Badge>
+                        {account.status === 'invited' && !account.link_pending && (
+                          <small className="table-subtext">Link expired</small>
+                        )}
+                      </td>
+                      <td>
+                        {account.role === 'admin' ? (
+                          <span className="muted">Every project</span>
+                        ) : projectNames.length ? (
+                          projectNames.join(', ')
+                        ) : (
+                          <span className="muted">None</span>
+                        )}
+                      </td>
+                      <td title={account.last_seen_at ? new Date(account.last_seen_at).toLocaleString() : undefined}>
+                        {lastActive(account.last_seen_at)}
+                      </td>
+                      <td />
+                      <td>
+                        <div className="team-actions">
+                          {account.role !== 'admin' && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() => setAssigning(account)}
+                            >
+                              <FolderPlus size={14} />
+                              Projects
+                            </button>
+                          )}
+                          {!isSelf && !(account.role === 'admin' && isLastAdmin) && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                runUserAction('role-' + account.id, async () => {
+                                  const nextRole =
+                                    account.role === 'admin' ? 'researcher' : 'admin';
+                                  const result = await api<{ released: number }>(
+                                    '/users/' + account.id,
+                                    { method: 'PATCH', body: json({ role: nextRole }) },
+                                  );
+                                  await loadUsers();
+                                  notify(
+                                    nextRole === 'admin'
+                                      ? account.name + ' is now an administrator.'
+                                      : account.name +
+                                          ' is now a member.' +
+                                          released(result.released),
+                                  );
+                                })
+                              }
+                            >
+                              {account.role === 'admin' ? 'Make member' : 'Make admin'}
+                            </button>
+                          )}
+                          {!isSelf && !(account.status !== 'revoked' && isLastAdmin) && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                runUserAction('active-' + account.id, async () => {
+                                  const restore = account.status === 'revoked';
+                                  const result = await api<{ released: number }>(
+                                    '/users/' + account.id,
+                                    { method: 'PATCH', body: json({ active: restore }) },
+                                  );
+                                  await loadUsers();
+                                  notify(
+                                    restore
+                                      ? 'Account restored.'
+                                      : 'Access revoked and sessions ended.' +
+                                          released(result.released),
+                                  );
+                                })
+                              }
+                            >
+                              {account.status === 'revoked' ? 'Restore' : 'Revoke'}
+                            </button>
+                          )}
+                          {account.status === 'invited' && account.email && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                runUserAction('send-' + account.id, async () => {
+                                  const result = await api<{ emailed: boolean }>(
+                                    '/users/' + account.id + '/link',
+                                    { method: 'POST', body: json({ deliver: true }) },
+                                  );
+                                  await loadUsers();
+                                  notify(
+                                    result.emailed
+                                      ? 'Invite link emailed to ' + account.email + '.'
+                                      : 'Email could not be sent. Use Copy link instead.',
+                                  );
+                                })
+                              }
+                            >
+                              <Mail size={14} />
+                              Send link
+                            </button>
+                          )}
+                          {account.status === 'invited' && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                runUserAction('copy-' + account.id, async () => {
+                                  const result = await api<{ link: string }>(
+                                    '/users/' + account.id + '/link',
+                                    { method: 'POST', body: json({ deliver: false }) },
+                                  );
+                                  await loadUsers();
+                                  setCopiedLink({ name: account.name, link: result.link });
+                                })
+                              }
+                            >
+                              <Link2 size={14} />
+                              Copy link
+                            </button>
+                          )}
+                          {!isSelf && account.status === 'active' && account.email && (
+                            <>
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  runUserAction('reset-link-' + account.id, async () => {
+                                    const result = await api<{ emailed: boolean }>(
+                                      '/users/' + account.id + '/link',
+                                      { method: 'POST', body: json({ deliver: true }) },
+                                    );
+                                    await loadUsers();
+                                    notify(
+                                      result.emailed
+                                        ? 'Reset link emailed to ' + account.email + '.'
+                                        : 'Email could not be sent. Use Copy link instead.',
+                                    );
+                                  })
+                                }
+                              >
+                                <Mail size={14} />
+                                Send reset link
+                              </button>
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  runUserAction('copy-' + account.id, async () => {
+                                    const result = await api<{ link: string }>(
+                                      '/users/' + account.id + '/link',
+                                      { method: 'POST', body: json({ deliver: false }) },
+                                    );
+                                    await loadUsers();
+                                    setCopiedLink({ name: account.name, link: result.link });
+                                  })
+                                }
+                              >
+                                <Link2 size={14} />
+                                Copy link
+                              </button>
+                            </>
+                          )}
+                          {!isSelf && account.status === 'active' && !account.email && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={!!busy}
+                              onClick={() =>
+                                runUserAction('password-' + account.id, async () => {
+                                  const result = await api<{ name: string; password: string }>(
+                                    '/users/' + account.id + '/password',
+                                    { method: 'POST' },
+                                  );
+                                  setIssued({ name: result.name, password: result.password });
+                                })
+                              }
+                            >
+                              <LockKeyhole size={14} />
+                              Reset password
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={!!busy}
+                            onClick={() => setEditingEmail(account)}
+                          >
+                            <Pencil size={14} />
+                            Edit email
+                          </button>
+                          {!isSelf && !isLastAdmin && (
+                            <button
+                              type="button"
+                              className="text-button danger"
+                              disabled={!!busy}
+                              onClick={() => setRemoving(account)}
+                            >
+                              <Trash2 size={14} />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (
@@ -190,109 +559,6 @@ export default function Settings({
         </div>
         <div>
           {user.role === 'admin' && <ExtensionUsage projects={projects} />}
-          <section className="panel" hidden={user.role !== 'admin'}>
-            <div className="section-title">
-              <h2>
-                <Users size={19} />
-                Research team
-              </h2>
-              <button className="button secondary" onClick={() => setAdding(true)}>
-                <Plus size={15} />
-                Add member
-              </button>
-            </div>
-            <p className="muted">
-              A researcher reaches only the projects assigned to them. Administrators reach every
-              project and also manage provider settings, project creation and team access.
-            </p>
-            <div className="team-list">
-              {accounts.map((account) => (
-                <div className="team-member" key={account.id}>
-                  <span className="user-avatar">{account.name[0]}</span>
-                  <div>
-                    <strong>
-                      {account.name}
-                      {account.id === user.id && <small> (you)</small>}
-                    </strong>
-                    <small>
-                      @{account.username} · {account.role} ·{' '}
-                      {account.active ? 'Active' : 'Inactive'}
-                    </small>
-                    {account.role === 'admin' ? (
-                      <small className="assignment-summary">Every project (administrator)</small>
-                    ) : (
-                      <small className="assignment-summary">
-                        {account.project_ids.length
-                          ? projects
-                              .filter((p) => account.project_ids.includes(p.id))
-                              .map((p) => p.name)
-                              .join(', ')
-                          : 'No projects assigned yet'}
-                      </small>
-                    )}
-                  </div>
-                  {account.role !== 'admin' && (
-                    <button className="text-button" onClick={() => setAssigning(account)}>
-                      <FolderPlus size={15} />
-                      Assign projects
-                    </button>
-                  )}
-                  {account.id !== user.id && account.active && (
-                    <button
-                      className="text-button"
-                      disabled={!!busy}
-                      onClick={async () => {
-                        setBusy('users');
-                        setError('');
-                        try {
-                          const result = await api<{ name: string; password: string }>(
-                            '/users/' + account.id + '/password',
-                            { method: 'POST' },
-                          );
-                          setIssued({ name: result.name, password: result.password });
-                        } catch (e) {
-                          setError((e as Error).message);
-                        } finally {
-                          setBusy('');
-                        }
-                      }}
-                    >
-                      <LockKeyhole size={15} />
-                      Reset password
-                    </button>
-                  )}
-                  {account.id !== user.id && (
-                    <button
-                      className="text-button"
-                      disabled={!!busy}
-                      onClick={async () => {
-                        setBusy('users');
-                        setError('');
-                        try {
-                          const result = await api<{ released: number }>('/users/' + account.id, {
-                            method: 'PATCH',
-                            body: json({ active: !account.active }),
-                          });
-                          await loadUsers();
-                          notify(
-                            account.active
-                              ? 'Access removed and sessions revoked.' + released(result.released)
-                              : 'Team member activated.',
-                          );
-                        } catch (e) {
-                          setError((e as Error).message);
-                        } finally {
-                          setBusy('');
-                        }
-                      }}
-                    >
-                      {account.active ? 'Deactivate' : 'Activate'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
           <section className="panel security-panel">
             <ShieldCheck size={26} />
             <h3>Research with accountability.</h3>
@@ -309,14 +575,19 @@ export default function Settings({
           </section>
         </div>
       </div>
-      {adding && (
-        <Modal title="Add a team member" onClose={() => setAdding(false)}>
-          <NewUser
-            onClose={() => setAdding(false)}
-            onCreated={() => {
-              setAdding(false);
+      {inviting && (
+        <Modal title="Invite a team member" onClose={() => setInviting(false)}>
+          <InviteUser
+            projects={projects}
+            onClose={() => setInviting(false)}
+            onInvited={(email, emailed) => {
+              setInviting(false);
               void loadUsers().catch((e) => setError(e.message));
-              notify('Team member created.');
+              notify(
+                emailed
+                  ? 'Invitation emailed to ' + email + '.'
+                  : 'Account created. System email could not send the invite, so use Copy link instead.',
+              );
             }}
           />
         </Modal>
@@ -332,6 +603,42 @@ export default function Settings({
               void loadUsers().catch((e) => setError(e.message));
               notify('Project access updated.' + released(count));
             }}
+          />
+        </Modal>
+      )}
+      {editingEmail && (
+        <Modal title={'Edit email for ' + editingEmail.name} onClose={() => setEditingEmail(null)}>
+          <EditEmail
+            account={editingEmail}
+            onClose={() => setEditingEmail(null)}
+            onSaved={() => {
+              setEditingEmail(null);
+              void loadUsers().catch((e) => setError(e.message));
+              notify('Email address updated.');
+            }}
+          />
+        </Modal>
+      )}
+      {removing && (
+        <Modal title={'Remove ' + removing.name} onClose={() => setRemoving(null)}>
+          <RemoveAccount
+            account={removing}
+            onClose={() => setRemoving(null)}
+            onRemoved={(count) => {
+              const removedName = removing.name;
+              setRemoving(null);
+              void loadUsers().catch((e) => setError(e.message));
+              notify(removedName + ' was removed.' + released(count));
+            }}
+          />
+        </Modal>
+      )}
+      {copiedLink && (
+        <Modal title={'Sign-in link for ' + copiedLink.name} onClose={() => setCopiedLink(null)}>
+          <OneTimeLink
+            name={copiedLink.name}
+            link={copiedLink.link}
+            onClose={() => setCopiedLink(null)}
           />
         </Modal>
       )}
@@ -437,22 +744,45 @@ function AssignProjects({
     </form>
   );
 }
-function NewUser({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [error, setError] = useState(''),
+function InviteUser({
+  projects,
+  onClose,
+  onInvited,
+}: {
+  projects: Project[];
+  onClose: () => void;
+  onInvited: (email: string, emailed: boolean) => void;
+}) {
+  const [name, setName] = useState(''),
+    [email, setEmail] = useState(''),
+    [role, setRole] = useState<'researcher' | 'admin'>('researcher'),
+    [selected, setSelected] = useState<number[]>([]),
+    [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const toggle = (id: number) =>
+    setSelected((current) =>
+      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+    );
   return (
     <form
       className="form-stack"
       onSubmit={async (e) => {
         e.preventDefault();
-        const data = Object.fromEntries(new FormData(e.currentTarget));
         setBusy(true);
         setError('');
         try {
-          await api('/users', { method: 'POST', body: json(data) });
-          onCreated();
-        } catch (e) {
-          setError((e as Error).message);
+          const result = await api<{ id: number; emailed: boolean }>('/users/invite', {
+            method: 'POST',
+            body: json({
+              name,
+              email,
+              role,
+              project_ids: role === 'admin' ? [] : selected,
+            }),
+          });
+          onInvited(email.trim().toLowerCase(), result.emailed);
+        } catch (err) {
+          setError((err as Error).message);
         } finally {
           setBusy(false);
         }
@@ -460,46 +790,225 @@ function NewUser({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
     >
       <label>
         Full name
-        <input name="name" required maxLength={120} autoFocus />
+        <input
+          name="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+          maxLength={120}
+          autoFocus
+        />
       </label>
       <label>
-        Username
+        Email address
         <input
-          name="username"
+          name="email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
           required
-          minLength={3}
-          maxLength={60}
-          pattern="[a-zA-Z0-9._-]+"
+          maxLength={254}
           autoComplete="off"
         />
-      </label>
-      <label>
-        Initial password
-        <input
-          name="password"
-          type="password"
-          required
-          minLength={15}
-          maxLength={128}
-          autoComplete="new-password"
-        />
+        <small>Any email domain is allowed when an administrator sends the invitation.</small>
       </label>
       <label>
         Role
-        <select name="role">
+        <select
+          name="role"
+          value={role}
+          onChange={(e) => setRole(e.target.value as 'researcher' | 'admin')}
+        >
           <option value="researcher">Researcher</option>
           <option value="admin">Administrator</option>
         </select>
       </label>
+      {role === 'researcher' && projects.length > 0 && (
+        <div className="form-stack">
+          <span className="muted">Projects</span>
+          <div className="assignment-list">
+            {projects.map((project) => (
+              <label className="checkbox-label" key={project.id}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(project.id)}
+                  onChange={() => toggle(project.id)}
+                />
+                <span>
+                  <strong>{project.name}</strong>
+                  <small>
+                    {project.lead_count} leads · {project.source_count} sources
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       {error && <Alert>{error}</Alert>}
       <div className="form-actions">
         <button className="button secondary" type="button" onClick={onClose}>
           Cancel
         </button>
         <button className="button primary" disabled={busy}>
-          {busy ? <Spinner /> : 'Create team member'}
+          {busy ? <Spinner text="Sending…" /> : 'Send invitation'}
         </button>
       </div>
     </form>
+  );
+}
+function EditEmail({
+  account,
+  onClose,
+  onSaved,
+}: {
+  account: Account;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [email, setEmail] = useState(account.email || ''),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="form-stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+          await api('/users/' + account.id, {
+            method: 'PATCH',
+            body: json({ email }),
+          });
+          onSaved();
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {error && <Alert>{error}</Alert>}
+      <label>
+        Email address
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          maxLength={254}
+          autoFocus
+        />
+        <small>Used for sign-in and password reset links.</small>
+      </label>
+      <div className="form-actions">
+        <button type="button" className="button secondary" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="button primary" disabled={busy || !email.trim()}>
+          {busy ? <Spinner text="Saving…" /> : 'Save email'}
+        </button>
+      </div>
+    </form>
+  );
+}
+function RemoveAccount({
+  account,
+  onClose,
+  onRemoved,
+}: {
+  account: Account;
+  onClose: () => void;
+  onRemoved: (releasedCount: number) => void;
+}) {
+  const [typed, setTyped] = useState(''),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  const matches = typed.trim() === account.name.trim();
+  return (
+    <form
+      className="form-stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!matches || busy) return;
+        setBusy(true);
+        setError('');
+        try {
+          const result = await api<{ released: number }>('/users/' + account.id, {
+            method: 'DELETE',
+          });
+          onRemoved(result.released);
+        } catch (err) {
+          setError((err as Error).message);
+          setBusy(false);
+        }
+      }}
+    >
+      {error && <Alert>{error}</Alert>}
+      <p className="muted">
+        Removing {account.name} ends their sessions, voids open links and returns any assigned leads
+        to the calling pool. Their name stays on past calls, reviews and audit history, and their
+        email address stays reserved.
+      </p>
+      <label>
+        Type {account.name} to confirm
+        <input
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          autoComplete="off"
+          autoFocus
+        />
+      </label>
+      <div className="form-actions">
+        <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button className="button danger" disabled={!matches || busy}>
+          {busy ? <Spinner text="Removing…" /> : 'Remove account'}
+        </button>
+      </div>
+    </form>
+  );
+}
+function OneTimeLink({
+  name,
+  link,
+  onClose,
+}: {
+  name: string;
+  link: string;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="form-stack">
+      <label>
+        One-time link
+        <input value={link} readOnly onFocus={(e) => e.target.select()} />
+        <small>
+          Share this link with {name}. It works once and cannot be shown again. Issuing another link
+          voids earlier ones.
+        </small>
+      </label>
+      <div className="form-actions">
+        <button type="button" className="button secondary" onClick={copy}>
+          {copied ? <Check size={16} /> : <Copy size={16} />}
+          {copied ? 'Copied' : 'Copy link'}
+        </button>
+        <button className="button primary" onClick={onClose}>
+          <CheckCircle2 size={16} />
+          Done
+        </button>
+      </div>
+    </div>
   );
 }

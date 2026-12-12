@@ -106,8 +106,9 @@ separate **System email**:
   navigation, settings or extension panel. It refreshes on window focus so access shows up
   without signing in again.
 - The server is already safe (unassigned projects answer 404). This screen is presentation only.
-- Administrators get a notification when someone new sets their password ("<name> joined —
-  assign a project"), using the existing `notifications` table.
+- Administrators see active researchers with no projects in a "Waiting for a project" group at
+  the top of the Team page (with its count in the Settings nav), because notifications are
+  project-scoped and this person has none.
 
 ### 6. Team page (admin) — controlling users
 

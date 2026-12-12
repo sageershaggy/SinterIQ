@@ -4,7 +4,9 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   emailDomainAllowed,
+  issueLink,
   linkOrigin,
+  linkUrl,
   normalizeEmail,
   redeemLink,
   sendAccountLink,
@@ -14,7 +16,7 @@ import {
 import { audit, hash, now, type DB, type Secrets } from './database';
 import type { Send } from './email';
 import { credentialsSchema, HttpError, requiredText } from './validation';
-import type { User } from '../shared/types';
+import type { AccountStatus, User } from '../shared/types';
 
 declare global {
   namespace Express {
@@ -126,6 +128,42 @@ export function adminOnly(req: Request, _res: Response, next: NextFunction) {
   if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
   next();
 }
+const LAST_SEEN_WINDOW = 5 * 60_000;
+function accountStatus(row: {
+  removed_at: string | null;
+  active: number;
+  password_set: number;
+}): AccountStatus {
+  if (row.removed_at) return 'removed';
+  if (!row.active) return 'revoked';
+  if (!row.password_set) return 'invited';
+  return 'active';
+}
+/**
+ * Refuses any change that would leave the workspace without an active, non-removed administrator.
+ * Applies regardless of who is acting; self-demote, self-revoke and self-remove are also refused.
+ */
+export function lastAdminGuard(db: DB, targetId: number) {
+  const target = db
+    .prepare('SELECT role,active,removed_at,password_set FROM accounts WHERE id=?')
+    .get(targetId) as
+    | { role: string; active: number; removed_at: string | null; password_set: number }
+    | undefined;
+  if (
+    !target ||
+    target.role !== 'admin' ||
+    !target.active ||
+    target.removed_at ||
+    !target.password_set
+  )
+    return;
+  const { n } = db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM accounts WHERE role='admin' AND active=1 AND removed_at IS NULL AND password_set=1",
+    )
+    .get() as { n: number };
+  if (n <= 1) throw new HttpError(400, 'Keep at least one active administrator.');
+}
 /**
  * A calling assignment never outlives the access it was granted under. Only an account that can
  * reach a project may be given one, so when that access goes away the lead returns to the pool
@@ -223,13 +261,18 @@ export function installAuth(
     if (/^[a-f0-9]{64}$/.test(token)) {
       const row = db
         .prepare(
-          'SELECT a.id,a.username,a.name,a.role,s.csrf_token FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND a.active=1',
+          'SELECT a.id,a.username,a.name,a.role,a.last_seen_at,s.csrf_token FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND a.active=1 AND a.removed_at IS NULL',
         )
-        .get(hash(token), Date.now()) as (User & { csrf_token: string }) | undefined;
+        .get(hash(token), Date.now()) as
+        | (User & { last_seen_at: string | null; csrf_token: string })
+        | undefined;
       if (row) {
         req.user = publicUser(row);
         req.csrfToken = row.csrf_token;
         req.sessionHash = hash(token);
+        const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : NaN;
+        if (!Number.isFinite(seen) || Date.now() - seen > LAST_SEEN_WINDOW)
+          db.prepare('UPDATE accounts SET last_seen_at=? WHERE id=?').run(now(), row.id);
       }
     }
     next();
@@ -402,20 +445,48 @@ export function installAuth(
     })();
     res.json(createSession(res, req.user, remembered));
   });
-  app.get('/api/users', adminOnly, (_req, res) => {
+  app.get('/api/users', adminOnly, (req, res) => {
+    const includeRemoved = req.query.include_removed === '1';
     const accounts = db
-      .prepare('SELECT id,username,name,role,active FROM accounts ORDER BY id')
-      .all() as Array<User & { active: number }>;
+      .prepare(
+        'SELECT id,username,name,email,role,active,removed_at,password_set,last_seen_at FROM accounts' +
+          (includeRemoved ? '' : ' WHERE removed_at IS NULL') +
+          ' ORDER BY id',
+      )
+      .all() as Array<
+      User & {
+        email: string | null;
+        active: number;
+        removed_at: string | null;
+        password_set: number;
+        last_seen_at: string | null;
+      }
+    >;
     const memberships = db
       .prepare('SELECT account_id,project_id FROM project_members')
       .all() as Array<{ account_id: number; project_id: number }>;
+    const pending = new Set(
+      (
+        db
+          .prepare(
+            'SELECT DISTINCT account_id FROM account_tokens WHERE used_at IS NULL AND expires_at > ?',
+          )
+          .all(Date.now()) as Array<{ account_id: number }>
+      ).map((row) => row.account_id),
+    );
     res.json(
       accounts.map((account) => ({
-        ...account,
-        active: Boolean(account.active),
+        id: account.id,
+        username: account.username,
+        name: account.name,
+        email: account.email,
+        role: account.role,
+        status: accountStatus(account),
         project_ids: memberships
           .filter((row) => row.account_id === account.id)
           .map((row) => row.project_id),
+        last_seen_at: account.last_seen_at,
+        link_pending: pending.has(account.id),
       })),
     );
   });
@@ -426,9 +497,13 @@ export function installAuth(
       .object({ project_ids: z.array(z.number().int().positive()).max(200) })
       .strict()
       .parse(req.body);
-    const account = db.prepare('SELECT id,name,role FROM accounts WHERE id=?').get(id) as
-      { id: number; name: string; role: User['role'] } | undefined;
+    const account = db
+      .prepare('SELECT id,name,role,removed_at FROM accounts WHERE id=?')
+      .get(id) as
+      | { id: number; name: string; role: User['role']; removed_at: string | null }
+      | undefined;
     if (!account) throw new HttpError(404, 'Account not found.');
+    if (account.removed_at) throw new HttpError(400, 'This account has been removed.');
     const wanted = [...new Set(input.project_ids)];
     let released = 0;
     db.transaction(() => {
@@ -459,12 +534,106 @@ export function installAuth(
     })();
     res.json({ id, project_ids: wanted, released });
   });
+  app.post('/api/users/invite', adminOnly, async (req, res) => {
+    const input = z
+      .object({
+        name: requiredText(120),
+        email: z.string().max(320),
+        role: z.enum(['admin', 'researcher']).default('researcher'),
+        project_ids: z.array(z.number().int().positive()).max(200).default([]),
+      })
+      .strict()
+      .parse(req.body);
+    const email = normalizeEmail(input.email);
+    if (!email) throw new HttpError(400, 'Enter a valid email address.');
+    const name = input.name.replace(/\p{Cc}+/gu, ' ').trim();
+    if (!name) throw new HttpError(400, 'Enter a name.');
+    const wanted = [...new Set(input.project_ids)];
+    const unusable = await passwordHash(crypto.randomBytes(32).toString('hex'));
+    const id = db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM accounts WHERE email=? OR username=?').get(email, email))
+        throw new HttpError(409, 'An account with that email address already exists.');
+      for (const projectId of wanted)
+        if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId))
+          throw new HttpError(404, 'Project ' + projectId + ' not found.');
+      const createdId = Number(
+        db
+          .prepare(
+            `INSERT INTO accounts (username,name,email,password_hash,role,password_set,created_at)
+              VALUES (?,?,?,?,?,0,?)`,
+          )
+          .run(email, name, email, unusable, input.role, now()).lastInsertRowid,
+      );
+      const add = db.prepare(
+        'INSERT INTO project_members (project_id,account_id,assigned_by,assigned_at) VALUES (?,?,?,?)',
+      );
+      for (const projectId of wanted) add.run(projectId, createdId, req.user.name, now());
+      audit(db, null, req.user.name, 'account.invited', `${name} (${email}, ${input.role})`);
+      return createdId;
+    })();
+    const emailed = await sendAccountLink(linkContext(req), { id, name, email }, 'invite');
+    res.status(201).json({ id, emailed });
+  });
+  app.post('/api/users/:id/link', adminOnly, resetLimiter, async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const input = z.object({ deliver: z.boolean() }).strict().parse(req.body);
+    const account = db
+      .prepare('SELECT id,name,email,active,removed_at,password_set FROM accounts WHERE id=?')
+      .get(id) as
+      | {
+          id: number;
+          name: string;
+          email: string | null;
+          active: number;
+          removed_at: string | null;
+          password_set: number;
+        }
+      | undefined;
+    if (!account) throw new HttpError(404, 'Account not found.');
+    if (account.removed_at) throw new HttpError(400, 'This account has been removed.');
+    if (!account.active) throw new HttpError(400, 'Restore this account before issuing a link.');
+    const purpose = account.password_set ? 'reset' : 'invite';
+    const ctx = linkContext(req);
+    if (input.deliver) {
+      if (!account.email) throw new HttpError(400, 'Add an email address before sending a link.');
+      const emailed = await sendAccountLink(
+        ctx,
+        { id: account.id, name: account.name, email: account.email },
+        purpose,
+      );
+      audit(
+        db,
+        null,
+        req.user.name,
+        'account.link_sent',
+        `${purpose === 'invite' ? 'Invite' : 'Reset'} link ${emailed ? 'emailed' : 'attempted'} for ${account.name}.`,
+      );
+      res.json({ emailed });
+      return;
+    }
+    if (!ctx.origin)
+      throw new HttpError(400, 'Set the public application origin before generating a sign-in link.');
+    const token = issueLink(db, account.id, purpose);
+    const link = linkUrl(ctx.origin, token);
+    audit(
+      db,
+      null,
+      req.user.name,
+      'account.link_copied',
+      `${purpose === 'invite' ? 'Invite' : 'Reset'} link generated for ${account.name}.`,
+    );
+    res.json({ link });
+  });
   app.post('/api/users', adminOnly, async (req, res) => {
     const input = credentialsSchema
       .extend({ role: z.enum(['admin', 'researcher']) })
       .parse(req.body);
     const encoded = await passwordHash(input.password);
-    if (db.prepare('SELECT 1 FROM accounts WHERE username=?').get(input.username))
+    if (
+      db
+        .prepare('SELECT 1 FROM accounts WHERE username=? OR email=?')
+        .get(input.username, input.username)
+    )
       throw new HttpError(409, 'That username already exists.');
     const id = db
       .prepare(
@@ -487,9 +656,13 @@ export function installAuth(
       .parse(req.body || {});
     if (id === req.user.id)
       throw new HttpError(400, 'Change your own password under Your password instead.');
-    const account = db.prepare('SELECT id,name,active FROM accounts WHERE id=?').get(id) as
-      { id: number; name: string; active: number } | undefined;
+    const account = db
+      .prepare('SELECT id,name,active,removed_at FROM accounts WHERE id=?')
+      .get(id) as
+      | { id: number; name: string; active: number; removed_at: string | null }
+      | undefined;
     if (!account) throw new HttpError(404, 'Account not found.');
+    if (account.removed_at) throw new HttpError(400, 'This account has been removed.');
     if (!account.active)
       throw new HttpError(400, 'Activate this account before issuing a new password.');
     const password = await resetAccountPassword(db, account, req.user.name);
@@ -497,19 +670,126 @@ export function installAuth(
   });
   app.patch('/api/users/:id', adminOnly, (req, res) => {
     const id = z.coerce.number().int().positive().parse(req.params.id);
-    const input = z.object({ active: z.boolean() }).strict().parse(req.body);
-    if (id === req.user.id) throw new HttpError(400, 'You cannot deactivate your own account.');
-    const account = db.prepare('SELECT id,name FROM accounts WHERE id=?').get(id) as
-      { id: number; name: string } | undefined;
-    if (!account) throw new HttpError(404, 'Account not found.');
+    const input = z
+      .object({
+        active: z.boolean().optional(),
+        role: z.enum(['admin', 'researcher']).optional(),
+        email: z.string().max(320).optional(),
+        name: requiredText(120).optional(),
+      })
+      .strict()
+      .refine(
+        (value) =>
+          value.active !== undefined ||
+          value.role !== undefined ||
+          value.email !== undefined ||
+          value.name !== undefined,
+        { message: 'Provide at least one field to update.' },
+      )
+      .parse(req.body);
+    const normalizedEmail =
+      input.email === undefined ? undefined : normalizeEmail(input.email);
+    if (input.email !== undefined && !normalizedEmail)
+      throw new HttpError(400, 'Enter a valid email address.');
+    const cleanName =
+      input.name === undefined ? undefined : input.name.replace(/\p{Cc}+/gu, ' ').trim();
+    if (input.name !== undefined && !cleanName) throw new HttpError(400, 'Enter a name.');
     let released = 0;
     db.transaction(() => {
-      db.prepare('UPDATE accounts SET active=? WHERE id=?').run(Number(input.active), id);
+      const account = db
+        .prepare('SELECT id,username,name,email,role,active,removed_at FROM accounts WHERE id=?')
+        .get(id) as
+        | {
+            id: number;
+            username: string;
+            name: string;
+            email: string | null;
+            role: User['role'];
+            active: number;
+            removed_at: string | null;
+          }
+        | undefined;
+      if (!account) throw new HttpError(404, 'Account not found.');
+      if (account.removed_at) throw new HttpError(400, 'This account has been removed.');
+      if (
+        normalizedEmail !== undefined &&
+        db
+          .prepare('SELECT 1 FROM accounts WHERE id!=? AND (email=? OR username=?)')
+          .get(id, normalizedEmail, normalizedEmail)
+      )
+        throw new HttpError(409, 'An account with that email address already exists.');
+      const revoking = input.active === false && Boolean(account.active);
+      const demoting = input.role === 'researcher' && account.role === 'admin';
+      if (revoking || demoting) lastAdminGuard(db, id);
+      if (id === req.user.id && input.active === false)
+        throw new HttpError(400, 'You cannot deactivate your own account.');
+      if (id === req.user.id && input.role !== undefined && input.role !== account.role)
+        throw new HttpError(400, 'You cannot change your own role.');
+      if (input.active !== undefined) {
+        db.prepare('UPDATE accounts SET active=? WHERE id=?').run(Number(input.active), id);
+        db.prepare('DELETE FROM sessions WHERE account_id=?').run(id);
+        if (!input.active) voidLinks(db, id);
+        audit(db, null, req.user.name, 'account.access_changed', String(id) + ': ' + input.active);
+        // A deactivated account cannot reach any project, not even one it administers.
+        if (!input.active) released += releaseAssignments(db, account, null, req.user.name);
+      }
+      if (input.role !== undefined && input.role !== account.role) {
+        db.prepare('UPDATE accounts SET role=? WHERE id=?').run(input.role, id);
+        audit(
+          db,
+          null,
+          req.user.name,
+          'account.role_changed',
+          `${account.name}: ${account.role} -> ${input.role}`,
+        );
+        if (account.role === 'admin' && input.role === 'researcher' && input.active !== false) {
+          const nonMemberProjects = (
+            db
+              .prepare(
+                `SELECT DISTINCT project_id FROM leads
+                  WHERE assigned_to=?
+                    AND project_id NOT IN (SELECT project_id FROM project_members WHERE account_id=?)`,
+              )
+              .all(id, id) as Array<{ project_id: number }>
+          ).map((row) => row.project_id);
+          released += releaseAssignments(db, account, nonMemberProjects, req.user.name);
+        }
+      }
+      if (normalizedEmail !== undefined && normalizedEmail !== account.email) {
+        db.prepare('UPDATE accounts SET email=? WHERE id=?').run(normalizedEmail, id);
+        audit(db, null, req.user.name, 'account.email_changed', `${account.name}: ${normalizedEmail}`);
+      }
+      if (cleanName !== undefined && cleanName !== account.name) {
+        db.prepare('UPDATE accounts SET name=? WHERE id=?').run(cleanName, id);
+        audit(db, null, req.user.name, 'account.name_changed', `${account.name} -> ${cleanName}`);
+      }
+    })();
+    res.json({ ok: true, released });
+  });
+  app.delete('/api/users/:id', adminOnly, (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    let released = 0;
+    db.transaction(() => {
+      const account = db
+        .prepare('SELECT id,name,role,active,removed_at FROM accounts WHERE id=?')
+        .get(id) as
+        | {
+            id: number;
+            name: string;
+            role: User['role'];
+            active: number;
+            removed_at: string | null;
+          }
+        | undefined;
+      if (!account) throw new HttpError(404, 'Account not found.');
+      if (account.removed_at) throw new HttpError(400, 'This account has already been removed.');
+      lastAdminGuard(db, id);
+      if (id === req.user.id) throw new HttpError(400, 'You cannot remove your own account.');
+      db.prepare('UPDATE accounts SET removed_at=?,active=0 WHERE id=?').run(now(), id);
       db.prepare('DELETE FROM sessions WHERE account_id=?').run(id);
-      if (!input.active) voidLinks(db, id);
-      audit(db, null, req.user.name, 'account.access_changed', String(id) + ': ' + input.active);
-      // A deactivated account cannot reach any project, not even one it administers.
-      if (!input.active) released = releaseAssignments(db, account, null, req.user.name);
+      voidLinks(db, id);
+      released = releaseAssignments(db, account, null, req.user.name);
+      audit(db, null, req.user.name, 'account.removed', account.name + ' removed.');
     })();
     res.json({ ok: true, released });
   });
