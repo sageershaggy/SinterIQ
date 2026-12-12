@@ -430,6 +430,7 @@ export interface EmailSettings {
   copy_to?: string;
   signature: string;
   booking_link?: string;
+  outreach_proof?: string;
   configured: boolean;
   has_password: boolean;
 }

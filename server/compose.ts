@@ -76,17 +76,36 @@ const batchDraftAiSchema = z
     overwrite_existing: z.boolean().default(false),
   })
   .strict();
+/**
+ * How a cold email that gets replies is built (Gong, Reply.io and agency reply-rate data, Dec
+ * 2026): short, about them rather than us, one specific observation, one relevant offer, one
+ * piece of real proof, and a small ask. Shared by drafting, batch drafting and improving.
+ */
+const outreachCraft = [
+  'How to write it:',
+  '1) Open with one specific observation about this company, taken from signal, opportunity, site_health_findings or why_qualified (prefer them in that order). Never open with "I hope you are well", "I am reaching out", "My name is" or an introduction of the sender.',
+  '2) In one sentence, say why that observation matters to them, in their terms (customers, enquiries, bookings, time, cost).',
+  '3) Offer one relevant service tied to that observation, preferring best_service. Never list several services.',
+  '4) If sender_proof is supplied, add one short proof line taken only from it, picking the item closest to this company (same industry, country or problem). Copy client types, numbers and timeframes exactly; never invent, round or combine them. If sender_proof is empty, leave proof out rather than make any up.',
+  '5) End with one low-effort question, such as offering to send a short note, idea or example. Do not ask for a meeting or a call unless the angle is meeting.',
+  'Subject: 2 to 6 words, about them and not us, specific to the observation, no hype, no "introduction" or "quick question".',
+  'Body: 50 to 100 words, 3 to 5 short paragraphs, plain and conversational, like one person writing to another. No bold, no bullet lists, no headings, no exclamation marks, no buzzwords such as "leverage", "synergy" or "cutting-edge".',
+  'For the follow_up angle: add one new useful point or a different angle; never write "just following up" or "bumping this".',
+  'If specific_evidence is false there is nothing verified that is particular to this company: do not pretend to have noticed anything. Write a short, honest note that names their industry and one priority typical for it, and say in "notes" that research on this lead would make the email stronger.',
+].join(' ');
 const batchDraftAiPrompt = [
-  'You write short, credible B2B outreach emails grounded strictly in verified research evidence.',
+  'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
   'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
-  'Rules: if a base_template is provided, preserve its core value proposition and structure while tailoring it specifically to this company using verified facts in company, project, qualification, site_health_findings, signal, and booking_link.',
-  'If no base_template is provided, tailor the message to the requested angle (intro, follow_up, meeting, or weak_website).',
+  'Rules: if a base_template is provided, keep its purpose and any offer it makes, but rewrite it to follow the structure below, tailored to this company using verified facts in company, project, qualification, site_health_findings, signal, sender_proof and booking_link.',
+  'If no base_template is provided, write for the requested angle (intro, follow_up, meeting, or weak_website).',
+  'If custom_instruction is supplied, follow it as long as it does not break the rules on facts.',
+  outreachCraft,
   'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
-  'If booking_link is supplied and fits the angle, include it as a clean link for scheduling a short call.',
-  'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
-  'Never invent metrics, case studies, prices, guarantees, or unverified claims.',
+  'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
+  'Use only these HTML tags: p, br, a.',
+  'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
   'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
-  'Keep it concise (under 160 words), direct, and human. "notes" is one or two sentences summarizing which verified facts were used.',
+  '"notes" is one or two sentences naming the observation and proof used.',
 ].join(' ');
 const suggestionSchema = z.object({
   subject: requiredText(200),
@@ -94,27 +113,30 @@ const suggestionSchema = z.object({
   notes: text(600).default(''),
 });
 const improvePrompt = [
-  'You edit short business outreach emails. Improve the draft for clarity, tone and structure',
-  'while grounding it in the verified research evidence supplied alongside the draft.',
+  'You edit short business outreach emails. Improve the draft so it is more likely to get a reply,',
+  'grounding it in the verified research evidence supplied alongside the draft.',
   'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+  'Keep what the author is offering and asking for; restructure and tighten the wording around it.',
+  outreachCraft,
   'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
   'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote, img.',
   'Keep every <img> tag and every link URL exactly as given.',
-  'Never invent facts, figures, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
+  'Never invent facts, figures, clients, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
   'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
-  'Keep it concise and plain. "notes" is one or two sentences on what you changed.',
+  '"notes" is one or two sentences on what you changed.',
 ].join(' ');
 const draftAiPrompt = [
-  'You write short, credible B2B outreach emails grounded strictly in verified research evidence.',
+  'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
   'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
-  'Rules: tailor the message to the requested angle (intro, follow_up, meeting, or weak_website).',
-  'Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, and booking_link fields.',
-  'Use merge fields such as {{contact_first_name}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
-  'If booking_link is supplied and fits the angle, include it as a clean link for scheduling a short call.',
-  'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
-  'Never invent metrics, case studies, prices, guarantees, or unverified claims.',
+  'Rules: write for the requested angle (intro, follow_up, meeting, or weak_website).',
+  'Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, sender_proof and booking_link fields.',
+  outreachCraft,
+  'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
+  'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
+  'Use only these HTML tags: p, br, a.',
+  'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
   'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
-  'Keep it concise (under 140 words), direct, and human. "notes" is one or two sentences summarizing which verified facts were used.',
+  '"notes" is one or two sentences naming the observation and proof used.',
 ].join(' ');
 
 /**
@@ -125,8 +147,8 @@ export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
   const qual = currentQualificationContext(db, lead);
   const signal = latestAcceptedSignal(db, project.id, lead.id);
   const mailbox = db
-    .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
-    .get(project.id) as { booking_link?: string } | undefined;
+    .prepare('SELECT booking_link,outreach_proof FROM project_mailboxes WHERE project_id=?')
+    .get(project.id) as { booking_link?: string; outreach_proof?: string } | undefined;
   let rubric = project.rubric;
   if (project.active_version) {
     const row = db
@@ -173,8 +195,34 @@ export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
         }
       : null,
     booking_link: (mailbox?.booking_link || '').trim(),
+    // The team's own case studies, results and offers, written by an administrator. The only
+    // proof an email may cite; without it the AI leaves proof out instead of inventing some.
+    sender_proof: (mailbox?.outreach_proof || '').trim(),
+    specific_evidence: hasSpecificEvidence(qual, signal),
   };
 }
+
+/**
+ * Whether anything verified is particular to this company: an accepted signal, a site finding,
+ * an opportunity or a reason it qualified. Without one, a first email can only be generic, so
+ * the composer says so and suggests research first.
+ */
+function hasSpecificEvidence(
+  qual: ReturnType<typeof currentQualificationContext>,
+  signal: ReturnType<typeof latestAcceptedSignal>,
+) {
+  const filled = (value: unknown) =>
+    Array.isArray(value) ? value.length > 0 : typeof value === 'string' && value.trim() !== '';
+  return Boolean(
+    signal ||
+      filled(qual.why_qualified) ||
+      filled(qual.opportunity_summary) ||
+      filled(qual.site_health_findings),
+  );
+}
+
+export const thinEvidenceWarning =
+  'Nothing specific is known about this company yet, so this email is generic. Run research or accept a signal for it first for a stronger first email.';
 
 export function installCompose(
   app: Express,
@@ -498,10 +546,11 @@ export function installCompose(
     const nodes = parseEmailHtml(input.html, { projectId: project.id });
     if (!emailText(nodes).trim())
       throw new HttpError(400, 'Write a first version; the AI improves what is already there.');
+    const evidence = leadEmailEvidence(db, project, lead);
     const raw = await options.generate(getAiConfig(db, secrets), improvePrompt, {
       subject: input.subject,
       html: serializeEmailHtml(nodes),
-      ...leadEmailEvidence(db, project, lead),
+      ...evidence,
       merge_fields: mergeFields,
     });
     const parsed = suggestionSchema.safeParse(raw);
@@ -530,6 +579,7 @@ export function installCompose(
         .slice(0, 200),
       html,
       notes: parsed.data.notes,
+      warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
     });
   });
 
@@ -539,9 +589,10 @@ export function installCompose(
   app.post(lead('/draft-ai'), aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     const input = draftAiSchema.parse(req.body ?? {});
+    const evidence = leadEmailEvidence(db, project, lead);
     const raw = await options.generate(getAiConfig(db, secrets), draftAiPrompt, {
       angle: input.angle,
-      ...leadEmailEvidence(db, project, lead),
+      ...evidence,
       merge_fields: mergeFields,
     });
     const parsed = suggestionSchema.safeParse(raw);
@@ -557,6 +608,7 @@ export function installCompose(
         .slice(0, 200),
       html,
       notes: parsed.data.notes,
+      warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
     });
   });
 
@@ -615,6 +667,7 @@ export function installCompose(
       notes: string;
       draft_revision: number;
       status: 'generated' | 'existing' | 'skipped' | 'failed';
+      warning?: string;
       error?: string;
     }> = [];
 
@@ -676,11 +729,12 @@ export function installCompose(
       }
 
       try {
+        const leadEvidence = leadEmailEvidence(db, project, leadRow);
         const raw = await options.generate(aiConfig, batchDraftAiPrompt, {
           angle: input.angle,
           ...(baseTemplate ? { base_template: baseTemplate } : {}),
           ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
-          ...leadEmailEvidence(db, project, leadRow),
+          ...leadEvidence,
           merge_fields: mergeFields,
         });
         const parsed = suggestionSchema.safeParse(raw);
@@ -741,6 +795,7 @@ export function installCompose(
           notes: parsed.data.notes,
           draft_revision: nextRevision,
           status: 'generated',
+          ...(leadEvidence.specific_evidence ? {} : { warning: thinEvidenceWarning }),
         });
       } catch (err) {
         drafts.push({

@@ -24,6 +24,7 @@ interface BatchDraftItem {
   draft_revision: number;
   status: 'generated' | 'existing' | 'skipped' | 'failed';
   error?: string;
+  warning?: string;
   sent?: boolean;
   send_error?: string;
 }
@@ -342,6 +343,7 @@ export function BulkEmailDrafts({
                     <h3>{active.lead_name}</h3>
                     {active.notes && <small className="muted">{active.notes}</small>}
                   </div>
+                  {active.warning && !active.sent && <Alert>{active.warning}</Alert>}
                   {(active.error || active.send_error) && (
                     <Alert>{active.send_error || active.error}</Alert>
                   )}

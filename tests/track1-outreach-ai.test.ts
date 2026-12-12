@@ -526,3 +526,79 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     f.dispose();
   }
 });
+
+test('AI drafts get the team proof and the outreach structure, and warn when nothing specific is known', async () => {
+  const f = await fixture({
+    onGenerate: (_system, input) =>
+      'angle' in (input as Record<string, unknown>)
+        ? { subject: 'Your booking page', html: '<p>Hi there,</p>', notes: 'Used site health.' }
+        : undefined,
+  });
+  try {
+    const proof = 'Dubai dental clinic: rebuilt booking page, online bookings up 40% in 8 weeks.';
+    const saved = await f.req('put', `/projects/${f.project.id}/mailbox/email`, {
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'sales@agency.example.com',
+      password: 'fake-password',
+      from_name: 'Agency Team',
+      from_email: 'sales@agency.example.com',
+      outreach_proof: proof,
+    });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal(saved.body.outreach_proof, proof);
+    const fetched = await f.req('get', `/projects/${f.project.id}/mailbox/email`);
+    assert.equal(fetched.body.outreach_proof, proof);
+
+    const make = async (name: string) => {
+      const created = await f.req('post', `/projects/${f.project.id}/leads`, {
+        name,
+        website: 'https://' + name.toLowerCase().replace(/\W+/g, '-') + '.example',
+        country: 'UAE',
+      });
+      assert.equal(created.status, 201, created.text);
+      return created.body.id as number;
+    };
+
+    // A qualified lead has verified, company-specific evidence: no warning.
+    const known = await make('Acme Industrial');
+    const qual = await f.req('post', `/projects/${f.project.id}/leads/${known}/qualify`, {});
+    assert.equal(qual.status, 200, qual.text);
+    f.generateCalls.length = 0;
+    const good = await f.req('post', `/projects/${f.project.id}/leads/${known}/email/draft-ai`, {
+      angle: 'intro',
+    });
+    assert.equal(good.status, 200, good.text);
+    assert.equal(good.body.warning, '');
+    const call = f.generateCalls[0]!;
+    const input = call.input as Record<string, unknown>;
+    assert.equal(input.sender_proof, proof);
+    assert.equal(input.specific_evidence, true);
+    assert.match(call.system, /sender_proof/);
+    assert.match(call.system, /specific observation/);
+    assert.doesNotMatch(call.system, /under 140 words/);
+
+    // A lead with nothing researched gets an honest warning to research first.
+    const unknown = await make('Blank Trading');
+    f.generateCalls.length = 0;
+    const thin = await f.req('post', `/projects/${f.project.id}/leads/${unknown}/email/draft-ai`, {
+      angle: 'intro',
+    });
+    assert.equal(thin.status, 200, thin.text);
+    assert.match(thin.body.warning, /Run research/);
+    assert.equal((f.generateCalls[0]!.input as Record<string, unknown>).specific_evidence, false);
+
+    const batch = await f.req('post', `/projects/${f.project.id}/email/draft-ai/batch`, {
+      lead_ids: [known, unknown],
+    });
+    assert.equal(batch.status, 200, batch.text);
+    const byId = new Map(
+      (batch.body.drafts as Array<{ lead_id: number; warning?: string }>).map((d) => [d.lead_id, d]),
+    );
+    assert.equal(byId.get(known)?.warning, undefined);
+    assert.match(byId.get(unknown)?.warning || '', /Run research/);
+  } finally {
+    f.dispose();
+  }
+});
