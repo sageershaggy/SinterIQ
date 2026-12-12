@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, setSession, type Session } from './api';
 import { Brand, Spinner, Alert } from './ui';
 import { Login } from './Login';
+import { SetPassword, SET_PASSWORD_HASH } from './SetPassword';
 import App from './App';
 import { captureHash, type CapturedPost } from '../shared/extension-capture';
 import { claimCapture } from './extensionBridge';
@@ -32,6 +33,11 @@ function Root() {
   const [session, updateSession] = useState<Session | null>(null);
   const [error, setError] = useState('');
   const [capturing, setCapturing] = useState(() => window.location.hash === captureHash);
+  const linkToken = () =>
+    window.location.hash.startsWith(SET_PASSWORD_HASH)
+      ? window.location.hash.slice(SET_PASSWORD_HASH.length)
+      : '';
+  const [passwordToken, setPasswordToken] = useState(linkToken);
   const claimed = useRef<Promise<CapturedPost | null>>(null);
   const claim = useCallback(() => claimed.current ??= claimCapture(), []);
   const loaded = (s: Session) => {
@@ -55,10 +61,22 @@ function Root() {
       const capture = window.location.hash === captureHash;
       if (!capture) claimed.current = null;
       setCapturing(capture);
+      setPasswordToken(linkToken());
     };
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
+  // An emailed link opens this form whether or not someone is already signed in here.
+  if (passwordToken)
+    return (
+      <SetPassword
+        token={passwordToken}
+        onDone={(s) => {
+          setPasswordToken('');
+          loaded(s);
+        }}
+      />
+    );
   if (error)
     return (
       <div className="boot">

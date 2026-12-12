@@ -1,17 +1,56 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Fingerprint, ScanLine } from 'lucide-react';
 import { api, json, type Session } from './api';
 import { Brand, Alert, Spinner } from './ui';
 import './Login.css';
 
-/** Task 5 fills in the sign-up and forgot-password forms. */
 type Mode = 'signin' | 'signup' | 'forgot';
+const HEADINGS: Record<Mode, { title: string; lead: string }> = {
+  signin: { title: 'Sign in', lead: 'Welcome to Innovista Research AI.' },
+  signup: {
+    title: 'Create an account',
+    lead: 'Use your work email. We will send you a link to set your password.',
+  },
+  forgot: {
+    title: 'Reset your password',
+    lead: 'Enter your email. We will send you a link to set a new password.',
+  },
+};
+/** Signup and forgot never say whether an address has an account, so both end the same way. */
+const SENT = 'Check your inbox. If that address can sign up, a link is on its way.';
 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [mode, setMode] = useState<Mode>('signin'),
-    [remember, setRemember] = useState(false);
+    [remember, setRemember] = useState(false),
+    [sent, setSent] = useState(false);
+  const switchTo = (next: Mode) => {
+    setMode(next);
+    setError('');
+    setSent(false);
+  };
+  async function requestLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    const data = new FormData(event.currentTarget);
+    try {
+      await api(mode === 'signup' ? '/auth/signup' : '/auth/forgot', {
+        method: 'POST',
+        body: json(
+          mode === 'signup'
+            ? { name: data.get('name'), email: data.get('email') }
+            : { email: data.get('email') },
+        ),
+      });
+      setSent(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -34,6 +73,111 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
       setBusy(false);
     }
   }
+  return (
+    <LoginShell>
+      <div className="login-card-head">
+        <span className="eyebrow">LET’S GET TO WORK</span>
+        <h2>{HEADINGS[mode].title}</h2>
+        <p className="muted">{HEADINGS[mode].lead}</p>
+      </div>
+      {mode !== 'signin' && sent ? (
+        <div className="login-sent" role="status">
+          <p>{SENT}</p>
+          <button type="button" className="button" onClick={() => switchTo('signin')}>
+            Back to sign in
+          </button>
+        </div>
+      ) : mode !== 'signin' ? (
+        <form onSubmit={requestLink}>
+          {mode === 'signup' && (
+            <label>
+              Name
+              <input name="name" required maxLength={120} autoComplete="name" autoFocus />
+            </label>
+          )}
+          <label>
+            {mode === 'signup' ? 'Work email' : 'Email'}
+            <input
+              name="email"
+              type="email"
+              required
+              maxLength={254}
+              autoComplete="email"
+              autoFocus={mode === 'forgot'}
+            />
+          </label>
+          {error && <Alert>{error}</Alert>}
+          <button className="button primary" disabled={busy}>
+            {busy ? (
+              <Spinner text="Please wait…" />
+            ) : (
+              <>
+                Send link
+                <ArrowRight size={17} aria-hidden="true" />
+              </>
+            )}
+          </button>
+          <div className="login-links">
+            <button type="button" className="text-button" onClick={() => switchTo('signin')}>
+              Back to sign in
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={submit}>
+          <label>
+            Email or username
+            <input name="username" required maxLength={120} autoComplete="username" autoFocus />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              required
+              maxLength={128}
+              autoComplete="current-password"
+            />
+          </label>
+          <div className="login-remember">
+            <label>
+              <input
+                type="checkbox"
+                name="remember"
+                checked={remember}
+                onChange={(event) => setRemember(event.target.checked)}
+              />
+              Keep me signed in for 30 days
+            </label>
+            <small>Leave this off on a shared computer: you are signed out after 12 hours.</small>
+          </div>
+          {error && <Alert>{error}</Alert>}
+          <button className="button primary" disabled={busy}>
+            {busy ? (
+              <Spinner text="Please wait…" />
+            ) : (
+              <>
+                Sign in
+                <ArrowRight size={17} aria-hidden="true" />
+              </>
+            )}
+          </button>
+          <div className="login-links">
+            <button type="button" className="text-button" onClick={() => switchTo('forgot')}>
+              Forgot password?
+            </button>
+            <button type="button" className="text-button" onClick={() => switchTo('signup')}>
+              Create an account
+            </button>
+          </div>
+        </form>
+      )}
+    </LoginShell>
+  );
+}
+
+/** The two-panel page that sign-in and set-password share. */
+export function LoginShell({ children }: { children: ReactNode }) {
   return (
     <div className="login-page">
       <section className="login-story">
@@ -68,73 +212,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           <div className="login-mobile-brand">
             <Brand />
           </div>
-          <div className="login-card-head">
-            <span className="eyebrow">LET’S GET TO WORK</span>
-            <h2>Sign in</h2>
-            <p className="muted">Welcome to Innovista Research AI.</p>
-          </div>
-          {mode !== 'signin' ? (
-            <div>
-              <p className="muted">
-                {mode === 'signup'
-                  ? 'Account sign-up is coming soon.'
-                  : 'Password reset is coming soon.'}
-              </p>
-              <button type="button" className="button" onClick={() => setMode('signin')}>
-                Back to sign in
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={submit}>
-              <label>
-                Email or username
-                <input name="username" required maxLength={120} autoComplete="username" autoFocus />
-              </label>
-              <label>
-                Password
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  maxLength={128}
-                  autoComplete="current-password"
-                />
-              </label>
-              <div className="login-remember">
-                <label>
-                  <input
-                    type="checkbox"
-                    name="remember"
-                    checked={remember}
-                    onChange={(event) => setRemember(event.target.checked)}
-                  />
-                  Keep me signed in for 30 days
-                </label>
-                <small>
-                  Leave this off on a shared computer: you are signed out after 12 hours.
-                </small>
-              </div>
-              {error && <Alert>{error}</Alert>}
-              <button className="button primary" disabled={busy}>
-                {busy ? (
-                  <Spinner text="Please wait…" />
-                ) : (
-                  <>
-                    Sign in
-                    <ArrowRight size={17} aria-hidden="true" />
-                  </>
-                )}
-              </button>
-              <div className="login-links">
-                <button type="button" className="text-button" onClick={() => setMode('forgot')}>
-                  Forgot password?
-                </button>
-                <button type="button" className="text-button" onClick={() => setMode('signup')}>
-                  Create an account
-                </button>
-              </div>
-            </form>
-          )}
+          {children}
           <p className="fine-print">
             Your session is protected. Project access is shared with your workspace team.
           </p>

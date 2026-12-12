@@ -550,7 +550,7 @@ export function createApp(options: {
       );
     },
   });
-  installAuth(app, db, production);
+  installAuth(app, db, production, { secrets, deliver, origin });
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,

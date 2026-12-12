@@ -2,8 +2,18 @@ import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { audit, hash, now, type DB } from './database';
-import { credentialsSchema, HttpError } from './validation';
+import {
+  emailDomainAllowed,
+  linkOrigin,
+  normalizeEmail,
+  redeemLink,
+  sendAccountLink,
+  voidLinks,
+  type LinkContext,
+} from './account-links';
+import { audit, hash, now, type DB, type Secrets } from './database';
+import type { Send } from './email';
+import { credentialsSchema, HttpError, requiredText } from './validation';
 import type { User } from '../shared/types';
 
 declare global {
@@ -60,6 +70,7 @@ export async function resetAccountPassword(
   db.transaction(() => {
     db.prepare('UPDATE accounts SET password_hash=? WHERE id=?').run(encoded, account.id);
     db.prepare('DELETE FROM sessions WHERE account_id=?').run(account.id);
+    voidLinks(db, account.id);
     audit(
       db,
       null,
@@ -147,7 +158,12 @@ function releaseAssignments(
     );
   return released;
 }
-export function installAuth(app: Express, db: DB, production: boolean) {
+export function installAuth(
+  app: Express,
+  db: DB,
+  production: boolean,
+  mail: { secrets: Secrets; deliver: Send; origin: string },
+) {
   const cookieOptions = {
     httpOnly: true,
     sameSite: 'strict' as const,
@@ -278,6 +294,72 @@ export function installAuth(app: Express, db: DB, production: boolean) {
     if (!user || !matches) throw new HttpError(401, 'Invalid username or password.');
     res.json(createSession(res, user, input.remember));
   });
+  const linkContext = (req: Request): LinkContext => ({
+    db,
+    ...mail,
+    origin: linkOrigin(mail.origin, production, req),
+  });
+  interface LinkAccount {
+    id: number;
+    name: string;
+    email: string;
+    active: number;
+    removed_at: string | null;
+    password_set: number;
+  }
+  const accountByEmail = (email: string) =>
+    db
+      .prepare('SELECT id,name,email,active,removed_at,password_set FROM accounts WHERE email=?')
+      .get(email) as LinkAccount | undefined;
+  /** An active account with an email gets a link; an invited one gets its invite again. */
+  const linkFor = (account: LinkAccount | undefined) =>
+    account && account.active && !account.removed_at
+      ? { account, purpose: account.password_set ? ('reset' as const) : ('invite' as const) }
+      : null;
+  // Signup and forgot answer the same whatever the address, so they cannot reveal which
+  // accounts exist. Mail goes out after the answer, so its timing reveals nothing either.
+  const accepted = { ok: true };
+  app.post('/api/auth/signup', limiter, async (req, res) => {
+    const input = z.object({ name: requiredText(120), email: z.string().max(320) }).parse(req.body);
+    // Hashed on every path, so a new account takes no longer to answer than an existing one.
+    const unusable = await passwordHash(crypto.randomBytes(32).toString('hex'));
+    const email = normalizeEmail(input.email);
+    const send = db.transaction(() => {
+      if (!email) return null;
+      const existing = accountByEmail(email);
+      if (existing) return linkFor(existing);
+      // An address that is already someone's username is never given a second account.
+      if (db.prepare('SELECT 1 FROM accounts WHERE username=?').get(email)) return null;
+      if (!emailDomainAllowed(db, email)) return null;
+      const name = input.name.replace(/\p{Cc}+/gu, ' ').trim();
+      db.prepare(
+        `INSERT INTO accounts (username,name,email,password_hash,role,password_set,created_at)
+          VALUES (?,?,?,?,'researcher',0,?)`,
+      ).run(email, name, email, unusable, now());
+      audit(db, null, name, 'account.signed_up', 'Signed up with ' + email + '.');
+      return linkFor(accountByEmail(email));
+    })();
+    res.status(202).json(accepted);
+    if (send) sendAccountLink(linkContext(req), send.account, send.purpose).catch(() => false);
+  });
+  app.post('/api/auth/forgot', limiter, (req, res) => {
+    const input = z.object({ email: z.string().max(320) }).parse(req.body);
+    const email = normalizeEmail(input.email);
+    const send = email ? linkFor(accountByEmail(email)) : null;
+    res.status(202).json(accepted);
+    if (send) sendAccountLink(linkContext(req), send.account, send.purpose).catch(() => false);
+  });
+  app.post('/api/auth/set-password', limiter, async (req, res) => {
+    const input = z
+      .object({
+        token: z.string().max(200),
+        password: z.string().min(15).max(128),
+        remember: z.boolean().default(false),
+      })
+      .parse(req.body);
+    const user = await redeemLink(db, input.token, input.password);
+    res.json(createSession(res, user, input.remember));
+  });
   app.use('/api', (req, _res, next) => {
     if (req.path === '/health') return next();
     if (!req.user) throw new HttpError(401, 'Your session has expired. Please sign in again.');
@@ -316,6 +398,7 @@ export function installAuth(app: Express, db: DB, production: boolean) {
     db.transaction(() => {
       db.prepare('UPDATE accounts SET password_hash=? WHERE id=?').run(encoded, req.user.id);
       db.prepare('DELETE FROM sessions WHERE account_id=?').run(req.user.id);
+      voidLinks(db, req.user.id);
     })();
     res.json(createSession(res, req.user, remembered));
   });
@@ -392,7 +475,7 @@ export function installAuth(app: Express, db: DB, production: boolean) {
     res.status(201).json({ id: Number(id) });
   });
   /**
-   * An account has no email address, so there is no self-service reset: a colleague who forgets
+   * An account without an email address has no self-service reset: a colleague who forgets
    * their password needs an administrator to issue a new one. The server generates it and accepts
    * nothing from the caller, because a supplied value would let an administrator quietly plant a
    * password they know on someone else's account. It is in this one response and nowhere else.
@@ -423,6 +506,7 @@ export function installAuth(app: Express, db: DB, production: boolean) {
     db.transaction(() => {
       db.prepare('UPDATE accounts SET active=? WHERE id=?').run(Number(input.active), id);
       db.prepare('DELETE FROM sessions WHERE account_id=?').run(id);
+      if (!input.active) voidLinks(db, id);
       audit(db, null, req.user.name, 'account.access_changed', String(id) + ': ' + input.active);
       // A deactivated account cannot reach any project, not even one it administers.
       if (!input.active) released = releaseAssignments(db, account, null, req.user.name);
