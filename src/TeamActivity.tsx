@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine } from 'lucide-react';
 import { pipelineStatusLabels, pipelineStatuses } from '../shared/crm';
-import { emptyFacets } from '../shared/lead-filters';
+import {
+  UTC_TIME_ZONE,
+  calendarDayInTimeZone,
+  emptyFacets,
+  parseTimeZone,
+  type ParsedTimeZone,
+} from '../shared/lead-filters';
 import {
   qualificationFiltersFor,
   totalCreated,
@@ -16,17 +22,21 @@ import './TeamActivity.css';
 
 type RangePreset = '7' | '30' | '90' | 'custom';
 
-function utcDay(offsetDays = 0): string {
-  const now = new Date();
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + offsetDays),
-  )
-    .toISOString()
-    .slice(0, 10);
+function browserTimeZone(): ParsedTimeZone {
+  try {
+    const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return parseTimeZone(name) ?? UTC_TIME_ZONE;
+  } catch {
+    return UTC_TIME_ZONE;
+  }
 }
 
-function presetDates(days: 7 | 30 | 90): { from: string; to: string } {
-  return { from: utcDay(-(days - 1)), to: utcDay(0) };
+function presetDates(days: 7 | 30 | 90, tz: ParsedTimeZone): { from: string; to: string } {
+  const nowMs = Date.now();
+  return {
+    from: calendarDayInTimeZone(nowMs, tz, -(days - 1)),
+    to: calendarDayInTimeZone(nowMs, tz, 0),
+  };
 }
 
 function formatLastSeen(value: string | null): string {
@@ -49,7 +59,8 @@ const qualificationLabels: Array<{ key: TeamQualificationBucket; label: string }
 ];
 
 export function TeamActivity({ projects }: { projects: Project[] }) {
-  const initial = presetDates(30);
+  const viewerTz = browserTimeZone();
+  const initial = presetDates(30, viewerTz);
   const [preset, setPreset] = useState<RangePreset>('30');
   const [customFrom, setCustomFrom] = useState(initial.from);
   const [customTo, setCustomTo] = useState(initial.to);
@@ -60,7 +71,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
   const range =
     preset === 'custom'
       ? { from: customFrom, to: customTo }
-      : presetDates(Number(preset) as 7 | 30 | 90);
+      : presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
   const invalidCustom =
     preset === 'custom' && Boolean(range.from && range.to && range.from > range.to);
 
@@ -68,6 +79,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
   if (range.from) queryParams.set('from', range.from);
   if (range.to) queryParams.set('to', range.to);
   if (projectId) queryParams.set('project_id', projectId);
+  queryParams.set('tz', viewerTz.raw);
   const queryString = queryParams.toString();
 
   useEffect(() => {
@@ -108,22 +120,32 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
             ...(range.from || range.to
               ? { added: 'CUSTOM' as const, added_from: range.from, added_to: range.to }
               : {}),
+            tz: viewerTz.raw,
           },
-          0,
+          viewerTz.raw,
         );
 
   const ownedHref = (accountId: number) =>
     targetProjectId === null
       ? null
-      : leadsFilterLink(targetProjectId, { ...emptyFacets, assignee: [String(accountId)] }, 0);
+      : leadsFilterLink(
+          targetProjectId,
+          { ...emptyFacets, assignee: [String(accountId)], tz: viewerTz.raw },
+          viewerTz.raw,
+        );
 
   const statusHref = (accountId: number, status: (typeof pipelineStatuses)[number]) =>
     targetProjectId === null
       ? null
       : leadsFilterLink(
           targetProjectId,
-          { ...emptyFacets, assignee: [String(accountId)], lead_status: [status] },
-          0,
+          {
+            ...emptyFacets,
+            assignee: [String(accountId)],
+            lead_status: [status],
+            tz: viewerTz.raw,
+          },
+          viewerTz.raw,
         );
 
   const qualificationHref = (accountId: number, bucket: TeamQualificationBucket) =>
@@ -135,8 +157,9 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
             ...emptyFacets,
             assignee: [String(accountId)],
             qualification: qualificationFiltersFor(bucket),
+            tz: viewerTz.raw,
           },
-          0,
+          viewerTz.raw,
         );
 
   const renderCount = (count: number, href: string | null, label?: string) => {
@@ -184,7 +207,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
             onChange={(e) => {
               const next = e.target.value as RangePreset;
               if (next === 'custom' && preset !== 'custom') {
-                const current = presetDates(Number(preset) as 7 | 30 | 90);
+                const current = presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
                 setCustomFrom(current.from);
                 setCustomTo(current.to);
               }

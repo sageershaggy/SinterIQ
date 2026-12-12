@@ -65,11 +65,7 @@ export function leadLink(
 ) {
   return `#projects/${projectId}/${queue ? 'review' : 'leads'}/${leadId}/${tab}`;
 }
-export function leadsFilterLink(
-  projectId: number,
-  facets: LeadFacets,
-  offsetMinutes?: number,
-) {
-  const query = new URLSearchParams(facetParams(facets, offsetMinutes)).toString();
+export function leadsFilterLink(projectId: number, facets: LeadFacets, tz?: string | number) {
+  const query = new URLSearchParams(facetParams(facets, tz)).toString();
   return `#projects/${projectId}/leads` + (query ? '?' + query : '');
 }

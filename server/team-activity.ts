@@ -3,11 +3,16 @@ import { z } from 'zod';
 import { adminOnly } from './auth';
 import { pipelineStatusSql } from './crm';
 import type { DB } from './database';
-import { joinedQualificationStateSql } from './lead-filters';
+import { joinedQualificationStateSql, tzSchema } from './lead-filters';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { pipelineStatusLabels, pipelineStatuses } from '../shared/crm';
 import { csvCell } from '../shared/csv';
-import type { QualificationState } from '../shared/lead-filters';
+import {
+  UTC_TIME_ZONE,
+  calendarDayInTimeZone,
+  dayStartIsoInTimeZone,
+  type QualificationState,
+} from '../shared/lead-filters';
 import {
   qualificationStateBucket,
   totalCreated,
@@ -18,34 +23,28 @@ const querySchema = z.object({
   from: calendarDay.optional(),
   to: calendarDay.optional(),
   project_id: z.string().optional(),
+  tz: z.string().optional(),
 });
 
-function formatUtcDay(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function nextUtcDay(day: string): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return formatUtcDay(new Date(Date.UTC(y, m - 1, d + 1)));
-}
-
 function resolveRange(input: z.infer<typeof querySchema>, nowMs = Date.now()) {
+  const tzParsed = tzSchema.safeParse(input.tz);
+  const tz = tzParsed.success ? tzParsed.data : UTC_TIME_ZONE;
   let from = input.from;
   let to = input.to;
   if (!from && !to) {
-    const today = new Date(nowMs);
-    const y = today.getUTCFullYear();
-    const m = today.getUTCMonth();
-    const d = today.getUTCDate();
-    to = formatUtcDay(new Date(Date.UTC(y, m, d)));
-    // 30 inclusive calendar days ending today.
-    from = formatUtcDay(new Date(Date.UTC(y, m, d - 29)));
+    to = calendarDayInTimeZone(nowMs, tz, 0);
+    // 30 inclusive calendar days ending today in the requested timezone.
+    from = calendarDayInTimeZone(nowMs, tz, -29);
   }
   if (from && to && from > to) {
     throw new HttpError(400, 'The end date cannot be earlier than the start date.');
   }
-  const fromIso = from ? from + 'T00:00:00.000Z' : null;
-  const toExclusiveIso = to ? nextUtcDay(to) + 'T00:00:00.000Z' : null;
+  const dayStart = (day: string, offsetDays: number) => {
+    const [y, m, d] = day.split('-').map(Number);
+    return dayStartIsoInTimeZone(y, m, d, tz, offsetDays);
+  };
+  const fromIso = from ? dayStart(from, 0) : null;
+  const toExclusiveIso = to ? dayStart(to, 1) : null;
   const projectId = input.project_id ? positiveId(input.project_id) : null;
   return { from, to, fromIso, toExclusiveIso, projectId };
 }

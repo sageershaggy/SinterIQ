@@ -7,6 +7,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import type { Generate } from '../server/ai';
 import { recordExtensionCapture } from '../server/extension-usage';
+import { emptyFacets, facetParams, parseFacetParams } from '../shared/lead-filters';
 import type { TeamActivityRow } from '../shared/team-activity';
 
 const noAi: Generate = async () => {
@@ -455,4 +456,104 @@ test('csv neutralises formulas', async () => {
     res.text.includes('"\'=HYPERLINK(""https://evil.example"",""click"")"'),
     'Expected formula-prefixed cell in CSV:\n' + res.text,
   );
+});
+
+test('counts ranged days in the requested IANA timezone and aligns with lead-list drill-down', async () => {
+  const f = await activityFixture();
+  const base = `/projects/${f.project1Id}`;
+
+  // 2026-12-01T20:00:00Z is 2026-12-02 01:30 in Asia/Kolkata (+05:30), still Dec 1 in UTC.
+  const created = await f.member1.call('post', `${base}/leads`, { name: 'IST Boundary Co' });
+  assert.equal(created.status, 201, created.text);
+  f.db
+    .prepare('UPDATE leads SET created_at=? WHERE id=?')
+    .run('2026-12-01T20:00:00Z', created.body.id);
+
+  const istRes = await f.admin(
+    'get',
+    '/admin/team-activity?from=2026-12-02&to=2026-12-02&tz=Asia/Kolkata',
+  );
+  assert.equal(istRes.status, 200, istRes.text);
+  assert.equal(f.rowFor(istRes.body as TeamActivityRow[], f.member1.id).created.manual, 1);
+
+  const utcRes = await f.admin('get', '/admin/team-activity?from=2026-12-02&to=2026-12-02');
+  assert.equal(utcRes.status, 200, utcRes.text);
+  assert.equal(f.rowFor(utcRes.body as TeamActivityRow[], f.member1.id).created.manual, 0);
+
+  // CSV export honours the same tz query param.
+  const csvIst = await f.admin(
+    'get',
+    '/admin/team-activity.csv?from=2026-12-02&to=2026-12-02&tz=Asia/Kolkata',
+  );
+  assert.equal(csvIst.status, 200, csvIst.text);
+  const aliceLine = csvIst.text.split(/\r?\n/).find((line) => line.includes('Alice Researcher'));
+  assert.ok(aliceLine, 'Expected Alice Researcher in CSV');
+  assert.ok(aliceLine.startsWith('"Alice Researcher","1",'), aliceLine);
+
+  // Drill-down link round-trips through facetParams -> parseFacetParams -> lead list API.
+  const drillFacets = {
+    ...emptyFacets,
+    creator: [String(f.member1.id)],
+    added: 'CUSTOM' as const,
+    added_from: '2026-12-02',
+    added_to: '2026-12-02',
+    tz: 'Asia/Kolkata',
+  };
+  const parsed = parseFacetParams(new URLSearchParams(facetParams(drillFacets)).toString());
+  assert.deepEqual(parsed, drillFacets);
+  const listQuery = new URLSearchParams(facetParams(parsed)).toString();
+  const listRes = await f.admin('get', `${base}/leads?${listQuery}`);
+  assert.equal(listRes.status, 200, listRes.text);
+  assert.deepEqual(
+    (listRes.body.leads as Array<{ name: string }>).map((lead) => lead.name),
+    ['IST Boundary Co'],
+  );
+});
+
+test('invalid tz on team-activity falls back to UTC without error', async () => {
+  const f = await activityFixture();
+  const base = `/projects/${f.project1Id}`;
+
+  const created = await f.member1.call('post', `${base}/leads`, { name: 'UTC Fallback Co' });
+  assert.equal(created.status, 201, created.text);
+  f.db
+    .prepare('UPDATE leads SET created_at=? WHERE id=?')
+    .run('2026-12-01T20:00:00Z', created.body.id);
+
+  for (const badTz of ['Mars/Olympus', '900', 'not a zone']) {
+    const res = await f.admin(
+      'get',
+      `/admin/team-activity?from=2026-12-02&to=2026-12-02&tz=${encodeURIComponent(badTz)}`,
+    );
+    assert.equal(res.status, 200, `${badTz}: ${res.text}`);
+    assert.equal(f.rowFor(res.body as TeamActivityRow[], f.member1.id).created.manual, 0);
+
+    const dec1Res = await f.admin(
+      'get',
+      `/admin/team-activity?from=2026-12-01&to=2026-12-01&tz=${encodeURIComponent(badTz)}`,
+    );
+    assert.equal(dec1Res.status, 200, `${badTz}: ${dec1Res.text}`);
+    assert.equal(f.rowFor(dec1Res.body as TeamActivityRow[], f.member1.id).created.manual, 1);
+  }
+});
+
+test('facetParams and parseFacetParams round-trip creator, assignee, status, added, from, to and tz', () => {
+  const facets = {
+    ...emptyFacets,
+    creator: ['7'],
+    assignee: ['12'],
+    lead_status: ['CONTACTED' as const],
+    added: 'CUSTOM' as const,
+    added_from: '2026-12-01',
+    added_to: '2026-12-02',
+    tz: 'Asia/Kolkata',
+  };
+  const encoded = new URLSearchParams(facetParams(facets)).toString();
+  assert.deepEqual(parseFacetParams(encoded), facets);
+
+  // Invalid tz is dropped while valid facets are preserved.
+  const withInvalidTz = parseFacetParams(
+    'creator=7&assignee=12&lead_status=CONTACTED&added=CUSTOM&added_from=2026-12-01&added_to=2026-12-02&tz=Invalid/Zone',
+  );
+  assert.deepEqual(withInvalidTz, { ...facets, tz: '' });
 });

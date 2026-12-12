@@ -454,7 +454,7 @@ export function LeadFilterChips({
     chips.push({
       key: 'added',
       label: 'Added: ' + addedLabel(facets),
-      onRemove: () => onChange({ ...facets, added: '', added_from: '', added_to: '' }),
+      onRemove: () => onChange({ ...facets, added: '', added_from: '', added_to: '', tz: '' }),
     });
   if (facets.sort !== emptyFacets.sort)
     chips.push({

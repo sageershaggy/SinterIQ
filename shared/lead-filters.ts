@@ -255,6 +255,8 @@ export interface LeadFacets {
   /** YYYY-MM-DD, inclusive, in the viewer's time zone. Used when added is CUSTOM. */
   added_from: string;
   added_to: string;
+  /** Optional validated timezone (IANA name or UTC offset minutes) carried across URLs. */
+  tz: string;
   sort: LeadSort;
 }
 export const emptyFacets: LeadFacets = {
@@ -275,6 +277,7 @@ export const emptyFacets: LeadFacets = {
   added: '',
   added_from: '',
   added_to: '',
+  tz: '',
   sort: 'updated',
 };
 export const listFacets = [
@@ -308,13 +311,137 @@ export function activeFacetCount(facets: LeadFacets) {
   return listFacets.reduce((total, key) => total + facets[key].length, 0) + (facets.added ? 1 : 0);
 }
 
+export type ParsedTimeZone =
+  | { kind: 'offset'; minutes: number; raw: string }
+  | { kind: 'iana'; zone: string; raw: string };
+
+export const UTC_TIME_ZONE: ParsedTimeZone = { kind: 'iana', zone: 'UTC', raw: 'UTC' };
+
+const tzOffsetPattern = /^-?\d+$/;
+const ianaNamePattern = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
+
+/**
+ * Validates a timezone query value: either an integer UTC offset in minutes (-840..840, east
+ * positive) or a valid IANA timezone name (e.g. "Asia/Kolkata", "UTC"). Returns null if invalid.
+ */
+export function parseTimeZone(value: unknown): ParsedTimeZone | null {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < -840 || value > 840) return null;
+    return { kind: 'offset', minutes: value, raw: String(value) };
+  }
+  if (typeof value !== 'string') return null;
+  if (!value || value.trim() !== value || value.length > 100) return null;
+  if (tzOffsetPattern.test(value)) {
+    const minutes = Number(value);
+    if (!Number.isSafeInteger(minutes) || minutes < -840 || minutes > 840) return null;
+    return { kind: 'offset', minutes, raw: String(minutes) };
+  }
+  if (!ianaNamePattern.test(value)) return null;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return { kind: 'iana', zone: value, raw: value };
+  } catch {
+    return null;
+  }
+}
+
+function tzWallClockParts(utcMs: number, zone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(utcMs));
+  const num = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return {
+    year: num('year'),
+    month: num('month'),
+    day: num('day'),
+    hour: num('hour') % 24,
+    minute: num('minute'),
+    second: num('second'),
+  };
+}
+
+function ianaOffsetMs(utcMs: number, zone: string): number {
+  const wholeSecondsMs = Math.floor(utcMs / 1000) * 1000;
+  const p = tzWallClockParts(wholeSecondsMs, zone);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - wholeSecondsMs;
+}
+
+/** Calendar day (year, 1-based month, day) of `nowMs` in `tz`, shifted by `offsetDays`. */
+export function calendarDayPartsInTimeZone(
+  nowMs: number,
+  tz: ParsedTimeZone,
+  offsetDays = 0,
+): { year: number; month: number; day: number } {
+  let y: number;
+  let m: number;
+  let d: number;
+  if (tz.kind === 'offset') {
+    const local = new Date(nowMs + tz.minutes * 60_000);
+    y = local.getUTCFullYear();
+    m = local.getUTCMonth() + 1;
+    d = local.getUTCDate();
+  } else {
+    const p = tzWallClockParts(nowMs, tz.zone);
+    y = p.year;
+    m = p.month;
+    d = p.day;
+  }
+  const shifted = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+  };
+}
+
+/** Formats a calendar day in `tz` as YYYY-MM-DD, optionally shifted by `offsetDays`. */
+export function calendarDayInTimeZone(
+  nowMs: number,
+  tz: ParsedTimeZone,
+  offsetDays = 0,
+): string {
+  const { year, month, day } = calendarDayPartsInTimeZone(nowMs, tz, offsetDays);
+  return (
+    String(year).padStart(4, '0') +
+    '-' +
+    String(month).padStart(2, '0') +
+    '-' +
+    String(day).padStart(2, '0')
+  );
+}
+
+/** UTC ISO timestamp for 00:00:00 on `(year, 1-based month, day)` in `tz`, shifted by `offsetDays`. */
+export function dayStartIsoInTimeZone(
+  year: number,
+  month: number,
+  day: number,
+  tz: ParsedTimeZone,
+  offsetDays = 0,
+): string {
+  const targetUtcMs = Date.UTC(year, month - 1, day + offsetDays);
+  if (tz.kind === 'offset') {
+    return new Date(targetUtcMs - tz.minutes * 60_000).toISOString();
+  }
+  const t1 = targetUtcMs - ianaOffsetMs(targetUtcMs, tz.zone);
+  const t2 = targetUtcMs - ianaOffsetMs(t1, tz.zone);
+  return new Date(t2).toISOString();
+}
+
 /**
  * Query-string pairs for the list and the export. Repeated keys carry the multi-select values.
- * `offsetMinutes` is the viewer's offset east of UTC, so "today" means the viewer's today.
+ * `tz` is an IANA timezone name or UTC offset in minutes east of UTC.
  */
 export function facetParams(
   facets: LeadFacets,
-  offsetMinutes = -new Date().getTimezoneOffset(),
+  tz: string | number = facets.tz || -new Date().getTimezoneOffset(),
 ): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
   for (const key of listFacets) for (const value of facets[key]) pairs.push([key, value]);
@@ -326,7 +453,9 @@ export function facetParams(
       if (facets.added_from) pairs.push(['added_from', facets.added_from]);
       if (facets.added_to) pairs.push(['added_to', facets.added_to]);
     }
-    pairs.push(['tz', String(offsetMinutes)]);
+    pairs.push(['tz', String(tz)]);
+  } else if (facets.tz) {
+    pairs.push(['tz', facets.tz]);
   }
   if (facets.sort !== emptyFacets.sort) pairs.push(['sort', facets.sort]);
   return pairs;
@@ -370,6 +499,8 @@ export function parseFacetParams(query: string): LeadFacets {
     : '';
   const rawFrom = params.get('added_from') ?? '';
   const rawTo = params.get('added_to') ?? '';
+  const rawTz = params.get('tz') ?? '';
+  const tz = parseTimeZone(rawTz)?.raw ?? '';
   const rawSort = params.get('sort') ?? '';
   const sort = (leadSortValues as readonly string[]).includes(rawSort)
     ? (rawSort as LeadSort)
@@ -392,6 +523,7 @@ export function parseFacetParams(query: string): LeadFacets {
     added,
     added_from: added === 'CUSTOM' && isoDay.test(rawFrom) ? rawFrom : '',
     added_to: added === 'CUSTOM' && isoDay.test(rawTo) ? rawTo : '',
+    tz,
     sort,
   };
 }

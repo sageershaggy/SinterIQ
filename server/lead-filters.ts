@@ -11,15 +11,19 @@ import {
   ASSIGNED_TO_ANYONE,
   ASSIGNED_TO_ME,
   UNASSIGNED,
+  UTC_TIME_ZONE,
+  calendarDayPartsInTimeZone,
   callOutcomeStatus,
   callStatuses,
   dateAddedPresets,
+  dayStartIsoInTimeZone,
   emailStatuses,
   fitScoreBands,
   fitScoreValues,
   leadSortValues,
   leadStatuses,
   nextStepFilters,
+  parseTimeZone,
   qualificationFilters,
   researchStatuses,
   type LeadFacetOptions,
@@ -51,6 +55,20 @@ const day = z
     return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
   }, 'That date does not exist.');
 
+/** Validates an optional timezone query param (IANA name or UTC offset minutes in -840..840). */
+export const tzSchema = z
+  .union([z.string(), z.number()])
+  .optional()
+  .transform((value, ctx) => {
+    if (value === undefined || value === '') return UTC_TIME_ZONE;
+    const parsed = parseTimeZone(value);
+    if (!parsed) {
+      ctx.addIssue({ code: 'custom', message: 'Unknown timezone.' });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
 export const leadFacetShape = {
   qualification: many(z.enum(qualificationFilters)),
   score: many(z.enum(fitScoreValues)),
@@ -69,8 +87,8 @@ export const leadFacetShape = {
   added: z.enum(dateAddedPresets).optional(),
   added_from: day.optional(),
   added_to: day.optional(),
-  /** The viewer's offset east of UTC in minutes, so "today" is the viewer's today. */
-  tz: z.coerce.number().int().min(-840).max(840).default(0),
+  /** Viewer timezone (IANA name or offset east of UTC in minutes), so days match the viewer. */
+  tz: tzSchema,
   sort: z.enum(leadSortValues).default('updated'),
 };
 const facetObject = z.object(leadFacetShape);
@@ -85,44 +103,51 @@ function integer(value: number) {
 for (const [outcome, status] of Object.entries(callOutcomeStatus))
   if (!/^[A-Z_]+$/.test(outcome + status)) throw new Error('Unsafe call outcome ' + outcome);
 
-/** A result from an older training version, an older lead revision or unpublished training. */
-export function staleSql(project: Project) {
+function stalePredicate(activeVersionExpr: string, unpublishedExpr: string) {
   return (
     '(l.training_version IS NOT ' +
-    integer(project.active_version ?? 0) +
+    activeVersionExpr +
     ' OR l.qualified_revision IS NOT l.revision' +
-    (project.revision !== project.trained_revision ? ' OR 1' : '') +
+    unpublishedExpr +
     ')'
   );
 }
-/**
- * Mirrors the table badge: a superseded result is "Requalification needed", whatever it said (the
- * badge still shows what it said, marked out of date).
- */
-export function qualificationStateSql(project: Project) {
+
+/** A result from an older training version, an older lead revision or unpublished training. */
+export function staleSql(project: Project) {
+  return stalePredicate(
+    integer(project.active_version ?? 0),
+    project.revision !== project.trained_revision ? ' OR 1' : '',
+  );
+}
+
+function qualificationStateCase(staleExpr: string) {
   return (
     // Disqualified comes first and outranks everything: a person decided this lead by hand, so
     // it is neither raw (it may never have been analysed) nor out of date (no run supersedes a
     // decision). It sits with Not qualified, which is what it is.
     "(CASE WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
     " WHEN l.latest_run_id IS NULL THEN 'RAW' WHEN " +
-    staleSql(project) +
+    staleExpr +
     " THEN 'REQUALIFY' WHEN l.status='QUALIFIED' THEN 'QUALIFIED'" +
     " WHEN l.status='NOT_A_TARGET' THEN 'NOT_QUALIFIED' ELSE 'NEEDS_REVIEW' END)"
   );
+}
+
+/**
+ * Mirrors the table badge: a superseded result is "Requalification needed", whatever it said (the
+ * badge still shows what it said, marked out of date).
+ */
+export function qualificationStateSql(project: Project) {
+  return qualificationStateCase(staleSql(project));
 }
 /**
  * Same partition as qualificationStateSql, evaluated across projects via a joined `projects p`
  * row (for workspace-wide reports such as team activity).
  */
-export const joinedQualificationStateSql =
-  "(CASE WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
-  " WHEN l.latest_run_id IS NULL THEN 'RAW'" +
-  ' WHEN (l.training_version IS NOT COALESCE(p.active_version, 0)' +
-  ' OR l.qualified_revision IS NOT l.revision' +
-  ' OR p.revision IS NOT p.trained_revision)' +
-  " THEN 'REQUALIFY' WHEN l.status='QUALIFIED' THEN 'QUALIFIED'" +
-  " WHEN l.status='NOT_A_TARGET' THEN 'NOT_QUALIFIED' ELSE 'NEEDS_REVIEW' END)";
+export const joinedQualificationStateSql = qualificationStateCase(
+  stalePredicate('COALESCE(p.active_version, 0)', ' OR p.revision IS NOT p.trained_revision'),
+);
 /**
  * A lead's call status, from its assignment and its most recent logged call. The one place it
  * is derived: the Calls screen and anything else that shows a call status should select this.
@@ -221,14 +246,12 @@ export function nextStepSql(project: Project, step: NextStepFilter) {
  */
 export function addedRange(input: LeadFacetInput, nowMs = Date.now()) {
   if (!input.added) return {};
-  const offset = input.tz * 60_000;
-  const local = new Date(nowMs + offset);
-  const start = (y: number, m: number, d: number) =>
-    new Date(Date.UTC(y, m, d) - offset).toISOString();
-  const [y, m, d] = [local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()];
+  const { year: y, month: m, day: d } = calendarDayPartsInTimeZone(nowMs, input.tz);
+  const start = (year: number, month: number, dayNum: number, offsetDays = 0) =>
+    dayStartIsoInTimeZone(year, month, dayNum, input.tz, offsetDays);
   if (input.added === 'TODAY') return { from: start(y, m, d) };
-  if (input.added === '7D') return { from: start(y, m, d - 6) };
-  if (input.added === '30D') return { from: start(y, m, d - 29) };
+  if (input.added === '7D') return { from: start(y, m, d, -6) };
+  if (input.added === '30D') return { from: start(y, m, d, -29) };
   if (!input.added_from && !input.added_to)
     throw new HttpError(400, 'Choose a start or an end date for the custom range.');
   if (input.added_from && input.added_to && input.added_from > input.added_to)
@@ -237,11 +260,11 @@ export function addedRange(input: LeadFacetInput, nowMs = Date.now()) {
   let from: string | undefined, to: string | undefined;
   if (input.added_from) {
     const [fy, fm, fd] = parts(input.added_from);
-    from = start(fy, fm - 1, fd);
+    from = start(fy, fm, fd);
   }
   if (input.added_to) {
     const [ty, tm, td] = parts(input.added_to);
-    to = start(ty, tm - 1, td + 1);
+    to = start(ty, tm, td, 1);
   }
   return { from, to };
 }
