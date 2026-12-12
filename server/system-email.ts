@@ -75,9 +75,10 @@ export async function sendSystemEmail(
   body: string,
   html: string,
 ): Promise<boolean> {
-  const config = getSystemEmail(db, secrets);
-  if (!config) return false;
   try {
+    // Inside the try: decrypting throws when the stored secret cannot be read.
+    const config = getSystemEmail(db, secrets);
+    if (!config) return false;
     await deliver(config, { to, subject, text: body, html, replyTo: config.from_email });
     setLastError(db, '');
     return true;

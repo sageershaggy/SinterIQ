@@ -3071,5 +3071,5 @@ export function createApp(options: {
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
   if (options.runJobs !== false) signalPulls.resume();
-  return { app, db, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
+  return { app, db, secrets, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
 }

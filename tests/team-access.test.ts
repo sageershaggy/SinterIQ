@@ -9,6 +9,7 @@ import type { Generate } from '../server/ai';
 import request from 'supertest';
 import type { Send, SmtpConfig } from '../server/email';
 import { emailDomainAllowed } from '../server/account-links';
+import { sendSystemEmail } from '../server/system-email';
 
 process.env.GEMINI_API_KEY = '';
 process.env.LLM_API_KEY = '';
@@ -212,4 +213,48 @@ test('domain matching is exact', () => {
     'a@zengineering.in@evil.com',
   ])
     assert.equal(emailDomainAllowed(db, bad), false, bad);
+});
+
+test('sendSystemEmail resolves false when the saved password cannot be decrypted', async () => {
+  const f = await systemEmailFixture();
+  await f.admin('put', '/settings/system-email', systemMail);
+  f.db.prepare("UPDATE system_email SET smtp_password='enc:v1:AAAA' WHERE id=1").run();
+  let called = false;
+  const ok = await sendSystemEmail(
+    f.db,
+    f.secrets,
+    async () => {
+      called = true;
+    },
+    'qa@zengineering.in',
+    'Subject',
+    'Body',
+    '<p>Body</p>',
+  );
+  assert.equal(ok, false);
+  assert.equal(called, false);
+  const got = await f.admin('get', '/settings/system-email');
+  assert.ok(got.body.last_error.length > 0);
+});
+
+test('changing the host or account needs a new password, and a first save needs one', async () => {
+  const f = await systemEmailFixture();
+  const first = await f.admin('put', '/settings/system-email', { ...systemMail, password: '' });
+  assert.equal(first.status, 400, first.text);
+  assert.equal((await f.admin('put', '/settings/system-email', systemMail)).status, 200);
+  const host = await f.admin('put', '/settings/system-email', {
+    ...systemMail,
+    host: '9.9.9.9',
+    password: '',
+  });
+  assert.equal(host.status, 400, host.text);
+  const user = await f.admin('put', '/settings/system-email', {
+    ...systemMail,
+    username: 'other@zengineering.in',
+    password: '',
+  });
+  assert.equal(user.status, 400, user.text);
+  const got = await f.admin('get', '/settings/system-email');
+  assert.equal(got.body.host, '8.8.8.8');
+  assert.equal(got.body.username, 'admin@zengineering.in');
 });
