@@ -763,8 +763,18 @@ export function installAuth(
           released += releaseAssignments(db, account, nonMemberProjects, req.user.name);
         }
       }
-      if (normalizedEmail !== undefined && normalizedEmail !== account.email) {
-        db.prepare('UPDATE accounts SET email=? WHERE id=?').run(normalizedEmail, id);
+      const oldEmail = account.email ? normalizeEmail(account.email) : null;
+      if (normalizedEmail !== undefined && normalizedEmail !== oldEmail) {
+        if (oldEmail !== null && normalizeEmail(account.username) === oldEmail) {
+          db.prepare('UPDATE accounts SET email=?,username=? WHERE id=?').run(
+            normalizedEmail,
+            normalizedEmail,
+            id,
+          );
+        } else {
+          db.prepare('UPDATE accounts SET email=? WHERE id=?').run(normalizedEmail, id);
+        }
+        voidLinks(db, id);
         audit(db, null, req.user.name, 'account.email_changed', `${account.name}: ${normalizedEmail}`);
       }
       if (cleanName !== undefined && cleanName !== account.name) {

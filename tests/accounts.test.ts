@@ -799,3 +799,65 @@ test('last_seen_at is set on an authenticated request', async () => {
     f.dispose();
   }
 });
+
+test("changing an invited account's email voids its old link and its old address", async () => {
+  const f = await fixture();
+  try {
+    await f.configureSystemEmail();
+    const invited = await f.admin('post', '/users/invite', {
+      name: 'Typo Invite',
+      email: 'typo@zengineering.in',
+      role: 'researcher',
+      project_ids: [],
+    });
+    assert.equal(invited.status, 201, invited.text);
+    const id = invited.body.id as number;
+    assert.equal(f.mail.length, 1);
+    const oldToken = LINK_RE.exec(f.mail[0].text)?.[1];
+    assert.ok(oldToken, f.mail[0].text);
+
+    const updated = await f.admin('patch', '/users/' + id, { email: ' Correct@ZEngineering.IN ' });
+    assert.equal(updated.status, 200, updated.text);
+
+    // Redeeming the old invite link fails with 400.
+    const oldRedeem = await request
+      .agent(f.app)
+      .post('/api/auth/set-password')
+      .set('X-Requested-With', 'Innovista')
+      .send({ token: oldToken, password: 'Disposable-typo-password-2026' });
+    assert.equal(oldRedeem.status, 400, oldRedeem.text);
+
+    // The account's username and email are now both the new normalized address, with no open link.
+    const row = ((await f.admin('get', '/users')).body as Account[]).find((u) => u.id === id);
+    assert.ok(row);
+    assert.equal(row.email, 'correct@zengineering.in');
+    assert.equal(row.username, 'correct@zengineering.in');
+    assert.equal(row.link_pending, false);
+
+    // Issue a fresh link and set a password, then confirm only the new address can sign in.
+    const fresh = await f.admin('post', '/users/' + id + '/link', { deliver: false });
+    assert.equal(fresh.status, 200, fresh.text);
+    const freshToken = LINK_RE.exec(fresh.body.link)?.[1];
+    assert.ok(freshToken, fresh.body.link);
+
+    const password = 'Disposable-corrected-2026';
+    const set = await request
+      .agent(f.app)
+      .post('/api/auth/set-password')
+      .set('X-Requested-With', 'Innovista')
+      .send({ token: freshToken, password });
+    assert.equal(set.status, 200, set.text);
+
+    const oldLogin = await request
+      .agent(f.app)
+      .post('/api/auth/login')
+      .set('X-Requested-With', 'Innovista')
+      .send({ username: 'typo@zengineering.in', password });
+    assert.equal(oldLogin.status, 401, oldLogin.text);
+
+    const newLogin = await signIn(f.app, 'correct@zengineering.in', password);
+    assert.equal((await newLogin.agent.get('/api/auth/me')).body.user.id, id);
+  } finally {
+    f.dispose();
+  }
+});
