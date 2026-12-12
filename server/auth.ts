@@ -445,6 +445,14 @@ export function installAuth(
     })();
     res.json(createSession(res, req.user, remembered));
   });
+  app.get('/api/account/admins', (_req, res) => {
+    const admins = db
+      .prepare(
+        "SELECT name FROM accounts WHERE role='admin' AND active=1 AND removed_at IS NULL AND password_set=1 ORDER BY id",
+      )
+      .all() as Array<{ name: string }>;
+    res.json(admins.map((row) => ({ name: row.name })));
+  });
   app.get('/api/users', adminOnly, (req, res) => {
     const includeRemoved = req.query.include_removed === '1';
     const accounts = db

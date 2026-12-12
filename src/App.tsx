@@ -41,6 +41,7 @@ import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
+import { NoProject } from './NoProject';
 import { readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
@@ -194,21 +195,26 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   }, [view, selected, route.leadId]);
   useEffect(() => {
     let cancelled = false;
-    api<Project[]>('/projects')
-      .then((items) => {
-        if (!cancelled) {
-          setProjects(items);
-          setError('');
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const load = () => {
+      api<Project[]>('/projects')
+        .then((items) => {
+          if (!cancelled) {
+            setProjects(items);
+            setError('');
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) setError(e.message);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
+    load();
+    window.addEventListener('focus', load);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', load);
     };
   }, [refresh]);
   useEffect(() => {
@@ -299,6 +305,17 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     mailbox: 'Project mailbox',
     calls: 'Calls',
   };
+  if (user.role !== 'admin' && !loading && projects.length === 0) {
+    return (
+      <NoProject
+        user={user}
+        onLogout={() => {
+          writeStoredProjectId(user.id, null);
+          return onLogout();
+        }}
+      />
+    );
+  }
   return (
     <div className="app-shell">
       {menu && (

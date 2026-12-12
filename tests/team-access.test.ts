@@ -556,3 +556,66 @@ test('a short password is refused and leaves the link usable', async () => {
   assert.equal(short.status, 400);
   assert.equal((await f.anon('/auth/set-password', { token, password: NEW_PASSWORD })).status, 200);
 });
+
+test('admins list is names only', async () => {
+  const f = await systemEmailFixture();
+  const unauth = await request(f.app).get('/api/account/admins').set('Host', 'team.example.com');
+  assert.equal(unauth.status, 401);
+  const second = await f.admin('post', '/users', {
+    name: 'Second Admin',
+    username: 'second-admin',
+    password: 'Disposable-second-admin-2026',
+    role: 'admin',
+  });
+  assert.equal(second.status, 201, second.text);
+  const revoked = await f.admin('post', '/users', {
+    name: 'Revoked Admin',
+    username: 'revoked-admin',
+    password: 'Disposable-revoked-admin-2026',
+    role: 'admin',
+  });
+  assert.equal(revoked.status, 201, revoked.text);
+  assert.equal((await f.admin('patch', '/users/' + revoked.body.id, { active: false })).status, 200);
+  const removed = await f.admin('post', '/users', {
+    name: 'Removed Admin',
+    username: 'removed-admin',
+    password: 'Disposable-removed-admin-2026',
+    role: 'admin',
+  });
+  assert.equal(removed.status, 201, removed.text);
+  assert.equal((await f.admin('delete', '/users/' + removed.body.id)).status, 200);
+  const res = await f.researcher('get', '/account/admins');
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, [{ name: 'Team QA' }, { name: 'Second Admin' }]);
+  for (const row of res.body as Array<Record<string, unknown>>) {
+    assert.deepEqual(Object.keys(row), ['name']);
+  }
+  const asAdmin = await f.admin('get', '/account/admins');
+  assert.equal(asAdmin.status, 200, asAdmin.text);
+  assert.deepEqual(asAdmin.body, [{ name: 'Team QA' }, { name: 'Second Admin' }]);
+});
+
+test('a researcher losing their last project gets 404 on its routes', async () => {
+  const f = await systemEmailFixture();
+  const researcherId = (
+    f.db.prepare("SELECT id FROM accounts WHERE username='team-researcher'").get() as { id: number }
+  ).id;
+  const created = await f.admin('post', '/projects', { name: 'Scoped Project' });
+  assert.equal(created.status, 201, created.text);
+  const projectId = created.body.id as number;
+  assert.equal(
+    (await f.admin('put', `/users/${researcherId}/projects`, { project_ids: [projectId] })).status,
+    200,
+  );
+  assert.equal((await f.researcher('get', `/projects/${projectId}`)).status, 200);
+  assert.equal((await f.researcher('get', `/projects/${projectId}/leads`)).status, 200);
+  assert.equal(
+    (await f.admin('put', `/users/${researcherId}/projects`, { project_ids: [] })).status,
+    200,
+  );
+  assert.equal((await f.researcher('get', `/projects/${projectId}`)).status, 404);
+  assert.equal((await f.researcher('get', `/projects/${projectId}/leads`)).status, 404);
+  const list = await f.researcher('get', '/projects');
+  assert.equal(list.status, 200, list.text);
+  assert.deepEqual(list.body, []);
+});

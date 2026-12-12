@@ -1,0 +1,53 @@
+.no-project-page {
+  min-height: 100vh;
+  padding: 48px 24px;
+  background: linear-gradient(160deg, #f0fdfa 0%, #f8fafc 60%, #eef2ff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.no-project-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 36px 32px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.no-project-card .brand {
+  margin-bottom: 8px;
+}
+
+.no-project-card .brand strong {
+  color: var(--ink, #0f172a);
+}
+
+.no-project-card .brand small {
+  opacity: 1;
+  color: var(--muted, #64748b);
+}
+
+.no-project-identity {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink, #0f172a);
+}
+
+.no-project-message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-secondary, #334155);
+}
+
+.no-project-actions {
+  margin-top: 8px;
+  display: flex;
+}
