@@ -70,64 +70,81 @@ const cookieMaxAge = (response: request.Response) => {
   return Number(/Max-Age=(\d+)/.exec(session)?.[1]);
 };
 
-test('each portal admits only its own role, and a wrong door creates no session', async () => {
+test('an administrator signs in without choosing a portal', async () => {
   const f = await fixture();
   try {
-    const before = f.sessions();
-    // An administrator through the Guest door is told which door is theirs, and stays signed out.
-    const adminAsGuest = await f.login({
-      username: 'sign-in-admin',
-      password: adminPassword,
-      portal: 'guest',
-    });
-    assert.equal(adminAsGuest.response.status, 403, adminAsGuest.response.text);
-    assert.match(adminAsGuest.response.body.error, /Administrator tab/);
-    assert.equal(adminAsGuest.response.headers['set-cookie'], undefined);
-    assert.equal(adminAsGuest.me.user, null);
-    // A team member through the Administrator door, likewise.
-    const guestAsAdmin = await f.login({
-      username: 'guest-researcher',
-      password: researcherPassword,
-      portal: 'admin',
-    });
-    assert.equal(guestAsAdmin.response.status, 403, guestAsAdmin.response.text);
-    assert.match(guestAsAdmin.response.body.error, /Guest tab/);
-    assert.equal(guestAsAdmin.me.user, null);
-    assert.equal(f.sessions(), before);
-    // Before the password is proven, the door reveals nothing: a wrong password and an unknown
-    // account both get the same answer as they always did, whichever tab was used.
-    for (const body of [
-      { username: 'sign-in-admin', password: 'not-the-password-2026', portal: 'guest' },
-      { username: 'guest-researcher', password: 'not-the-password-2026', portal: 'admin' },
-      { username: 'nobody-here', password: 'not-the-password-2026', portal: 'admin' },
-    ]) {
-      const refused = await f.login(body);
-      assert.equal(refused.response.status, 401, refused.response.text);
-      assert.equal(refused.response.body.error, 'Invalid username or password.');
-    }
-    assert.equal(f.sessions(), before);
-    // The right doors work.
-    const admin = await f.login({
-      username: 'sign-in-admin',
-      password: adminPassword,
-      portal: 'admin',
-    });
+    const admin = await f.login({ username: 'sign-in-admin', password: adminPassword });
     assert.equal(admin.response.status, 200, admin.response.text);
     assert.equal(admin.me.user?.role, 'admin');
-    const guest = await f.login({
-      username: 'guest-researcher',
-      password: researcherPassword,
-      portal: 'guest',
-    });
+    const guest = await f.login({ username: 'guest-researcher', password: researcherPassword });
     assert.equal(guest.response.status, 200, guest.response.text);
     assert.equal(guest.me.user?.role, 'researcher');
-    // An unknown door is a malformed request, not a way around the check.
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a stale client still sending portal: 'guest' for an admin account is signed in", async () => {
+  const f = await fixture();
+  try {
+    const stale = await f.login({
+      username: 'sign-in-admin',
+      password: adminPassword,
+      portal: 'guest',
+    });
+    assert.equal(stale.response.status, 200, stale.response.text);
+    assert.equal(stale.me.user?.role, 'admin');
+    // An unknown door is still a malformed request.
     const odd = await f.login({
       username: 'sign-in-admin',
       password: adminPassword,
       portal: 'owner',
     });
     assert.equal(odd.response.status, 400, odd.response.text);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('email sign-in is case and space insensitive', async () => {
+  const f = await fixture();
+  try {
+    f.db
+      .prepare('UPDATE accounts SET email=? WHERE username=?')
+      .run('qa@zengineering.in', 'guest-researcher');
+    const result = await f.login({
+      username: ' QA@ZEngineering.in ',
+      password: researcherPassword,
+    });
+    assert.equal(result.response.status, 200, result.response.text);
+    assert.equal(result.me.user?.role, 'researcher');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a removed account or one with password_set=0 answers the same 401 as a wrong password', async () => {
+  const f = await fixture();
+  try {
+    const before = f.sessions();
+    const wrong = await f.login({
+      username: 'guest-researcher',
+      password: 'not-the-password-2026',
+    });
+    assert.equal(wrong.response.status, 401, wrong.response.text);
+    f.db.prepare('UPDATE accounts SET password_set=0 WHERE username=?').run('guest-researcher');
+    const invited = await f.login({ username: 'guest-researcher', password: researcherPassword });
+    f.db
+      .prepare("UPDATE accounts SET password_set=1, removed_at=datetime('now') WHERE username=?")
+      .run('guest-researcher');
+    const removed = await f.login({ username: 'guest-researcher', password: researcherPassword });
+    for (const refused of [invited, removed]) {
+      assert.equal(refused.response.status, 401, refused.response.text);
+      assert.equal(refused.response.body.error, wrong.response.body.error);
+      assert.equal(refused.response.headers['set-cookie'], undefined);
+      assert.equal(refused.me.user, null);
+    }
+    assert.equal(f.sessions(), before);
   } finally {
     f.dispose();
   }

@@ -230,3 +230,9 @@
     margin-bottom: 32px;
   }
 }
+
+.login-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}

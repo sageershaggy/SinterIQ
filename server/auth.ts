@@ -31,12 +31,10 @@ const COOKIE = 'innovista_session';
 export const SESSION_LIFETIME = 12 * 60 * 60_000;
 export const REMEMBERED_SESSION_LIFETIME = 30 * 24 * 60 * 60_000;
 /**
- * The sign-in page has two doors: Administrator, and Guest for team members (the researcher
- * role). The door is checked only after the password is proven, so it never tells a stranger
- * whether an account exists or what it is; the account owner is told which door is theirs.
+ * Older clients still send the retired Administrator/Guest `portal`. It is accepted and ignored:
+ * the stored role is the access boundary.
  */
 export const signInPortals = ['admin', 'guest'] as const;
-const portalRole = { admin: 'admin', guest: 'researcher' } as const;
 export async function passwordHash(password: string) {
   const salt = crypto.randomBytes(16).toString('hex');
   const key = await derivePasswordKey(password, salt);
@@ -266,23 +264,18 @@ export function installAuth(app: Express, db: DB, production: boolean) {
       .object({
         username: z.string().trim().toLowerCase().max(120),
         password: z.string().max(128),
-        // Optional so scripted clients keep working; the sign-in page always sends it.
+        // Retired: accepted so stale clients keep working, never consulted.
         portal: z.enum(signInPortals).optional(),
         remember: z.boolean().default(false),
       })
       .parse(req.body);
     const user = db
-      .prepare('SELECT * FROM accounts WHERE username=? AND active=1')
-      .get(input.username) as (User & { password_hash: string }) | undefined;
+      .prepare(
+        'SELECT * FROM accounts WHERE (username=? OR email=?) AND active=1 AND removed_at IS NULL AND password_set=1',
+      )
+      .get(input.username, input.username) as (User & { password_hash: string }) | undefined;
     const matches = await passwordMatches(input.password, user?.password_hash || dummyHash);
     if (!user || !matches) throw new HttpError(401, 'Invalid username or password.');
-    if (input.portal && portalRole[input.portal] !== user.role)
-      throw new HttpError(
-        403,
-        user.role === 'admin'
-          ? 'This is an administrator account. Choose the Administrator tab to sign in.'
-          : 'This is a team member account. Choose the Guest tab to sign in.',
-      );
     res.json(createSession(res, user, input.remember));
   });
   app.use('/api', (req, _res, next) => {

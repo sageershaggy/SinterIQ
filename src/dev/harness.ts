@@ -92,7 +92,8 @@ const project = {
 
 // Real sentences, repeated to the lengths the team's library has, so the graph view's links
 // between sources and rules are the ones a real library would draw.
-const fill = (text: string, length: number) => text.repeat(Math.ceil(length / text.length)).slice(0, length);
+const fill = (text: string, length: number) =>
+  text.repeat(Math.ceil(length / text.length)).slice(0, length);
 const siteText =
   'Innovista Digital Solutions builds websites, e-commerce stores and UI/UX for startups and growing SMB service businesses. We run SEO and digital marketing, and design AI workflow automation and custom AI development that replace manual processes. ';
 const notesText =
@@ -541,10 +542,24 @@ const researchProfile = {
     },
   ],
   contacts: [
-    ['Rashid Al Mansoori', 'Procurement Manager', 'purchasing', 'procurement@amusement-whitewater.example.com', '+971 4 555 0142', true],
+    [
+      'Rashid Al Mansoori',
+      'Procurement Manager',
+      'purchasing',
+      'procurement@amusement-whitewater.example.com',
+      '+971 4 555 0142',
+      true,
+    ],
     ['Leila Haddad', 'Marketing Assistant', 'marketing', '', '', true],
     ['Omar Nasser', 'Site operations', 'other', '', '', false],
-    ['Sara Khan', 'Marketing Manager', 'marketing', 'sara.k@amusement-whitewater.example.com', '', true],
+    [
+      'Sara Khan',
+      'Marketing Manager',
+      'marketing',
+      'sara.k@amusement-whitewater.example.com',
+      '',
+      true,
+    ],
   ].map(([name, role, role_category, email, phone, relevant], index) => ({
     id: index + 1,
     project_id: 2,
@@ -810,8 +825,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = (init?.method || 'GET').toUpperCase();
   const match = routes.find(([pattern]) => pattern.test(route));
   const headers = { 'Content-Type': 'application/json' };
-  if (method === 'GET' && route.startsWith('/projects/2/signals?') &&
-      new URLSearchParams(location.search).get('signals') === 'error')
+  if (
+    method === 'GET' &&
+    route.startsWith('/projects/2/signals?') &&
+    new URLSearchParams(location.search).get('signals') === 'error'
+  )
     return new Response(JSON.stringify({ error: 'Signals could not be loaded.' }), {
       status: 500,
       headers,
@@ -820,18 +838,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return new Response(JSON.stringify({ lead_id: 7 }), { status: 200, headers });
   if (method === 'POST' && /^\/projects\/2\/training\/analyze$/.test(route))
     return new Response(JSON.stringify(proposal), { status: 200, headers });
-  // Sign-in: the Guest tab refuses the administrator fixture the way the server does.
-  if (method === 'POST' && route === '/auth/login') {
-    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
-    return body.portal === 'guest'
-      ? new Response(
-          JSON.stringify({
-            error: 'This is an administrator account. Choose the Administrator tab to sign in.',
-          }),
-          { status: 403, headers },
-        )
-      : new Response(JSON.stringify(signedInAs), { status: 200, headers });
-  }
+  if (method === 'POST' && route === '/auth/login')
+    return new Response(JSON.stringify(signedInAs), { status: 200, headers });
   if (method === 'DELETE' && /^\/projects\/\d+$/.test(route)) {
     const id = Number(route.split('/')[2]);
     return new Response(
@@ -849,7 +857,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const analysed = await analysisWrite(method, route);
   if (analysed) return analysed;
   if (method !== 'GET') {
-    const write =[...settingsWrites, ...emailWrites].find(([verb, pattern]) => verb === method && pattern.test(route));
+    const write = [...settingsWrites, ...emailWrites].find(
+      ([verb, pattern]) => verb === method && pattern.test(route),
+    );
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     return new Response(JSON.stringify(write ? write[2](body) : {}), { status: 200, headers });
   }
