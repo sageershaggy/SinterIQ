@@ -1760,6 +1760,9 @@ test('a funnel records when it last changed: edits, start and pause, the open sw
     const edited = await f.req('put', `${f.base}/funnels/${funnel.id}`, {
       name: 'Renamed introduction',
       audience: 'Pump manufacturers',
+      // Omitting it would default it back to true, and on a Saturday or Sunday the send below
+      // would then be held until Monday.
+      skip_weekends: false,
       steps,
       revision: funnel.revision,
     });
