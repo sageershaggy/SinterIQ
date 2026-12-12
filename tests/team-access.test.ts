@@ -8,6 +8,7 @@ import { installAccountSchema } from '../server/account-schema';
 import type { Generate } from '../server/ai';
 import request from 'supertest';
 import type { Send, SmtpConfig } from '../server/email';
+import { emailDomainAllowed } from '../server/account-links';
 
 process.env.GEMINI_API_KEY = '';
 process.env.LLM_API_KEY = '';
@@ -53,7 +54,7 @@ async function systemEmailFixture(deliver?: Send) {
       }),
   });
   const call = (agent: ReturnType<typeof request.agent>, csrf: string) =>
-    (method: 'get' | 'post' | 'put', url: string, body?: object) => {
+    (method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) => {
       const r = agent[method]('/api' + url)
         .set('Host', 'team.example.com')
         .set('X-Requested-With', 'Innovista')
@@ -163,4 +164,52 @@ test('a private SMTP host is refused', async () => {
     400,
   );
   assert.equal((await f.admin('get', '/settings/system-email')).body.configured, false);
+});
+
+test('admin manages sign-up domains', async () => {
+  const f = await systemEmailFixture();
+  const added = await f.admin('post', '/settings/signup-domains', { domain: ' Example.COM ' });
+  assert.equal(added.status, 201, added.text);
+  assert.equal(added.body.domain, 'example.com');
+  assert.equal((await f.admin('post', '/settings/signup-domains', { domain: 'example.com' })).status, 409);
+  assert.equal((await f.admin('post', '/settings/signup-domains', { domain: 'not a domain' })).status, 400);
+  const renamed = await f.admin('put', '/settings/signup-domains/example.com', { domain: 'example.org' });
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(renamed.body.domain, 'example.org');
+  assert.equal((await f.admin('put', '/settings/signup-domains/example.com', { domain: 'x.org' })).status, 404);
+  assert.equal(
+    (await f.admin('put', '/settings/signup-domains/example.org', { domain: 'zengineering.in' })).status,
+    409,
+  );
+  const list = await f.admin('get', '/settings/signup-domains');
+  assert.deepEqual(
+    list.body.map((r: { domain: string }) => r.domain),
+    ['example.org', 'innovista.com', 'zengineering.in'],
+  );
+  assert.equal((await f.admin('delete', '/settings/signup-domains/example.org')).status, 200);
+  assert.equal((await f.admin('delete', '/settings/signup-domains/example.org')).status, 404);
+  const events = (
+    f.db.prepare("SELECT action FROM audit_events WHERE action LIKE 'signup_domain.%' ORDER BY id").all() as Array<{
+      action: string;
+    }>
+  ).map((r) => r.action);
+  assert.deepEqual(events, ['signup_domain.added', 'signup_domain.changed', 'signup_domain.removed']);
+  assert.equal((await f.researcher('get', '/settings/signup-domains')).status, 403);
+  assert.equal((await f.researcher('post', '/settings/signup-domains', { domain: 'a.com' })).status, 403);
+  assert.equal((await f.researcher('put', '/settings/signup-domains/innovista.com', { domain: 'a.com' })).status, 403);
+  assert.equal((await f.researcher('delete', '/settings/signup-domains/innovista.com')).status, 403);
+});
+
+test('domain matching is exact', () => {
+  const { db } = makeApp();
+  assert.equal(emailDomainAllowed(db, 'a@zengineering.in'), true);
+  assert.equal(emailDomainAllowed(db, ' A@ZEngineering.IN '), true);
+  for (const bad of [
+    'a@evil-zengineering.in',
+    'a@zengineering.in.evil.com',
+    'a@sub.zengineering.in',
+    'zengineering.in',
+    'a@zengineering.in@evil.com',
+  ])
+    assert.equal(emailDomainAllowed(db, bad), false, bad);
 });

@@ -501,3 +501,9 @@ export interface SystemEmailSettings {
   last_error: string;
   configured: boolean;
 }
+
+export interface SignupDomain {
+  domain: string;
+  added_by: string;
+  added_at: string;
+}
