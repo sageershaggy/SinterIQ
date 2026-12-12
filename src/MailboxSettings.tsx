@@ -92,6 +92,7 @@ export function MailboxSettings({
                     copy_to: mailbox.copy_to || '',
                     signature: mailbox.signature,
                     booking_link: mailbox.booking_link || '',
+                    outreach_proof: mailbox.outreach_proof || '',
                   }),
                 });
                 setMailbox(saved);
@@ -216,6 +217,22 @@ export function MailboxSettings({
               <small>
                 Public https:// scheduling link exposed via {'{{booking_link}}'} and used by AI
                 outreach and reply drafts.
+              </small>
+            </label>
+            <label>
+              Proof for AI emails (optional)
+              <textarea
+                rows={5}
+                value={mailbox.outreach_proof || ''}
+                onChange={(e) => setMailbox({ ...mailbox, outreach_proof: e.target.value })}
+                maxLength={3000}
+                placeholder={
+                  'One per line: client type, what you did, result, timeframe.\nDubai dental clinic: rebuilt booking page, online bookings up 40% in 8 weeks.\nUAE logistics firm: automated quote follow-up, saved 15 hours a week.'
+                }
+              />
+              <small>
+                Real case studies, results and offers. AI drafts cite one line from here that fits
+                the company, word for word, and never invent proof when this is empty.
               </small>
             </label>
             <label>

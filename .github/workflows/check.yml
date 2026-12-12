@@ -28,6 +28,36 @@ jobs:
           path: dist-extension.zip
           if-no-files-found: error
       - run: npm audit --audit-level=high
+  deploy:
+    # Starts the Jenkins job that builds, pushes and deploys main on the VPS.
+    # Only after every check passed on a push to main; pull requests never deploy.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    concurrency:
+      group: jenkins-deploy
+      cancel-in-progress: false
+    steps:
+      - env:
+          JENKINS_URL: ${{ vars.JENKINS_URL || 'https://jenkins.zengineeringapp.com' }}
+          JENKINS_JOB: ${{ vars.JENKINS_JOB || 'sinteriq' }}
+          JENKINS_USER: ${{ secrets.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+        run: |
+          if [ -z "$JENKINS_USER" ] || [ -z "$JENKINS_API_TOKEN" ]; then
+            echo "::error::JENKINS_USER and JENKINS_API_TOKEN repository secrets are required."
+            exit 1
+          fi
+          # An API token authenticates without a CSRF crumb. 201 means the build was queued.
+          code=$(curl -sS -o response.txt -w '%{http_code}' -X POST \
+            -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
+            "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+${GITHUB_SHA::12}")
+          if [ "$code" != "201" ]; then
+            echo "::error::Jenkins refused the build request (HTTP $code)."
+            head -c 500 response.txt || true
+            exit 1
+          fi
+          echo "Jenkins job $JENKINS_JOB queued for ${GITHUB_SHA::12}."
   image:
     if: github.event_name == 'pull_request'
     needs: validate

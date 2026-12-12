@@ -3009,6 +3009,7 @@ export function createApp(options: {
         copy_to: input.copy_to,
         signature: input.signature,
         booking_link: input.booking_link,
+        outreach_proof: input.outreach_proof,
         // Undefined keeps the stored secret; null clears it.
         password: input.clear_password
           ? null

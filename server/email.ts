@@ -24,6 +24,7 @@ interface MailboxRow {
   copy_to: string;
   signature: string;
   booking_link: string;
+  outreach_proof: string;
 }
 /**
  * The sending half of one project's mailbox. The project is a required argument because there
@@ -34,7 +35,7 @@ export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): Smt
   const row = db
     .prepare(
       `SELECT smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
-        from_name,from_email,reply_to,copy_to,signature,booking_link
+        from_name,from_email,reply_to,copy_to,signature,booking_link,outreach_proof
       FROM project_mailboxes WHERE project_id=?`,
     )
     .get(projectId) as MailboxRow | undefined;
@@ -50,6 +51,7 @@ export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): Smt
     copy_to: row?.copy_to || '',
     signature: row?.signature || '',
     booking_link: row?.booking_link || '',
+    outreach_proof: row?.outreach_proof || '',
     configured: Boolean(row?.smtp_host && row?.from_email && row?.smtp_password),
     has_password: Boolean(row?.smtp_password),
     password: row?.smtp_password ? secrets.decrypt(row.smtp_password) : '',
@@ -73,13 +75,14 @@ export function saveEmailConfig(
     copy_to: string;
     signature: string;
     booking_link?: string;
+    outreach_proof?: string;
     password?: string | null;
   },
 ) {
   db.prepare('INSERT OR IGNORE INTO project_mailboxes(project_id) VALUES(?)').run(projectId);
   db.prepare(
     `UPDATE project_mailboxes SET smtp_host=?,smtp_port=?,smtp_secure=?,smtp_username=?,
-      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=?,booking_link=? WHERE project_id=?`,
+      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=?,booking_link=?,outreach_proof=? WHERE project_id=?`,
   ).run(
     values.host,
     values.port,
@@ -91,6 +94,7 @@ export function saveEmailConfig(
     values.copy_to,
     values.signature,
     values.booking_link ?? '',
+    values.outreach_proof ?? '',
     projectId,
   );
   if (values.password !== undefined)

@@ -153,7 +153,12 @@ export function EmailComposer({
   const [improving, setImproving] = useState(false),
     [draftingAi, setDraftingAi] = useState(false),
     [angle, setAngle] = useState<DraftAngle>('intro'),
-    [suggestion, setSuggestion] = useState<{ subject: string; html: string; notes: string } | null>(
+    [suggestion, setSuggestion] = useState<{
+      subject: string;
+      html: string;
+      notes: string;
+      warning?: string;
+    } | null>(
       null,
     );
   const [templateMenu, setTemplateMenu] = useState(false),
@@ -763,6 +768,7 @@ export function EmailComposer({
                 {suggestion.subject}
               </p>
               <iframe title="Suggested rewrite" sandbox="" srcDoc={framed(suggestion.html)} />
+              {suggestion.warning && <Alert>{suggestion.warning}</Alert>}
               {suggestion.notes && <p className="muted">{suggestion.notes}</p>}
               <div className="form-actions">
                 <button
