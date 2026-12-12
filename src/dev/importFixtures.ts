@@ -80,6 +80,7 @@ const preview: ImportPreview = {
     'linkedin',
   ],
   rows,
+  owned_by_others: 0,
   problems: [
     {
       row: 124,

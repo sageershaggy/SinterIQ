@@ -85,6 +85,8 @@ export interface ExistingLead {
   /** Its result predates the current training or record (shown "out of date", never hidden). */
   stale?: boolean;
   archived?: boolean;
+  /** Account ID of the current owner, included when the existing lead is assigned. */
+  assigned_to?: number;
 }
 export interface ImportPreview {
   /** Data rows read from the file (after any pre-import filter/slice). */
@@ -105,6 +107,8 @@ export interface ImportPreview {
   columns: string[];
   /** Every row that can be imported, in file order. */
   rows: PreviewRow[];
+  /** Distinct existing leads matched by this file that are already owned by someone else. */
+  owned_by_others: number;
   problems: ImportProblem[];
   warnings: ImportProblem[];
   /** Whether the quick screen can run for this project now, and if not, why not. */

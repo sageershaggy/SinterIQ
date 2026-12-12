@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
+import { notifyLead } from './workspace';
 import { checkedUrl } from './network';
 import {
   importCompanyName,
@@ -411,7 +412,7 @@ export function repeatedRows(leads: ImportLead[], lines: number[]) {
 export function existingStanding(db: DB, project: Project, match: { id: number; name: string }) {
   const row = db
     .prepare(
-      'SELECT status,score,latest_run_id,training_version,qualified_revision,revision,archived_at FROM leads WHERE id=? AND project_id=?',
+      'SELECT status,score,latest_run_id,training_version,qualified_revision,revision,archived_at,assigned_to FROM leads WHERE id=? AND project_id=?',
     )
     .get(match.id, project.id) as
     | {
@@ -422,6 +423,7 @@ export function existingStanding(db: DB, project: Project, match: { id: number; 
         qualified_revision: number | null;
         revision: number;
         archived_at: string | null;
+        assigned_to: number | null;
       }
     | undefined;
   if (!row) return match;
@@ -436,6 +438,7 @@ export function existingStanding(db: DB, project: Project, match: { id: number; 
         project.revision !== project.trained_revision),
     ),
     archived: Boolean(row.archived_at),
+    ...(row.assigned_to !== null ? { assigned_to: row.assigned_to } : {}),
   };
 }
 /** The list's own text, capitalised for reading; a URL, an email and free notes are untouched. */
@@ -527,17 +530,32 @@ export function importLeads(
     via?: 'manual' | 'import' | 'extension' | 'discovery';
     leads: ImportLead[];
     onDuplicate: 'skip' | 'update';
+    assignTo?: number | null;
+    reassignExisting?: boolean;
     /** Further counts for the audit line, in words. Counts only: never row contents. */
     notes: string[];
   },
 ) {
   const { project, leads } = options;
+  const assignTo = options.assignTo ?? null;
+  const reassignExisting = Boolean(options.reassignExisting);
   return db.transaction(() => {
     let updated = 0;
     let contactsAdded = 0;
     const createdIds: number[] = [];
     const createdSet = new Set<number>();
+    const assignedIds: number[] = [];
+    const assignedSet = new Set<number>();
     const duplicates: string[] = [];
+    const assignNow = (leadId: number) => {
+      if (assignTo === null || assignedSet.has(leadId)) return;
+      const stamp = now();
+      db.prepare(
+        'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+      ).run(assignTo, stamp, stamp, leadId, project.id);
+      assignedSet.add(leadId);
+      assignedIds.push(leadId);
+    };
     for (const lead of leads) {
       const result = insertLead(db, project.id, lead, {
         origin: 'import',
@@ -548,6 +566,7 @@ export function importLeads(
       if (!result.duplicate) {
         createdIds.push(result.id);
         createdSet.add(result.id);
+        assignNow(result.id);
         // Save decision-makers to lead_contacts when the row carries a LinkedIn URL or grouped extra contacts.
         if (lead.contact_linkedin || lead.extra_contacts?.length) {
           contactsAdded += upsertImportedContacts(
@@ -581,6 +600,16 @@ export function importLeads(
       // A company already in the project is never created twice, and nothing here touches its
       // status, score, run or review: re-importing a list keeps every earlier qualification.
       if (options.onDuplicate !== 'update') {
+        if (assignTo !== null && reassignExisting) {
+          const existingOwner = db
+            .prepare('SELECT assigned_to FROM leads WHERE id=? AND project_id=?')
+            .get(result.duplicate.id, project.id) as { assigned_to: number | null } | undefined;
+          if (existingOwner && existingOwner.assigned_to !== assignTo) {
+            assignNow(result.duplicate.id);
+            updated++;
+            continue;
+          }
+        }
         duplicates.push(lead.name);
         continue;
       }
@@ -588,6 +617,11 @@ export function importLeads(
       const current = db
         .prepare('SELECT * FROM leads WHERE id=? AND project_id=?')
         .get(result.duplicate.id, project.id) as Omit<Lead, 'list_data'> & { list_data: string };
+      const ownedByOther = current.assigned_to !== null && current.assigned_to !== assignTo;
+      const shouldAssign =
+        assignTo !== null &&
+        current.assigned_to !== assignTo &&
+        (!ownedByOther || reassignExisting);
       // Enrich existing lead with decision-makers from the CSV without overwriting qualification.
       const contactsForDup = contactsFromLead(
         lead,
@@ -636,7 +670,8 @@ export function importLeads(
         merged.notes !== current.notes ||
         merged.list_data !== JSON.stringify(stored);
       if (!changedFields) {
-        if (addedForDup > 0) updated++;
+        if (shouldAssign) assignNow(current.id);
+        if (addedForDup > 0 || shouldAssign) updated++;
         else duplicates.push(lead.name);
         continue;
       }
@@ -661,6 +696,7 @@ export function importLeads(
         origin: 'import',
         actor: options.actor,
       });
+      if (shouldAssign) assignNow(current.id);
       updated++;
     }
     const created = createdIds.length;
@@ -673,6 +709,7 @@ export function importLeads(
         created + ' created',
         updated + ' updated',
         duplicates.length + ' unchanged duplicates skipped',
+        ...(assignedIds.length ? [assignedIds.length + ' assigned'] : []),
         ...(contactsAdded ? [contactsAdded + ' contacts added'] : []),
         ...options.notes,
       ].join('; ') + '.',
@@ -683,6 +720,15 @@ export function importLeads(
         project.id,
         'leads_imported',
         `Leads imported: ${created} new, ${updated} updated`,
+      );
+    if (assignTo !== null && assignedIds.length > 0)
+      notifyLead(
+        db,
+        project.id,
+        assignedIds[0],
+        'assignment',
+        `${options.actor} assigned you ${assignedIds.length} ${assignedIds.length === 1 ? 'lead' : 'leads'} in ${project.name}.`,
+        assignTo,
       );
     return {
       updated,
@@ -708,6 +754,8 @@ const rowsSchema = z
   .object({
     leads: z.array(z.record(z.string(), z.unknown())).min(1).max(importLimits.rows),
     on_duplicate: z.enum(['skip', 'update']).default('skip'),
+    assign_to: z.number().int().positive().nullable().optional(),
+    reassign_existing: z.boolean().optional(),
     // What the quick screen left out, for the audit line. Counts only: rejected rows are never sent.
     screened: z
       .object({
@@ -725,6 +773,12 @@ export function installLeadImport(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user: User) => Project;
+    resolveImportAssign: (
+      project: Project,
+      user: User,
+      assignTo: number | null | undefined,
+      reassignExisting: boolean | undefined,
+    ) => { assignTo: number | null; reassignExisting: boolean };
     generate: Generate;
     /** True when an AI provider can be called: a saved key, or a model a test injected. */
     aiReady: () => boolean;
@@ -787,6 +841,27 @@ export function installLeadImport(
       const columns = [...new Set(raw.flatMap((row) => Object.keys(row)))].filter(Boolean);
       const repeats = repeatedRows(leads, lines);
       const groupedContacts = groupRepeatedContacts(leads, lines, repeats);
+      const targetAssignee = parsePositive(req.body?.assign_to);
+      const previewRows = leads.map(({ derived_name, ...lead }, i) => {
+        const duplicate = findDuplicate(db, project.id, lead);
+        return {
+          row: lines[i],
+          lead,
+          ...(derived_name && { derived_name }),
+          cells: columns.map((column) => raw[localLines[i] - 2][column] ?? ''),
+          // With its current status and score, which the import keeps.
+          duplicate: duplicate ? existingStanding(db, project, duplicate) : null,
+          repeat_of: repeats[i],
+        };
+      });
+      const ownedIds = new Set<number>();
+      for (const row of previewRows) {
+        const dup = row.duplicate;
+        const owner = dup && 'assigned_to' in dup ? dup.assigned_to : undefined;
+        if (!dup || owner == null) continue;
+        if (targetAssignee !== undefined && owner === targetAssignee) continue;
+        ownedIds.add(dup.id);
+      }
       const preview: ImportPreview = {
         total: raw.length,
         total_in_file: fileData.totalInFile,
@@ -795,18 +870,8 @@ export function installLeadImport(
         ...(fileData.sheets ? { sheets: fileData.sheets, active_sheet: fileData.activeSheet } : {}),
         ...(groupedContacts ? { grouped_contacts: groupedContacts } : {}),
         columns,
-        rows: leads.map(({ derived_name, ...lead }, i) => {
-          const duplicate = findDuplicate(db, project.id, lead);
-          return {
-            row: lines[i],
-            lead,
-            ...(derived_name && { derived_name }),
-            cells: columns.map((column) => raw[localLines[i] - 2][column] ?? ''),
-            // With its current status and score, which the import keeps.
-            duplicate: duplicate ? existingStanding(db, project, duplicate) : null,
-            repeat_of: repeats[i],
-          };
-        }),
+        rows: previewRows,
+        owned_by_others: ownedIds.size,
         problems,
         warnings,
         screening: !trainingReady(project)
@@ -914,6 +979,12 @@ export function installLeadImport(
     (req, res) => {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       const input = rowsSchema.parse(req.body);
+      const assignment = options.resolveImportAssign(
+        project,
+        req.user,
+        input.assign_to,
+        input.reassign_existing,
+      );
       const leads: ImportLead[] = [];
       const warnings: ImportProblem[] = [];
       input.leads.forEach((candidate, index) => {
@@ -948,6 +1019,8 @@ export function installLeadImport(
         via: 'import',
         leads,
         onDuplicate: input.on_duplicate,
+        assignTo: assignment.assignTo,
+        reassignExisting: assignment.reassignExisting,
         notes,
       });
       res.json({

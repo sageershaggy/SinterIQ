@@ -1494,12 +1494,43 @@ export function createApp(options: {
       throw error;
     }
   });
+  /** Verifies an active account exists and can already reach the project (never widens access). */
+  function assertAssignee(project: Project, accountId: number) {
+    const account = db
+      .prepare('SELECT id,name,role,active,removed_at FROM accounts WHERE id=?')
+      .get(accountId) as
+      | { id: number; name: string; role: User['role']; active: number; removed_at: string | null }
+      | undefined;
+    if (!account || !account.active || account.removed_at)
+      throw new HttpError(404, 'That team member was not found.');
+    if (!canReach(db, { ...account, username: '' } as User, project.id))
+      throw new HttpError(
+        400,
+        account.name + ' is not assigned to this project. Grant project access first.',
+      );
+    return account;
+  }
+  function resolveImportAssign(
+    project: Project,
+    user: User,
+    assignTo: number | null | undefined,
+    reassignExisting: boolean | undefined,
+  ) {
+    if (assignTo !== undefined || reassignExisting !== undefined) {
+      if (user.role !== 'admin')
+        throw new HttpError(403, 'Only an administrator can assign imported leads.');
+    }
+    const target = assignTo ?? null;
+    if (target !== null) assertAssignee(project, target);
+    return { assignTo: target, reassignExisting: Boolean(reassignExisting) };
+  }
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
   installLeadImport(app, {
     db,
     secrets,
     getProject,
+    resolveImportAssign,
     generate: callAi,
     aiReady: () => Boolean(options.generate || getAiConfig(db, secrets).api_key),
     screenWithJev: quickDecisions.screenWithJev,
@@ -1512,6 +1543,35 @@ export function createApp(options: {
     upload.single('file'),
     async (req, res) => {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const hasAssignField =
+        req.body?.assign_to !== undefined &&
+        req.body?.assign_to !== null &&
+        String(req.body.assign_to).trim() !== '';
+      const hasReassignField =
+        req.body?.reassign_existing !== undefined &&
+        req.body?.reassign_existing !== null &&
+        String(req.body.reassign_existing).trim() !== '';
+      if ((hasAssignField || hasReassignField) && req.user.role !== 'admin')
+        throw new HttpError(403, 'Only an administrator can assign imported leads.');
+      let assignTo: number | null | undefined;
+      if (hasAssignField) {
+        const raw = String(req.body.assign_to).trim();
+        if (raw === 'null') assignTo = null;
+        else {
+          const n = Number(raw);
+          if (!Number.isInteger(n) || n <= 0)
+            throw new HttpError(400, 'assign_to must be a valid team member ID.');
+          assignTo = n;
+        }
+      }
+      let reassignExisting: boolean | undefined;
+      if (hasReassignField) {
+        const raw = String(req.body.reassign_existing).trim().toLowerCase();
+        if (raw === 'true' || raw === '1') reassignExisting = true;
+        else if (raw === 'false' || raw === '0') reassignExisting = false;
+        else throw new HttpError(400, 'reassign_existing must be true or false.');
+      }
+      const assignment = resolveImportAssign(project, req.user, assignTo, reassignExisting);
       if (!req.file) throw new HttpError(400, 'Choose a file to import.');
       // 'update' refreshes the leads that already exist instead of skipping them.
       const onDuplicate = req.body.on_duplicate === 'update' ? 'update' : 'skip';
@@ -1527,6 +1587,8 @@ export function createApp(options: {
           via: 'import',
           leads,
           onDuplicate,
+          assignTo: assignment.assignTo,
+          reassignExisting: assignment.reassignExisting,
           notes: [
             warnings.length + ' imported without a usable website',
             problems.length + ' rows could not be read',
@@ -2505,18 +2567,7 @@ export function createApp(options: {
   function assign(project: Project, ids: number[], accountId: number | null, user: User) {
     if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
       throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    if (accountId !== null) {
-      const account = db
-        .prepare('SELECT id,name,role,active FROM accounts WHERE id=?')
-        .get(accountId) as
-        { id: number; name: string; role: User['role']; active: number } | undefined;
-      if (!account || !account.active) throw new HttpError(404, 'That team member was not found.');
-      if (!canReach(db, { ...account, username: '' } as User, project.id))
-        throw new HttpError(
-          400,
-          account.name + ' is not assigned to this project. Grant project access first.',
-        );
-    }
+    if (accountId !== null) assertAssignee(project, accountId);
     return db.transaction(() => {
       const found = db
         .prepare(

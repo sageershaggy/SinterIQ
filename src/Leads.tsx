@@ -1286,6 +1286,7 @@ export default function Leads({
         {importing && (
           <ImportModal
             projectId={project.id}
+            isAdmin={isAdmin}
             onClose={() => setImporting(false)}
             onImported={(message) => {
               reload();

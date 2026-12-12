@@ -912,3 +912,195 @@ test('a member releases only their own lead', async () => {
   assert.equal(adminRelease.status, 200, adminRelease.text);
   assert.equal(ownerOf(leadA), null);
 });
+
+test('admin imports a CSV assigned to a member', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}/leads/import`;
+  const csv = Buffer.from(
+    'Company Name,Website\nAlpha Import Co,https://alpha-import.example.com\nBeta Import Co,https://beta-import.example.com\n',
+  );
+  const res = await f
+    .admin('post', base)
+    .field('assign_to', String(f.member1Id))
+    .attach('file', csv, 'leads.csv');
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.body.created, 2);
+  const createdIds = res.body.created_ids as number[];
+  for (const id of createdIds) {
+    const row = f.db
+      .prepare('SELECT assigned_to, assigned_at FROM leads WHERE id=?')
+      .get(id) as { assigned_to: number | null; assigned_at: string | null };
+    assert.equal(row.assigned_to, f.member1Id);
+    assert.ok(row.assigned_at);
+  }
+  const notes = f.db
+    .prepare("SELECT lead_id, kind, title FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(f.member1Id) as Array<{ lead_id: number; kind: string; title: string }>;
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].lead_id, createdIds[0]);
+  assert.equal(notes[0].title, 'Team QA assigned you 2 leads in Ownership Project.');
+
+  // Chosen-rows import also assigns and sends one notification.
+  const rowsRes = await f.admin('post', `${base}/rows`, {
+    leads: [
+      { name: 'Gamma Row Co', website: 'https://gamma-row.example.com' },
+      { name: 'Delta Row Co', website: 'https://delta-row.example.com' },
+    ],
+    assign_to: f.member2Id,
+  });
+  assert.equal(rowsRes.status, 200, rowsRes.text);
+  assert.equal(rowsRes.body.created, 2);
+  const rowIds = rowsRes.body.created_ids as number[];
+  for (const id of rowIds) {
+    const row = f.db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id) as {
+      assigned_to: number | null;
+    };
+    assert.equal(row.assigned_to, f.member2Id);
+  }
+  const m2Notes = f.db
+    .prepare("SELECT lead_id, kind, title FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(f.member2Id) as Array<{ lead_id: number; kind: string; title: string }>;
+  assert.equal(m2Notes.length, 1);
+  assert.equal(m2Notes[0].lead_id, rowIds[0]);
+  assert.equal(m2Notes[0].title, 'Team QA assigned you 2 leads in Ownership Project.');
+});
+
+test('duplicates owned by others stay unless reassign_existing', async () => {
+  const f = await ownershipFixture();
+  const leadsBase = `/projects/${f.projectId}/leads`;
+  const importBase = `${leadsBase}/import`;
+  const ownerOf = (id: number) =>
+    (f.db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id) as { assigned_to: number | null })
+      .assigned_to;
+
+  const ownedId = (await f.admin('post', leadsBase, { name: 'Owned Pumps GmbH' })).body.id as number;
+  const freeId = (await f.admin('post', leadsBase, { name: 'Free Pumps GmbH' })).body.id as number;
+  assert.equal(
+    (await f.admin('put', `${leadsBase}/${ownedId}/assignment`, { account_id: f.member1Id })).status,
+    200,
+  );
+
+  // Preview reports how many duplicates are owned by someone else.
+  const previewCsv = Buffer.from(
+    'Company Name,Country\nOwned Pumps GmbH,Germany\nFree Pumps GmbH,Germany\nFresh Pumps GmbH,Austria\n',
+  );
+  const preview = await f
+    .admin('post', `${importBase}/preview`)
+    .attach('file', previewCsv, 'dups.csv');
+  assert.equal(preview.status, 200, preview.text);
+  assert.equal(preview.body.owned_by_others, 1);
+
+  // Update import without reassign_existing: owned duplicate keeps member 1; free duplicate and new lead go to member 2.
+  const first = await f.admin('post', `${importBase}/rows`, {
+    leads: [
+      { name: 'Owned Pumps GmbH', country: 'Germany' },
+      { name: 'Free Pumps GmbH', country: 'Germany' },
+      { name: 'Fresh Pumps GmbH', country: 'Austria' },
+    ],
+    on_duplicate: 'update',
+    assign_to: f.member2Id,
+  });
+  assert.equal(first.status, 200, first.text);
+  assert.equal(ownerOf(ownedId), f.member1Id);
+  assert.equal(ownerOf(freeId), f.member2Id);
+  assert.equal(ownerOf(first.body.created_ids[0]), f.member2Id);
+  const notesBefore = f.db
+    .prepare("SELECT title FROM notifications WHERE account_id=? AND kind='assignment'")
+    .all(f.member2Id) as Array<{ title: string }>;
+  assert.deepEqual(
+    notesBefore.map((n) => n.title),
+    ['Team QA assigned you 2 leads in Ownership Project.'],
+  );
+
+  // With reassign_existing: true, the duplicate owned by member 1 moves to member 2.
+  const second = await f.admin('post', `${importBase}/rows`, {
+    leads: [{ name: 'Owned Pumps GmbH', country: 'Germany' }],
+    on_duplicate: 'update',
+    assign_to: f.member2Id,
+    reassign_existing: true,
+  });
+  assert.equal(second.status, 200, second.text);
+  assert.equal(ownerOf(ownedId), f.member2Id);
+
+  // File import with reassign_existing also reassigns an owned duplicate.
+  const owned2Id = (await f.admin('post', leadsBase, { name: 'Second Owned GmbH' })).body.id as number;
+  assert.equal(
+    (await f.admin('put', `${leadsBase}/${owned2Id}/assignment`, { account_id: f.member1Id })).status,
+    200,
+  );
+  const fileCsv = Buffer.from('Company Name,Country\nSecond Owned GmbH,Switzerland\n');
+  const third = await f
+    .admin('post', importBase)
+    .field('on_duplicate', 'update')
+    .field('assign_to', String(f.member2Id))
+    .field('reassign_existing', 'true')
+    .attach('file', fileCsv, 'reassign.csv');
+  assert.equal(third.status, 200, third.text);
+  assert.equal(ownerOf(owned2Id), f.member2Id);
+});
+
+test('assigning to a non-member is refused with 400 and imports nothing', async () => {
+  const f = await ownershipFixture();
+  const importBase = `/projects/${f.projectId}/leads/import`;
+  const outsider = await f.admin('post', '/users', {
+    name: 'Outside Researcher',
+    username: 'outsider-researcher',
+    password: 'Disposable-outsider-2026',
+    role: 'researcher',
+  });
+  assert.equal(outsider.status, 201, outsider.text);
+  const outsiderId = outsider.body.id as number;
+  const countLeads = () =>
+    (f.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE project_id=?').get(f.projectId) as { n: number })
+      .n;
+
+  const csv = Buffer.from('Company Name\nBlocked NonMember Co\n');
+  const fileRes = await f
+    .admin('post', importBase)
+    .field('assign_to', String(outsiderId))
+    .attach('file', csv, 'leads.csv');
+  assert.equal(fileRes.status, 400, fileRes.text);
+  assert.equal(countLeads(), 0);
+
+  const rowsRes = await f.admin('post', `${importBase}/rows`, {
+    leads: [{ name: 'Blocked NonMember Row Co' }],
+    assign_to: outsiderId,
+  });
+  assert.equal(rowsRes.status, 400, rowsRes.text);
+  assert.equal(countLeads(), 0);
+});
+
+test('a researcher cannot use assign_to', async () => {
+  const f = await ownershipFixture();
+  const importBase = `/projects/${f.projectId}/leads/import`;
+  const countLeads = () =>
+    (f.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE project_id=?').get(f.projectId) as { n: number })
+      .n;
+
+  const csv = Buffer.from('Company Name\nResearcher Assign Co\n');
+  const r1 = await f
+    .member1('post', importBase)
+    .field('assign_to', String(f.member1Id))
+    .attach('file', csv, 'leads.csv');
+  assert.equal(r1.status, 403, r1.text);
+
+  const r2 = await f
+    .member1('post', importBase)
+    .field('reassign_existing', 'true')
+    .attach('file', csv, 'leads.csv');
+  assert.equal(r2.status, 403, r2.text);
+
+  const r3 = await f.member1('post', `${importBase}/rows`, {
+    leads: [{ name: 'Researcher Rows Co' }],
+    assign_to: f.member1Id,
+  });
+  assert.equal(r3.status, 403, r3.text);
+
+  const r4 = await f.member1('post', `${importBase}/rows`, {
+    leads: [{ name: 'Researcher Reassign Co' }],
+    reassign_existing: true,
+  });
+  assert.equal(r4.status, 403, r4.text);
+
+  assert.equal(countLeads(), 0);
+});

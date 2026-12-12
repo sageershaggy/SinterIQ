@@ -3,6 +3,7 @@ import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lu
 import { api, json, label } from './api';
 import { Alert, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
+import type { User } from '../shared/types';
 import {
   notScreened,
   screenBatchSize,
@@ -118,11 +119,13 @@ function downloadLeftOut(
 
 export function ImportModal({
   projectId,
+  isAdmin,
   onClose,
   onImported,
   onQualify,
 }: {
   projectId: number;
+  isAdmin: boolean;
   onClose: () => void;
   onImported: (text: string) => void;
   /** Starts the detailed qualification on the leads this import created. */
@@ -145,6 +148,9 @@ export function ImportModal({
     unscreened: false,
   });
   const [onDuplicate, setOnDuplicate] = useState<'skip' | 'update'>('skip');
+  const [members, setMembers] = useState<User[]>([]);
+  const [assignTo, setAssignTo] = useState<number | null>(null);
+  const [reassignExisting, setReassignExisting] = useState(false);
   const [sheet, setSheet] = useState('');
   const [filterCity, setFilterCity] = useState('');
   const [filterIndustry, setFilterIndustry] = useState('');
@@ -163,6 +169,18 @@ export function ImportModal({
       stop.current = true;
     };
   }, []);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    api<User[]>('/projects/' + projectId + '/assignees')
+      .then((list) => {
+        if (!cancelled) setMembers(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, projectId]);
 
   const screened = screenState !== 'off';
   const groups = preview && groupRows(preview, verdicts, screened);
@@ -184,6 +202,16 @@ export function ImportModal({
   const leftOutRows = [...leftOut.rejected, ...leftOut.unclear, ...leftOut.unscreened].sort(
     (a, b) => a.row - b.row,
   );
+  const ownedByOthers = !preview || assignTo === null
+    ? 0
+    : (() => {
+        const ids = new Set<number>();
+        for (const row of preview.rows) {
+          const dup = row.duplicate;
+          if (dup && dup.assigned_to != null && dup.assigned_to !== assignTo) ids.add(dup.id);
+        }
+        return ids.size;
+      })();
 
   async function read(
     next: File,
@@ -216,6 +244,7 @@ export function ImportModal({
       setRowStart('');
       setRowEnd('');
       setSlicerOpen(false);
+      setReassignExisting(false);
     }
     setPreview(null);
     setResult(null);
@@ -291,6 +320,12 @@ export function ImportModal({
         body: json({
           leads: rows.map((row) => (row.derived_name ? { ...row.lead, name: '' } : row.lead)),
           on_duplicate: onDuplicate,
+          ...(isAdmin && assignTo !== null
+            ? {
+                assign_to: assignTo,
+                ...(reassignExisting && ownedByOthers > 0 ? { reassign_existing: true } : {}),
+              }
+            : {}),
           ...(screened
             ? {
                 screened: {
@@ -715,6 +750,40 @@ export function ImportModal({
                 reasonOf={reasonOf}
               />
             )}
+            {isAdmin && screenState !== 'running' && (
+              <div className="import-assign">
+                <label>
+                  Assign imported leads to
+                  <select
+                    value={assignTo === null ? '' : String(assignTo)}
+                    disabled={Boolean(busy)}
+                    onChange={(e) => {
+                      const next = e.target.value ? Number(e.target.value) : null;
+                      setAssignTo(next);
+                      if (next === null) setReassignExisting(false);
+                    }}
+                  >
+                    <option value="">Nobody</option>
+                    {members.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {assignTo !== null && ownedByOthers > 0 && (
+                  <label className="checkbox-label import-also">
+                    <input
+                      type="checkbox"
+                      checked={reassignExisting}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => setReassignExisting(e.target.checked)}
+                    />
+                    Reassign leads someone else owns ({number(ownedByOthers)})
+                  </label>
+                )}
+              </div>
+            )}
             {screenState === 'off' && (
               <label className="import-screen-option">
                 <input
@@ -809,13 +878,19 @@ export function ImportModal({
                 type="button"
                 disabled={
                   Boolean(busy) ||
-                  (!chosen.length && !(onDuplicate === 'update' && groups!.duplicate.length))
+                  (!chosen.length &&
+                    !(onDuplicate === 'update' && groups!.duplicate.length) &&
+                    !(isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0))
                 }
                 onClick={() => void importChosen()}
               >
-                {chosen.length || onDuplicate !== 'update' || !groups!.duplicate.length
+                {chosen.length
                   ? 'Import ' + plural(chosen.length, 'lead')
-                  : 'Update ' + plural(groups!.duplicate.length, 'existing lead')}
+                  : onDuplicate === 'update' && groups!.duplicate.length
+                    ? 'Update ' + plural(groups!.duplicate.length, 'existing lead')
+                    : isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0
+                      ? 'Reassign ' + plural(ownedByOthers, 'existing lead')
+                      : 'Import ' + plural(chosen.length, 'lead')}
               </button>
             )}
         </div>
