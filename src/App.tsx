@@ -745,6 +745,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 <Leads
                   key={activeProject.id + view}
                   project={activeProject}
+                  user={user}
                   detailId={route.leadId}
                   detailTab={route.tab}
                   queue={view === 'review'}

@@ -585,6 +585,8 @@ export function installDiscovery(
       const imported = importLeads(db, {
         project,
         actor: req.user.name,
+        actorId: req.user.id,
+        via: 'discovery',
         leads: mapped,
         onDuplicate: 'skip',
         notes: ['Imported from Google Places discovery'],

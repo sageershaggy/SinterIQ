@@ -619,3 +619,296 @@ test('a researcher losing their last project gets 404 on its routes', async () =
   assert.equal(list.status, 200, list.text);
   assert.deepEqual(list.body, []);
 });
+
+/** Admin + two researchers assigned to one project, for lead ownership and attribution tests. */
+async function ownershipFixture() {
+  const f = await systemEmailFixture();
+  const created = await f.admin('post', '/projects', { name: 'Ownership Project' });
+  assert.equal(created.status, 201, created.text);
+  const projectId = created.body.id as number;
+  const adminId = (
+    f.db.prepare("SELECT id FROM accounts WHERE username='team-qa'").get() as { id: number }
+  ).id;
+  const member1Id = (
+    f.db.prepare("SELECT id FROM accounts WHERE username='team-researcher'").get() as { id: number }
+  ).id;
+  assert.equal(
+    (await f.admin('put', `/users/${member1Id}/projects`, { project_ids: [projectId] })).status,
+    200,
+  );
+  const m2 = await f.admin('post', '/users', {
+    name: 'Second Researcher',
+    username: 'team-researcher-2',
+    password: 'Disposable-researcher-2-2026',
+    role: 'researcher',
+  });
+  assert.equal(m2.status, 201, m2.text);
+  const member2Id = m2.body.id as number;
+  assert.equal(
+    (await f.admin('put', `/users/${member2Id}/projects`, { project_ids: [projectId] })).status,
+    200,
+  );
+  const m2Agent = request.agent(f.app);
+  const m2Login = await m2Agent
+    .post('/api/auth/login')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'team-researcher-2', password: 'Disposable-researcher-2-2026' });
+  assert.equal(m2Login.status, 200, m2Login.text);
+  const member2 = (
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+    url: string,
+    body?: object,
+  ) => {
+    const r = m2Agent[method]('/api' + url)
+      .set('Host', 'team.example.com')
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', m2Login.body.csrf_token);
+    return body === undefined ? r : r.send(body);
+  };
+  return {
+    ...f,
+    projectId,
+    adminId,
+    member1Id,
+    member2Id,
+    member1: f.researcher,
+    member2,
+  };
+}
+
+test('manual and imported leads record creator and source', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}`;
+  const rowOf = (id: number) =>
+    f.db.prepare('SELECT created_by, created_via FROM leads WHERE id=?').get(id) as {
+      created_by: number | null;
+      created_via: string | null;
+    };
+
+  // Manual create via add-lead form.
+  const manual = await f.member1('post', `${base}/leads`, { name: 'Manual Pumps GmbH' });
+  assert.equal(manual.status, 201, manual.text);
+  assert.deepEqual(rowOf(manual.body.id), { created_by: f.member1Id, created_via: 'manual' });
+
+  // Chrome extension direct lead capture.
+  const chromeLead = await f
+    .member1('post', `${base}/leads`, { name: 'Extension Direct Co' })
+    .set('X-Innovista-Capture', 'chrome');
+  assert.equal(chromeLead.status, 201, chromeLead.text);
+  assert.deepEqual(rowOf(chromeLead.body.id), {
+    created_by: f.member1Id,
+    created_via: 'extension',
+  });
+
+  // Rows import.
+  const importedRows = await f.member1('post', `${base}/leads/import/rows`, {
+    leads: [{ name: 'Imported Row Co', website: 'https://imported-row.example.com' }],
+  });
+  assert.equal(importedRows.status, 200, importedRows.text);
+  assert.deepEqual(rowOf(importedRows.body.created_ids[0]), {
+    created_by: f.member1Id,
+    created_via: 'import',
+  });
+
+  // File import (CSV) as admin.
+  const csv = Buffer.from('Company Name,Website\nCSV Import Co,https://csv-import.example.com\n');
+  const importedFile = await f
+    .admin('post', `${base}/leads/import`)
+    .attach('file', csv, 'leads.csv');
+  assert.equal(importedFile.status, 200, importedFile.text);
+  assert.deepEqual(rowOf(importedFile.body.created_ids[0]), {
+    created_by: f.adminId,
+    created_via: 'import',
+  });
+
+  // Discovery import.
+  const discovered = await f.member1('post', `${base}/leads/discover/import`, {
+    leads: [{ name: 'Discovered Co', website: 'https://discovered.example.com' }],
+  });
+  assert.equal(discovered.status, 200, discovered.text);
+  assert.deepEqual(rowOf(discovered.body.created_ids[0]), {
+    created_by: f.member1Id,
+    created_via: 'discovery',
+  });
+
+  // Signal accepted -> lead: extension when captured by extension, discovery otherwise.
+  const insertSignal = f.db.prepare(
+    `INSERT INTO signals
+      (project_id, source, url, title, text, captured_at, company_name, company_website, quote, created_by, company_edited)
+     VALUES (?, 'linkedin', ?, ?, ?, ?, ?, '', '', 'Team QA', 1)`,
+  );
+  const stamp = new Date().toISOString();
+  const extSigId = Number(
+    insertSignal.run(
+      f.projectId,
+      'https://linkedin.com/posts/ext-1',
+      'Ext Signal',
+      'Hiring at Ext Signal Corp',
+      stamp,
+      'Ext Signal Corp',
+    ).lastInsertRowid,
+  );
+  f.db
+    .prepare(
+      `INSERT INTO extension_capture_events (account_id, project_id, signal_id, outcome, created_at)
+       VALUES (?, ?, ?, 'saved', ?)`,
+    )
+    .run(f.member1Id, f.projectId, extSigId, stamp);
+  const discSigId = Number(
+    insertSignal.run(
+      f.projectId,
+      'https://linkedin.com/posts/disc-1',
+      'Disc Signal',
+      'Hiring at Disc Signal Corp',
+      stamp,
+      'Disc Signal Corp',
+    ).lastInsertRowid,
+  );
+  const accExt = await f.member1('post', `${base}/signals/${extSigId}/accept`, {});
+  assert.equal(accExt.status, 200, accExt.text);
+  assert.deepEqual(rowOf(accExt.body.lead_id), {
+    created_by: f.member1Id,
+    created_via: 'extension',
+  });
+  const accDisc = await f.admin('post', `${base}/signals/${discSigId}/accept`, {});
+  assert.equal(accDisc.status, 200, accDisc.text);
+  assert.deepEqual(rowOf(accDisc.body.lead_id), {
+    created_by: f.adminId,
+    created_via: 'discovery',
+  });
+});
+
+test('a member takes an unassigned lead but cannot take or reassign an owned one', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}/leads`;
+  const leadA = (await f.admin('post', base, { name: 'Alpha Owned' })).body.id as number;
+  const leadB = (await f.admin('post', base, { name: 'Beta Pool' })).body.id as number;
+  const ownerOf = (id: number) =>
+    (f.db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id) as { assigned_to: number | null })
+      .assigned_to;
+
+  // Member 1 takes an unassigned lead.
+  const takeA = await f.member1('put', `${base}/${leadA}/assignment`, { account_id: f.member1Id });
+  assert.equal(takeA.status, 200, takeA.text);
+  assert.equal(ownerOf(leadA), f.member1Id);
+
+  // Member 2 cannot take a lead member 1 owns.
+  const steal = await f.member2('put', `${base}/${leadA}/assignment`, { account_id: f.member2Id });
+  assert.equal(steal.status, 403, steal.text);
+  assert.equal(steal.body.error, 'Only an administrator can reassign a lead someone else owns.');
+  assert.equal(ownerOf(leadA), f.member1Id);
+
+  // Member 2 cannot bulk-take a selection that includes an owned lead (atomic).
+  const bulkSteal = await f.member2('post', `${base}/assign`, {
+    ids: [leadB, leadA],
+    account_id: f.member2Id,
+  });
+  assert.equal(bulkSteal.status, 403, bulkSteal.text);
+  assert.equal(bulkSteal.body.error, 'Only an administrator can reassign a lead someone else owns.');
+  assert.equal(ownerOf(leadB), null);
+  assert.equal(ownerOf(leadA), f.member1Id);
+
+  // Member 1 cannot assign an unassigned lead or their own lead to someone else.
+  const assignOtherUnassigned = await f.member1('put', `${base}/${leadB}/assignment`, {
+    account_id: f.member2Id,
+  });
+  assert.equal(assignOtherUnassigned.status, 403, assignOtherUnassigned.text);
+  assert.equal(
+    assignOtherUnassigned.body.error,
+    'Only an administrator can reassign a lead someone else owns.',
+  );
+  const reassignOwn = await f.member1('put', `${base}/${leadA}/assignment`, {
+    account_id: f.member2Id,
+  });
+  assert.equal(reassignOwn.status, 403, reassignOwn.text);
+  assert.equal(reassignOwn.body.error, 'Only an administrator can reassign a lead someone else owns.');
+  assert.equal(ownerOf(leadA), f.member1Id);
+
+  // Member 2 can bulk-take an unassigned lead.
+  const bulkTakeB = await f.member2('post', `${base}/assign`, {
+    ids: [leadB],
+    account_id: f.member2Id,
+  });
+  assert.equal(bulkTakeB.status, 200, bulkTakeB.text);
+  assert.equal(ownerOf(leadB), f.member2Id);
+
+  // Admin can reassign an owned lead to anyone with project access.
+  const adminReassign = await f.admin('put', `${base}/${leadA}/assignment`, {
+    account_id: f.member2Id,
+  });
+  assert.equal(adminReassign.status, 200, adminReassign.text);
+  assert.equal(ownerOf(leadA), f.member2Id);
+});
+
+test('a member releases only their own lead', async () => {
+  const f = await ownershipFixture();
+  const base = `/projects/${f.projectId}/leads`;
+  const leadA = (await f.admin('post', base, { name: 'Alpha Release' })).body.id as number;
+  const leadB = (await f.admin('post', base, { name: 'Beta Release' })).body.id as number;
+  const ownerOf = (id: number) =>
+    (f.db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(id) as { assigned_to: number | null })
+      .assigned_to;
+
+  assert.equal(
+    (await f.member1('put', `${base}/${leadA}/assignment`, { account_id: f.member1Id })).status,
+    200,
+  );
+  assert.equal(
+    (await f.member2('put', `${base}/${leadB}/assignment`, { account_id: f.member2Id })).status,
+    200,
+  );
+
+  // Member 1 cannot release member 2's lead (single or bulk).
+  const releaseOther = await f.member1('put', `${base}/${leadB}/assignment`, { account_id: null });
+  assert.equal(releaseOther.status, 403, releaseOther.text);
+  assert.equal(
+    releaseOther.body.error,
+    'Only an administrator can reassign a lead someone else owns.',
+  );
+  assert.equal(ownerOf(leadB), f.member2Id);
+
+  const bulkReleaseOther = await f.member1('post', `${base}/assign`, {
+    ids: [leadA, leadB],
+    account_id: null,
+  });
+  assert.equal(bulkReleaseOther.status, 403, bulkReleaseOther.text);
+  assert.equal(
+    bulkReleaseOther.body.error,
+    'Only an administrator can reassign a lead someone else owns.',
+  );
+  assert.equal(ownerOf(leadA), f.member1Id);
+  assert.equal(ownerOf(leadB), f.member2Id);
+
+  // Member 1 releases their own lead.
+  const releaseOwn = await f.member1('put', `${base}/${leadA}/assignment`, { account_id: null });
+  assert.equal(releaseOwn.status, 200, releaseOwn.text);
+  assert.equal(ownerOf(leadA), null);
+
+  // Member 1 cannot release an unassigned lead.
+  const releaseUnassigned = await f.member1('put', `${base}/${leadA}/assignment`, {
+    account_id: null,
+  });
+  assert.equal(releaseUnassigned.status, 403, releaseUnassigned.text);
+  assert.equal(
+    releaseUnassigned.body.error,
+    'Only an administrator can reassign a lead someone else owns.',
+  );
+
+  // Member 2 bulk-releases their own lead.
+  const bulkReleaseOwn = await f.member2('post', `${base}/assign`, {
+    ids: [leadB],
+    account_id: null,
+  });
+  assert.equal(bulkReleaseOwn.status, 200, bulkReleaseOwn.text);
+  assert.equal(ownerOf(leadB), null);
+
+  // Admin can release someone else's lead.
+  assert.equal(
+    (await f.member1('put', `${base}/${leadA}/assignment`, { account_id: f.member1Id })).status,
+    200,
+  );
+  const adminRelease = await f.admin('put', `${base}/${leadA}/assignment`, { account_id: null });
+  assert.equal(adminRelease.status, 200, adminRelease.text);
+  assert.equal(ownerOf(leadA), null);
+});

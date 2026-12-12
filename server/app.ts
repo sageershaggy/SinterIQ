@@ -627,7 +627,7 @@ export function createApp(options: {
   });
   app.post('/api/projects/:projectId/signals/:signalId/accept', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name));
+    res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name, req.user.id));
   });
   app.patch('/api/projects/:projectId/signals/:signalId/workflow', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1463,7 +1463,12 @@ export function createApp(options: {
       const input = leadSchema.parse(req.body);
       if (input.website) checkedUrl(input.website);
       // Typed by a person, so research never replaces these values on its own.
-      const result = insertLead(db, project.id, input, { origin: 'person', actor: req.user.name });
+      const result = insertLead(db, project.id, input, {
+        origin: 'person',
+        actor: req.user.name,
+        actorId: req.user.id,
+        via: chromeCapture ? 'extension' : 'manual',
+      });
       if (result.duplicate) {
         if (chromeCapture)
           recordExtensionCapture(
@@ -1518,6 +1523,8 @@ export function createApp(options: {
         ...importLeads(db, {
           project,
           actor: req.user.name,
+          actorId: req.user.id,
+          via: 'import',
           leads,
           onDuplicate,
           notes: [
@@ -2391,12 +2398,18 @@ export function createApp(options: {
   app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(
-      bulkSignalsAction(db, project, req.user.name, req.body, (leadIds) =>
-        qualificationJobs.start(project, req.user, {
-          scope: 'ids',
-          lead_ids: leadIds,
-          include_qualified: false,
-        }),
+      bulkSignalsAction(
+        db,
+        project,
+        req.user.name,
+        req.body,
+        (leadIds) =>
+          qualificationJobs.start(project, req.user, {
+            scope: 'ids',
+            lead_ids: leadIds,
+            include_qualified: false,
+          }),
+        req.user.id,
       ),
     );
   });
@@ -2489,7 +2502,9 @@ export function createApp(options: {
    * Assignment hands a lead to one researcher for calling. Only accounts that can already
    * reach the project may be assigned, so assignment never widens access.
    */
-  function assign(project: Project, ids: number[], accountId: number | null, actor: string) {
+  function assign(project: Project, ids: number[], accountId: number | null, user: User) {
+    if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
+      throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
     if (accountId !== null) {
       const account = db
         .prepare('SELECT id,name,role,active FROM accounts WHERE id=?')
@@ -2505,11 +2520,17 @@ export function createApp(options: {
     return db.transaction(() => {
       const found = db
         .prepare(
-          'SELECT id,name FROM leads WHERE project_id=? AND id IN (' +
+          'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
-        .all(project.id, ...ids) as Array<{ id: number; name: string }>;
+        .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
+      if (found.length > 0 && user.role !== 'admin') {
+        const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
+        const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
+        if (!taking && !releasing)
+          throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
+      }
       const update = db.prepare(
         'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
       );
@@ -2528,7 +2549,7 @@ export function createApp(options: {
       audit(
         db,
         project.id,
-        actor,
+        user.name,
         accountId === null ? 'leads.unassigned' : 'leads.assigned',
         found.length + ' lead(s)' + (accountId === null ? ' returned to the pool.' : ' assigned.'),
       );
@@ -2542,7 +2563,7 @@ export function createApp(options: {
       .object({ account_id: z.number().int().positive().nullable() })
       .strict()
       .parse(req.body);
-    assign(project, [lead.id], input.account_id, req.user.name);
+    assign(project, [lead.id], input.account_id, req.user);
     res.json(getLead(db, project, lead.id));
   });
   app.post('/api/projects/:projectId/leads/assign', (req, res) => {
@@ -2554,7 +2575,7 @@ export function createApp(options: {
       })
       .strict()
       .parse(req.body);
-    const count = assign(project, [...new Set(input.ids)], input.account_id, req.user.name);
+    const count = assign(project, [...new Set(input.ids)], input.account_id, req.user);
     if (!count) throw new HttpError(404, 'No matching leads in this project.');
     res.json({ assigned: count });
   });

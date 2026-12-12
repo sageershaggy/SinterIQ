@@ -255,6 +255,8 @@ export interface Lead {
   assigned_to: number | null;
   assigned_at: string | null;
   assigned_to_name?: string | null;
+  created_by?: number | null;
+  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | null;
   call_count?: number;
   next_step: NextStep;
   stale: boolean;

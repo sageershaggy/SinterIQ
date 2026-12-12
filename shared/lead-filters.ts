@@ -239,6 +239,8 @@ export interface LeadFacets {
   city: string[];
   /** Account ids as strings, UNASSIGNED, ASSIGNED_TO_ME or ASSIGNED_TO_ANYONE. */
   assignee: string[];
+  /** Account ids as strings, 'me' or 'none' (before tracking). */
+  creator: string[];
   lead_status: LeadStatusValue[];
   email_status: EmailStatusValue[];
   research: ResearchStatus[];
@@ -264,6 +266,7 @@ export const emptyFacets: LeadFacets = {
   country: [],
   city: [],
   assignee: [],
+  creator: [],
   lead_status: [],
   email_status: [],
   research: [],
@@ -283,6 +286,7 @@ export const listFacets = [
   'country',
   'city',
   'assignee',
+  'creator',
   'lead_status',
   'email_status',
   'research',
@@ -348,5 +352,6 @@ export interface LeadFacetOptions {
   country: Array<{ value: string; count: number }>;
   city: Array<{ value: string; count: number }>;
   assignee: Array<{ value: string; label: string; count: number }>;
+  creator: Array<{ value: string; label: string; count: number }>;
   service_fit: Array<{ value: string; count: number }>;
 }

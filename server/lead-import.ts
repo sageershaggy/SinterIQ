@@ -456,7 +456,12 @@ export function insertLead(
   db: DB,
   projectId: number,
   lead: NormalizedImportLead,
-  provenance: { origin: 'import' | 'person'; actor: string },
+  provenance: {
+    origin: 'import' | 'person';
+    actor: string;
+    actorId?: number;
+    via?: 'manual' | 'import' | 'extension' | 'discovery';
+  },
 ) {
   const duplicate = findDuplicate(db, projectId, lead);
   if (duplicate) return { duplicate };
@@ -470,7 +475,7 @@ export function insertLead(
   const id = Number(
     db
       .prepare(
-        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         projectId,
@@ -488,6 +493,8 @@ export function insertLead(
         lead.contact_phone,
         lead.notes,
         JSON.stringify(lead.list_data ?? {}),
+        provenance.actorId ?? null,
+        provenance.via ?? null,
         now(),
         now(),
       ).lastInsertRowid,
@@ -516,6 +523,8 @@ export function importLeads(
   options: {
     project: Project;
     actor: string;
+    actorId?: number;
+    via?: 'manual' | 'import' | 'extension' | 'discovery';
     leads: ImportLead[];
     onDuplicate: 'skip' | 'update';
     /** Further counts for the audit line, in words. Counts only: never row contents. */
@@ -530,7 +539,12 @@ export function importLeads(
     const createdSet = new Set<number>();
     const duplicates: string[] = [];
     for (const lead of leads) {
-      const result = insertLead(db, project.id, lead, { origin: 'import', actor: options.actor });
+      const result = insertLead(db, project.id, lead, {
+        origin: 'import',
+        actor: options.actor,
+        actorId: options.actorId,
+        via: options.via ?? 'import',
+      });
       if (!result.duplicate) {
         createdIds.push(result.id);
         createdSet.add(result.id);
@@ -930,6 +944,8 @@ export function installLeadImport(
       const results = importLeads(db, {
         project,
         actor: req.user.name,
+        actorId: req.user.id,
+        via: 'import',
         leads,
         onDuplicate: input.on_duplicate,
         notes,

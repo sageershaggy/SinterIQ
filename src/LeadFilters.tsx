@@ -73,6 +73,7 @@ const noOptions: LeadFacetOptions = {
   country: [],
   city: [],
   assignee: [],
+  creator: [],
   service_fit: [],
 };
 
@@ -141,6 +142,7 @@ const facetTitles: Record<ListFacet, string> = {
   country: 'Country',
   city: 'City',
   assignee: 'Assigned to',
+  creator: 'Added by',
   lead_status: 'Lead status',
   email_status: 'Email status',
   research: 'Research status',
@@ -153,6 +155,16 @@ function valueLabel(facet: ListFacet, value: string, options: LeadFacetOptions) 
       assigneeWords.find((option) => option.value === value)?.label ||
       options.assignee.find((option) => option.value === value)?.label ||
       (value === UNASSIGNED ? 'Unassigned' : 'Account #' + value)
+    );
+  if (facet === 'creator')
+    return (
+      (value === ASSIGNED_TO_ME
+        ? 'Me'
+        : value === UNASSIGNED
+          ? 'Before tracking'
+          : undefined) ||
+      options.creator.find((option) => option.value === value)?.label ||
+      'Account #' + value
     );
   if (facet === 'industry' || facet === 'country' || facet === 'city') return value || blankLabel;
   if (facet === 'service_fit') return value;

@@ -567,7 +567,13 @@ export function updateSignalCompany(
   })();
 }
 
-export function acceptSignal(db: DB, project: Project, signalId: number, actor: string) {
+export function acceptSignal(
+  db: DB,
+  project: Project,
+  signalId: number,
+  actor: string,
+  actorId?: number,
+) {
   return db.transaction(() => {
     const row = db
       .prepare(
@@ -606,11 +612,20 @@ export function acceptSignal(db: DB, project: Project, signalId: number, actor: 
     const existing = findDuplicate(db, project.id, company);
     if (!existing && !company.name)
       throw new HttpError(409, 'This signal does not identify a company to add as a lead.');
+    const fromExtension = Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM extension_capture_events WHERE project_id=? AND signal_id=? AND outcome='saved' LIMIT 1",
+        )
+        .get(project.id, signalId),
+    );
     const leadId =
       existing?.id ??
       importLeads(db, {
         project,
         actor,
+        actorId,
+        via: fromExtension ? 'extension' : 'discovery',
         leads: [{ ...leadSchema.parse(company), list_data: {} }],
         onDuplicate: 'skip',
         notes: [],
@@ -647,6 +662,7 @@ export function bulkSignalsAction(
   actor: string,
   body: unknown,
   startQualificationJob: (leadIds: number[]) => number,
+  actorId?: number,
 ) {
   const input = bulkSignalsInput.parse(body);
   const ids = [...new Set(input.ids)];
@@ -689,7 +705,7 @@ export function bulkSignalsAction(
           continue;
         }
         try {
-          const accepted = acceptSignal(db, project, id, actor);
+          const accepted = acceptSignal(db, project, id, actor, actorId);
           leadIdsSet.add(accepted.lead_id);
           succeeded++;
         } catch (err) {

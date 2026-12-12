@@ -1175,3 +1175,78 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     f.dispose();
   }
 });
+
+test('creator filter narrows the list', async () => {
+  const f = fixture();
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const base = '/projects/' + project.id + '/leads';
+    const adminId = (
+      f.db.prepare("SELECT id FROM accounts WHERE username='test-admin'").get() as { id: number }
+    ).id;
+    const member = await f.post('/users', {
+      name: 'Creator Researcher',
+      username: 'creator-researcher',
+      password: 'A-long-researcher-password-2026',
+      role: 'researcher',
+    });
+    assert.equal(member.status, 201, JSON.stringify(member.body));
+    const memberId = member.body.id as number;
+    assert.equal(
+      (await f.put('/users/' + memberId + '/projects', { project_ids: [project.id] })).status,
+      200,
+    );
+    const researcher = request.agent(f.app);
+    const login = await researcher
+      .post('/api/auth/login')
+      .set('X-Requested-With', 'Innovista')
+      .send({ username: 'creator-researcher', password: 'A-long-researcher-password-2026' });
+    assert.equal(login.status, 200, JSON.stringify(login.body));
+
+    const adminLead = await f.post(base, { name: 'Admin Created Co' });
+    assert.equal(adminLead.status, 201, JSON.stringify(adminLead.body));
+    const memberLead = await researcher
+      .post('/api' + base)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token)
+      .send({ name: 'Member Created Co' });
+    assert.equal(memberLead.status, 201, JSON.stringify(memberLead.body));
+    const legacyLead = await f.post(base, { name: 'Legacy Untracked Co' });
+    assert.equal(legacyLead.status, 201, JSON.stringify(legacyLead.body));
+    f.db
+      .prepare('UPDATE leads SET created_by=NULL, created_via=NULL WHERE id=?')
+      .run(legacyLead.body.id);
+
+    const names = async (query: string, agent = f.agent) => {
+      const response = await agent.get('/api' + base + '?page_size=100&' + query);
+      assert.equal(response.status, 200, query + ' -> ' + JSON.stringify(response.body));
+      return (response.body.leads as Lead[]).map((lead) => lead.name).sort();
+    };
+
+    assert.deepEqual(await names('creator=' + adminId), ['Admin Created Co']);
+    assert.deepEqual(await names('creator=' + memberId), ['Member Created Co']);
+    assert.deepEqual(await names('creator=' + adminId + '&creator=' + memberId), [
+      'Admin Created Co',
+      'Member Created Co',
+    ]);
+    assert.deepEqual(await names('creator=me'), ['Admin Created Co']);
+    assert.deepEqual(await names('creator=me', researcher), ['Member Created Co']);
+    assert.deepEqual(await names('creator=none'), ['Legacy Untracked Co']);
+
+    // Shared filter codec URL round-trip agrees between list and CSV export.
+    const codecFacets = { ...emptyFacets, creator: [String(memberId)] };
+    const encoded = new URLSearchParams(facetParams(codecFacets, 0)).toString();
+    assert.ok(encoded.includes('creator=' + memberId), encoded);
+    assert.deepEqual(await names(encoded), ['Member Created Co']);
+    const exported = await f.agent.get('/api' + base + '/export?' + encoded);
+    assert.equal(exported.status, 200, exported.text);
+    assert.ok(exported.text.includes('Member Created Co'));
+    assert.ok(!exported.text.includes('Admin Created Co'));
+
+    // Invalid creator value is refused with 400.
+    assert.equal((await f.agent.get('/api' + base + '?creator=someone')).status, 400);
+  } finally {
+    f.dispose();
+  }
+});

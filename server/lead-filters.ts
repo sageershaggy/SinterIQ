@@ -60,6 +60,7 @@ export const leadFacetShape = {
   country: many(text(120)),
   city: many(text(120)),
   assignee: many(z.string().regex(/^(none|me|any|[1-9]\d{0,9})$/, 'Unknown assignee.')),
+  creator: many(z.string().regex(/^(none|me|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(z.enum(leadStatuses)),
   email_status: many(z.enum(emailStatuses)),
   research: many(z.enum(researchStatuses)),
@@ -301,6 +302,21 @@ export function facetWhere(
     if (input.assignee.includes(ASSIGNED_TO_ANYONE)) parts.push('l.assigned_to IS NOT NULL');
     where += anyOf(parts);
   }
+  if (input.creator.length) {
+    const words = [UNASSIGNED, ASSIGNED_TO_ME];
+    const ids = input.creator.filter((value) => !words.includes(value)).map(Number);
+    if (input.creator.includes(ASSIGNED_TO_ME)) {
+      if (!Number.isSafeInteger(context.viewerId)) throw new Error('No viewer for "me".');
+      ids.push(context.viewerId);
+    }
+    const parts: string[] = [];
+    if (ids.length) {
+      parts.push('l.created_by IN (' + ids.map(() => '?').join(',') + ')');
+      params.push(...ids);
+    }
+    if (input.creator.includes(UNASSIGNED)) parts.push('l.created_by IS NULL');
+    where += anyOf(parts);
+  }
   if (input.lead_status.length) where += oneOf(leadStatusSql, input.lead_status);
   if (input.email_status.length) where += oneOf(emailStatusSql, input.email_status);
   if (input.research.length)
@@ -421,6 +437,18 @@ export function installLeadFilters(
         .prepare('SELECT COUNT(*) n FROM leads l WHERE ' + where + ' AND l.assigned_to IS NULL')
         .get(...params) as { n: number }
     ).n;
+    const creators = db
+      .prepare(
+        "SELECT CAST(l.created_by AS TEXT) value,COALESCE(a.name,'Account #'||l.created_by) label,COUNT(*) count FROM leads l LEFT JOIN accounts a ON a.id=l.created_by WHERE " +
+          where +
+          ' AND l.created_by IS NOT NULL GROUP BY l.created_by ORDER BY label COLLATE NOCASE',
+      )
+      .all(...params) as LeadFacetOptions['creator'];
+    const untracked = (
+      db
+        .prepare('SELECT COUNT(*) n FROM leads l WHERE ' + where + ' AND l.created_by IS NULL')
+        .get(...params) as { n: number }
+    ).n;
     // Every category the training names is offered, at nought too: "no lead fits App development
     // yet" is an answer, and the facet should not appear and vanish as results come in.
     const rated = db
@@ -437,6 +465,10 @@ export function installLeadFilters(
       country: values('country'),
       city: values('city'),
       assignee: [{ value: UNASSIGNED, label: 'Unassigned', count: unassigned }, ...assigned],
+      creator: [
+        ...(untracked ? [{ value: UNASSIGNED, label: 'Before tracking', count: untracked }] : []),
+        ...creators,
+      ],
       service_fit: publishedCategories(db, project).map((value) => ({
         value,
         count:

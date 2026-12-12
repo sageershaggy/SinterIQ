@@ -133,6 +133,10 @@
 }
 
 /* ---------- Filters button ---------- */
+.lead-owner-tabs {
+  margin: 0;
+  padding: 14px 20px 0;
+}
 .lead-filters {
   margin-left: auto;
 }

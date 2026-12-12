@@ -90,6 +90,8 @@ import { ImportModal } from './LeadImport';
 import { LeadDiscovery } from './LeadDiscovery';
 import { BulkEmailDrafts } from './BulkEmailDrafts';
 import {
+  ASSIGNED_TO_ME,
+  UNASSIGNED,
   emptyFacets,
   facetParams,
   activeFacetCount,
@@ -99,6 +101,7 @@ import {
 
 export default function Leads({
   project,
+  user,
   queue,
   onChange,
   onTraining,
@@ -107,6 +110,7 @@ export default function Leads({
   detailTab,
 }: {
   project: Project;
+  user: User;
   queue: boolean;
   onChange: () => void;
   onTraining: () => void;
@@ -115,6 +119,7 @@ export default function Leads({
   detailTab: LeadTab;
 }) {
   const base = '/projects/' + project.id;
+  const isAdmin = user.role === 'admin';
   const [leads, setLeads] = useState<Lead[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1);
@@ -127,7 +132,10 @@ export default function Leads({
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   // The filter bar's facets and sort, and what the server says about the whole project.
-  const [facets, setFacets] = useState<LeadFacets>(emptyFacets),
+  const [facets, setFacets] = useState<LeadFacets>(() => ({
+      ...emptyFacets,
+      assignee: isAdmin ? [] : [ASSIGNED_TO_ME],
+    })),
     [pages, setPages] = useState(1),
     [summary, setSummary] = useState<LeadSummary | null>(null);
   const facetOptions = useLeadFacetOptions(base, refresh);
@@ -139,6 +147,19 @@ export default function Leads({
     setFacets(next);
     setPage(1);
   };
+  const ownerTab =
+    facets.assignee.length === 0
+      ? 'all'
+      : facets.assignee.length === 1 && facets.assignee[0] === ASSIGNED_TO_ME
+        ? 'mine'
+        : facets.assignee.length === 1 && facets.assignee[0] === UNASSIGNED
+          ? 'unassigned'
+          : null;
+  const setOwnerTab = (next: 'all' | 'mine' | 'unassigned') =>
+    changeFacets({
+      ...facets,
+      assignee: next === 'all' ? [] : next === 'mine' ? [ASSIGNED_TO_ME] : [UNASSIGNED],
+    });
   /** A count tile shows the whole project, or one qualification state of it. */
   const showCount = (state: LeadFacets['qualification'][number] | null) => {
     setSearch('');
@@ -208,10 +229,11 @@ export default function Leads({
     };
   }, [exportOpen]);
   useEffect(() => {
+    if (!isAdmin) return;
     api<User[]>(base + '/assignees')
       .then(setAssignees)
       .catch(() => setAssignees([]));
-  }, [base]);
+  }, [base, isAdmin]);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -342,6 +364,31 @@ export default function Leads({
               (ids.length === 1 ? 'it' : 'them') +
               ' in the Review queue under Filters → Assigned to: Me.',
       );
+    } catch (e) {
+      if (mounted.current) setError((e as Error).message);
+    } finally {
+      if (mounted.current) setBusy('');
+    }
+  }
+  async function takeLeads(ids: number[]) {
+    if (!ids.length) return;
+    setBusy('Taking…');
+    setError('');
+    try {
+      if (ids.length === 1)
+        await api(base + '/leads/' + ids[0] + '/assignment', {
+          method: 'PUT',
+          body: json({ account_id: user.id }),
+        });
+      else
+        await api(base + '/leads/assign', {
+          method: 'POST',
+          body: json({ ids, account_id: user.id }),
+        });
+      if (!mounted.current) return;
+      setSelected([]);
+      reload();
+      notify(ids.length === 1 ? 'Lead assigned to you.' : ids.length + ' leads assigned to you.');
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -548,6 +595,35 @@ export default function Leads({
         {error && <Alert>{error}</Alert>}
         <QualificationJob project={project} refresh={refresh} notify={notify} onProgress={reload} />
         <section className="panel leads-panel">
+          <div className="result-tabs lead-owner-tabs" role="tablist" aria-label="Lead ownership">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ownerTab === 'all'}
+              className={ownerTab === 'all' ? 'active' : ''}
+              onClick={() => setOwnerTab('all')}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ownerTab === 'mine'}
+              className={ownerTab === 'mine' ? 'active' : ''}
+              onClick={() => setOwnerTab('mine')}
+            >
+              Mine
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ownerTab === 'unassigned'}
+              className={ownerTab === 'unassigned' ? 'active' : ''}
+              onClick={() => setOwnerTab('unassigned')}
+            >
+              Unassigned
+            </button>
+          </div>
           <div className="table-toolbar">
             <div className="search-input">
               <Search size={17} />
@@ -750,14 +826,25 @@ export default function Leads({
                   {stopping ? 'Stopping after this lead…' : 'Stop analysis'}
                 </button>
               )}
-              <button
-                className="button secondary"
-                disabled={!!busy}
-                onClick={() => setAssigning(selected)}
-              >
-                <UserPlus size={15} />
-                Assign for calling
-              </button>
+              {isAdmin ? (
+                <button
+                  className="button secondary"
+                  disabled={!!busy}
+                  onClick={() => setAssigning(selected)}
+                >
+                  <UserPlus size={15} />
+                  Assign to…
+                </button>
+              ) : (
+                <button
+                  className="button secondary"
+                  disabled={!!busy}
+                  onClick={() => void takeLeads(selected)}
+                >
+                  <UserPlus size={15} />
+                  Take selected
+                </button>
+              )}
               <button
                 className="button secondary"
                 disabled={!!busy || matchingApollo}
@@ -910,6 +997,7 @@ export default function Leads({
                     >
                       Fit score · qualification
                     </SortHeader>
+                    <th>Owner</th>
                     <th>
                       <span className="visually-hidden">Open</span>
                     </th>
@@ -973,6 +1061,13 @@ export default function Leads({
                         <FitQualification lead={lead} />
                       </td>
                       <td>
+                        {lead.assigned_to_name ? (
+                          <span className="industry-text">{lead.assigned_to_name}</span>
+                        ) : (
+                          <span className="muted">Unassigned</span>
+                        )}
+                      </td>
+                      <td>
                         <div className="row-actions">
                           <button
                             className="button small primary"
@@ -1006,11 +1101,24 @@ export default function Leads({
                             <Mail size={14} />
                             Email
                           </button>
-                          <AssignRowButton
-                            lead={lead}
-                            disabled={!!busy}
-                            onClick={() => setAssigning([lead.id])}
-                          />
+                          {lead.assigned_to === null && (
+                            <button
+                              type="button"
+                              className="button small secondary"
+                              disabled={!!busy}
+                              onClick={() => void takeLeads([lead.id])}
+                              aria-label={'Take ' + lead.name}
+                            >
+                              Take
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <AssignRowButton
+                              lead={lead}
+                              disabled={!!busy}
+                              onClick={() => setAssigning([lead.id])}
+                            />
+                          )}
                           <button
                             className="icon-button"
                             onClick={() => setDetail(lead.id)}
@@ -1057,7 +1165,7 @@ export default function Leads({
             }}
           />
         )}
-        {assigning && (
+        {isAdmin && assigning && (
           <Modal
             title={
               assigning.length === 1 ? 'Assign this lead for calling' : 'Assign leads for calling'
