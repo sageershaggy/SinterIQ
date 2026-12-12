@@ -19,6 +19,7 @@ import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
 import { HybridDiscoverySettings } from './HybridDiscoverySettings';
 import { AlertSettings } from './AlertSettings';
+import { SystemEmailSettings } from './SystemEmailSettings';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
 
 export default function Settings({
@@ -111,6 +112,7 @@ export default function Settings({
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}
           {user.role === 'admin' && <GooglePlacesSettings notify={notify} />}
           {user.role === 'admin' && <AlertSettings projects={projects} notify={notify} />}
+          {user.role === 'admin' && <SystemEmailSettings notify={notify} />}
           <ExtensionSettings />
           <section className="panel">
             <div className="section-title">

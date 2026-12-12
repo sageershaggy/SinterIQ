@@ -489,3 +489,15 @@ export interface Settings {
   api_key_preview: string;
   source: string;
 }
+/** The workspace sender for sign-up and password links. The password is never returned. */
+export interface SystemEmailSettings {
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  from_email: string;
+  from_name: string;
+  password_set: boolean;
+  last_error: string;
+  configured: boolean;
+}

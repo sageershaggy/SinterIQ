@@ -13,6 +13,7 @@ import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
+import { installSystemEmail } from './system-email';
 import type { ReadInbox } from './imap';
 import { installWorkspace, notifyLead } from './workspace';
 import { installNotifications, notifyProject } from './notifications';
@@ -3040,6 +3041,7 @@ export function createApp(options: {
       res.json({ ok: true, sent_to: config.from_email });
     },
   );
+  installSystemEmail(app, { db, secrets, deliver, limit: mailLimit });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
   const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
     if (res.headersSent) return;
