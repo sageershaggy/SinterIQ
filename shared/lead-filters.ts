@@ -332,6 +332,70 @@ export function facetParams(
   return pairs;
 }
 
+const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+const assigneePattern = /^(none|me|any|[1-9]\d{0,9})$/;
+const creatorPattern = /^(none|me|[1-9]\d{0,9})$/;
+
+function pickKnown<T extends string>(params: URLSearchParams, key: string, allowed: readonly T[]): T[] {
+  const valid = new Set<string>(allowed);
+  const out: T[] = [];
+  for (const value of params.getAll(key)) {
+    if (valid.has(value) && !out.includes(value as T)) out.push(value as T);
+  }
+  return out;
+}
+
+function pickMatching(params: URLSearchParams, key: string, pattern: RegExp): string[] {
+  const out: string[] = [];
+  for (const value of params.getAll(key)) {
+    if (pattern.test(value) && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+function pickUnique(params: URLSearchParams, key: string): string[] {
+  const out: string[] = [];
+  for (const value of params.getAll(key)) {
+    if (!out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+/** Inverse of facetParams: reads URL query parameters back into validated LeadFacets. */
+export function parseFacetParams(query: string): LeadFacets {
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  const rawAdded = params.get('added') ?? '';
+  const added = (dateAddedPresets as readonly string[]).includes(rawAdded)
+    ? (rawAdded as DateAdded)
+    : '';
+  const rawFrom = params.get('added_from') ?? '';
+  const rawTo = params.get('added_to') ?? '';
+  const rawSort = params.get('sort') ?? '';
+  const sort = (leadSortValues as readonly string[]).includes(rawSort)
+    ? (rawSort as LeadSort)
+    : emptyFacets.sort;
+  return {
+    qualification: pickKnown(params, 'qualification', qualificationFilters),
+    score: pickKnown(params, 'score', fitScoreValues),
+    next_step: pickKnown(params, 'next_step', nextStepFilters),
+    call: pickKnown(params, 'call', callStatuses),
+    industry: pickUnique(params, 'industry'),
+    country: pickUnique(params, 'country'),
+    city: pickUnique(params, 'city'),
+    assignee: pickMatching(params, 'assignee', assigneePattern),
+    creator: pickMatching(params, 'creator', creatorPattern),
+    lead_status: pickKnown(params, 'lead_status', leadStatuses),
+    email_status: pickKnown(params, 'email_status', emailStatuses),
+    research: pickKnown(params, 'research', researchStatuses),
+    service_fit: pickUnique(params, 'service_fit'),
+    quick: pickKnown(params, 'quick', quickFilters),
+    added,
+    added_from: added === 'CUSTOM' && isoDay.test(rawFrom) ? rawFrom : '',
+    added_to: added === 'CUSTOM' && isoDay.test(rawTo) ? rawTo : '',
+    sort,
+  };
+}
+
 /** Project-wide counts for the row above the table. Totals of the unfiltered lead list. */
 export interface LeadSummary {
   total: number;

@@ -1,0 +1,71 @@
+.team-activity-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.team-activity-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.team-activity-table {
+  min-width: 1020px;
+}
+
+.team-activity-table th,
+.team-activity-table td {
+  vertical-align: top;
+}
+
+.team-activity-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.team-activity-link {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.team-activity-link:hover,
+.team-activity-link:focus-visible {
+  text-decoration: underline;
+}
+
+.team-activity-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.team-activity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle, var(--surface));
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.team-activity-chip a {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.team-activity-chip a:hover,
+.team-activity-chip a:focus-visible {
+  text-decoration: underline;
+}

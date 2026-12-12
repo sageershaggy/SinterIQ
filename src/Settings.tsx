@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { Account, Project, User } from '../shared/types';
+import { totalCreated, type TeamActivityRow } from '../shared/team-activity';
 import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
@@ -26,6 +27,7 @@ import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
+import { TeamActivity } from './TeamActivity';
 
 function lastActive(value: string | null) {
   if (!value) return 'Never';
@@ -60,6 +62,7 @@ export default function Settings({
   onWaitingCount?: (count: number) => void;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]),
+    [activity30d, setActivity30d] = useState<TeamActivityRow[] | null>(null),
     [inviting, setInviting] = useState(false),
     [assigning, setAssigning] = useState<Account | null>(null),
     [editingEmail, setEditingEmail] = useState<Account | null>(null),
@@ -69,7 +72,13 @@ export default function Settings({
     [copiedLink, setCopiedLink] = useState<{ name: string; link: string } | null>(null);
   const [busy, setBusy] = useState(''),
     [error, setError] = useState('');
-  const loadUsers = () => api<Account[]>('/users').then(setAccounts);
+  const loadUsers = () =>
+    Promise.all([
+      api<Account[]>('/users').then(setAccounts),
+      api<TeamActivityRow[]>('/admin/team-activity')
+        .then(setActivity30d)
+        .catch(() => undefined),
+    ]).then(() => undefined);
   useEffect(() => {
     let cancelled = false;
     (user.role === 'admin' ? api<Account[]>('/users') : Promise.resolve([]))
@@ -79,6 +88,17 @@ export default function Settings({
       .catch((e) => {
         if (!cancelled) setError(e.message);
       });
+    if (user.role === 'admin') {
+      api<TeamActivityRow[]>('/admin/team-activity')
+        .then((rows) => {
+          if (!cancelled) setActivity30d(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setActivity30d(null);
+        });
+    } else {
+      setActivity30d(null);
+    }
     return () => {
       cancelled = true;
     };
@@ -194,6 +214,11 @@ export default function Settings({
                   const projectNames = projects
                     .filter((p) => account.project_ids.includes(p.id))
                     .map((p) => p.name);
+                  const activityRow = activity30d?.find((row) => row.account_id === account.id);
+                  const created30d = activityRow ? totalCreated(activityRow.created) : null;
+                  const createdTitle = activityRow
+                    ? `Manual: ${activityRow.created.manual} · Import: ${activityRow.created.import} · Extension: ${activityRow.created.extension} · Discovery: ${activityRow.created.discovery}`
+                    : undefined;
                   return (
                     <tr key={account.id}>
                       <td>
@@ -236,7 +261,9 @@ export default function Settings({
                       <td title={account.last_seen_at ? new Date(account.last_seen_at).toLocaleString() : undefined}>
                         {lastActive(account.last_seen_at)}
                       </td>
-                      <td />
+                      <td title={createdTitle}>
+                        {created30d === null ? <span className="muted">—</span> : created30d}
+                      </td>
                       <td>
                         <div className="team-actions">
                           {account.role !== 'admin' && (
@@ -439,6 +466,7 @@ export default function Settings({
           </div>
         </section>
       )}
+      {user.role === 'admin' && <TeamActivity projects={projects} />}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (

@@ -748,6 +748,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   user={user}
                   detailId={route.leadId}
                   detailTab={route.tab}
+                  initialQuery={route.query}
                   queue={view === 'review'}
                   onChange={reload}
                   onTraining={() => navigate('training')}

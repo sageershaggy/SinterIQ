@@ -71,6 +71,7 @@ import {
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
+import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
 import {
   acceptSignal,
@@ -575,6 +576,7 @@ export function createApp(options: {
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
     res.json({ rows: extensionUsage(db, req.query) });
   });
+  installTeamActivity(app, db);
   app.post('/api/projects/:projectId/signals', async (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;

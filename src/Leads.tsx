@@ -94,6 +94,7 @@ import {
   UNASSIGNED,
   emptyFacets,
   facetParams,
+  parseFacetParams,
   activeFacetCount,
   type LeadFacets,
   type LeadSummary,
@@ -108,6 +109,7 @@ export default function Leads({
   notify,
   detailId,
   detailTab,
+  initialQuery = '',
 }: {
   project: Project;
   user: User;
@@ -117,6 +119,7 @@ export default function Leads({
   notify: (text: string) => void;
   detailId: number | null;
   detailTab: LeadTab;
+  initialQuery?: string;
 }) {
   const base = '/projects/' + project.id;
   const isAdmin = user.role === 'admin';
@@ -132,12 +135,26 @@ export default function Leads({
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   // The filter bar's facets and sort, and what the server says about the whole project.
-  const [facets, setFacets] = useState<LeadFacets>(() => ({
-      ...emptyFacets,
-      assignee: isAdmin ? [] : [ASSIGNED_TO_ME],
-    })),
+  const [facets, setFacets] = useState<LeadFacets>(() => {
+      if (initialQuery) {
+        const parsed = parseFacetParams(initialQuery);
+        if (activeFacetCount(parsed) > 0 || parsed.sort !== emptyFacets.sort) return parsed;
+      }
+      return {
+        ...emptyFacets,
+        assignee: isAdmin ? [] : [ASSIGNED_TO_ME],
+      };
+    }),
     [pages, setPages] = useState(1),
     [summary, setSummary] = useState<LeadSummary | null>(null);
+  useEffect(() => {
+    if (!initialQuery) return;
+    const parsed = parseFacetParams(initialQuery);
+    if (activeFacetCount(parsed) > 0 || parsed.sort !== emptyFacets.sort) {
+      setFacets(parsed);
+      setPage(1);
+    }
+  }, [initialQuery]);
   const facetOptions = useLeadFacetOptions(base, refresh);
   const [filtersOpen, setFiltersOpen] = useState(false),
     filterBarId = useId();

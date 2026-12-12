@@ -112,6 +112,18 @@ export function qualificationStateSql(project: Project) {
   );
 }
 /**
+ * Same partition as qualificationStateSql, evaluated across projects via a joined `projects p`
+ * row (for workspace-wide reports such as team activity).
+ */
+export const joinedQualificationStateSql =
+  "(CASE WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
+  " WHEN l.latest_run_id IS NULL THEN 'RAW'" +
+  ' WHEN (l.training_version IS NOT COALESCE(p.active_version, 0)' +
+  ' OR l.qualified_revision IS NOT l.revision' +
+  ' OR p.revision IS NOT p.trained_revision)' +
+  " THEN 'REQUALIFY' WHEN l.status='QUALIFIED' THEN 'QUALIFIED'" +
+  " WHEN l.status='NOT_A_TARGET' THEN 'NOT_QUALIFIED' ELSE 'NEEDS_REVIEW' END)";
+/**
  * A lead's call status, from its assignment and its most recent logged call. The one place it
  * is derived: the Calls screen and anything else that shows a call status should select this.
  * An outcome this build does not know yet counts as a call that happened.

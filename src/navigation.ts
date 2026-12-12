@@ -1,3 +1,4 @@
+import { facetParams, type LeadFacets } from '../shared/lead-filters';
 import type { View } from '../shared/project-nav';
 export type { View } from '../shared/project-nav';
 
@@ -32,14 +33,17 @@ export function readRoute(hash = window.location.hash): {
   projectId: number | null;
   leadId: number | null;
   tab: LeadTab;
+  query: string;
 } {
-  const parts = hash.replace(/^#\/?/, '').split('/');
+  const [pathPart, query = ''] = hash.replace(/^#\/?/, '').split('?');
+  const parts = pathPart.split('/');
   if (parts[0] !== 'projects' || !/^[1-9]\d*$/.test(parts[1] || ''))
     return {
       view: parts[0] === 'settings' ? 'settings' : 'projects',
       projectId: null,
       leadId: null,
       tab: 'overview',
+      query,
     };
   const view = views.includes(parts[2] as View) ? (parts[2] as View) : 'overview';
   return {
@@ -50,6 +54,7 @@ export function readRoute(hash = window.location.hash): {
         ? Number(parts[3])
         : null,
     tab: leadTabs.includes(parts[4] as LeadTab) ? (parts[4] as LeadTab) : 'overview',
+    query,
   };
 }
 export function leadLink(
@@ -59,4 +64,12 @@ export function leadLink(
   queue = false,
 ) {
   return `#projects/${projectId}/${queue ? 'review' : 'leads'}/${leadId}/${tab}`;
+}
+export function leadsFilterLink(
+  projectId: number,
+  facets: LeadFacets,
+  offsetMinutes?: number,
+) {
+  const query = new URLSearchParams(facetParams(facets, offsetMinutes)).toString();
+  return `#projects/${projectId}/leads` + (query ? '?' + query : '');
 }
