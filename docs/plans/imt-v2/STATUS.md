@@ -6,9 +6,15 @@ Updated after every merge. Last update: 13 Dec 2026.
 > **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
+- **Release verification.** The original build 15 passed 1,018 tests. The first integration suite passed 1,046 tests. Focused follow-up checks covered the three image layouts, a blocked stage shortcut, and the Chrome capture form fix. The real extension passed 15 local checks including one-time claim and duplicate detection. Final deployment verification belongs to the Sandbox pipeline.
+- **Integration handoff, 13 Dec evening.** Phase 1 through 5 guides and Chrome evidence are in [the test index](../../guides/README.md). The initial public signup now requires a provisioned Manager and readable system email configuration. The first administrator remains a deliberate setup step. Phase 4 integration includes the Day 4 renderer, video, audit reservations, and the 26-case guide. No real mail or production changes.
+- **Phase 6 readiness.** The Phase 5 review and evidence of 2 to 3 interested companies per day are still outstanding. Before customer onboarding, confirm pricing, AI key ownership, data export and retention policy. Inventory the real DNA refresh keys before building 6.1. For 6.3, isolate signup domains and the extension origin per install. The export command in 6.4 depends on 6.5. Brand DNA is a separate proposal.
+
 - **D11 and D15 decided 13 Dec.** The video reply exception is only for Sales after hand-off at Replied or later. Manual audit logging is approved. Use the 4.2 and 4.3 defaults including 10 per workspace per Dubai week. Day 4 images use our branding and the prospect's name and verified facts only. The separate Brand DNA add-on remains on hold.
 - **Build 15 verified** at df3cda2. The isolated Sandbox QA project used two paid company checks and a simulated call. No messages left the real mailbox. Keep it inactive. Use local capture-only fixtures for delivery tests.
 
+
+- **Docker verification test fix merged into sandbox** at cf5718e. The complete suite passed 1018 with and without the historic handbook. This release includes project archive controls, mobile guide layout and nine screenshots. Confirm the live build at /api/health and use docs/guides/README.md as the test index.
 
 - **Docker verification test fix merged into sandbox** at cf5718e. The complete suite passed 1018 with and without the historic handbook. This release includes project archive controls, mobile guide layout and nine screenshots. Confirm the live build at /api/health and use docs/guides/README.md as the test index.
 
@@ -71,7 +77,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 - **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
 - **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
 - **Next** Sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
-- **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D10, D12, D16?D18. Production credentials and Jenkins token revocation are user tasks.
+- **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8 to D10, D12, D16 to D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
@@ -96,7 +102,7 @@ read `REPORT.md`, review, then merge:
 3. Phase 3: 3.3 (after 3.2), 3.4 and 3.5 (after 1.13/1.14) → 3.7 guide books. Phases 4–6 follow their READMEs.
 4. Sandbox: after Phase 1 is complete, merge `feat/imt-v2-phase-1` into `sandbox` and push (see Sandbox below).
 
-**Waiting for the user, do not build:** `dna-brand-plan.md` (Brand DNA add-on, decisions D15–D18); plan.md §2 open decisions (D1 names, D4 second brand name, D8–D12).
+**Waiting for the user, do not build:** `dna-brand-plan.md` (Brand DNA add-on, decisions D16 to D18); plan.md §2 open decisions (D1 names, D4 second brand name, D8 to D10 and D12).
 
 **How each brief was written:** copy `.imt-brief.md` from any finished worktree (for example `SinterIQ-p2-t05`) and change the task, context and rulings; keep the "Working rules" section. Tests use `--test-concurrency=4`. Keep at most 5 agy builds at once (the user's PC is 12 cores; Defender exclusion for `D:\Furquan\Projects` is in place).
 
@@ -128,7 +134,7 @@ read `REPORT.md`, review, then merge:
 - The qualified gate is on the server: send, call and contact email/phone are refused or blanked for New, Assigned, Not a fit (Manager included).
 - Brands: "Innovista Digital" (default) and "Second brand" (placeholder name). Brand fixed at first email. Sales may send only the audit video to a company at Replied or later (Phase 4).
 - Company DNA: the server crawls only the company's own site (HTML + text stored); LinkedIn and other profile sites only through the extension's "Save to company DNA"; company pages only (D14); Manager edits DNA questions (5 built in + up to 10).
-- Open decisions for Sageer: plan.md §2 (D1 names, D4 second brand name, D8–D12).
+- Open decisions for Sageer: plan.md §2 (D1 names, D4 second brand name, D8 to D10 and D12).
 
 ## Task status
 
@@ -171,6 +177,10 @@ read `REPORT.md`, review, then merge:
 | 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
 | 5.4 Guides | merged into phase-2 | p5-t04 | 13 acceptance items, 5 live screenshots. Reviewer sign-off pending. |
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
+| 4.1 Company image | integrated | p4-t01 | Windows renderer and follow-up capture verified |
+| 4.2 Video replies | integrated | p4-t02 | D11 approved. Only a fixed video reply for Sales after hand-off |
+| 4.3 Weekly audits | integrated | p4-t03 | Cross-project cap and visibility tested in Chrome |
+| 4.6 Guide books | integrated | p4-t02 | 26 acceptance items mapped. Human review pending |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |
 | 2.9 Guide books | merged into phase-2 | p2-t09 | e9edcea, build 7, walkthrough pending |
@@ -188,10 +198,9 @@ See the latest handoff above for current branch heads.
 
 ## Proposed, not yet approved
 
-- [dna-brand-plan.md](dna-brand-plan.md): Pomelli-style Brand DNA add-on (tasks D.1–D.6, decisions D15–D18). Do not build until the user approves.
+- [dna-brand-plan.md](dna-brand-plan.md): Pomelli-style Brand DNA add-on (tasks D.1–D.6, decisions D16 to D18). Do not build until the user approves.
 
 ## Known issues for the user
 
 - Production Jenkins job `sinteriq` fails at Docker Hub login (`dockerhub-yasin` credential invalid); production still runs a manual deploy of 26004b7 from 11 Dec.
-- Self sign-up on a workspace with no mailbox never completes (password link not delivered), and a first self-sign-up leaves the workspace with no Manager. Needs a small task.
 - The Jenkins API token pasted in chat on 13 Dec should be revoked.
