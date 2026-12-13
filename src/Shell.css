@@ -25,12 +25,32 @@
   opacity: 1;
 }
 
+/* Only the links scroll. Keep the brand and account controls outside that viewport. */
+.app-shell .sidebar > .brand,
+.sidebar-scroll > * {
+  flex-shrink: 0;
+}
+
 .sidebar-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding-bottom: 16px;
+}
+
+/* On very short displays, let the entire drawer scroll as one column. */
+@media (max-height: 360px) {
+  .app-shell .sidebar-scroll {
+    flex: none;
+    overflow: visible;
+  }
+
+  .app-shell .sidebar-account {
+    position: relative;
+  }
 }
 
 /* Active project label at top of project navigation */
