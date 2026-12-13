@@ -11,6 +11,7 @@
  * Development only — see harness.html. Nothing here is imported by the production entry.
  */
 import { harnessAssignees, leadFacets, leadsPage } from './lead-fixtures';
+import { roles, type Role } from '../../shared/roles';
 import { callStage } from '../../shared/calls';
 import type { CallOutcome } from '../../shared/types';
 import { shellRoutes } from './shell-fixtures';
@@ -214,15 +215,29 @@ const lead = {
       created_at: ago(60 * 26),
     },
   ],
-  // Manual CRM layer (src/LeadStatus.tsx, src/LeadComments.tsx).
+  // Stage and CRM layer (src/LeadStatus.tsx, src/LeadComments.tsx).
+  stage: 'CONTACTED',
+  stage_changes: [
+    {
+      id: 1,
+      from_status: 'QUALIFIED',
+      to_status: 'CONTACTED',
+      created_by: 'IMT',
+      created_at: ago(95),
+      cause: 'system',
+      reason: '',
+    },
+  ],
   pipeline_status: 'CONTACTED',
   pipeline_changes: [
     {
       id: 1,
-      from_status: 'NEW',
+      from_status: 'QUALIFIED',
       to_status: 'CONTACTED',
-      created_by: 'Workspace Administrator',
+      created_by: 'IMT',
       created_at: ago(95),
+      cause: 'system',
+      reason: '',
     },
   ],
   comments: [
@@ -706,8 +721,17 @@ const library = flags.has('many-projects')
       },
     ]
   : [project];
+const requestedRole = new URLSearchParams(location.search).get('role');
+const harnessRole: Role = roles.includes(requestedRole as Role)
+  ? (requestedRole as Role)
+  : 'admin';
 const signedInAs = {
-  user: { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' },
+  user:
+    harnessRole === 'sales'
+      ? { id: 5, username: 'omar', name: 'Omar Al Hashimi', role: 'sales' as const }
+      : harnessRole === 'researcher'
+        ? { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher' as const }
+        : { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' as const },
   csrf_token: 'harness',
   setup_required: false,
 };
@@ -811,6 +835,7 @@ const routes: Array<[RegExp, (route: string) => unknown]> = [
   // whole screen load, which is exactly what the 404 default is there to make visible.
   [/^\/projects\/2\/training\/analyses$/, () => []],
   [/^\/projects\/2\/assignees$/, () => harnessAssignees],
+  [/^\/projects\/2\/no-person-yet$/, () => ({ leads: [], count: 0 })],
   [/^\/projects\/2\/calls(\?.*)?$/, () => callQueue],
   // The email composer, campaign picker, archive tools and funnels page (see emailFixtures.ts).
   ...emailRoutes(lead),

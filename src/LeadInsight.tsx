@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
+  ArrowRight,
   ArrowUpRight,
   Factory,
   Globe,
@@ -13,6 +14,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { defaultQualifyThreshold } from '../shared/qualify';
 import {
   qualifiedFloor,
   type CriterionResult,
@@ -30,6 +32,7 @@ import {
   type ResearchProfile,
 } from '../shared/research';
 import { label, safeHref } from './api';
+import { ContactLockedInfo } from './CompanyFacts';
 import { Badge, ExternalLink, Spinner } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import './LeadInsight.css';
@@ -77,8 +80,11 @@ export function FitBands({ score, inline }: { score: number | null; inline?: boo
 export function FitScore({ lead }: { lead: Lead }) {
   const [open, setOpen] = useState(false);
   const legendId = useId();
+  const threshold = lead.qualify_threshold ?? defaultQualifyThreshold;
   const band = lead.stale ? null : fitBandFor(lead.score);
   const scored = lead.score !== null;
+  const inReviewBand =
+    !lead.stale && lead.score !== null && lead.score >= qualifiedFloor && lead.score < threshold;
   return (
     <section className={'lead-fit' + (lead.stale ? ' is-stale' : '')} aria-label="Fit score">
       <small className="lead-fit-label">FIT SCORE</small>
@@ -93,7 +99,13 @@ export function FitScore({ lead }: { lead: Lead }) {
         )}
       </div>
       <p className="lead-fit-band">
-        {!scored ? 'Not scored yet' : lead.stale ? 'Out of date' : band?.label}
+        {!scored
+          ? 'Not scored yet'
+          : lead.stale
+            ? 'Out of date'
+            : inReviewBand
+              ? 'Score to review'
+              : band?.label}
       </p>
       <div className="lead-fit-badges">
         {/* The earlier decision stays on show; the band line above already says out of date. */}
@@ -119,7 +131,11 @@ export function FitScore({ lead }: { lead: Lead }) {
             source or your lead list behind each. A supported exclusion sets it to 0.
           </p>
           <p>
-            Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a target; the bands
+            Qualifying score: {threshold} or more is suggested as qualified
+            {threshold > qualifiedFloor
+              ? ` (${qualifiedFloor}–${threshold - 1} is Score to review)`
+              : ''}
+            . Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a target; the bands
             above are the outreach step. Needs review only when research or verification is blocked,
             such as a website that cannot be read.
           </p>
@@ -243,6 +259,8 @@ export function LeadHeader({
   onResearch,
   onQualify,
   onEmail,
+  onGiveToSales,
+  canExport = true,
   children,
 }: {
   project: Project;
@@ -252,14 +270,19 @@ export function LeadHeader({
   ready: boolean;
   busy: boolean;
   researching: boolean;
-  onEdit: () => void;
-  onResearch: () => void;
-  onQualify: () => void;
-  onEmail: () => void;
+  onEdit?: () => void;
+  onResearch?: () => void;
+  onQualify?: () => void;
+  onEmail?: () => void;
+  onGiveToSales?: () => void;
+  canExport?: boolean;
   children?: ReactNode;
 }) {
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
+  const showActions = Boolean(
+    onEmail || onGiveToSales || onQualify || onResearch || onEdit || (lead && canExport),
+  );
   return (
     // The header is the container its layout answers to, so the score panel sits beside the
     // company at any width that leaves room for it, whatever the sidebar is doing.
@@ -290,88 +313,123 @@ export function LeadHeader({
               )}
             </div>
           )}
+          {lead?.contact_locked && (
+            <div className="lead-header-locked">
+              {lead.contact_name && (
+                <strong className="lead-header-contact-name">
+                  {lead.contact_name}
+                  {lead.contact_role ? ' · ' + lead.contact_role : ''}
+                </strong>
+              )}
+              <ContactLockedInfo
+                hasEmail={lead.has_contact_email}
+                hasPhone={lead.has_contact_phone}
+              />
+            </div>
+          )}
           {lead && children && (
             // The lead status, the calling assignment (its chip names who calls) and archiving:
             // one row of controls that share a height, so their text sits on one line.
             <div className="lead-header-controls">{children}</div>
           )}
-          <div className="lead-header-actions">
-            <button
-              type="button"
-              className="button primary"
-              onClick={onEmail}
-              disabled={!lead}
-              aria-label={'Create email for ' + (lead?.name || 'company')}
-            >
-              <Mail size={16} />
-              Create email
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!lead || busy || researching}
-              onClick={onQualify}
-              title={
-                ready
-                  ? 'Researches any blank details first, then checks every approved rule.'
-                  : 'Publish the project training before qualifying.'
-              }
-            >
-              {busy ? (
-                <Spinner text="Qualifying…" />
-              ) : (
-                <>
-                  <Sparkles size={16} />
-                  {!ready
-                    ? 'Open training'
-                    : lead?.latest_run_id
-                      ? 'Run AI qualification again'
-                      : 'Run AI qualification'}
-                </>
+          {showActions && (
+            <div className="lead-header-actions">
+              {onGiveToSales && (
+                <button
+                  type="button"
+                  className={lead?.stage === 'REPLIED' ? 'button primary' : 'button secondary'}
+                  onClick={onGiveToSales}
+                  disabled={!lead || busy || researching}
+                >
+                  <ArrowRight size={16} />
+                  Give to Sales
+                </button>
               )}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!canResearch || busy || researching}
-              onClick={onResearch}
-              title="Reads the company’s own website and fills only what a page proves."
-            >
-              {researching ? (
-                <Spinner text="Reading pages…" />
-              ) : (
-                <>
-                  <Search size={16} />
-                  Research missing details
-                  {missing > 0 && <span className="lead-header-count">{missing}</span>}
-                </>
+              {onEmail && (
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={onEmail}
+                  disabled={!lead}
+                  aria-label={'Create email for ' + (lead?.name || 'company')}
+                >
+                  <Mail size={16} />
+                  Create email
+                </button>
               )}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!lead || busy || researching}
-              onClick={onEdit}
-            >
-              <Pencil size={15} />
-              Edit
-            </button>
-            {/*
-              This lead on its own, in the columns the list's export uses — the company, the
-              qualification and its reasoning, and everyone research found, so one lead can be
-              handed on without exporting the list around it.
-            */}
-            {lead && (
-              <a
-                className="button secondary"
-                href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
-                title="Download this lead's details, analysis and researched contacts as a CSV."
-              >
-                <ArrowDownToLine size={15} />
-                Export
-              </a>
-            )}
-          </div>
+              {onQualify && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!lead || busy || researching}
+                  onClick={onQualify}
+                  title={
+                    ready
+                      ? 'Researches any blank details first, then checks every approved rule.'
+                      : 'Publish the project training before qualifying.'
+                  }
+                >
+                  {busy ? (
+                    <Spinner text="Qualifying…" />
+                  ) : (
+                    <>
+                      <Sparkles size={16} />
+                      {!ready
+                        ? 'Open training'
+                        : lead?.latest_run_id
+                          ? 'Run AI qualification again'
+                          : 'Run AI qualification'}
+                    </>
+                  )}
+                </button>
+              )}
+              {onResearch && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!canResearch || busy || researching}
+                  onClick={onResearch}
+                  title="Reads the company’s own website and fills only what a page proves."
+                >
+                  {researching ? (
+                    <Spinner text="Reading pages…" />
+                  ) : (
+                    <>
+                      <Search size={16} />
+                      Research missing details
+                      {missing > 0 && <span className="lead-header-count">{missing}</span>}
+                    </>
+                  )}
+                </button>
+              )}
+              {onEdit && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!lead || busy || researching}
+                  onClick={onEdit}
+                >
+                  <Pencil size={15} />
+                  Edit
+                </button>
+              )}
+              {/*
+                This lead on its own, in the columns the list's export uses — the company, the
+                qualification and its reasoning, and everyone research found, so one lead can be
+                handed on without exporting the list around it.
+              */}
+              {lead && canExport && (
+                <a
+                  className="button secondary"
+                  href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
+                  title="Download this lead's details, analysis and researched contacts as a CSV."
+                >
+                  <ArrowDownToLine size={15} />
+                  Export
+                </a>
+              )}
+            </div>
+          )}
         </div>
         {lead && <FitScore lead={lead} />}
       </div>
@@ -391,6 +449,8 @@ export function ContactsCard({
   onEraseAll,
   base,
   onEnrolled,
+  onOpenCheck,
+  canErase = true,
 }: {
   lead: Lead;
   profile: ResearchProfile | null;
@@ -400,6 +460,8 @@ export function ContactsCard({
   /** The lead's API path; with it, each person can be added to a campaign. */
   base?: string;
   onEnrolled?: (message: string) => void;
+  onOpenCheck?: () => void;
+  canErase?: boolean;
 }) {
   const contacts = profile?.contacts || [];
   const sought = profile?.roles_sought;
@@ -424,7 +486,11 @@ export function ContactsCard({
         </div>
         <Users size={18} />
       </div>
-      {(lead.contact_name || lead.contact_email || lead.contact_phone) && (
+      {(lead.contact_name ||
+        lead.contact_email ||
+        lead.contact_phone ||
+        lead.has_contact_email ||
+        lead.has_contact_phone) && (
         <div className="contact-row is-primary">
           <div className="contact-main">
             <strong>{lead.contact_name || 'Primary contact'}</strong>
@@ -432,17 +498,26 @@ export function ContactsCard({
             <span className="contact-tag">On the record</span>
           </div>
           <div className="contact-channels">
-            {lead.contact_email && (
-              <a href={'mailto:' + lead.contact_email}>
-                <Mail size={13} />
-                {lead.contact_email}
-              </a>
-            )}
-            {lead.contact_phone && (
-              <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
-                <Phone size={13} />
-                {lead.contact_phone}
-              </a>
+            {lead.contact_locked ? (
+              <ContactLockedInfo
+                hasEmail={lead.has_contact_email}
+                hasPhone={lead.has_contact_phone}
+              />
+            ) : (
+              <>
+                {lead.contact_email && (
+                  <a href={'mailto:' + lead.contact_email}>
+                    <Mail size={13} />
+                    {lead.contact_email}
+                  </a>
+                )}
+                {lead.contact_phone && (
+                  <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
+                    <Phone size={13} />
+                    {lead.contact_phone}
+                  </a>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -468,36 +543,46 @@ export function ContactsCard({
                 )}
               </div>
               <div className="contact-channels">
-                {contact.email && (
-                  <a href={'mailto:' + contact.email}>
-                    <Mail size={13} />
-                    {contact.email}
-                  </a>
-                )}
-                {contact.phone && (
-                  <a href={'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
-                    <Phone size={13} />
-                    {contact.phone}
-                  </a>
+                {contact.locked || lead.contact_locked ? (
+                  <ContactLockedInfo hasEmail={contact.has_email} hasPhone={contact.has_phone} />
+                ) : (
+                  <>
+                    {contact.email && (
+                      <a href={'mailto:' + contact.email}>
+                        <Mail size={13} />
+                        {contact.email}
+                      </a>
+                    )}
+                    {contact.phone && (
+                      <a href={'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
+                        <Phone size={13} />
+                        {contact.phone}
+                      </a>
+                    )}
+                  </>
                 )}
               </div>
-              <details className="contact-source">
-                <summary>Where this came from</summary>
-                <blockquote>“{contact.evidence}”</blockquote>
-                <ExternalLink url={contact.source_url}>
-                  {safePath(contact.source_url)}
-                </ExternalLink>
-              </details>
-              <button
-                type="button"
-                className="icon-button"
-                disabled={busy}
-                onClick={() => onErase(contact)}
-                title="Erase this person from the lead"
-                aria-label={'Erase ' + contact.name + ' from this lead'}
-              >
-                <Trash2 size={15} />
-              </button>
+              {contact.evidence && (
+                <details className="contact-source">
+                  <summary>Where this came from</summary>
+                  <blockquote>“{contact.evidence}”</blockquote>
+                  <ExternalLink url={contact.source_url}>
+                    {safePath(contact.source_url)}
+                  </ExternalLink>
+                </details>
+              )}
+              {canErase && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  disabled={busy}
+                  onClick={() => onErase(contact)}
+                  title="Erase this person from the lead"
+                  aria-label={'Erase ' + contact.name + ' from this lead'}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
               {base && (
                 <ContactCampaigns
                   base={base}
@@ -505,6 +590,7 @@ export function ContactsCard({
                   contact={contact}
                   disabled={busy}
                   onEnrolled={onEnrolled}
+                  onOpenCheck={onOpenCheck}
                 />
               )}
             </li>
@@ -518,7 +604,7 @@ export function ContactsCard({
             : 'Research looks for people once a website is verified for this company.'}
         </p>
       )}
-      {contacts.length > 1 && (
+      {canErase && contacts.length > 1 && (
         <button type="button" className="text-button contacts-erase-all" disabled={busy} onClick={onEraseAll}>
           Erase all {contacts.length} researched contacts
         </button>

@@ -1,3 +1,5 @@
+import type { Role } from './roles';
+
 export type Decision = 'QUALIFIED' | 'NOT_A_TARGET' | 'NEEDS_REVIEW';
 /**
  * A lead's qualification as the record holds it. Decision is what an AI run may return and
@@ -33,7 +35,10 @@ export interface User {
   id: number;
   username: string;
   name: string;
-  role: 'admin' | 'researcher';
+  role: Role;
+}
+export interface Assignee extends User {
+  open_count: number;
 }
 export type AccountStatus = 'invited' | 'active' | 'revoked' | 'removed';
 export interface Account extends User {
@@ -250,6 +255,10 @@ export interface Lead {
   contact_role: string;
   contact_email: string;
   contact_phone: string;
+  /** True while the company's stage is locked (New, Assigned, Not a fit) and email/phone are redacted. */
+  contact_locked?: boolean;
+  has_contact_email?: boolean;
+  has_contact_phone?: boolean;
   city: string;
   employee_count: string;
   /** Researcher responsible for calling this lead, set by assignment. */
@@ -257,13 +266,23 @@ export interface Lead {
   assigned_at: string | null;
   assigned_to_name?: string | null;
   created_by?: number | null;
-  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | null;
+  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | null;
+  intake_channel?: 'database' | 'inquiry' | 'campaign' | '';
+  intake_detail?: string;
   call_count?: number;
   next_step: NextStep;
   stale: boolean;
   reviewed: boolean;
   /** The services the latest result rates GOOD or POSSIBLE; superseded with it when stale. */
   service_fit?: LeadServiceFit;
+  /** The chosen or fixed brand id (NULL until chosen or first email). */
+  brand_id?: number | null;
+  /** Set once at the first email attempt; once set, the company's brand cannot change. */
+  brand_fixed_at?: string | null;
+  /** Server-computed brand in use, suggestion and per-brand scores (shared/brands.ts). */
+  brand?: import('./brands').LeadBrandInfo;
+  /** Workspace qualifying score threshold (settings.qualify_threshold, default 60). */
+  qualify_threshold?: number;
   /**
    * The imported list's other columns (shared/lead-import.ts ListData), label → value. Written
    * only by an import, never by the lead form; empty when the list had none.
@@ -281,10 +300,17 @@ export interface Lead {
   reviews?: Review[];
   feedback?: LeadFeedback[];
   calls?: CallLog[];
-  /** Manual CRM layer (shared/crm.ts); never part of the qualification. */
+  /** The company's current stage and append-only history (shared/stages.ts); never part of qualification. */
+  stage?: import('./stages').Stage;
+  stage_changes?: import('./stages').StageChange[];
+  /** Aliases of stage and stage_changes kept for one release (shared/crm.ts). */
   pipeline_status?: import('./crm').PipelineStatus;
   pipeline_changes?: import('./crm').PipelineChange[];
   comments?: import('./crm').LeadComment[];
+  /** Sales hand-off record (shared/handoff.ts), present on lead detail (null if not given). */
+  handoff?: import('./handoff').SalesHandoff | null;
+  /** True on lead list rows when the company already has a Sales hand-off record. */
+  has_handoff?: boolean;
   emails?: EmailMessage[];
   outreach_status?: string;
   campaigns?: Array<
@@ -440,6 +466,7 @@ export interface EmailSettings {
   outreach_proof?: string;
   configured: boolean;
   has_password: boolean;
+  warning?: string;
 }
 export type TemplateCategory = 'outreach' | 'follow_up' | 'meeting' | 'transactional';
 /** The closed set of blocks the editor may produce and the renderer vouches for. */

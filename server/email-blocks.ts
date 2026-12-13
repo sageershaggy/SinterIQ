@@ -258,6 +258,92 @@ export function applyMerge(value: string, context: MergeContext) {
   return { merged, missing: [...missing] };
 }
 
+const aiPlaceholderLeftover = /\b(?:your\s+name|insert|lorem\s+ipsum|xx+|tbd)\b/i;
+
+/**
+ * Finds unfilled placeholder shapes in plain text, in order and without duplicates:
+ * single-brace {company}, square-bracket [Your name], plain-text <First name>, and
+ * common AI leftovers inside brackets. Ignores {{merge}} syntax, URLs and email addresses.
+ */
+export function unfilledPlaceholders(value: string): string[] {
+  if (!value) return [];
+  const urlSpans: Array<[number, number]> = [];
+  for (const m of value.matchAll(/https?:\/\/[^\s<>()"']+/gi)) {
+    const start = m.index ?? 0;
+    const cleaned = m[0].replace(/[.,;:!?]+$/, '');
+    urlSpans.push([start, start + cleaned.length]);
+  }
+  const insideUrl = (start: number, end: number) =>
+    urlSpans.some(([uStart, uEnd]) => start >= uStart && end <= uEnd);
+
+  const hits: Array<{ index: number; match: string }> = [];
+  const add = (index: number, match: string) => {
+    if (!insideUrl(index, index + match.length)) hits.push({ index, match });
+  };
+
+  for (const m of value.matchAll(/(?<!\{)\{([^{}\r\n]{1,120})\}(?!\})/g)) {
+    const inner = m[1];
+    const standard =
+      inner.length <= 40 && /^[A-Za-z0-9 _-]+$/.test(inner) && /[A-Za-z]/.test(inner);
+    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
+  }
+
+  for (const m of value.matchAll(/\[([^\[\]\r\n]{1,120})\](?!\(http)/gi)) {
+    const inner = m[1];
+    if (/http/i.test(inner)) continue;
+    const standard = inner.length <= 40 && /\p{L}/u.test(inner);
+    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
+  }
+
+  for (const m of value.matchAll(/<([^<>\r\n@]{1,120})>/g)) {
+    const inner = m[1];
+    const standard = /^[A-Z][A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+){0,3}$/.test(inner);
+    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
+  }
+
+  hits.sort((a, b) => a.index - b.index);
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const hit of hits) {
+    if (!seen.has(hit.match)) {
+      seen.add(hit.match);
+      ordered.push(hit.match);
+    }
+  }
+  return ordered;
+}
+
+/** Checks each block's text fields without bracket-wrapping image alt text. */
+export function unfilledPlaceholdersInBlocks(
+  blocks: EmailBlock[],
+  context?: MergeContext,
+): string[] {
+  const resolve = (value: string) => (context ? applyMerge(value, context).merged : value);
+  const parts: string[] = [];
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'heading':
+      case 'text':
+        parts.push(resolve(block.text));
+        break;
+      case 'button':
+        parts.push(resolve(block.label));
+        break;
+      case 'image':
+        parts.push(resolve(block.alt));
+        break;
+      case 'quote':
+        parts.push(resolve(block.text));
+        if (block.cite) parts.push(resolve(block.cite));
+        break;
+      case 'divider':
+      case 'spacer':
+        break;
+    }
+  }
+  return unfilledPlaceholders(parts.join('\n'));
+}
+
 const PANEL = 560;
 const row = (content: string, padding = '0 32px') =>
   '<tr><td style="padding:' +
@@ -400,6 +486,7 @@ export interface RenderedEmail {
   html: string;
   text: string;
   missingMergeFields: string[];
+  placeholders: string[];
 }
 /** Renders blocks into an email-safe document plus a plain-text alternative. */
 export function renderBlocks(
@@ -448,7 +535,11 @@ export function renderBlocks(
     })
     .filter((line) => line !== '')
     .join('\n\n');
-  return { ...emailDocument(body, plain, options), missingMergeFields: [...missing] };
+  return {
+    ...emailDocument(body, plain, options),
+    missingMergeFields: [...missing],
+    placeholders: unfilledPlaceholdersInBlocks(blocks, options.context),
+  };
 }
 /** One full-width row of the email panel. Content rows use the 32px side padding. */
 export const emailRow = row;
@@ -538,6 +629,11 @@ export function checkBlocks(blocks: EmailBlock[], rendered: RenderedEmail, subje
         rendered.missingMergeFields.map((field) => '{{' + field + '}}').join(', ') +
         ' — fill these fields or edit the template before sending.',
     );
+  const placeholders = [
+    ...new Set([...unfilledPlaceholders(subject), ...rendered.placeholders]),
+  ];
+  if (placeholders.length)
+    warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
   if (blocks.some((block) => block.type === 'image' && !block.alt.trim()))
     warnings.push('An image has no alt text, so it is unreadable when images are blocked.');
   if (!blocks.some((block) => block.type === 'text'))

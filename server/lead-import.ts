@@ -2,6 +2,8 @@ import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
+import { shareEvenly } from './assign-even';
+import { advanceStage, currentStage } from './stages';
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
 import { notifyLeadAssignment } from './workspace';
@@ -29,6 +31,7 @@ import {
   type ImportLead,
   type ImportPreview,
   type ImportProblem,
+  type MissingContactField,
   type ScreenVerdict,
 } from '../shared/lead-import';
 import type { Lead, Project, Rubric, TrainingSnapshot, User } from '../shared/types';
@@ -83,6 +86,17 @@ const importedContactSchema = z
     profile_url: profileUrlSchema,
   })
   .strict();
+
+/** Database / list name stored in `leads.intake_detail` on upload (1-120 chars, no control chars). */
+export const listNameSchema = z
+  .string()
+  .transform((value) => value.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+  .pipe(
+    z
+      .string()
+      .min(1, 'Write which database this list is from.')
+      .max(120, 'Database name must be at most 120 characters.'),
+  );
 
 /** A row as the import path accepts it: the lead form's fields plus list data and Apollo contacts. */
 const importLeadSchema = leadSchema.extend({
@@ -438,6 +452,7 @@ export function existingStanding(db: DB, project: Project, match: { id: number; 
         project.revision !== project.trained_revision),
     ),
     archived: Boolean(row.archived_at),
+    stage: currentStage(db, project.id, match.id),
     ...(row.assigned_to !== null ? { assigned_to: row.assigned_to } : {}),
   };
 }
@@ -463,7 +478,8 @@ export function insertLead(
     origin: 'import' | 'person';
     actor: string;
     actorId?: number;
-    via?: 'manual' | 'import' | 'extension' | 'discovery';
+    via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry';
+    intake?: { channel: 'database' | 'inquiry'; detail: string };
   },
 ) {
   const duplicate = findDuplicate(db, projectId, lead);
@@ -478,7 +494,7 @@ export function insertLead(
   const id = Number(
     db
       .prepare(
-        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,intake_channel,intake_detail,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         projectId,
@@ -498,6 +514,8 @@ export function insertLead(
         JSON.stringify(lead.list_data ?? {}),
         provenance.actorId ?? null,
         provenance.via ?? null,
+        provenance.intake?.channel ?? '',
+        provenance.intake?.detail ?? '',
         now(),
         now(),
       ).lastInsertRowid,
@@ -527,18 +545,24 @@ export function importLeads(
     project: Project;
     actor: string;
     actorId?: number;
-    via?: 'manual' | 'import' | 'extension' | 'discovery';
+    via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry';
+    listName?: string;
     leads: ImportLead[];
     onDuplicate: 'skip' | 'update';
     assignTo?: number | null;
+    assignMode?: 'even' | null;
     reassignExisting?: boolean;
     /** Further counts for the audit line, in words. Counts only: never row contents. */
     notes: string[];
   },
 ) {
   const { project, leads } = options;
-  const assignTo = options.assignTo ?? null;
+  const assignMode = options.assignMode ?? null;
+  const assignTo = assignMode === 'even' ? null : (options.assignTo ?? null);
   const reassignExisting = Boolean(options.reassignExisting);
+  const intake = options.listName
+    ? { channel: 'database' as const, detail: options.listName }
+    : undefined;
   return db.transaction(() => {
     let updated = 0;
     let contactsAdded = 0;
@@ -546,13 +570,24 @@ export function importLeads(
     const createdSet = new Set<number>();
     const assignedIds: number[] = [];
     const assignedSet = new Set<number>();
+    const evenTargetIds: number[] = [];
+    const evenTargetSet = new Set<number>();
     const duplicates: string[] = [];
-    const assignNow = (leadId: number) => {
-      if (assignTo === null || assignedSet.has(leadId)) return;
+    const queueForEven = (leadId: number) => {
+      if (assignMode !== 'even' || evenTargetSet.has(leadId)) return;
+      evenTargetSet.add(leadId);
+      evenTargetIds.push(leadId);
+    };
+    const assignOne = (leadId: number, accountId: number) => {
       const stamp = now();
       db.prepare(
         'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
-      ).run(assignTo, stamp, stamp, leadId, project.id);
+      ).run(accountId, stamp, stamp, leadId, project.id);
+      advanceStage(db, { projectId: project.id, leadId, to: 'ASSIGNED' });
+    };
+    const assignNow = (leadId: number) => {
+      if (assignTo === null || assignedSet.has(leadId)) return;
+      assignOne(leadId, assignTo);
       assignedSet.add(leadId);
       assignedIds.push(leadId);
     };
@@ -562,11 +597,13 @@ export function importLeads(
         actor: options.actor,
         actorId: options.actorId,
         via: options.via ?? 'import',
+        intake,
       });
       if (!result.duplicate) {
         createdIds.push(result.id);
         createdSet.add(result.id);
         assignNow(result.id);
+        queueForEven(result.id);
         // Save decision-makers to lead_contacts when the row carries a LinkedIn URL or grouped extra contacts.
         if (lead.contact_linkedin || lead.extra_contacts?.length) {
           contactsAdded += upsertImportedContacts(
@@ -700,6 +737,45 @@ export function importLeads(
       updated++;
     }
     const created = createdIds.length;
+    const assignedByPerson: Array<{ account_id: number; name: string; count: number }> = [];
+    let evenAuditNote = '';
+    if (assignMode === 'even' && evenTargetIds.length > 0) {
+      const plan = shareEvenly(db, project.id, evenTargetIds);
+      const groups = new Map<number, number[]>();
+      for (const step of plan) {
+        assignOne(step.leadId, step.accountId);
+        const list = groups.get(step.accountId);
+        if (list) list.push(step.leadId);
+        else groups.set(step.accountId, [step.leadId]);
+      }
+      for (const [accountId, groupIds] of groups) {
+        const account = db
+          .prepare('SELECT name FROM accounts WHERE id=?')
+          .get(accountId) as { name: string } | undefined;
+        assignedByPerson.push({
+          account_id: accountId,
+          name: account?.name ?? '',
+          count: groupIds.length,
+        });
+        notifyLeadAssignment(db, project, groupIds[0], groupIds.length, accountId, options.actor);
+      }
+      assignedByPerson.sort((a, b) => a.name.localeCompare(b.name));
+      evenAuditNote =
+        plan.length +
+        ' shared evenly (' +
+        assignedByPerson.map((p) => p.name + ' ' + p.count).join(', ') +
+        ')';
+    } else if (assignTo !== null && assignedIds.length > 0) {
+      const account = db
+        .prepare('SELECT name FROM accounts WHERE id=?')
+        .get(assignTo) as { name: string } | undefined;
+      assignedByPerson.push({
+        account_id: assignTo,
+        name: account?.name ?? '',
+        count: assignedIds.length,
+      });
+      notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
+    }
     audit(
       db,
       project.id,
@@ -709,7 +785,7 @@ export function importLeads(
         created + ' created',
         updated + ' updated',
         duplicates.length + ' unchanged duplicates skipped',
-        ...(assignedIds.length ? [assignedIds.length + ' assigned'] : []),
+        ...(evenAuditNote ? [evenAuditNote] : assignedIds.length ? [assignedIds.length + ' assigned'] : []),
         ...(contactsAdded ? [contactsAdded + ' contacts added'] : []),
         ...options.notes,
       ].join('; ') + '.',
@@ -721,14 +797,13 @@ export function importLeads(
         'leads_imported',
         `Leads imported: ${created} new, ${updated} updated`,
       );
-    if (assignTo !== null && assignedIds.length > 0)
-      notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
     return {
       updated,
       created,
       skipped: duplicates.length,
       duplicates,
       created_ids: createdIds,
+      assigned_by_person: assignedByPerson,
       contacts_added: contactsAdded,
     };
   })();
@@ -746,8 +821,10 @@ const importRowsBodyLimit = '16mb';
 const rowsSchema = z
   .object({
     leads: z.array(z.record(z.string(), z.unknown())).min(1).max(importLimits.rows),
+    list_name: listNameSchema,
     on_duplicate: z.enum(['skip', 'update']).default('skip'),
     assign_to: z.number().int().positive().nullable().optional(),
+    assign_mode: z.literal('even').optional(),
     reassign_existing: z.boolean().optional(),
     // What the quick screen left out, for the audit line. Counts only: rejected rows are never sent.
     screened: z
@@ -771,7 +848,8 @@ export function installLeadImport(
       user: User,
       assignTo: number | null | undefined,
       reassignExisting: boolean | undefined,
-    ) => { assignTo: number | null; reassignExisting: boolean };
+      assignMode?: 'even',
+    ) => { assignTo: number | null; assignMode: 'even' | null; reassignExisting: boolean };
     generate: Generate;
     /** True when an AI provider can be called: a saved key, or a model a test injected. */
     aiReady: () => boolean;
@@ -797,6 +875,24 @@ export function installLeadImport(
       error:
         'Quick-screen limit reached (150 batches of 40 rows per 15 minutes). Wait, then screen the rest.',
     },
+  });
+
+  /**
+   * Distinct database names previously uploaded into this project, newest first, for the picker.
+   */
+  app.get('/api/projects/:projectId/leads/import/lists', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rows = db
+      .prepare(
+        `SELECT intake_detail
+         FROM leads
+         WHERE project_id=? AND intake_channel='database' AND intake_detail<>''
+         GROUP BY intake_detail
+         ORDER BY MAX(id) DESC
+         LIMIT 50`,
+      )
+      .all(project.id) as Array<{ intake_detail: string }>;
+    res.json({ lists: rows.map((row) => row.intake_detail) });
   });
 
   /**
@@ -837,16 +933,27 @@ export function installLeadImport(
       const targetAssignee = parsePositive(req.body?.assign_to);
       const previewRows = leads.map(({ derived_name, ...lead }, i) => {
         const duplicate = findDuplicate(db, project.id, lead);
+        const missing: MissingContactField[] = [];
+        if (!lead.contact_name.trim()) missing.push('contact_name');
+        if (!lead.contact_email.trim()) missing.push('contact_email');
+        if (!lead.contact_phone.trim()) missing.push('contact_phone');
         return {
           row: lines[i],
           lead,
           ...(derived_name && { derived_name }),
           cells: columns.map((column) => raw[localLines[i] - 2][column] ?? ''),
+          missing,
           // With its current status and score, which the import keeps.
           duplicate: duplicate ? existingStanding(db, project, duplicate) : null,
           repeat_of: repeats[i],
         };
       });
+      const missingCounts = { contact_email: 0, contact_phone: 0 };
+      for (const row of previewRows) {
+        if (row.duplicate || row.repeat_of) continue;
+        if (row.missing.includes('contact_email')) missingCounts.contact_email++;
+        if (row.missing.includes('contact_phone')) missingCounts.contact_phone++;
+      }
       const ownedIds = new Set<number>();
       for (const row of previewRows) {
         const dup = row.duplicate;
@@ -864,6 +971,7 @@ export function installLeadImport(
         ...(groupedContacts ? { grouped_contacts: groupedContacts } : {}),
         columns,
         rows: previewRows,
+        missing_counts: missingCounts,
         owned_by_others: ownedIds.size,
         problems,
         warnings,
@@ -977,6 +1085,7 @@ export function installLeadImport(
         req.user,
         input.assign_to,
         input.reassign_existing,
+        input.assign_mode,
       );
       const leads: ImportLead[] = [];
       const warnings: ImportProblem[] = [];
@@ -1010,9 +1119,11 @@ export function installLeadImport(
         actor: req.user.name,
         actorId: req.user.id,
         via: 'import',
+        listName: input.list_name,
         leads,
         onDuplicate: input.on_duplicate,
         assignTo: assignment.assignTo,
+        assignMode: assignment.assignMode,
         reassignExisting: assignment.reassignExisting,
         notes,
       });

@@ -125,7 +125,14 @@ async function fixture(reader?: ReadInbox, deliver?: Send) {
       contact_email: email,
     });
     assert.equal(added.status, 201, added.text);
-    const lead = added.body as Lead;
+    instance.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Mailbox QA',?,'person','')",
+      )
+      .run(project.id, added.body.id, new Date().toISOString());
+    const open = await req('get', `/projects/${project.id}/leads/${added.body.id}`);
+    assert.equal(open.status, 200, open.text);
+    const lead = open.body as Lead;
     return {
       project,
       lead,
@@ -1608,4 +1615,32 @@ test('IMAP uses TLS and read-only access, imports a bounded recent window and pr
   const reset = await readInbox(config, { uid_validity: '1', last_uid: 5000 });
   assert.equal(reset.uid_validity, '2');
   assert.equal(ranges.at(-1), '181:200');
+});
+
+test('saving a mailbox signature without a postal address returns a warning, and with one does not', async () => {
+  const f = await fixture();
+  try {
+    const withoutAddress = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nInnovista Digital',
+    });
+    assert.equal(
+      withoutAddress.body.warning,
+      "Add the company's postal address to the signature. Every outreach email should carry it.",
+    );
+
+    const withAddress = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nOffice 12, Dubai Media City, Dubai',
+    });
+    assert.equal(withAddress.body.warning, undefined);
+
+    const withPoBox = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nP.O. Box 12345, Dubai',
+    });
+    assert.equal(withPoBox.body.warning, undefined);
+  } finally {
+    f.dispose();
+  }
 });

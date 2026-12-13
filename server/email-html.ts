@@ -10,7 +10,13 @@ import {
   type EmailNode,
   type EmailTag,
 } from '../shared/email-html';
-import { applyMerge, emailDocument, emailRow, type MergeContext } from './email-blocks';
+import {
+  applyMerge,
+  emailDocument,
+  emailRow,
+  unfilledPlaceholders,
+  type MergeContext,
+} from './email-blocks';
 import type { OutgoingFile } from './outreach';
 
 /**
@@ -172,6 +178,41 @@ export function renderHtmlEmail(
   };
 }
 
+const blockTags = new Set<EmailTag>(['p', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote']);
+
+/** Checks parsed text nodes and image descriptions only, never raw HTML markup. */
+export function unfilledPlaceholdersInNodes(nodes: EmailNode[]): string[] {
+  const chunks: string[] = [];
+  const inlineText = (list: EmailNode[]): string =>
+    list
+      .map((node) => {
+        if (node.type === 'text') return node.text.replace(/\u00a0/g, ' ');
+        if (node.tag === 'br') return '\n';
+        if (node.tag === 'img') return node.alt ? '\n' + node.alt + '\n' : '\n';
+        return inlineText(node.children);
+      })
+      .join('');
+  const walk = (list: EmailNode[]) => {
+    let inlineBuf: EmailNode[] = [];
+    const flush = () => {
+      if (!inlineBuf.length) return;
+      chunks.push(inlineText(inlineBuf));
+      inlineBuf = [];
+    };
+    for (const node of list) {
+      if (node.type === 'element' && blockTags.has(node.tag)) {
+        flush();
+        walk(node.children);
+      } else {
+        inlineBuf.push(node);
+      }
+    }
+    flush();
+  };
+  walk(nodes);
+  return unfilledPlaceholders(chunks.join('\n'));
+}
+
 /** Pre-send advice for a rich-text email; unresolved merge fields also block delivery. */
 export function checkHtml(rendered: RenderedHtmlEmail, subject: string) {
   const warnings: string[] = [];
@@ -183,6 +224,11 @@ export function checkHtml(rendered: RenderedHtmlEmail, subject: string) {
         rendered.missingMergeFields.map((field) => '{{' + field + '}}').join(', ') +
         ' — fill these fields or edit the message before sending.',
     );
+  const placeholders = [
+    ...new Set([...unfilledPlaceholders(subject), ...unfilledPlaceholdersInNodes(rendered.nodes)]),
+  ];
+  if (placeholders.length)
+    warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
   let images = 0,
     unlabelled = 0,
     links = 0;

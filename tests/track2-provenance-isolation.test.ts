@@ -182,7 +182,12 @@ test('google_places citation is isolated from website evidence, researchedSql, a
   assert.doesNotMatch(capturedJevState, /Google Places/);
   assert.doesNotMatch(capturedJevState, /secret@oasis\.example/);
 
-  // 4. research-profile returns the google_places citation with source_kind='google_places'
+  // 4. research-profile returns the google_places citation with source_kind='google_places' once qualified
+  app.db
+    .prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Prov Admin',?,'person','')",
+    )
+    .run(proj.id, leadId, new Date().toISOString());
   const profile = await admin('get', `/projects/${proj.id}/leads/${leadId}/research-profile`);
   assert.equal(profile.status, 200, profile.text);
   const phoneCit = profile.body.citations.find(

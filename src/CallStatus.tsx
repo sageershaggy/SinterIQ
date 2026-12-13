@@ -7,6 +7,7 @@ import {
   type CallQueueRow,
 } from '../shared/calls';
 import { api, json } from './api';
+import { GateLock, isGateMessage } from './GateLock';
 import { Alert, Spinner } from './ui';
 import './CallStatus.css';
 
@@ -53,6 +54,8 @@ export function CallStatusForm({
   initial,
   onSaved,
   onCancel,
+  onOpenCheck,
+  openCheckHref,
   autoFocus,
 }: {
   projectId: number;
@@ -61,6 +64,8 @@ export function CallStatusForm({
   initial?: CallOutcome | null;
   onSaved: (row: CallQueueRow) => void;
   onCancel?: () => void;
+  onOpenCheck?: () => void;
+  openCheckHref?: string;
   autoFocus?: boolean;
 }) {
   const id = useId();
@@ -145,7 +150,12 @@ export function CallStatusForm({
           placeholder="Who you spoke to, what they said, and what happens next."
         />
       </label>
-      {error && <Alert>{error}</Alert>}
+      {error &&
+        (isGateMessage(error) ? (
+          <GateLock message={error} onOpenCheck={onOpenCheck} href={openCheckHref} />
+        ) : (
+          <Alert>{error}</Alert>
+        ))}
       <div className="call-status-actions">
         <button className="button primary" disabled={busy}>
           {busy ? <Spinner text="Saving…" /> : 'Save call status'}

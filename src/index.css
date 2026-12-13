@@ -5104,20 +5104,29 @@ label {
   display: flex;
   flex-direction: column;
 }
-.export-dropdown a {
+.export-dropdown a,
+.export-dropdown button {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 9px 11px;
+  border: 0;
   border-radius: 7px;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 550;
   color: var(--ink);
+  cursor: pointer;
 }
-.export-dropdown a:hover {
+.export-dropdown a:hover,
+.export-dropdown button:hover {
   background: var(--pale);
 }
-.export-dropdown a small {
+.export-dropdown a small,
+.export-dropdown button small {
   font-weight: 450;
   color: var(--muted);
 }

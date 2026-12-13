@@ -4,6 +4,8 @@ import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { getAiConfig, type Generate } from './ai';
 import { audit, now, type DB, type Secrets } from './database';
+import { assertStageOpen, stageOpen } from './gate';
+import { advanceStage, currentStage } from './stages';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import { getEmailConfig, renderEmail, type SmtpConfig } from './email';
@@ -12,9 +14,11 @@ import {
   blocksSchema,
   mergeContext,
   renderBlocks,
+  unfilledPlaceholders,
+  unfilledPlaceholdersInBlocks,
   validateBlocks,
 } from './email-blocks';
-import { renderHtmlEmail, type ImageLoader } from './email-html';
+import { renderHtmlEmail, unfilledPlaceholdersInNodes, type ImageLoader } from './email-html';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import {
   assertCanContact,
@@ -318,6 +322,61 @@ const generateFunnelPrompt = [
   '- "notes" is one or two sentences explaining the sequence strategy and A/B test angle.',
 ].join(' ');
 
+/** Records an outreach outcome, updates outreach_status, stops active sequences, audits and notifies. */
+export function recordOutcome(
+  db: DB,
+  project: Project,
+  leadId: number,
+  outcome: string,
+  notes: string,
+  actor: string,
+) {
+  const lead = db
+    .prepare('SELECT contact_email FROM leads WHERE id=? AND project_id=?')
+    .get(leadId, project.id) as { contact_email: string } | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  db.transaction(() => {
+    db.prepare(
+      'INSERT INTO outreach_events (project_id,lead_id,outcome,notes,created_by,created_at) VALUES (?,?,?,?,?,?)',
+    ).run(project.id, leadId, outcome, notes, actor, now());
+    db.prepare(
+      "UPDATE leads SET outreach_status=CASE WHEN outreach_status='UNSUBSCRIBED' THEN outreach_status ELSE ? END WHERE id=? AND project_id=?",
+    ).run(outcome, leadId, project.id);
+    if (outcome === 'REPLIED' || outcome === 'INTERESTED') {
+      advanceStage(db, { projectId: project.id, leadId, to: 'REPLIED' });
+    }
+    db.prepare(
+      `UPDATE funnel_enrollments SET status=?,reason=?,updated_at=?
+      WHERE project_id=? AND lead_id=? AND status!='UNSUBSCRIBED'`,
+    ).run(outcome, notes, now(), project.id, leadId);
+    // Stop the recipient's other queued funnels too; do not disclose other project data.
+    if (lead.contact_email) {
+      const recipient = recipientKey(lead.contact_email);
+      if (outcome === 'UNSUBSCRIBED')
+        suppressRecipient(db, recipient, 'Unsubscribe recorded by the team.');
+      else
+        db.prepare(
+          `UPDATE funnel_enrollments SET status='STOPPED',reason='Recipient response recorded.',updated_at=?
+        WHERE recipient=? AND status IN ('QUEUED','SENDING')`,
+        ).run(now(), recipient);
+    }
+    audit(
+      db,
+      project.id,
+      actor,
+      'lead.outreach_' + outcome.toLowerCase(),
+      'Lead #' + leadId + ': ' + notes,
+    );
+    notifyLead(
+      db,
+      project.id,
+      leadId,
+      'outcome',
+      'A response was recorded: ' + outcome.replaceAll('_', ' ').toLowerCase(),
+    );
+  })();
+}
+
 export function createFunnels(options: {
   db: DB;
   secrets: Secrets;
@@ -509,6 +568,7 @@ export function createFunnels(options: {
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (lead.archived_at)
       throw new HttpError(409, lead.name + ' is archived. Restore it before emailing it.');
+    assertStageOpen(db, project.id, lead.id);
     if (
       lead.status !== 'QUALIFIED' ||
       !lead.latest_run_id ||
@@ -567,7 +627,31 @@ export function createFunnels(options: {
       } as FunnelStep;
     });
     assertStepFiles(projectId, stored);
+    assertNoStepPlaceholders(projectId, stored);
     return stored;
+  }
+  /** Refuses unfilled placeholder shapes in step templates before merge; {{field}} is allowed. */
+  function assertNoStepPlaceholders(projectId: number, steps: FunnelStep[]) {
+    steps.forEach((step, index) => {
+      const found = new Set<string>();
+      const add = (items: string[]) => items.forEach((item) => found.add(item));
+      if (step.to) add(unfilledPlaceholders(step.to));
+      add(unfilledPlaceholders(step.subject));
+      if (step.html) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html, { projectId })));
+      else if (step.blocks?.length) add(unfilledPlaceholdersInBlocks(step.blocks));
+      else add(unfilledPlaceholders(step.body));
+      if (step.subject_b) add(unfilledPlaceholders(step.subject_b));
+      if (step.html_b) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html_b, { projectId })));
+      else if (step.body_b) add(unfilledPlaceholders(step.body_b));
+      if (found.size)
+        throw new HttpError(
+          400,
+          'Message ' +
+            (index + 1) +
+            ' — Replace the placeholder before sending: ' +
+            [...found].join(', '),
+        );
+    });
   }
   /** Resolves a step for Variant A or Variant B, falling back cleanly to Variant A where B is unset. */
   function stepForVariant(step: FunnelStep, variant: FunnelVariant): FunnelStep {
@@ -654,6 +738,19 @@ export function createFunnels(options: {
       refuse([
         ...new Set([...(to?.missing || []), ...subject.missing, ...rendered.missingMergeFields]),
       ]);
+      if (mode !== 'preview') {
+        const placeholders = [
+          ...new Set([
+            ...unfilledPlaceholders(subject.merged),
+            ...unfilledPlaceholdersInNodes(rendered.nodes),
+          ]),
+        ];
+        if (placeholders.length)
+          throw new HttpError(
+            400,
+            'Replace the placeholder before sending: ' + placeholders.join(', '),
+          );
+      }
       return {
         to: to?.merged,
         subject: subject.merged,
@@ -676,6 +773,16 @@ export function createFunnels(options: {
       refuse([
         ...new Set([...(to?.missing || []), ...subject.missing, ...rendered.missingMergeFields]),
       ]);
+      if (mode !== 'preview') {
+        const placeholders = [
+          ...new Set([...unfilledPlaceholders(subject.merged), ...rendered.placeholders]),
+        ];
+        if (placeholders.length)
+          throw new HttpError(
+            400,
+            'Replace the placeholder before sending: ' + placeholders.join(', '),
+          );
+      }
       return {
         to: to?.merged,
         subject: subject.merged,
@@ -686,6 +793,16 @@ export function createFunnels(options: {
     }
     const body = applyMerge(step.body, context);
     refuse([...new Set([...(to?.missing || []), ...subject.missing, ...body.missing])]);
+    if (mode !== 'preview') {
+      const placeholders = [
+        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+      ];
+      if (placeholders.length)
+        throw new HttpError(
+          400,
+          'Replace the placeholder before sending: ' + placeholders.join(', '),
+        );
+    }
     return {
       to: to?.merged,
       subject: subject.merged,
@@ -697,55 +814,6 @@ export function createFunnels(options: {
   /** Every step may name its own recipient; fall back to the lead contact when unset. */
   function stepRecipient(built: { to?: string }, fallback: string) {
     return recipientKey((built.to || '').trim() || fallback);
-  }
-  function recordOutcome(
-    project: Project,
-    leadId: number,
-    outcome: string,
-    notes: string,
-    actor: string,
-  ) {
-    const lead = db
-      .prepare('SELECT contact_email FROM leads WHERE id=? AND project_id=?')
-      .get(leadId, project.id) as { contact_email: string } | undefined;
-    if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-    db.transaction(() => {
-      db.prepare(
-        'INSERT INTO outreach_events (project_id,lead_id,outcome,notes,created_by,created_at) VALUES (?,?,?,?,?,?)',
-      ).run(project.id, leadId, outcome, notes, actor, now());
-      db.prepare(
-        "UPDATE leads SET outreach_status=CASE WHEN outreach_status='UNSUBSCRIBED' THEN outreach_status ELSE ? END WHERE id=? AND project_id=?",
-      ).run(outcome, leadId, project.id);
-      db.prepare(
-        `UPDATE funnel_enrollments SET status=?,reason=?,updated_at=?
-        WHERE project_id=? AND lead_id=? AND status!='UNSUBSCRIBED'`,
-      ).run(outcome, notes, now(), project.id, leadId);
-      // Stop the recipient's other queued funnels too; do not disclose other project data.
-      if (lead.contact_email) {
-        const recipient = recipientKey(lead.contact_email);
-        if (outcome === 'UNSUBSCRIBED')
-          suppressRecipient(db, recipient, 'Unsubscribe recorded by the team.');
-        else
-          db.prepare(
-            `UPDATE funnel_enrollments SET status='STOPPED',reason='Recipient response recorded.',updated_at=?
-          WHERE recipient=? AND status IN ('QUEUED','SENDING')`,
-          ).run(now(), recipient);
-      }
-      audit(
-        db,
-        project.id,
-        actor,
-        'lead.outreach_' + outcome.toLowerCase(),
-        'Lead #' + leadId + ': ' + notes,
-      );
-      notifyLead(
-        db,
-        project.id,
-        leadId,
-        'outcome',
-        'A response was recorded: ' + outcome.replaceAll('_', ' ').toLowerCase(),
-      );
-    })();
   }
   /**
    * One of the lead's researched contacts as a campaign recipient. The lead is held to every
@@ -971,6 +1039,7 @@ export function createFunnels(options: {
   function contactCampaignOptions(project: Project, leadId: number, contactId: number) {
     const contact = readContact(db, project.id, leadId, contactId);
     if (!contact) throw new HttpError(404, 'Contact not found on this lead.');
+    const locked = !stageOpen(currentStage(db, project.id, leadId));
     const campaigns: CampaignOption[] = (
       db
         .prepare(selectFunnel + ' WHERE f.project_id=? ORDER BY f.id DESC')
@@ -994,7 +1063,15 @@ export function createFunnels(options: {
         })),
         blocked: blockedReason(project, leadId, funnel, contact.id),
       }));
-    return { contact: { id: contact.id, name: contact.name, email: contact.email }, campaigns };
+    return {
+      contact: {
+        id: contact.id,
+        name: contact.name,
+        email: locked ? '' : contact.email,
+        locked,
+      },
+      campaigns,
+    };
   }
   /**
    * Puts one researched contact into a running campaign. Every message must resolve for this
@@ -1352,6 +1429,7 @@ export function createFunnels(options: {
             'Configure a public HTTPS app origin, this project mailbox and a copy address before starting.',
           );
         funnelSchema.parse({ name: f.name, audience: f.audience, steps: f.steps });
+        assertNoStepPlaceholders(p.id, f.steps);
       }
       const trackOpens = input.track_opens ?? f.track_opens;
       db.prepare(
@@ -1547,7 +1625,7 @@ export function createFunnels(options: {
         })
         .strict()
         .parse(req.body);
-      recordOutcome(p, positiveId(req.params.leadId), input.outcome, input.notes, req.user.name);
+      recordOutcome(db, p, positiveId(req.params.leadId), input.outcome, input.notes, req.user.name);
       res.status(201).json({ ok: true });
     });
     /** Which campaigns a researched contact can join now, and why not where they cannot. */
@@ -1620,6 +1698,11 @@ export function createFunnels(options: {
             .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
             .get(job.account_id) as User | undefined;
           if (!account) throw new HttpError(409, 'The enrolling account is inactive.');
+          if (account.role === 'sales')
+            throw new HttpError(
+              409,
+              'The person who started this sequence can no longer send outreach.',
+            );
           const p = getProject(db, job.project_id, account);
           const f = getFunnel(p.id, job.funnel_id);
           const current = db

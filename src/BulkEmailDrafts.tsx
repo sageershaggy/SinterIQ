@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Check, Mail, Send, SkipForward, Sparkles } from 'lucide-react';
 import type { EmailDraftDocument } from '../shared/email';
 import { api, json } from './api';
+import { leadLink } from './navigation';
+import { GateLock, isGateMessage } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import './BulkEmailDrafts.css';
@@ -23,6 +25,7 @@ interface BatchDraftItem {
   notes: string;
   draft_revision: number;
   status: 'generated' | 'existing' | 'skipped' | 'failed';
+  reason?: string;
   error?: string;
   warning?: string;
   sent?: boolean;
@@ -307,6 +310,8 @@ export function BulkEmailDrafts({
               <ul className="bulk-drafts-list" role="listbox" aria-label="Drafted leads">
                 {items.map((item) => {
                   const selected = active?.lead_id === item.lead_id;
+                  const itemLocked =
+                    item.status === 'skipped' && isGateMessage(item.reason || item.error);
                   return (
                     <li key={item.lead_id}>
                       <button
@@ -315,7 +320,9 @@ export function BulkEmailDrafts({
                         onClick={() => setActiveId(item.lead_id)}
                       >
                         <strong>{item.lead_name}</strong>
-                        <small>{item.to || 'No email on record'}</small>
+                        <small>
+                          {itemLocked ? 'Hidden until qualified' : item.to || 'No email on record'}
+                        </small>
                         <div className="bulk-drafts-item-meta">
                           {item.sent ? (
                             <Badge value="QUALIFIED">Sent</Badge>
@@ -337,23 +344,35 @@ export function BulkEmailDrafts({
                 })}
               </ul>
 
-              {active && (
+              {active && (() => {
+                const activeMessage = active.send_error || active.reason || active.error;
+                const activeLocked = isGateMessage(activeMessage);
+                return (
                 <div className="bulk-drafts-editor">
                   <div className="bulk-drafts-editor-head">
                     <h3>{active.lead_name}</h3>
                     {active.notes && <small className="muted">{active.notes}</small>}
                   </div>
                   {active.warning && !active.sent && <Alert>{active.warning}</Alert>}
-                  {(active.error || active.send_error) && (
-                    <Alert>{active.send_error || active.error}</Alert>
-                  )}
+                  {activeMessage &&
+                    (activeLocked ? (
+                      <GateLock
+                        message={activeMessage}
+                        onOpenCheck={() => {
+                          onClose();
+                          window.location.hash = leadLink(projectId, active.lead_id, 'reasoning');
+                        }}
+                      />
+                    ) : (
+                      <Alert>{activeMessage}</Alert>
+                    ))}
                   {active.sent && (
                     <div className="bulk-drafts-sent-banner">
                       <Check size={16} /> Email sent through project mailbox.
                     </div>
                   )}
 
-                  {active.status !== 'skipped' && (
+                  {active.status !== 'skipped' && !activeLocked && (
                     <>
                       <div className="bulk-drafts-recipient">
                         <label>
@@ -453,7 +472,8 @@ export function BulkEmailDrafts({
                     </>
                   )}
                 </div>
-              )}
+                );
+              })()}
             </div>
           </>
         )}

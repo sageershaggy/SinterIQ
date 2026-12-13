@@ -21,7 +21,7 @@ import type {
 } from '../shared/types';
 import type { LeadContact, ResearchProfile } from '../shared/research';
 import type { LeadTab } from './navigation';
-import { CompanyFact } from './CompanyFacts';
+import { CameInFact, CompanyFact } from './CompanyFacts';
 import { fieldProvenance } from '../shared/field-history';
 import { api, date, json, label } from './api';
 import { Alert, Badge, ExternalLink, Spinner } from './ui';
@@ -49,9 +49,11 @@ const researchableLabels: Record<ResearchableField, string> = {
  * so the button is never offered for a field the pass would skip, nor hidden while one is open.
  */
 export function missingDetails(lead: Lead): ResearchableField[] {
-  return (Object.keys(researchableLabels) as ResearchableField[]).filter(
-    (field) => !String(lead[field] ?? '').trim(),
-  );
+  return (Object.keys(researchableLabels) as ResearchableField[]).filter((field) => {
+    if (field === 'contact_email' && lead.has_contact_email) return false;
+    if (field === 'contact_phone' && lead.has_contact_phone) return false;
+    return !String(lead[field] ?? '').trim();
+  });
 }
 const hostOf = (url: string) => {
   try {
@@ -96,6 +98,7 @@ function ConflictNote({
   typed,
   busy,
   onApply,
+  canApply = true,
 }: {
   conflict: DetailConflict;
   url: string;
@@ -105,6 +108,7 @@ function ConflictNote({
   typed: boolean;
   busy: boolean;
   onApply: () => void;
+  canApply?: boolean;
 }) {
   return (
     <div className="fact-conflict">
@@ -125,9 +129,11 @@ function ConflictNote({
         <summary>Show the sentence</summary>
         <blockquote>“{conflict.quote}”</blockquote>
       </details>
-      <button type="button" className="button small secondary" disabled={busy} onClick={onApply}>
-        Use website value
-      </button>
+      {canApply && (
+        <button type="button" className="button small secondary" disabled={busy} onClick={onApply}>
+          Use website value
+        </button>
+      )}
     </div>
   );
 }
@@ -197,7 +203,7 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
             A value is saved only if the page it came from really contains the sentence quoted
             for it; everything else is reported back instead of recorded.
             {!lead.website &&
-              (lead.contact_email
+              (lead.contact_email || lead.has_contact_email
                 ? ' With no website on record, the domain of the contact email is checked first (never a free-mail or provider domain), then the web is searched (when web search is on in Settings) and suggested and likely addresses are tried; one is kept only if its page names the company.'
                 : ' With no website on record, the web is searched (when web search is on in Settings) and suggested and likely addresses are tried; one is kept only if its page names the company.')}
             {running && ' Pages are fetched one at a time, so this can take a minute.'}
@@ -332,6 +338,7 @@ export function CompanyOverview({
   research,
   onChanged,
   notify,
+  readOnly = false,
 }: {
   /** The lead's API path, for the research profile and contact erasure. */
   base: string;
@@ -340,6 +347,8 @@ export function CompanyOverview({
   research: ResearchControls;
   onChanged?: () => void;
   notify?: (text: string) => void;
+  /** Sales views company details read-only (no research, qualify, conflict apply, erase or campaigns). */
+  readOnly?: boolean;
 }) {
   const [profile, setProfile] = useState<ResearchProfile | null>(null),
     [error, setError] = useState(''),
@@ -429,6 +438,7 @@ export function CompanyOverview({
             }
             busy={applying || research.busy || research.running}
             onApply={() => void applyConflict(item)}
+            canApply={!readOnly}
           />
         ))
       : undefined;
@@ -570,20 +580,24 @@ export function CompanyOverview({
               .length || 0}{' '}
             in progress
           </strong>
-          <button className="text-button" onClick={() => onTab('campaigns')}>
-            View follow-ups
-          </button>
+          {!readOnly && (
+            <button className="text-button" onClick={() => onTab('campaigns')}>
+              View follow-ups
+            </button>
+          )}
         </div>
       </div>
-      <QuickDecisionCard
-        base={base}
-        lead={lead}
-        ready={research.ready}
-        onQualify={research.onQualify}
-        onDecided={onChanged}
-        notify={notify}
-      />
-      {(!!research.missing.length || !!research.outcome) && (
+      {!readOnly && (
+        <QuickDecisionCard
+          base={base}
+          lead={lead}
+          ready={research.ready}
+          onQualify={research.onQualify}
+          onDecided={onChanged}
+          notify={notify}
+        />
+      )}
+      {!readOnly && (!!research.missing.length || !!research.outcome) && (
         <ResearchSection lead={lead} research={research} />
       )}
       <div className="company-overview-grid">
@@ -638,6 +652,7 @@ export function CompanyOverview({
             </CompanyFact>
             <dt>Assigned to</dt>
             <dd>{lead.assigned_to_name || blank('Unassigned')}</dd>
+            <CameInFact lead={lead} />
           </dl>
           {lead.notes && (
             <details className="company-notes">
@@ -733,14 +748,16 @@ export function CompanyOverview({
                 AI qualification researches the blank details first, then checks every approved
                 rule as meets, does not meet or unable to verify, and returns a fit score.
               </p>
-              <button
-                className="button primary"
-                disabled={research.running || research.busy}
-                onClick={research.onQualify}
-              >
-                <Sparkles size={15} />
-                {research.ready ? 'Run AI qualification' : 'Open training'}
-              </button>
+              {!readOnly && (
+                <button
+                  className="button primary"
+                  disabled={research.running || research.busy}
+                  onClick={research.onQualify}
+                >
+                  <Sparkles size={15} />
+                  {research.ready ? 'Run AI qualification' : 'Open training'}
+                </button>
+              )}
             </div>
           )}
           {!!latest?.result.gaps.length && (
@@ -763,7 +780,9 @@ export function CompanyOverview({
           void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
         }
         onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
-        base={base}
+        base={readOnly ? undefined : base}
+        canErase={!readOnly}
+        onOpenCheck={() => onTab('reasoning')}
         onEnrolled={(message) => {
           notify?.(message);
           onChanged?.();

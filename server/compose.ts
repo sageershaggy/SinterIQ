@@ -2,6 +2,8 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
+import { assertStageOpen, gateMessage, stageOpen } from './gate';
+import { currentStage } from './stages';
 import { getAiConfig, type Generate } from './ai';
 import {
   applyMerge,
@@ -10,12 +12,13 @@ import {
   mergeContext,
   mergeFields,
   renderBlocks,
+  unfilledPlaceholders,
   validateBlocks,
 } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getEmailConfig, renderEmail } from './email';
-import { checkHtml, renderHtmlEmail } from './email-html';
+import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
 import type { createFunnels } from './funnels';
@@ -270,6 +273,7 @@ export function installCompose(
    */
   app.get(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const qual = currentQualificationContext(db, lead);
     const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
@@ -307,6 +311,7 @@ export function installCompose(
   /** Discards the caller's own draft for this lead. Other people's drafts are untouched. */
   app.delete(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
       project.id,
       lead.id,
@@ -317,6 +322,7 @@ export function installCompose(
 
   app.post(lead(''), mailLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
@@ -349,6 +355,10 @@ export function installCompose(
     if (mergedSubject.missing.length)
       throw new HttpError(400, 'Fill missing subject fields: ' + mergedSubject.missing.join(', '));
     const subject = mergedSubject.merged;
+    const subjectPlaceholders = unfilledPlaceholders(subject);
+    const previewPlaceholders = input.preview_text
+      ? unfilledPlaceholders(applyMerge(input.preview_text, context).merged)
+      : [];
     // Starting a campaign is checked before anything is sent, so a lead that cannot follow on
     // is never mailed its first message by accident.
     const plan = input.funnel_id
@@ -375,6 +385,18 @@ export function installCompose(
               throw new HttpError(
                 400,
                 'Fill missing message fields: ' + rendered.missingMergeFields.join(', '),
+              );
+            const placeholders = [
+              ...new Set([
+                ...subjectPlaceholders,
+                ...previewPlaceholders,
+                ...unfilledPlaceholdersInNodes(rendered.nodes),
+              ]),
+            ];
+            if (placeholders.length)
+              throw new HttpError(
+                400,
+                'Replace the placeholder before sending: ' + placeholders.join(', '),
               );
             const shown = fileIds(
               parseEmailHtml(input.html, { projectId: project.id }),
@@ -407,6 +429,18 @@ export function installCompose(
                   400,
                   'Fill missing message fields: ' + rendered.missingMergeFields.join(', '),
                 );
+              const placeholders = [
+                ...new Set([
+                  ...subjectPlaceholders,
+                  ...previewPlaceholders,
+                  ...rendered.placeholders,
+                ]),
+              ];
+              if (placeholders.length)
+                throw new HttpError(
+                  400,
+                  'Replace the placeholder before sending: ' + placeholders.join(', '),
+                );
               return { html: rendered.html, text: rendered.text };
             })()
           : (() => {
@@ -415,6 +449,18 @@ export function installCompose(
               const body = applyMerge(input.body, context);
               if (body.missing.length)
                 throw new HttpError(400, 'Fill missing message fields: ' + body.missing.join(', '));
+              const placeholders = [
+                ...new Set([
+                  ...subjectPlaceholders,
+                  ...previewPlaceholders,
+                  ...unfilledPlaceholders(body.merged),
+                ]),
+              ];
+              if (placeholders.length)
+                throw new HttpError(
+                  400,
+                  'Replace the placeholder before sending: ' + placeholders.join(', '),
+                );
               return {
                 html: renderEmail({
                   body: body.merged,
@@ -459,6 +505,11 @@ export function installCompose(
           .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
           .get(req.user.id) as User | undefined;
         if (!account) throw new HttpError(409, 'Your account is no longer active.');
+        if (account.role === 'sales')
+          throw new HttpError(
+            409,
+            'The person who started this sequence can no longer send outreach.',
+          );
         getProject(db, project.id, account);
         const current = getLead(db, project, lead.id);
         if (current.revision !== lead.revision)
@@ -488,12 +539,14 @@ export function installCompose(
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
   app.post(lead('/preview'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = z
       .object({
         subject: text(200).default(''),
         preview_text: text(200).default(''),
         html: z.string().max(maxEmailHtml).optional(),
         blocks: z.array(z.unknown()).max(60).optional(),
+        body: text(20000).optional(),
       })
       .strict()
       .parse(req.body);
@@ -522,6 +575,43 @@ export function installCompose(
         block_problems: [],
       });
     }
+    if (!input.blocks && input.body !== undefined) {
+      const body = applyMerge(input.body, context);
+      const missing = [...new Set([...body.missing, ...subject.missing])];
+      const warnings: string[] = [];
+      if (missing.length)
+        warnings.push(
+          'Unresolved merge field' +
+            (missing.length === 1 ? '' : 's') +
+            ': ' +
+            missing.map((field) => '{{' + field + '}}').join(', ') +
+            ' — fill these fields or edit the message before sending.',
+        );
+      const placeholders = [
+        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+      ];
+      if (placeholders.length)
+        warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
+      if (subject.merged.length > 70)
+        warnings.push(
+          'The subject is ' + subject.merged.length + ' characters; most inboxes cut off near 70.',
+        );
+      if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(body.merged))
+        warnings.push('The wording contains claim language that commonly trips spam filters.');
+      return void res.json({
+        html: renderEmail({
+          body: body.merged,
+          fromName: frame.fromName,
+          fromEmail: frame.fromEmail,
+          signature: frame.signature,
+          leadName: lead.name,
+        }),
+        text: body.merged,
+        missing_merge_fields: missing,
+        warnings,
+        block_problems: [],
+      });
+    }
     // Problems are reported, not thrown: the editor shows them beside the block.
     const { blocks, problems } = validateBlocks(input.blocks || []);
     if (!blocks.length)
@@ -542,6 +632,7 @@ export function installCompose(
    */
   app.post(lead('/improve'), aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = improveSchema.parse(req.body);
     const nodes = parseEmailHtml(input.html, { projectId: project.id });
     if (!emailText(nodes).trim())
@@ -588,6 +679,7 @@ export function installCompose(
    */
   app.post(lead('/draft-ai'), aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = draftAiSchema.parse(req.body ?? {});
     const evidence = leadEmailEvidence(db, project, lead);
     const raw = await options.generate(getAiConfig(db, secrets), draftAiPrompt, {
@@ -667,6 +759,7 @@ export function installCompose(
       notes: string;
       draft_revision: number;
       status: 'generated' | 'existing' | 'skipped' | 'failed';
+      reason?: string;
       warning?: string;
       error?: string;
     }> = [];
@@ -676,6 +769,24 @@ export function installCompose(
       try {
         leadRow = getLead(db, project, leadId);
       } catch {
+        continue;
+      }
+      const leadStage = currentStage(db, project.id, leadRow.id);
+      if (!stageOpen(leadStage)) {
+        const message = gateMessage(leadStage);
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: '',
+          contacts: [],
+          subject: '',
+          html: '',
+          notes: '',
+          draft_revision: 0,
+          status: 'skipped',
+          reason: message,
+          error: message,
+        });
         continue;
       }
       const contacts = db

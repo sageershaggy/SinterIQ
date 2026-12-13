@@ -441,8 +441,10 @@ test('every Filters facet narrows the lead list on the server', async () => {
     );
     const at = new Date().toISOString();
     move.run(project.id, ids['Beta Law'], 'NEW', 'CONTACTED', adminId, 'Test Administrator', at);
-    move.run(project.id, ids['Beta Law'], 'CONTACTED', 'INTERESTED', adminId, 'Test Administrator', at);
+    move.run(project.id, ids['Beta Law'], 'CONTACTED', 'REPLIED', adminId, 'Test Administrator', at);
     move.run(project.id, ids['Gamma Legal'], 'NEW', 'CONTACTED', adminId, 'Test Administrator', at);
+    assert.deepEqual(await names('lead_status=REPLIED'), ['Beta Law']);
+    // Legacy URL parameter maps INTERESTED to REPLIED so old links still work.
     assert.deepEqual(await names('lead_status=INTERESTED'), ['Beta Law']);
     assert.deepEqual(await names('lead_status=CONTACTED'), ['Gamma Legal']);
     assert.deepEqual(
@@ -501,7 +503,7 @@ test('every Filters facet narrows the lead list on the server', async () => {
       'score=90',
       'call=MAYBE',
       'assignee=someone',
-      'lead_status=REPLIED',
+      'lead_status=BOGUS',
       'email_status=WON',
       'research=HALF',
       'next_step=NONE',
@@ -1121,7 +1123,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
 
     const moved = await f.post(base + '/decision', { ids: [dropped], decision: 'DISQUALIFIED' });
     assert.equal(moved.status, 200, JSON.stringify(moved.body));
-    assert.equal(moved.body.moved, 1);
+    assert.deepEqual(moved.body, { moved: 1, skipped: 0 });
     const after = (await f.agent.get('/api' + base + '/' + dropped)).body as Lead;
     assert.equal(after.status, 'DISQUALIFIED');
     assert.equal(after.reviewed, true);
@@ -1139,29 +1141,46 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     assert.deepEqual(await names('status=DISQUALIFIED'), ['Dropped Pumps']);
     assert.equal((await f.agent.get('/api/projects/' + project.id)).body.project.review_count, 1);
 
-    // Moving a lead where it already is changes nothing and is not an error.
+    // Moving a lead where it already is changes nothing and is counted in skipped.
     const again = await f.post(base + '/decision', { ids: [dropped], decision: 'DISQUALIFIED' });
     assert.equal(again.status, 200);
-    assert.equal(again.body.moved, 0);
+    assert.deepEqual(again.body, { moved: 0, skipped: 1 });
 
-    // Qualified by hand, in a batch, and the export preset asks the same question.
+    // Qualifying by hand requires a current check run: an unchecked lead is skipped with status unchanged.
+    const unchecked = await f.post(base + '/decision', {
+      ids: [kept],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(unchecked.status, 200, JSON.stringify(unchecked.body));
+    assert.deepEqual(unchecked.body, { moved: 0, skipped: 1 });
+    assert.equal(((await f.agent.get('/api' + base + '/' + kept)).body as Lead).status, 'UNREVIEWED');
+    // Give `kept` a current check run, then qualify it by hand.
+    const runId = Number(
+      f.db
+        .prepare(
+          "INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES (?,?,1,1,'{}','[]','fixture','fixture',?,'Test Administrator')",
+        )
+        .run(project.id, kept, new Date().toISOString()).lastInsertRowid,
+    );
+    f.db
+      .prepare('UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?')
+      .run(runId, kept);
     const up = await f.post(base + '/decision', {
-      ids: [kept, dropped],
+      ids: [kept],
       decision: 'QUALIFIED',
     });
     assert.equal(up.status, 200, JSON.stringify(up.body));
-    assert.equal(up.body.moved, 2);
-    assert.deepEqual(await names('status=QUALIFIED'), ['Dropped Pumps', 'Kept Pumps']);
+    assert.deepEqual(up.body, { moved: 1, skipped: 0 });
+    assert.deepEqual(await names('status=QUALIFIED'), ['Kept Pumps']);
     const exported = await f.agent.get('/api' + base + '/export?status=QUALIFIED');
     assert.equal(exported.status, 200);
     const lines = exported.text.replace(/^\ufeff/, '').split('\r\n').filter(Boolean);
-    assert.equal(lines.length, 3, 'a header and the two leads');
-    // The AI never qualified either, so the AI columns are empty while the status is not.
+    assert.equal(lines.length, 2, 'a header and the qualified lead');
     const header = lines[0].split(',').map((cell) => cell.replace(/"/g, ''));
     const row = lines[1].split(',').map((cell) => cell.replace(/"/g, ''));
     assert.equal(row[header.indexOf('decision')], 'QUALIFIED');
+    assert.equal(row[header.indexOf('stage')], 'QUALIFIED');
     assert.equal(row[header.indexOf('ai_decision')], '');
-    assert.equal(row[header.indexOf('ai_qualified_at')], '');
 
     // A lead nobody may touch in this project is refused, not silently skipped.
     const other = await f.post('/projects', { name: 'Another project' });

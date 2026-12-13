@@ -154,6 +154,12 @@ test('accept links one company lead, qualifies from its posts and resolves signa
   assert.equal(result.decision, 'QUALIFIED');
   assert.ok(result.gaps.some((gap) => gap.startsWith('No public website evidence')));
 
+  const marked = await f.authenticated(f.base + '/leads/decision', {
+    ids: [first.body.lead_id],
+    decision: 'QUALIFIED',
+  });
+  assert.equal(marked.status, 200, marked.text);
+
   const draft = { html: '<p>{{signal_title}} | {{signal_source}} | {{signal_date}}</p>' };
   const preview = await f.authenticated(lead + '/email/preview', draft);
   assert.equal(preview.status, 200, preview.text);
@@ -163,6 +169,12 @@ test('accept links one company lead, qualifies from its posts and resolves signa
 
   const otherLead = await f.authenticated(other + '/leads', { name: 'Acme Services' });
   assert.equal(otherLead.status, 201, otherLead.text);
+  const otherProjectId = Number(other.split('/').at(-1));
+  f.db
+    .prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Signals QA',?,'person','')",
+    )
+    .run(otherProjectId, otherLead.body.id, new Date().toISOString());
   const withoutSignal = await f.authenticated(
     `${other}/leads/${otherLead.body.id}/email/preview`,
     draft,

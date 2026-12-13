@@ -88,6 +88,11 @@ async function fixture(dataDir?: string) {
     );
     assert.equal(response.status, 200, response.text);
   };
+  const openStage = (target: Project, item: Lead, to = 'QUALIFIED') => {
+    db.prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW',?,1,'Calling Admin',?,'person','')",
+    ).run(target.id, item.id, to, new Date().toISOString());
+  };
   return {
     app,
     db,
@@ -100,6 +105,7 @@ async function fixture(dataDir?: string) {
     outsider,
     lead,
     assign,
+    openStage,
     detail: async (session: Session, target: Project, item: Lead) => {
       const response = await session.agent.get('/api/projects/' + target.id + '/leads/' + item.id);
       assert.equal(response.status, 200, response.text);
@@ -133,6 +139,7 @@ test('the Calls page lists every assigned lead, defaults researchers to their ow
     const pool = await f.lead(f.main, { name: 'Unassigned Seals AG' });
     await f.assign(f.main, mine, f.caller.id);
     await f.assign(f.main, admins, 1);
+    f.openStage(f.main, mine);
 
     // A researcher starts from "assigned to me".
     const own = (await f.caller.agent.get(base)).body as CallQueue;
@@ -197,6 +204,7 @@ test('a manual call status is saved to the call history, dated only for a call b
   try {
     const item = await f.lead(f.main, { name: 'Status Update Pumps' });
     await f.assign(f.main, item, f.caller.id);
+    f.openStage(f.main, item);
     const url = '/projects/' + f.main.id + '/leads/' + item.id + '/call-status';
     const saved = await send(f.caller, 'post', url, {
       outcome: 'CALLBACK',
@@ -326,6 +334,7 @@ test('calls, statuses and comments never change the qualification, fit score, de
     f.db
       .prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?')
       .run(f.main.id);
+    f.openStage(f.main, item);
     const snapshot = () => {
       const { updated_at: _ignored, ...row } = f.db
         .prepare('SELECT * FROM leads WHERE id=?')
@@ -354,9 +363,9 @@ test('calls, statuses and comments never change the qualification, fit score, de
       201,
     );
     for (const [from, status] of [
-      ['NEW', 'LOST'],
-      ['LOST', 'NOT_INTERESTED'],
-      ['NOT_INTERESTED', 'WON'],
+      ['CONTACTED', 'REPLIED'],
+      ['REPLIED', 'PROPOSAL'],
+      ['PROPOSAL', 'AUDIT_SENT'],
     ])
       assert.equal(
         (await send(f.caller, 'put', leadUrl + '/pipeline-status', { from, status })).status,
@@ -371,7 +380,8 @@ test('calls, statuses and comments never change the qualification, fit score, de
     assert.equal(detail.status, 'QUALIFIED');
     assert.equal(detail.score, 86);
     assert.equal(detail.stale, false);
-    assert.equal(detail.pipeline_status, 'WON');
+    assert.equal(detail.pipeline_status, 'AUDIT_SENT');
+    assert.equal(detail.stage, 'AUDIT_SENT');
   } finally {
     f.dispose();
   }
@@ -386,11 +396,40 @@ test('the manual lead status records who moved it, when, and from what, and refu
     assert.equal(fresh.pipeline_status, 'NEW');
     assert.deepEqual(fresh.pipeline_changes, []);
 
-    const contacted = await send(f.admin, 'put', url, { from: 'NEW', status: 'CONTACTED' });
+    // Seed a current check run so manual move to QUALIFIED passes qualifiesForStage.
+    f.db
+      .prepare(
+        'INSERT INTO training_versions (project_id,version,revision,snapshot_json,created_at,created_by) VALUES (?,?,?,?,?,?)',
+      )
+      .run(f.main.id, 1, 1, '{}', '2026-09-01T00:00:00.000Z', 'Calling Admin');
+    const run = Number(
+      f.db
+        .prepare(
+          `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by)
+           VALUES (?,?,1,1,?,'[]','fixture','fixture',?,'Calling Admin')`,
+        )
+        .run(
+          f.main.id,
+          item.id,
+          JSON.stringify({ decision: 'QUALIFIED', score: 80, summary: 'Fits.' }),
+          '2026-09-01T00:00:00.000Z',
+        ).lastInsertRowid,
+    );
+    f.db
+      .prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?')
+      .run(f.main.id);
+    f.db
+      .prepare(
+        "UPDATE leads SET status='QUALIFIED',latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?",
+      )
+      .run(run, item.id);
+    const qualified = await send(f.admin, 'put', url, { from: 'NEW', status: 'QUALIFIED' });
+    assert.equal(qualified.status, 200, qualified.text);
+    const contacted = await send(f.admin, 'put', url, { from: 'QUALIFIED', status: 'CONTACTED' });
     assert.equal(contacted.status, 200, contacted.text);
     assert.equal((contacted.body as LeadCrm).pipeline_status, 'CONTACTED');
     // A second person still looking at "New" is told rather than silently overwritten.
-    const stale = await send(f.caller, 'put', url, { from: 'NEW', status: 'INTERESTED' });
+    const stale = await send(f.caller, 'put', url, { from: 'NEW', status: 'REPLIED' });
     assert.equal(stale.status, 409, stale.text);
     assert.match(stale.body.error, /Contacted/);
     const same = await send(f.caller, 'put', url, { from: 'CONTACTED', status: 'CONTACTED' });
@@ -400,35 +439,38 @@ test('the manual lead status records who moved it, when, and from what, and refu
       400,
     );
     assert.equal(
-      (await send(f.caller, 'put', url, { status: 'INTERESTED' })).status,
+      (await send(f.caller, 'put', url, { status: 'REPLIED' })).status,
       400,
       'the status the person saw is required',
     );
-    const meeting = await send(f.caller, 'put', url, {
+    const replied = await send(f.caller, 'put', url, {
       from: 'CONTACTED',
-      status: 'MEETING_BOOKED',
+      status: 'REPLIED',
     });
-    assert.equal(meeting.status, 200, meeting.text);
+    assert.equal(replied.status, 200, replied.text);
 
     const crm = (await f.caller.agent.get('/api' + url.replace('/pipeline-status', '/crm')))
       .body as LeadCrm;
-    assert.equal(crm.pipeline_status, 'MEETING_BOOKED');
+    assert.equal(crm.pipeline_status, 'REPLIED');
+    assert.equal(crm.stage, 'REPLIED');
     assert.deepEqual(
       crm.pipeline_changes.map((c) => [c.from_status, c.to_status, c.created_by]),
       [
-        ['CONTACTED', 'MEETING_BOOKED', 'Main Caller'],
-        ['NEW', 'CONTACTED', 'Calling Admin'],
+        ['CONTACTED', 'REPLIED', 'Main Caller'],
+        ['QUALIFIED', 'CONTACTED', 'Calling Admin'],
+        ['NEW', 'QUALIFIED', 'Calling Admin'],
       ],
     );
     assert.ok(crm.pipeline_changes.every((c) => c.created_at));
     const audit = f.db
       .prepare(
-        "SELECT actor,detail FROM audit_events WHERE action='lead.status_changed' ORDER BY id",
+        "SELECT actor,detail FROM audit_events WHERE action='lead.stage_changed' ORDER BY id",
       )
       .all();
     assert.deepEqual(audit, [
-      { actor: 'Calling Admin', detail: 'Pipeline Pumps: New → Contacted' },
-      { actor: 'Main Caller', detail: 'Pipeline Pumps: Contacted → Meeting booked' },
+      { actor: 'Calling Admin', detail: 'Pipeline Pumps: New → Qualified' },
+      { actor: 'Calling Admin', detail: 'Pipeline Pumps: Qualified → Contacted' },
+      { actor: 'Main Caller', detail: 'Pipeline Pumps: Contacted → Replied' },
     ]);
   } finally {
     f.dispose();
@@ -561,10 +603,14 @@ test('project membership is the boundary: every calling and CRM route answers 40
     assert.deepEqual(own.body.rows, []);
     assert.ok(!own.text.includes('Members Only Pumps'));
     assert.equal(theirs.project_id, f.other.id);
-    // Nothing the outsider tried was recorded.
+    // Nothing the outsider tried was recorded (the single event is the earlier assignment).
     assert.equal((f.db.prepare('SELECT COUNT(*) n FROM call_logs').get() as { n: number }).n, 0);
     assert.equal(
-      (f.db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }).n,
+      (
+        f.db
+          .prepare("SELECT COUNT(*) n FROM lead_status_events WHERE cause='person'")
+          .get() as { n: number }
+      ).n,
       0,
     );
     assert.equal(
@@ -590,15 +636,7 @@ test('deleting a lead deletes its status history and comments with it', async ()
     const kept = await f.lead(f.main, { name: 'Kept Lead' });
     for (const item of [one, bulk, kept]) {
       const lead = '/projects/' + f.main.id + '/leads/' + item.id;
-      assert.equal(
-        (
-          await send(f.admin, 'put', lead + '/pipeline-status', {
-            from: 'NEW',
-            status: 'CONTACTED',
-          })
-        ).status,
-        200,
-      );
+      f.openStage(f.main, item, 'CONTACTED');
       assert.equal(
         (await send(f.admin, 'post', lead + '/comments', { body: 'Noted.' })).status,
         201,

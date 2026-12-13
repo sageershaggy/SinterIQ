@@ -71,6 +71,7 @@ import { api, json, label, date } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
 import { Alert, Badge, Empty, Modal, Spinner } from './ui';
+import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
 import './Funnels.css';
 
 const starterSteps: FunnelStep[] = [
@@ -503,7 +504,7 @@ export default function Funnels({
               A bounced address and an opt-out stop it automatically. Messages already handed to the
               mailbox cannot be recalled.
             </p>
-            {error && <Alert>{error}</Alert>}
+            {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
             {!ready && (
               <Alert>
                 Finish this project’s mailbox, copy address and public HTTPS origin setup before
@@ -1004,6 +1005,8 @@ function FunnelEditor({
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const stepErrorMatch = /^Message\s+(\d+)\s+[—-]\s+/i.exec(error);
+  const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   const [aiOpen, setAiOpen] = useState(!initial);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiService, setAiService] = useState('');
@@ -1600,6 +1603,7 @@ function FunnelEditor({
                 </span>
               ))}
             </div>
+            {errorStepIndex === i && <Alert>{error}</Alert>}
           </fieldset>
         ))}
         {steps.length < 3 && (
@@ -1630,7 +1634,7 @@ function FunnelEditor({
             Add follow-up
           </button>
         )}
-        {error && <Alert>{error}</Alert>}
+        {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
         <div className="form-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
@@ -1707,7 +1711,7 @@ export function EnrollmentPicker({
   return (
     <Modal title="Add qualified leads to a funnel" onClose={() => !busy && onClose()} wide>
       <div className="form-stack">
-        {error && <Alert>{error}</Alert>}
+        {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
         <label>
           Funnel
           <select
@@ -1763,9 +1767,11 @@ export function EnrollmentPicker({
                       <span>
                         <strong>{lead.name}</strong>
                         <small>
-                          {lead.stale
-                            ? 'Needs requalification'
-                            : lead.contact_email || 'Add a contact email first'}
+                          {lead.contact_locked
+                            ? lockMessageFor(lead)
+                            : lead.stale
+                              ? 'Needs requalification'
+                              : lead.contact_email || 'Add a contact email first'}
                         </small>
                       </span>
                     </label>
@@ -2017,6 +2023,8 @@ export function OutreachOutcomeForm({
     [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const stepErrorMatch = /^Message\s+(\d+)\s+[—-]\s+/i.exec(error);
+  const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   return (
     <div className="form-stack">
       <h3>Response & email preferences</h3>
@@ -2073,7 +2081,7 @@ export function OutreachOutcomeForm({
             placeholder="What did the recipient say?"
           />
         </label>
-        {error && <Alert>{error}</Alert>}
+        {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
         <button className="button primary" disabled={busy}>
           {busy ? <Spinner /> : 'Save outcome & stop follow-ups'}
         </button>

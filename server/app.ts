@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
+import { salesGuard } from './roles';
+import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
@@ -32,6 +34,9 @@ import { crawlLimit, pagesRead, readSite } from './crawl';
 import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
+import { listActiveBrands } from './brand-schema';
+import { installBrands } from './brands';
+import { leadBrandInfo, type Brand } from '../shared/brands';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
 import {
@@ -73,6 +78,18 @@ import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
+import { installHandoff, readHandoff } from './handoff';
+import { getQualifyThreshold, installCheckDecision } from './check-decision';
+import {
+  advanceStage,
+  currentStage,
+  markNotAFit,
+  markQualified,
+  qualifiesForStage,
+  stageSql,
+} from './stages';
+import { redactContact, stageOpen } from './gate';
+import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
 import {
   acceptSignal,
   bulkSignalsAction,
@@ -142,6 +159,7 @@ import {
   importRowsPath,
   insertLead,
   installLeadImport,
+  listNameSchema,
   requireImportable,
 } from './lead-import';
 import { csvCell } from '../shared/csv';
@@ -238,21 +256,40 @@ function assertRevision(actual: number, expected: unknown) {
   if (positiveId(expected) !== actual)
     throw new HttpError(409, 'This record changed in another session. Refresh before saving.');
 }
-function serializeLead(row: Lead, project: Project): Lead {
+function serializeLeadBase(
+  row: Lead,
+  project: Project,
+  activeBrands?: Brand[],
+  qualifyThreshold?: number,
+): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
     (row.training_version !== project.active_version ||
       row.qualified_revision !== row.revision ||
       project.revision !== project.trained_revision),
   );
+  const stage: Stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
+  const service_fit = storedServiceFit(row.service_fit);
+  const brand_id = row.brand_id ?? null;
+  const brand_fixed_at = row.brand_fixed_at ?? null;
   return {
     ...row,
+    stage,
     reviewed: Boolean(row.reviewed),
     stale,
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
-    service_fit: storedServiceFit(row.service_fit),
+    service_fit,
+    brand_id,
+    brand_fixed_at,
+    ...(activeBrands
+      ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
+      : {}),
+    ...(qualifyThreshold !== undefined ? { qualify_threshold: qualifyThreshold } : {}),
     list_data: storedListData(row.list_data),
+    ...('has_handoff' in row
+      ? { has_handoff: Boolean((row as { has_handoff?: unknown }).has_handoff) }
+      : {}),
     ...('quick_raw' in row
       ? {
           quick: readQuickSummary((row as { quick_raw?: unknown }).quick_raw, row, project),
@@ -260,6 +297,15 @@ function serializeLead(row: Lead, project: Project): Lead {
         }
       : {}),
   };
+}
+function serializeLead(
+  row: Lead,
+  project: Project,
+  activeBrands?: Brand[],
+  qualifyThreshold?: number,
+): Lead {
+  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold);
+  return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
 function storedServiceFit(value: unknown): LeadServiceFit {
@@ -325,7 +371,7 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   } else if (input.status === 'ASSIGNED') {
     where += ' AND l.assigned_to IS NOT NULL';
   } else if (input.status === 'UNASSIGNED') {
-    where += " AND l.assigned_to IS NULL AND l.status='QUALIFIED'";
+    where += " AND l.assigned_to IS NULL AND (" + stageSql + ") IN ('NEW','ASSIGNED')";
   } else if (
     input.status === 'CALL_READY' ||
     input.status === 'SEND_EMAIL' ||
@@ -360,11 +406,28 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   where += facetWhere(project, input, params, { viewerId });
   return { where, params };
 }
-function getLead(db: DB, project: Project, id: number) {
-  const row = db.prepare('SELECT * FROM leads WHERE id=? AND project_id=?').get(id, project.id) as
-    Lead | undefined;
+function getRawLead(db: DB, project: Project, id: number): Lead {
+  const row = db
+    .prepare('SELECT l.*,(' + stageSql + ') stage FROM leads l WHERE l.id=? AND l.project_id=?')
+    .get(id, project.id) as Lead | undefined;
   if (!row) throw new HttpError(404, 'Lead not found in this project.');
-  return serializeLead(row, project);
+  return row;
+}
+function getInternalLead(db: DB, project: Project, id: number): Lead {
+  return serializeLeadBase(
+    getRawLead(db, project, id),
+    project,
+    listActiveBrands(db),
+    getQualifyThreshold(db),
+  );
+}
+function getLead(db: DB, project: Project, id: number) {
+  return serializeLead(
+    getRawLead(db, project, id),
+    project,
+    listActiveBrands(db),
+    getQualifyThreshold(db),
+  );
 }
 
 export function createApp(options: {
@@ -552,6 +615,7 @@ export function createApp(options: {
     },
   });
   installAuth(app, db, production, { secrets, deliver, origin });
+  app.use('/api/projects/:projectId', salesGuard);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -565,6 +629,8 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
+  installHandoff(app, db, getProject);
+  installCheckDecision(app, { db, getProject, getLead });
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -834,6 +900,7 @@ export function createApp(options: {
     },
   );
   installResearchSettings(app, { db, secrets });
+  installBrands(app, { db, getProject, getLead });
   const quickDecisions = installQuickDecisions(app, {
     db,
     secrets,
@@ -1416,7 +1483,9 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,' +
+        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
+          stageSql +
+          ') stage,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
           quickSummarySql +
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -1426,8 +1495,10 @@ export function createApp(options: {
           ' LIMIT ? OFFSET ?',
       )
       .all(...params, input.page_size, (page - 1) * input.page_size) as Lead[];
+    const activeBrands = listActiveBrands(db);
+    const qualifyThreshold = getQualifyThreshold(db);
     res.json({
-      leads: rows.map((row) => serializeLead(row, project)),
+      leads: rows.map((row) => serializeLead(row, project, activeBrands, qualifyThreshold)),
       total: count,
       page,
       pages,
@@ -1456,22 +1527,76 @@ export function createApp(options: {
     if (!row) return res.json({ duplicate: false, lead: null });
     res.json({ duplicate: true, lead: row });
   });
+  const inquiryWayLabels = {
+    phone: 'Phone call',
+    email: 'Email',
+    hand: 'By hand',
+  } as const;
+  const createLeadSchema = leadSchema
+    .extend({
+      intake: z
+        .object({
+          channel: z.literal('inquiry'),
+          way: z.enum(['phone', 'email', 'hand']),
+          ask: text(2000).default(''),
+        })
+        .strict()
+        .optional(),
+      assign_to: z.number().int().positive().nullable().optional(),
+    })
+    .strict();
   app.post('/api/projects/:projectId/leads', (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
     try {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       scopedProject = project.id;
-      const input = leadSchema.parse(req.body);
+      const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(req.body);
       if (input.website) checkedUrl(input.website);
+      if (intake && !input.contact_phone && !input.contact_email) {
+        throw new HttpError(400, 'Write a phone number or an email address.');
+      }
+      if (assignTo !== undefined && assignTo !== null) {
+        if (req.user.role === 'sales') {
+          throw new HttpError(403, 'Sales cannot assign companies.');
+        }
+        if (req.user.role !== 'admin' && assignTo !== req.user.id) {
+          throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
+        }
+        assertAssignee(project, assignTo);
+      }
       // Typed by a person, so research never replaces these values on its own.
-      const result = insertLead(db, project.id, input, {
-        origin: 'person',
-        actor: req.user.name,
-        actorId: req.user.id,
-        via: chromeCapture ? 'extension' : 'manual',
-      });
-      if (result.duplicate) {
+      const outcome = db.transaction(() => {
+        const result = insertLead(db, project.id, input, {
+          origin: 'person',
+          actor: req.user.name,
+          actorId: req.user.id,
+          via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
+          intake: intake
+            ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] }
+            : undefined,
+        });
+        if (result.duplicate) return { duplicate: result.duplicate };
+        const id = result.id!;
+        if (intake && intake.ask) {
+          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+          db.prepare(
+            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+          ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+        }
+        if (assignTo !== undefined && assignTo !== null) {
+          const stamp = now();
+          db.prepare(
+            'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+          ).run(assignTo, stamp, stamp, id, project.id);
+          advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
+          notifyLeadAssignment(db, project, id, 1, assignTo, req.user.name);
+        }
+        audit(db, project.id, req.user.name, 'lead.created', input.name);
+        notifyLead(db, project.id, id, 'created', input.name + ' was added.');
+        return { id };
+      })();
+      if (outcome.duplicate) {
         if (chromeCapture)
           recordExtensionCapture(
             db,
@@ -1479,18 +1604,16 @@ export function createApp(options: {
             project.id,
             'duplicate',
             null,
-            result.duplicate.id,
+            outcome.duplicate.id,
           );
         return res.status(409).json({
-          error: 'This lead already exists in this project: ' + result.duplicate.name,
-          existing_id: result.duplicate.id,
+          error: 'This lead already exists in this project: ' + outcome.duplicate.name,
+          existing_id: outcome.duplicate.id,
         });
       }
-      audit(db, project.id, req.user.name, 'lead.created', input.name);
-      notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
       if (chromeCapture)
-        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, result.id!);
-      res.status(201).json(getLead(db, project, result.id!));
+        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, outcome.id!);
+      res.status(201).json(getLead(db, project, outcome.id!));
     } catch (error) {
       if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
       throw error;
@@ -1505,6 +1628,8 @@ export function createApp(options: {
       | undefined;
     if (!account || !account.active || account.removed_at)
       throw new HttpError(404, 'That team member was not found.');
+    if (account.role === 'sales')
+      throw new HttpError(400, 'Sales people take companies from Sales leads, not by assignment.');
     if (!canReach(db, { ...account, username: '' } as User, project.id))
       throw new HttpError(
         400,
@@ -1517,14 +1642,22 @@ export function createApp(options: {
     user: User,
     assignTo: number | null | undefined,
     reassignExisting: boolean | undefined,
+    assignMode?: 'even',
   ) {
-    if (assignTo !== undefined || reassignExisting !== undefined) {
+    if (assignTo !== undefined || reassignExisting !== undefined || assignMode !== undefined) {
       if (user.role !== 'admin')
         throw new HttpError(403, 'Only an administrator can assign imported leads.');
     }
     const target = assignTo ?? null;
+    if (assignMode === 'even' && target !== null) {
+      throw new HttpError(400, 'Choose either one person or share evenly, not both.');
+    }
     if (target !== null) assertAssignee(project, target);
-    return { assignTo: target, reassignExisting: Boolean(reassignExisting) };
+    return {
+      assignTo: target,
+      assignMode: assignMode ?? null,
+      reassignExisting: Boolean(reassignExisting),
+    };
   }
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
@@ -1553,7 +1686,11 @@ export function createApp(options: {
         req.body?.reassign_existing !== undefined &&
         req.body?.reassign_existing !== null &&
         String(req.body.reassign_existing).trim() !== '';
-      if ((hasAssignField || hasReassignField) && req.user.role !== 'admin')
+      const hasAssignModeField =
+        req.body?.assign_mode !== undefined &&
+        req.body?.assign_mode !== null &&
+        String(req.body.assign_mode).trim() !== '';
+      if ((hasAssignField || hasReassignField || hasAssignModeField) && req.user.role !== 'admin')
         throw new HttpError(403, 'Only an administrator can assign imported leads.');
       let assignTo: number | null | undefined;
       if (hasAssignField) {
@@ -1566,6 +1703,12 @@ export function createApp(options: {
           assignTo = n;
         }
       }
+      let assignMode: 'even' | undefined;
+      if (hasAssignModeField) {
+        const raw = String(req.body.assign_mode).trim();
+        if (raw === 'even') assignMode = 'even';
+        else throw new HttpError(400, 'assign_mode must be even.');
+      }
       let reassignExisting: boolean | undefined;
       if (hasReassignField) {
         const raw = String(req.body.reassign_existing).trim().toLowerCase();
@@ -1573,7 +1716,17 @@ export function createApp(options: {
         else if (raw === 'false' || raw === '0') reassignExisting = false;
         else throw new HttpError(400, 'reassign_existing must be true or false.');
       }
-      const assignment = resolveImportAssign(project, req.user, assignTo, reassignExisting);
+      let listName: string | undefined;
+      if (req.body?.list_name !== undefined && req.body?.list_name !== null && String(req.body.list_name) !== '') {
+        listName = listNameSchema.parse(String(req.body.list_name));
+      }
+      const assignment = resolveImportAssign(
+        project,
+        req.user,
+        assignTo,
+        reassignExisting,
+        assignMode,
+      );
       if (!req.file) throw new HttpError(400, 'Choose a file to import.');
       // 'update' refreshes the leads that already exist instead of skipping them.
       const onDuplicate = req.body.on_duplicate === 'update' ? 'update' : 'skip';
@@ -1587,9 +1740,11 @@ export function createApp(options: {
           actor: req.user.name,
           actorId: req.user.id,
           via: 'import',
+          listName,
           leads,
           onDuplicate,
           assignTo: assignment.assignTo,
+          assignMode: assignment.assignMode,
           reassignExisting: assignment.reassignExisting,
           notes: [
             warnings.length + ' imported without a usable website',
@@ -1613,7 +1768,7 @@ export function createApp(options: {
    * address still takes its place in the email column, so the lists line up and the third name is
    * always the third email. Empty strings where nothing was found.
    */
-  function contactColumns(db: DB, projectId: number, leadId: number) {
+  function contactColumns(db: DB, projectId: number, leadId: number, locked = false) {
     const rows = db
       .prepare(
         'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
@@ -1630,8 +1785,8 @@ export function createApp(options: {
     return [
       column((row) => row.name),
       column((row) => row.role),
-      column((row) => row.email),
-      column((row) => row.phone),
+      locked ? '' : column((row) => row.email),
+      locked ? '' : column((row) => row.phone),
       column((row) => row.profile_url),
     ];
   }
@@ -1657,7 +1812,9 @@ export function createApp(options: {
     const { where, params } = filter;
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
+        'SELECT l.*,a.name assigned_to_name,(' +
+          stageSql +
+          ') stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
           ' ORDER BY ' +
           leadOrder(input.sort),
@@ -1688,6 +1845,7 @@ export function createApp(options: {
           'direct_phone',
           'linkedin_url',
           'contact_source',
+          'stage',
           'decision',
           'score',
           'service_fit',
@@ -1788,6 +1946,7 @@ export function createApp(options: {
           });
         }
 
+        const locked = Boolean(serialized.contact_locked);
         for (const person of combined) {
           contactRows.push([
             titleCase(row.name),
@@ -1795,14 +1954,15 @@ export function createApp(options: {
             titleCase(row.industry),
             titleCase(row.city),
             titleCase(row.country),
-            row.contact_phone,
+            serialized.contact_phone,
             titleCase(person.name),
             titleCase(person.role),
             person.role_category,
-            person.email,
-            person.phone,
+            locked ? '' : person.email,
+            locked ? '' : person.phone,
             person.profile_url,
             person.source_kind,
+            row.stage || 'NEW',
             row.status,
             row.score,
             serviceFitText,
@@ -1836,6 +1996,7 @@ export function createApp(options: {
         'industry',
         'employee_count',
         'assigned_to',
+        'stage',
         'calls_logged',
         'last_call_outcome',
         'last_call_notes',
@@ -1901,13 +2062,14 @@ export function createApp(options: {
           row.website,
           titleCase(row.contact_name),
           titleCase(row.contact_role),
-          row.contact_email,
-          row.contact_phone,
+          serialized.contact_email,
+          serialized.contact_phone,
           titleCase(row.country),
           titleCase(row.city),
           titleCase(row.industry),
           row.employee_count,
           row.assigned_to_name || '',
+          row.stage || 'NEW',
           calls.total,
           calls.last?.outcome || '',
           calls.last?.notes || '',
@@ -1931,7 +2093,7 @@ export function createApp(options: {
           review?.notes || '',
           review?.created_by || '',
           review?.created_at || '',
-          ...contactColumns(db, project.id, row.id),
+          ...contactColumns(db, project.id, row.id, Boolean(serialized.contact_locked)),
           // What the research pass itself concluded, as the lead page shows it.
           result?.summary || '',
         ];
@@ -1985,6 +2147,7 @@ export function createApp(options: {
         )
         .all(lead.id, project.id),
       ...leadCrm(db, project.id, lead.id, req.user),
+      handoff: readHandoff(db, project.id, lead.id),
       emails: db
         .prepare(
           'SELECT * FROM email_messages WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',
@@ -2012,82 +2175,92 @@ export function createApp(options: {
   });
   app.put('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const leadId = positiveId(req.params.leadId);
     const { revision, ...body } = req.body;
-    assertRevision(lead.revision, revision);
-    const input = leadSchema.parse(body);
-    if (input.website) checkedUrl(input.website);
-    const duplicate = db
-      .prepare(
-        "SELECT id FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>''))",
-      )
-      .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
-    if (duplicate)
-      throw new HttpError(409, 'A lead with that name or website already exists in this project.');
-    /*
-     * A lead someone already decided keeps its decision when its details are corrected. The
-     * revision still moves, so a second session editing the same lead is caught; what follows it
-     * is qualified_revision, which is what makes a result read as out of date. Carrying that
-     * forward means a Qualified lead stays Qualified with its score and next step, instead of
-     * returning to the review queue because an address was fixed. Requalifying is still a button.
-     *
-     * Only for a lead whose verdict is settled: a Needs review lead is edited precisely so it can
-     * be judged again, and for it the staleness is the point ("fill the gaps, then analyze again").
-     */
-    const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
-    db.prepare(
-      'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,notes=?,revision=revision+1,' +
-        (keepsVerdict
-          ? 'qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END,'
-          : 'reviewed=0,') +
-        'updated_at=? WHERE id=? AND project_id=?',
-    ).run(
-      input.name,
-      nameKey(input.name),
-      input.website,
-      websiteKey(input.website),
-      input.country,
-      input.city,
-      input.industry,
-      input.employee_count,
-      input.contact_name,
-      input.contact_role,
-      input.contact_email,
-      input.contact_phone,
-      input.notes,
-      now(),
-      lead.id,
-      project.id,
-    );
-    // The details this person changed are theirs now: research never replaces them on its own.
-    // Synchronous with the update above, so no other request can run between the two.
-    recordFieldChanges(db, {
-      projectId: project.id,
-      leadId: lead.id,
-      before: lead,
-      // End derived-name provenance on rename without copying a potentially personal name.
-      after: {
-        ...input,
-        name:
-          lead.name !== input.name &&
-          currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
-            ? ''
-            : undefined,
-      },
-      origin: 'person',
-      actor: req.user.name,
-    });
-    audit(
-      db,
-      project.id,
-      req.user.name,
-      'lead.updated',
-      input.name +
-        (keepsVerdict
-          ? '. The lead keeps its qualification: only the details changed.'
-          : '. Previous qualification retained for comparison.'),
-    );
-    res.json(getLead(db, project, lead.id));
+    db.transaction(() => {
+      const lead = getInternalLead(db, project, leadId);
+      assertRevision(lead.revision, revision);
+      const input = leadSchema.parse(body);
+      if (input.website) checkedUrl(input.website);
+      const duplicate = db
+        .prepare(
+          "SELECT id FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>''))",
+        )
+        .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
+      if (duplicate)
+        throw new HttpError(409, 'A lead with that name or website already exists in this project.');
+      // On a locked company the edit form receives '' for hidden email/phone; keep stored values
+      // on empty input while still allowing a non-empty replacement. Erasing stays DELETE /contact.
+      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      const contactEmail =
+        locked && input.contact_email === '' ? lead.contact_email : input.contact_email;
+      const contactPhone =
+        locked && input.contact_phone === '' ? lead.contact_phone : input.contact_phone;
+      /*
+       * A lead someone already decided keeps its decision when its details are corrected. The
+       * revision still moves, so a second session editing the same lead is caught; what follows it
+       * is qualified_revision, which is what makes a result read as out of date. Carrying that
+       * forward means a Qualified lead stays Qualified with its score and next step, instead of
+       * returning to the review queue because an address was fixed. Requalifying is still a button.
+       *
+       * Only for a lead whose verdict is settled: a Needs review lead is edited precisely so it can
+       * be judged again, and for it the staleness is the point ("fill the gaps, then analyze again").
+       */
+      const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
+      db.prepare(
+        'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,notes=?,revision=revision+1,' +
+          (keepsVerdict
+            ? 'qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END,'
+            : 'reviewed=0,') +
+          'updated_at=? WHERE id=? AND project_id=?',
+      ).run(
+        input.name,
+        nameKey(input.name),
+        input.website,
+        websiteKey(input.website),
+        input.country,
+        input.city,
+        input.industry,
+        input.employee_count,
+        input.contact_name,
+        input.contact_role,
+        contactEmail,
+        contactPhone,
+        input.notes,
+        now(),
+        lead.id,
+        project.id,
+      );
+      // The details this person changed are theirs now: research never replaces them on its own.
+      // Synchronous with the update above, so no other request can run between the two.
+      recordFieldChanges(db, {
+        projectId: project.id,
+        leadId: lead.id,
+        before: lead,
+        // End derived-name provenance on rename without copying a potentially personal name.
+        after: {
+          ...input,
+          name:
+            lead.name !== input.name &&
+            currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
+              ? ''
+              : undefined,
+        },
+        origin: 'person',
+        actor: req.user.name,
+      });
+      audit(
+        db,
+        project.id,
+        req.user.name,
+        'lead.updated',
+        input.name +
+          (keepsVerdict
+            ? '. The lead keeps its qualification: only the details changed.'
+            : '. Previous qualification retained for comparison.'),
+      );
+    })();
+    res.json(getLead(db, project, leadId));
   });
   /**
    * Researches what a lead record is missing, from the company's own website. Values arrive
@@ -2098,7 +2271,7 @@ export function createApp(options: {
    */
   app.post('/api/projects/:projectId/leads/:leadId/research', expensiveLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const lead = getInternalLead(db, project, positiveId(req.params.leadId));
     const outcome = await single('lead-research:' + lead.id, async () => {
       const config = getAiConfig(db, secrets);
       if (!config.api_key && !options.generate)
@@ -2114,7 +2287,7 @@ export function createApp(options: {
    * project-wide qualification job both come through here, so they can never judge differently.
    */
   async function qualifyLead(project: Project, leadId: number, actor: string) {
-    const before = getLead(db, project, leadId);
+    const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
     const version = db
@@ -2173,7 +2346,7 @@ export function createApp(options: {
         opportunities: [],
         pages: [],
       };
-      const lead = getLead(db, project, before.id);
+      const lead = getInternalLead(db, project, before.id);
       const found = leadResearch.qualificationContext(
         project,
         lead,
@@ -2316,7 +2489,7 @@ export function createApp(options: {
       }
       return db.transaction(() => {
         const current = getProject(db, project.id),
-          currentLead = getLead(db, current, lead.id);
+          currentLead = getInternalLead(db, current, lead.id);
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||
@@ -2500,6 +2673,16 @@ export function createApp(options: {
       db.prepare(
         'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
       ).run(input.decision, now(), lead.id, project.id);
+      if (input.decision === 'QUALIFIED') {
+        markQualified(db, { projectId: project.id, leadId: lead.id, user: req.user });
+      } else if (input.decision === 'NOT_A_TARGET') {
+        markNotAFit(db, {
+          projectId: project.id,
+          leadId: lead.id,
+          user: req.user,
+          reason: input.notes,
+        });
+      }
       audit(db, project.id, req.user.name, 'lead.reviewed', lead.name + ': ' + input.decision);
       notifyLead(db, project.id, lead.id, 'qualification', 'Review recorded for ' + lead.name);
     })();
@@ -2563,45 +2746,65 @@ export function createApp(options: {
     );
   });
   /**
-   * Assignment hands a lead to one researcher for calling. Only accounts that can already
+   * Assignment hands a lead to one person in the project. Only accounts that can already
    * reach the project may be assigned, so assignment never widens access.
    */
-  function assign(project: Project, ids: number[], accountId: number | null, user: User) {
+  function applyAssignment(
+    project: Project,
+    ids: number[],
+    accountId: number | null,
+    user: User,
+    opts?: { skipAudit?: boolean; requireAll?: boolean },
+  ) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
     if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
       throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    if (accountId !== null) assertAssignee(project, accountId);
-    return db.transaction(() => {
-      const found = db
-        .prepare(
-          'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
-            ids.map(() => '?').join(',') +
-            ')',
-        )
-        .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
-      if (found.length > 0 && user.role !== 'admin') {
-        const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
-        const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
-        if (!taking && !releasing)
-          throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-      }
-      const update = db.prepare(
-        'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+    const targetAccount = accountId !== null ? assertAssignee(project, accountId) : null;
+    const found = db
+      .prepare(
+        'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
+          ids.map(() => '?').join(',') +
+          ')',
+      )
+      .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
+    if (opts?.requireAll && found.length !== ids.length)
+      throw new HttpError(409, 'A company changed during assignment. Try again.');
+    if (found.length > 0 && user.role !== 'admin') {
+      const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
+      const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
+      if (!taking && !releasing)
+        throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
+    }
+    const update = db.prepare(
+      'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+    );
+    for (const lead of found) {
+      const info = update.run(
+        accountId,
+        accountId === null ? null : now(),
+        now(),
+        lead.id,
+        project.id,
       );
-      for (const lead of found) {
-        update.run(accountId, accountId === null ? null : now(), now(), lead.id, project.id);
+      if (info.changes !== 1)
+        throw new HttpError(409, 'A company changed during assignment. Try again.');
+      if (accountId !== null) {
+        advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
       }
-      if (accountId !== null && found.length > 0 && accountId !== user.id) {
-        if (found.length === 1)
-          notifyLead(
-            db,
-            project.id,
-            found[0].id,
-            'assignment',
-            found[0].name + ' was assigned to you for calling.',
-            accountId,
-          );
-        else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
-      }
+    }
+    if (accountId !== null && found.length > 0 && accountId !== user.id) {
+      if (found.length === 1)
+        notifyLead(
+          db,
+          project.id,
+          found[0].id,
+          'assignment',
+          found[0].name + ' was assigned to you for calling.',
+          accountId,
+        );
+      else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
+    }
+    if (!opts?.skipAudit) {
       audit(
         db,
         project.id,
@@ -2609,9 +2812,84 @@ export function createApp(options: {
         accountId === null ? 'leads.unassigned' : 'leads.assigned',
         found.length + ' lead(s)' + (accountId === null ? ' returned to the pool.' : ' assigned.'),
       );
-      return found.length;
+    }
+    return { count: found.length, name: targetAccount?.name ?? null };
+  }
+  function assign(project: Project, ids: number[], accountId: number | null, user: User) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
+    if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
+      throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
+    if (accountId !== null) assertAssignee(project, accountId);
+    return db.transaction(() => applyAssignment(project, ids, accountId, user))();
+  }
+  function assignEvenly(project: Project, ids: number[], user: User) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
+    if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can share companies evenly.');
+    return db.transaction(() => {
+      const foundRows = db
+        .prepare(
+          'SELECT id FROM leads WHERE project_id=? AND id IN (' +
+            ids.map(() => '?').join(',') +
+            ')',
+        )
+        .all(project.id, ...ids) as Array<{ id: number }>;
+      if (!foundRows.length) throw new HttpError(404, 'No matching leads in this project.');
+      const plan = shareEvenly(
+        db,
+        project.id,
+        foundRows.map((row) => row.id),
+      );
+      const groups = new Map<number, number[]>();
+      for (const step of plan) {
+        const list = groups.get(step.accountId);
+        if (list) list.push(step.leadId);
+        else groups.set(step.accountId, [step.leadId]);
+      }
+      const byPerson: Array<{ account_id: number; name: string; count: number }> = [];
+      for (const [accountId, groupIds] of groups) {
+        const { count, name } = applyAssignment(project, groupIds, accountId, user, {
+          skipAudit: true,
+          requireAll: true,
+        });
+        byPerson.push({ account_id: accountId, name: name ?? '', count });
+      }
+      const total = byPerson.reduce((sum, item) => sum + item.count, 0);
+      audit(
+        db,
+        project.id,
+        user.name,
+        'leads.assigned',
+        total +
+          ' lead(s) shared evenly: ' +
+          byPerson.map((item) => item.name + ' ' + item.count).join(', ') +
+          '.',
+      );
+      return { assigned: total, by_person: byPerson };
     })();
   }
+  app.get('/api/projects/:projectId/no-person-yet', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const where =
+      "l.project_id=? AND l.assigned_to IS NULL AND l.archived_at IS NULL AND (" +
+      stageSql +
+      ") IN ('NEW','ASSIGNED')";
+    const { count } = db
+      .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
+      .get(project.id) as { count: number };
+    const rows = db
+      .prepare(
+        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
+          stageSql +
+          ') stage,' +
+          quickSummarySql +
+          ' quick_raw' +
+          ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
+          where +
+          ' ORDER BY julianday(l.created_at) DESC,l.id DESC LIMIT 500',
+      )
+      .all(project.id) as Lead[];
+    res.json({ leads: rows.map((row) => serializeLead(row, project)), count });
+  });
   app.put('/api/projects/:projectId/leads/:leadId/assignment', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
@@ -2625,15 +2903,35 @@ export function createApp(options: {
   app.post('/api/projects/:projectId/leads/assign', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = z
-      .object({
-        ids: z.array(z.number().int().positive()).min(1).max(500),
-        account_id: z.number().int().positive().nullable(),
-      })
-      .strict()
+      .union([
+        z
+          .object({
+            ids: z.array(z.number().int().positive()).min(1).max(500),
+            account_id: z.number().int().positive().nullable(),
+          })
+          .strict(),
+        z
+          .object({
+            ids: z.array(z.number().int().positive()).min(1).max(500),
+            mode: z.literal('even'),
+          })
+          .strict(),
+      ])
       .parse(req.body);
-    const count = assign(project, [...new Set(input.ids)], input.account_id, req.user);
+    const uniqueIds = [...new Set(input.ids)];
+    if ('mode' in input) {
+      res.json(assignEvenly(project, uniqueIds, req.user));
+      return;
+    }
+    const { count, name } = assign(project, uniqueIds, input.account_id, req.user);
     if (!count) throw new HttpError(404, 'No matching leads in this project.');
-    res.json({ assigned: count });
+    res.json({
+      assigned: count,
+      by_person:
+        input.account_id !== null && name
+          ? [{ account_id: input.account_id, name, count }]
+          : [],
+    });
   });
   /**
    * Moves leads to a decision a person made: Qualified, or Disqualified for one they have
@@ -2656,22 +2954,79 @@ export function createApp(options: {
       .strict()
       .parse(req.body);
     const ids = [...new Set(input.ids)];
-    const moved = db.transaction(() => {
+    const result = db.transaction(() => {
+      const freshProject = db
+        .prepare('SELECT active_version,revision,trained_revision FROM projects WHERE id=?')
+        .get(project.id) as
+        | { active_version: number | null; revision: number; trained_revision: number | null }
+        | undefined;
+      if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,status FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
+          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
-        .all(project.id, ...ids) as Array<{ id: number; name: string; status: string }>;
+        .all(project.id, ...ids) as Array<{
+        id: number;
+        name: string;
+        status: string;
+        reviewed: number;
+        latest_run_id: number | null;
+        training_version: number | null;
+        qualified_revision: number | null;
+        revision: number;
+      }>;
       if (!rows.length) throw new HttpError(404, 'No matching leads in this project.');
-      const changing = rows.filter((row) => row.status !== input.decision);
-      if (!changing.length) return 0;
       const stamp = now();
       const update = db.prepare(
         'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
       );
-      for (const row of changing) update.run(input.decision, stamp, row.id, project.id);
+      const changing: Array<{ id: number; name: string; status: string }> = [];
+      let skipped = ids.length - rows.length;
+      for (const row of rows) {
+        const stage = currentStage(db, project.id, row.id);
+        if (input.decision === 'QUALIFIED') {
+          const stale = Boolean(
+            row.latest_run_id &&
+              (freshProject.active_version === null ||
+                row.training_version !== freshProject.active_version ||
+                row.qualified_revision !== row.revision ||
+                freshProject.revision !== freshProject.trained_revision),
+          );
+          if (stage === 'NEW' || stage === 'ASSIGNED') {
+            if (!qualifiesForStage({ latest_run_id: row.latest_run_id, stale, stage })) {
+              skipped++;
+              continue;
+            }
+            update.run('QUALIFIED', stamp, row.id, project.id);
+            markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
+            changing.push(row);
+          } else if (settledStages.includes(stage)) {
+            skipped++;
+            continue;
+          } else {
+            if (row.status === 'QUALIFIED' && row.reviewed) {
+              skipped++;
+              continue;
+            }
+            update.run('QUALIFIED', stamp, row.id, project.id);
+            markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
+            changing.push(row);
+          }
+        } else {
+          if (stage !== 'NEW' && stage !== 'ASSIGNED' && stage !== 'QUALIFIED') {
+            skipped++;
+            continue;
+          }
+          if (row.status !== 'DISQUALIFIED' || !row.reviewed) {
+            update.run('DISQUALIFIED', stamp, row.id, project.id);
+          }
+          markNotAFit(db, { projectId: project.id, leadId: row.id, user: req.user, reason: '' });
+          changing.push(row);
+        }
+      }
+      if (!changing.length) return { moved: 0, skipped };
       audit(
         db,
         project.id,
@@ -2689,20 +3044,20 @@ export function createApp(options: {
       const said = input.decision === 'QUALIFIED' ? 'Qualified' : 'Disqualified';
       for (const row of changing)
         notifyLead(db, project.id, row.id, 'qualification', said + ': ' + row.name);
-      return changing.length;
+      return { moved: changing.length, skipped };
     })();
-    res.json({ moved });
+    res.json(result);
   });
-  /** Researchers who may hold an assignment in this project. */
+  /** Team members who may hold an assignment in this project, with open check load. */
   app.get('/api/projects/:projectId/assignees', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(
-      db
-        .prepare(
-          "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
-        )
-        .all(project.id),
-    );
+    const counts = openCheckCounts(db, project.id);
+    const rows = db
+      .prepare(
+        "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND a.removed_at IS NULL AND a.role<>'sales' AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
+      )
+      .all(project.id) as Array<{ id: number; name: string; username: string; role: User['role'] }>;
+    res.json(rows.map((row) => ({ ...row, open_count: counts.get(row.id) ?? 0 })));
   });
   /** Append-only call log. Calling never changes the qualification or the decision. */
   app.post('/api/projects/:projectId/leads/:leadId/calls', (req, res) => {

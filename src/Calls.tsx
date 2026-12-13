@@ -4,6 +4,7 @@ import type { Project, User } from '../shared/types';
 import type { CallQueue, CallQueueRow, CallStage, WarmEmailLead } from '../shared/calls';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
+import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } from './GateLock';
 import { Alert, Empty, Modal, Spinner } from './ui';
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
 import './Calls.css';
@@ -43,7 +44,9 @@ export default function Calls({
   notify: (text: string) => void;
 }) {
   const datesId = useId();
-  const [assignee, setAssignee] = useState(user.role === 'admin' ? 'all' : 'me');
+  const [assignee, setAssignee] = useState(
+    user.role === 'admin' || user.role === 'sales' ? 'all' : 'me',
+  );
   const [queue, setQueue] = useState<CallQueue | null>(null),
     [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
     [assigningId, setAssigningId] = useState<number | null>(null),
@@ -79,6 +82,10 @@ export default function Calls({
   }, [project.id, assignee, refresh]);
 
   useEffect(() => {
+    if (user.role === 'sales') {
+      setWarmLeads([]);
+      return;
+    }
     let cancelled = false;
     setWarmLeads([]);
     api<{ leads: WarmEmailLead[] }>('/projects/' + project.id + '/calls/warm-leads')
@@ -91,7 +98,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, refresh]);
+  }, [project.id, refresh, user.role]);
 
   async function assignWarmLead(lead: WarmEmailLead) {
     setAssigningId(lead.lead_id);
@@ -223,7 +230,11 @@ export default function Calls({
                       </span>
                       {location && <span>{location}</span>}
                       {lead.contact_name && <span>{lead.contact_name}</span>}
-                      {phone ? (
+                      {lead.locked ? (
+                        <span className="calls-missing">
+                          Email and phone open when the company is qualified
+                        </span>
+                      ) : phone ? (
                         <a
                           className="calls-channel"
                           href={'tel:' + phone.replace(/[^+\d]/g, '')}
@@ -382,27 +393,34 @@ export default function Calls({
                       </span>
                     </td>
                     <td data-label="Phone & email">
-                      <span className="calls-channels">
-                        {row.contact_phone ? (
-                          <a
-                            className="calls-channel"
-                            href={'tel:' + row.contact_phone.replace(/[^+\d]/g, '')}
-                          >
-                            <Phone size={13} />
-                            {row.contact_phone}
-                          </a>
-                        ) : (
-                          <span className="calls-missing">No phone</span>
-                        )}
-                        {row.contact_email ? (
-                          <a className="calls-channel" href={'mailto:' + row.contact_email}>
-                            <Mail size={13} />
-                            {row.contact_email}
-                          </a>
-                        ) : (
-                          <span className="calls-missing">No email</span>
-                        )}
-                      </span>
+                      {row.locked ? (
+                        <ContactLockedInfo
+                          hasEmail={row.has_contact_email}
+                          hasPhone={row.has_contact_phone}
+                        />
+                      ) : (
+                        <span className="calls-channels">
+                          {row.contact_phone ? (
+                            <a
+                              className="calls-channel"
+                              href={'tel:' + row.contact_phone.replace(/[^+\d]/g, '')}
+                            >
+                              <Phone size={13} />
+                              {row.contact_phone}
+                            </a>
+                          ) : (
+                            <span className="calls-missing">No phone</span>
+                          )}
+                          {row.contact_email ? (
+                            <a className="calls-channel" href={'mailto:' + row.contact_email}>
+                              <Mail size={13} />
+                              {row.contact_email}
+                            </a>
+                          ) : (
+                            <span className="calls-missing">No email</span>
+                          )}
+                        </span>
+                      )}
                     </td>
                     <td data-label="Location">
                       {[row.city, row.country].filter(Boolean).join(', ') || (
@@ -413,14 +431,24 @@ export default function Calls({
                     <td data-label="Call status">
                       <span className="calls-status">
                         <CallStatusBadge outcome={row.call_status} />
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={() => setUpdating(row)}
-                          aria-label={'Update call status for ' + row.name}
-                        >
-                          Update status
-                        </button>
+                        {row.locked ? (
+                          <GateLock
+                            compact
+                            message={
+                              row.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE
+                            }
+                            href={leadLink(project.id, row.lead_id, 'reasoning')}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setUpdating(row)}
+                            aria-label={'Update call status for ' + row.name}
+                          >
+                            Update status
+                          </button>
+                        )}
                       </span>
                     </td>
                     <td data-label="Next action">
@@ -488,6 +516,7 @@ export default function Calls({
               projectId={project.id}
               leadId={updating.lead_id}
               initial={updating.call_status}
+              openCheckHref={leadLink(project.id, updating.lead_id, 'reasoning')}
               autoFocus
               onCancel={() => setUpdating(null)}
               onSaved={(row) => {

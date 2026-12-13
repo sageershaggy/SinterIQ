@@ -11,7 +11,9 @@ import { adoptWorkspaceMailbox, installMailboxSchema } from './mailbox-schema';
 import { installResearchSchema } from './research-schema';
 import { installResearchSearchSchema } from './research-search-schema';
 import { installQuickDecisionSchema } from './quick-decision-schema';
-import { installCrmSchema } from './crm-schema';
+import { installCrmSchema, installStageSchema } from './crm-schema';
+import { installHandoffSchema } from './handoff-schema';
+import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
 import { installEmailSchema } from './email-schema';
@@ -19,6 +21,7 @@ import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
 import { installQualificationJobSchema } from './qualification-job-schema';
 import { installServiceFitSchema } from './service-fit-schema';
+import { installBrandSchema } from './brand-schema';
 import { installListDataSchema } from './list-data-schema';
 import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
@@ -31,6 +34,7 @@ import { installSignalPullsSchema } from './signal-pulls-schema';
 import { installAlertsSchema } from './alerts-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
+import { installIntakeSchema } from './intake-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -58,15 +62,16 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secrets = secretStore(dataDir);
   const db = new Database(path.join(dataDir, 'innovista.db'));
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.exec(`
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+    db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-      password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','researcher')),
+      password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','researcher','sales')),
       active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -173,6 +178,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installResearchSchema(db);
   installQuickDecisionSchema(db);
   installCrmSchema(db);
+  installHandoffSchema(db);
   installActivitySchema(db);
   installIntelSchema(db);
   installEmailSchema(db);
@@ -180,6 +186,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installFunnelTrackingSchema(db);
   installQualificationJobSchema(db);
   installServiceFitSchema(db);
+  installBrandSchema(db);
   installListDataSchema(db);
   installDedupeSchema(db);
   installResearchSearchSchema(db);
@@ -192,12 +199,20 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAlertsSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
-  installAccountSchema(db);
-  if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
-    initialize(db, secrets, legacyPath);
-  preserveLegacyResearch(db, legacyPath);
-  adoptWorkspaceMailbox(db);
-  return { db, secrets };
+  installIntakeSchema(db);
+    installAccountSchema(db, dataDir);
+    assertStageMigrationAllowed(db);
+    installStageSchema(db, dataDir);
+    runStageMigration(db, dataDir);
+    if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
+      initialize(db, secrets, legacyPath);
+    preserveLegacyResearch(db, legacyPath);
+    adoptWorkspaceMailbox(db);
+    return { db, secrets };
+  } catch (error) {
+    if (db.open) db.close();
+    throw error;
+  }
 }
 
 const seedRubric: Rubric = {

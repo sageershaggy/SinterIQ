@@ -1719,6 +1719,12 @@ test('research fills gaps only: a value a person entered is never asked about or
     assert.deepEqual(outcome.applied, ['city']);
     assert.ok(!outcome.proposals.some((proposal) => proposal.field === 'industry'));
     assert.ok(!outcome.refused.some((entry) => entry.field === 'industry'));
+    // Open the stage so the stored contact_email is revealed on GET.
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Test Admin',?,'person','')",
+      )
+      .run(project.body.id, created.body.id, new Date().toISOString());
     const after = (await f.agent.get('/api' + base)).body as Lead;
     assert.equal(after.city, 'Gdansk');
     assert.equal(after.industry, 'Mechanical seals');
@@ -2042,13 +2048,22 @@ test('qualified leads are assigned for calling and reach the review queue with c
       contact_phone: '+49 711 900900',
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
-    // The richer lead record round-trips.
+    // The richer lead record round-trips (contact email/phone stay hidden until qualified).
     assert.equal(created.body.city, 'Stuttgart');
     assert.equal(created.body.employee_count, '150');
-    assert.equal(created.body.contact_email, 'purchasing@assignable.com');
-    assert.equal(created.body.contact_phone, '+49 711 900900');
+    assert.equal(created.body.contact_locked, true);
+    assert.equal(created.body.has_contact_email, true);
+    assert.equal(created.body.has_contact_phone, true);
     const leadBase = base + '/leads/' + created.body.id;
     assert.equal((await f.post(leadBase + '/qualify', {})).status, 200);
+    assert.equal(
+      (await f.post(base + '/leads/decision', { ids: [created.body.id], decision: 'QUALIFIED' }))
+        .status,
+      200,
+    );
+    const revealed = (await f.agent.get('/api' + leadBase)).body;
+    assert.equal(revealed.contact_email, 'purchasing@assignable.com');
+    assert.equal(revealed.contact_phone, '+49 711 900900');
     // Assignment is refused until the researcher can actually reach the project.
     const premature = await f.put(leadBase + '/assignment', { account_id: caller.body.id });
     assert.equal(premature.status, 400);
@@ -2099,10 +2114,12 @@ test('qualified leads are assigned for calling and reach the review queue with c
     assert.ok(exported.text.includes('Calling Researcher'));
     assert.ok(exported.text.includes('CALLBACK'));
     assert.ok(exported.text.includes('Stuttgart'));
-    // Unassigning returns the lead to the pool.
+    // Unassigning returns the lead to the pool; because a call moved its stage to CONTACTED,
+    // it is no longer in "No person yet" (UNASSIGNED = unowned NEW/ASSIGNED).
     assert.equal((await f.put(leadBase + '/assignment', { account_id: null })).status, 200);
     assert.equal((await f.agent.get('/api' + base + '/leads?status=ASSIGNED')).body.total, 0);
-    assert.equal((await f.agent.get('/api' + base + '/leads?status=UNASSIGNED')).body.total, 1);
+    assert.equal((await f.agent.get('/api' + base + '/leads?status=UNASSIGNED')).body.total, 0);
+    assert.equal((await f.agent.get('/api' + base + '/leads?assignee=none')).body.total, 1);
   } finally {
     f.dispose();
   }
@@ -2137,12 +2154,20 @@ test('imports read CSV, TSV, JSON and XLSX, and report unusable rows instead of 
     assert.equal(csv.body.invalid, 1);
     assert.equal(csv.body.problems[0].row, 3);
     assert.match(csv.body.problems[0].reason, /No company name/);
-    // Export headings map onto the lead record, including the contact.
+    // Export headings map onto the lead record, including the contact (revealed once qualified).
     const listed = await f.agent.get('/api' + base + '/leads?search=Alpha');
     const lead = listed.body.leads[0];
     assert.equal(lead.contact_name, 'Ada Lovelace');
     assert.equal(lead.contact_role, 'Head of Engineering');
-    assert.equal(lead.contact_email, 'ada@alpha.com');
+    assert.equal(lead.contact_locked, true);
+    assert.equal(lead.has_contact_email, true);
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Test Admin',?,'person','')",
+      )
+      .run(project.id, lead.id, new Date().toISOString());
+    const revealedAlpha = (await f.agent.get('/api' + base + '/leads/' + lead.id)).body;
+    assert.equal(revealedAlpha.contact_email, 'ada@alpha.com');
     assert.equal(lead.employee_count, '150');
     assert.equal(lead.city, 'Bristol');
     assert.equal(lead.website, 'https://alpha-pumps.com');
@@ -2386,6 +2411,12 @@ test('email sending is gated, header-safe, escaped and logged whether it succeed
       contact_email: 'dana@mailable.com',
     });
     const leadBase = base + '/leads/' + created.body.id;
+    // Open the stage so this test exercises mailbox configuration and composer safety.
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Test Admin',?,'person','')",
+      )
+      .run(project.id, created.body.id, new Date().toISOString());
     // The mailbox belongs to this project, so it is where this project's mail is configured.
     const mailbox = base + '/mailbox/email';
     // Nothing can be sent before a mailbox exists.
@@ -2534,6 +2565,11 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
       industry: 'pump manufacturing',
     });
     const leadBase = base + '/leads/' + created.body.id;
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Test Admin',?,'person','')",
+      )
+      .run(project.id, created.body.id, new Date().toISOString());
     assert.equal(
       (
         await f.put(base + '/mailbox/email', {

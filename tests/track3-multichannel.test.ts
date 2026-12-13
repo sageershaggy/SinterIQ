@@ -166,6 +166,11 @@ test('warm-leads returns unassigned non-archived leads with 2+ opens or COMPLETE
       f.db
         .prepare("UPDATE leads SET status='QUALIFIED', score=? WHERE id=? AND project_id=?")
         .run(score, lead.id, projectId);
+      f.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Bridge Admin',?,'person','')",
+        )
+        .run(projectId, lead.id, new Date().toISOString());
       return lead;
     };
 
@@ -270,6 +275,11 @@ test('decisive call outcomes stop QUEUED/BLOCKED funnels without changing qualif
       f.db
         .prepare("UPDATE leads SET status='QUALIFIED', score=84, revision=3 WHERE id=? AND project_id=?")
         .run(lead.id, f.p1.id);
+      f.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Bridge Admin',?,'person','')",
+        )
+        .run(f.p1.id, lead.id, new Date().toISOString());
       const enrollmentId = f.seedEnrollment(f.p1.id, funnel, lead.id, email, initialStatus);
       return { leadId: lead.id, enrollmentId };
     };

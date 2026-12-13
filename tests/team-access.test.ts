@@ -707,6 +707,7 @@ test('manual and imported leads record creator and source', async () => {
 
   // Rows import.
   const importedRows = await f.member1('post', `${base}/leads/import/rows`, {
+    list_name: 'Rows Test',
     leads: [{ name: 'Imported Row Co', website: 'https://imported-row.example.com' }],
   });
   assert.equal(importedRows.status, 200, importedRows.text);
@@ -946,6 +947,7 @@ test('admin imports a CSV assigned to a member', async () => {
 
   // Chosen-rows import also assigns and sends one notification.
   const rowsRes = await f.admin('post', `${base}/rows`, {
+    list_name: 'Assigned Rows Test',
     leads: [
       { name: 'Gamma Row Co', website: 'https://gamma-row.example.com' },
       { name: 'Delta Row Co', website: 'https://delta-row.example.com' },
@@ -996,6 +998,7 @@ test('duplicates owned by others stay unless reassign_existing', async () => {
 
   // Update import without reassign_existing: owned duplicate keeps member 1; free duplicate and new lead go to member 2.
   const first = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Dup Update Test',
     leads: [
       { name: 'Owned Pumps GmbH', country: 'Germany' },
       { name: 'Free Pumps GmbH', country: 'Germany' },
@@ -1018,6 +1021,7 @@ test('duplicates owned by others stay unless reassign_existing', async () => {
 
   // With reassign_existing: true, the duplicate owned by member 1 moves to member 2.
   const second = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Dup Reassign Test',
     leads: [{ name: 'Owned Pumps GmbH', country: 'Germany' }],
     on_duplicate: 'update',
     assign_to: f.member2Id,
@@ -1067,6 +1071,7 @@ test('assigning to a non-member is refused with 400 and imports nothing', async 
   assert.equal(countLeads(), 0);
 
   const rowsRes = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Outsider Test',
     leads: [{ name: 'Blocked NonMember Row Co' }],
     assign_to: outsiderId,
   });
@@ -1206,12 +1211,14 @@ test('a researcher cannot use assign_to', async () => {
   assert.equal(r2.status, 403, r2.text);
 
   const r3 = await f.member1('post', `${importBase}/rows`, {
+    list_name: 'Researcher Test',
     leads: [{ name: 'Researcher Rows Co' }],
     assign_to: f.member1Id,
   });
   assert.equal(r3.status, 403, r3.text);
 
   const r4 = await f.member1('post', `${importBase}/rows`, {
+    list_name: 'Researcher Test',
     leads: [{ name: 'Researcher Reassign Co' }],
     reassign_existing: true,
   });
@@ -1329,4 +1336,201 @@ test('bulk assign sends one summary notification per assignee and skips self-ass
     .prepare("SELECT id FROM notifications WHERE account_id=? AND kind='assignment'")
     .all(adminId);
   assert.equal(selfNotes.length, 0);
+});
+
+test('unreachable project answers 404 on every assignment and no-person-yet route', async () => {
+  const f = await ownershipFixture();
+  // Create a second project that member1 cannot reach, with a lead in it.
+  const secretProject = await f.admin('post', '/projects', { name: 'Secret Project' });
+  assert.equal(secretProject.status, 201, secretProject.text);
+  const pid = secretProject.body.id as number;
+  const leadRes = await f.admin('post', `/projects/${pid}/leads`, { name: 'Hidden Co' });
+  assert.equal(leadRes.status, 201, leadRes.text);
+  const leadId = leadRes.body.id as number;
+
+  assert.equal((await f.member1('get', `/projects/${pid}/no-person-yet`)).status, 404);
+  assert.equal((await f.member1('get', `/projects/${pid}/assignees`)).status, 404);
+  assert.equal(
+    (
+      await f.member1('put', `/projects/${pid}/leads/${leadId}/assignment`, {
+        account_id: f.member1Id,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.member1('post', `/projects/${pid}/leads/assign`, {
+        ids: [leadId],
+        account_id: f.member1Id,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.member1('post', `/projects/${pid}/leads/assign`, {
+        ids: [leadId],
+        mode: 'even',
+      })
+    ).status,
+    404,
+  );
+});
+
+test('project lead brand route answers 404 for a project the caller cannot reach', async () => {
+  const f = await systemEmailFixture();
+  const project = (await f.admin('post', '/projects', { name: 'Hidden Brand Project' })).body as {
+    id: number;
+  };
+  const lead = (
+    await f.admin('post', `/projects/${project.id}/leads`, { name: 'Hidden Co' })
+  ).body as { id: number };
+  const brands = (await f.admin('get', '/brands')).body as Array<{ id: number }>;
+  assert.ok(brands.length >= 1);
+
+  // Researcher is NOT a member of this project -> 404 (membership cannot be probed).
+  const res = await f.researcher('put', `/projects/${project.id}/leads/${lead.id}/brand`, {
+    brand_id: brands[0].id,
+  });
+  assert.equal(res.status, 404, res.text);
+});
+
+test('handoff access: GET handoff is 200 for Sales member, POST handoff & GET sales-people are 403 for Sales, all three are 404 outside the project', async () => {
+  const f = await systemEmailFixture();
+  const openProject = (await f.admin('post', '/projects', { name: 'Handoff Open Project' })).body as {
+    id: number;
+  };
+  const hiddenProject = (await f.admin('post', '/projects', { name: 'Handoff Hidden Project' }))
+    .body as { id: number };
+  const openLead = (
+    await f.admin('post', `/projects/${openProject.id}/leads`, { name: 'Open Co' })
+  ).body as { id: number };
+  const hiddenLead = (
+    await f.admin('post', `/projects/${hiddenProject.id}/leads`, { name: 'Hidden Co' })
+  ).body as { id: number };
+
+  const salesCreated = await f.admin('post', '/users', {
+    name: 'Team Sales',
+    username: 'team-sales-handoff',
+    password: 'Disposable-sales-handoff-2026',
+    role: 'sales',
+  });
+  assert.equal(salesCreated.status, 201, salesCreated.text);
+  assert.equal(
+    (
+      await f.admin('put', `/users/${salesCreated.body.id}/projects`, {
+        project_ids: [openProject.id],
+      })
+    ).status,
+    200,
+  );
+
+  const salesAgent = request.agent(f.app);
+  const login = await salesAgent
+    .post('/api/auth/login')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'team-sales-handoff', password: 'Disposable-sales-handoff-2026' });
+  assert.equal(login.status, 200, login.text);
+  const sales = (method: 'get' | 'post', url: string, body?: object) => {
+    const r = salesAgent[method]('/api' + url)
+      .set('Host', 'team.example.com')
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token);
+    return body === undefined ? r : r.send(body);
+  };
+
+  // Sales member of openProject: GET handoff -> 200 (allowlisted), POST handoff & GET sales-people -> 403.
+  const gotNull = await sales('get', `/projects/${openProject.id}/leads/${openLead.id}/handoff`);
+  assert.equal(gotNull.status, 200, gotNull.text);
+  assert.equal(gotNull.body, null);
+
+  assert.equal(
+    (
+      await sales('post', `/projects/${openProject.id}/leads/${openLead.id}/handoff`, {
+        note: 'Sales cannot give.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await sales('get', `/projects/${openProject.id}/sales-people`)).status, 403);
+
+  // Outside the project: Sales gets 404 on allowlisted GET handoff (and 403 on unlisted POST/sales-people);
+  // an unassigned BDA gets 404 on all three so project membership cannot be probed.
+  assert.equal(
+    (await sales('get', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`)).status,
+    404,
+  );
+  assert.equal(
+    (
+      await sales('post', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`, {
+        note: 'Hidden.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await sales('get', `/projects/${hiddenProject.id}/sales-people`)).status, 403);
+
+  assert.equal(
+    (await f.researcher('get', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`))
+      .status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`, {
+        note: 'Hidden.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await f.researcher('get', `/projects/${hiddenProject.id}/sales-people`)).status, 404);
+});
+
+test('check-decision, qualify-many, not-a-fit and reopen answer 404 for a project the caller cannot reach', async () => {
+  const f = await systemEmailFixture();
+  const project = (await f.admin('post', '/projects', { name: 'Hidden Check Project' })).body as {
+    id: number;
+  };
+  const lead = (
+    await f.admin('post', `/projects/${project.id}/leads`, { name: 'Hidden Check Co' })
+  ).body as { id: number };
+
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/${lead.id}/check-decision`, {
+        decision: 'NOT_A_FIT',
+        from_stage: 'NEW',
+        reason: 'Too small',
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/qualify-many`, {
+        ids: [lead.id],
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await f.researcher('get', `/projects/${project.id}/not-a-fit?days=7`)).status, 404);
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/${lead.id}/reopen`, {
+        from_stage: 'NOT_A_FIT',
+      })
+    ).status,
+    404,
+  );
 });

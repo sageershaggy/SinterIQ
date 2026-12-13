@@ -25,6 +25,7 @@ import { shortBuild, type BuildInfo } from '../shared/build';
 import {
   defaultNavGroupState,
   ensureGroupExpanded,
+  isProjectViewVisible,
   resolveSelectedProjectId,
   selectedProjectStorageKey,
   switchProjectHash,
@@ -41,6 +42,8 @@ import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
+import { NoPersonYet } from './NoPersonYet';
+import { NotFitWeek } from './NotFitWeek';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
@@ -229,7 +232,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
         if (!cancelled)
           setWaitingCount(
             items.filter(
-              (a) => a.role === 'researcher' && a.status === 'active' && a.project_ids.length === 0,
+              (a) => a.role !== 'admin' && a.status === 'active' && a.project_ids.length === 0,
             ).length,
           );
       })
@@ -351,7 +354,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 const hasActiveChild =
                   onProjectView && group.items.some((item) => item.id === view);
                 const collapsedReviewCount =
-                  !isOpen && group.id === 'prospecting' ? project.review_count : 0;
+                  !isOpen && group.id === 'prospecting' && user.role !== 'sales'
+                    ? project.review_count
+                    : 0;
                 const collapsedTrainingAlert =
                   !isOpen && group.id === 'knowledge' && !sidebarProjectReady;
                 const panelId = `nav-group-${group.id}`;
@@ -528,7 +533,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
               onAllProjects={() => navigate('projects')}
               onCreateProject={() => setNewProject(true)}
             />
-            <AnalysisIndicator />
+            {user.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <AccountMenu
               user={user}
@@ -607,15 +612,23 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       </p>
                     </div>
                     <div className="heading-actions">
-                      <button className="button secondary" onClick={() => setEditProject(true)}>
-                        <SettingsIcon size={16} />
-                        Project settings
-                      </button>
+                      {user.role !== 'sales' && (
+                        <button className="button secondary" onClick={() => setEditProject(true)}>
+                          <SettingsIcon size={16} />
+                          Project settings
+                        </button>
+                      )}
                       <button
                         className="button primary"
-                        onClick={() => navigate(ready ? 'leads' : 'training')}
+                        onClick={() =>
+                          navigate(user.role === 'sales' || ready ? 'leads' : 'training')
+                        }
                       >
-                        {ready ? 'Research leads' : 'Review training'}
+                        {user.role === 'sales'
+                          ? 'Lead research'
+                          : ready
+                            ? 'Research leads'
+                            : 'Review training'}
                         <ArrowRight size={16} />
                       </button>
                     </div>
@@ -673,46 +686,79 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       icon={<BookOpen />}
                     />
                   </div>
-                  <ProjectUsage
-                    key={activeProject.id}
-                    projectId={activeProject.id}
-                    refresh={refresh}
-                  />
-                  <ConversionDashboard
-                    key={'conv-' + activeProject.id}
-                    project={activeProject}
-                    refresh={refresh}
-                  />
-                  {/* Ready training needs no announcement: the badge above says it and the
-                      header offers the next step. Only a missing prerequisite earns a line. */}
-                  {!ready && (
-                    <div className="inline-notice">
-                      <BookOpen size={20} />
-                      <span>
-                        <strong>Training comes first.</strong> Review the sources and rules, then
-                        publish a version to start qualifying leads.
-                      </span>
-                    </div>
+                  {user.role === 'admin' && (
+                    <>
+                      <NoPersonYet
+                        key={'npy-' + activeProject.id}
+                        projectId={activeProject.id}
+                        refresh={refresh}
+                        onAssigned={reload}
+                        notify={setNotice}
+                      />
+                      <NotFitWeek
+                        key={'nfw-' + activeProject.id}
+                        projectId={activeProject.id}
+                        refresh={refresh}
+                        onReopened={reload}
+                        notify={setNotice}
+                      />
+                    </>
                   )}
-                  <Activity
-                    projectId={activeProject.id}
-                    compact
-                    refresh={refresh}
-                    onViewAll={() => navigate('activity')}
-                  />
+                  {user.role !== 'sales' && (
+                    <>
+                      <ProjectUsage
+                        key={activeProject.id}
+                        projectId={activeProject.id}
+                        refresh={refresh}
+                      />
+                      <ConversionDashboard
+                        key={'conv-' + activeProject.id}
+                        project={activeProject}
+                        refresh={refresh}
+                      />
+                      {/* Ready training needs no announcement: the badge above says it and the
+                          header offers the next step. Only a missing prerequisite earns a line. */}
+                      {!ready && (
+                        <div className="inline-notice">
+                          <BookOpen size={20} />
+                          <span>
+                            <strong>Training comes first.</strong> Review the sources and rules,
+                            then publish a version to start qualifying leads.
+                          </span>
+                        </div>
+                      )}
+                      <Activity
+                        projectId={activeProject.id}
+                        compact
+                        refresh={refresh}
+                        onViewAll={() => navigate('activity')}
+                      />
+                    </>
+                  )}
                 </>
               )}
+              {activeProject &&
+                onProjectView &&
+                !isProjectViewVisible(view, user.role) &&
+                view !== 'mailbox' && (
+                  <Alert>
+                    This view is not available for your role.{' '}
+                    <button className="text-button" onClick={() => navigate('leads')}>
+                      Open Lead research
+                    </button>
+                  </Alert>
+                )}
               {activeProject &&
                 view === 'mailbox' &&
                 (user.role === 'admin' ? (
                   <Mailbox key={activeProject.id} project={activeProject} notify={setNotice} />
                 ) : (
                   <Alert>
-                    The mailbox for {activeProject.name} is managed by administrators. Replies
-                    matched to a company are available on that company’s Email tab.
+                    The mailbox for {activeProject.name} is managed by Managers. Replies matched to
+                    a company are available on that company’s page.
                   </Alert>
                 ))}
-              {activeProject && view === 'signals' && (
+              {activeProject && view === 'signals' && isProjectViewVisible('signals', user.role) && (
                 <Signals
                   key={activeProject.id}
                   project={activeProject}
@@ -727,7 +773,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   notify={setNotice}
                 />
               )}
-              {activeProject && view === 'funnels' && (
+              {activeProject && view === 'funnels' && isProjectViewVisible('funnels', user.role) && (
                 <Funnels
                   key={activeProject.id}
                   project={activeProject}
@@ -736,7 +782,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   onSettings={() => navigate('mailbox')}
                 />
               )}
-              {activeProject && view === 'training' && (
+              {activeProject && view === 'training' && isProjectViewVisible('training', user.role) && (
                 <Training
                   key={activeProject.id}
                   project={activeProject}
@@ -745,21 +791,23 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   notify={setNotice}
                 />
               )}
-              {activeProject && (view === 'leads' || view === 'review') && (
-                <Leads
-                  key={activeProject.id + view}
-                  project={activeProject}
-                  user={user}
-                  detailId={route.leadId}
-                  detailTab={route.tab}
-                  initialQuery={route.query}
-                  queue={view === 'review'}
-                  onChange={reload}
-                  onTraining={() => navigate('training')}
-                  notify={setNotice}
-                />
-              )}
-              {activeProject && view === 'activity' && (
+              {activeProject &&
+                (view === 'leads' ||
+                  (view === 'review' && isProjectViewVisible('review', user.role))) && (
+                  <Leads
+                    key={activeProject.id + view}
+                    project={activeProject}
+                    user={user}
+                    detailId={route.leadId}
+                    detailTab={route.tab}
+                    initialQuery={route.query}
+                    queue={view === 'review'}
+                    onChange={reload}
+                    onTraining={() => navigate('training')}
+                    notify={setNotice}
+                  />
+                )}
+              {activeProject && view === 'activity' && isProjectViewVisible('activity', user.role) && (
                 <ResearchLog
                   key={activeProject.id}
                   project={activeProject}
@@ -808,7 +856,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           }}
         />
       )}
-      {((newProject && user.role === 'admin') || (editProject && project)) && !deleting && (
+      {((newProject && user.role === 'admin') ||
+        (editProject && project && user.role !== 'sales')) &&
+        !deleting && (
         <ProjectForm
           project={editProject ? project : undefined}
           canEditWebsiteOpportunity={user.role === 'admin'}

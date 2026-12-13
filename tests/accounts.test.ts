@@ -254,6 +254,12 @@ test('revoking project access releases that project’s calling assignments and 
     assert.equal((await f.assignment(kept, keptLead, caller.id)).status, 200);
     assert.equal((await f.assignment(revoked, revokedLead, caller.id)).status, 200);
     assert.equal((await f.assignment(revoked, colleagueLead, colleague.id)).status, 200);
+    // Open the stage so a call may be logged under the qualified gate.
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'ASSIGNED','QUALIFIED',1,'Accounts QA',?,'person','')",
+      )
+      .run(revoked.id, revokedLead.id, new Date().toISOString());
     // A call already logged is history: releasing the assignment must not disturb it.
     const call = await f.admin(
       'post',
@@ -699,8 +705,13 @@ test('remove hides the account, ends sessions, voids links and keeps names on hi
     assert.equal(joined.status, 200, joined.text);
     const memberCsrf = joined.body.csrf_token as string;
 
-    // Assign lead and log a call as this member.
+    // Assign lead, open its stage and log a call as this member.
     assert.equal((await f.assignment(project, lead, memberId)).status, 200);
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'ASSIGNED','QUALIFIED',1,'Accounts QA',?,'person','')",
+      )
+      .run(project.id, lead.id, new Date().toISOString());
     const call = await send(
       memberAgent,
       'post',

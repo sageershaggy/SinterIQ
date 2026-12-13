@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
@@ -178,7 +178,19 @@ export function ReplyForm({
   );
 }
 
-export function IncomingReplies({ base, onSent }: { base: string; onSent: () => void }) {
+export function IncomingReplies({
+  base,
+  onSent,
+  readOnly = false,
+  onGiveToSales,
+  highlightMessageId,
+}: {
+  base: string;
+  onSent: () => void;
+  readOnly?: boolean;
+  onGiveToSales?: (message: IncomingMessage) => void;
+  highlightMessageId?: number | null;
+}) {
   const [messages, setMessages] = useState<IncomingMessage[]>([]),
     [error, setError] = useState('');
   const [loading, setLoading] = useState(true),
@@ -206,6 +218,12 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
       cancelled = true;
     };
   }, [base, refresh]);
+
+  useEffect(() => {
+    if (!highlightMessageId || loading) return;
+    const el = document.getElementById('incoming-reply-' + highlightMessageId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightMessageId, loading, messages.length]);
 
   async function classify(messageId: number) {
     setAnalyzingId(messageId);
@@ -245,7 +263,12 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
         )
       )}
       {messages.map((message) => (
-        <details className="mail-thread" key={message.id}>
+        <details
+          className="mail-thread"
+          key={message.id}
+          id={'incoming-reply-' + message.id}
+          open={highlightMessageId === message.id || undefined}
+        >
           <summary>
             <div className="reply-summary-head">
               <strong>{message.subject}</strong>
@@ -262,25 +285,39 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
             ) : (
               <span className="muted">Not classified yet.</span>
             )}
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={analyzingId === message.id}
-              onClick={() => void classify(message.id)}
-            >
-              {analyzingId === message.id ? (
-                <Spinner text="Classifying…" />
-              ) : (
-                <>
-                  <Sparkles size={13} />
-                  {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
-                </>
-              )}
-            </button>
+            {!readOnly && (
+              <div className="reply-form-triggers">
+                {onGiveToSales && (
+                  <button
+                    type="button"
+                    className="button primary small"
+                    onClick={() => onGiveToSales(message)}
+                  >
+                    <ArrowRight size={13} />
+                    Give to Sales
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={analyzingId === message.id}
+                  onClick={() => void classify(message.id)}
+                >
+                  {analyzingId === message.id ? (
+                    <Spinner text="Classifying…" />
+                  ) : (
+                    <>
+                      <Sparkles size={13} />
+                      {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
           <p className="preserve-text">{message.body}</p>
           {message.notice && <p className="muted">{message.notice}</p>}
-          <ReplyForm base={base} message={message} onSent={onSent} />
+          {!readOnly && <ReplyForm base={base} message={message} onSent={onSent} />}
         </details>
       ))}
       {more && (

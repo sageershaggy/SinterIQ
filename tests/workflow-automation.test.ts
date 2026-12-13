@@ -151,6 +151,7 @@ test('Apollo CSV import: First+Last name, Category, Designation, LinkedIn, UAE c
 
   // Import the primary row
   const importRes = await admin('post', `/projects/${project.id}/leads/import/rows`).send({
+    list_name: 'Apollo Test List',
     leads: [primaryRow.lead],
     on_duplicate: 'skip',
   });
@@ -170,6 +171,7 @@ test('Apollo CSV import: First+Last name, Category, Designation, LinkedIn, UAE c
 
   // Duplicate update with a 3rd decision-maker appends contact without duplicating lead
   const updateRes = await admin('post', `/projects/${project.id}/leads/import/rows`).send({
+    list_name: 'Apollo Test List',
     leads: [
       {
         ...primaryRow.lead,
@@ -435,6 +437,11 @@ test('Batch AI email drafts save non-PII evidence drafts, multi-zone discovery d
   assert.equal(clipRes.body.contact.role_category, 'management');
 
   // 3. Batch AI email draft generation (verifying PII stays out of AI payload!)
+  app.db
+    .prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Ops Admin',?,'person','')",
+    )
+    .run(project.id, leadId, new Date().toISOString());
   const batchRes = await admin('post', `/projects/${project.id}/email/draft-ai/batch`).send({
     lead_ids: [leadId],
     angle: 'intro',

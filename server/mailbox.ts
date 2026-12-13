@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { generate as defaultGenerate, getAiConfig, type Generate } from './ai';
 import { adminOnly } from './auth';
 import { audit, hash, now, type DB, type Secrets } from './database';
+import { advanceStage } from './stages';
 import { getEmailConfig, resolveMailHost } from './email';
 import { currentQualificationContext } from './email-blocks';
 import {
@@ -239,6 +240,7 @@ export function createMailbox(options: {
       AND outreach_status IN ('NOT_CONTACTED','CONTACTED')
       AND NOT EXISTS(SELECT 1 FROM outreach_events e WHERE e.project_id=? AND e.lead_id=? AND e.outcome!='REPLIED' AND e.created_at>?)`,
     ).run(projectId, leadId, projectId, leadId, mail.received_at);
+    advanceStage(db, { projectId, leadId, to: 'REPLIED' });
     // A funnel whose author turned "stop when the lead replies" off keeps going; every other
     // sequence that is still due to reach this address stops.
     const stops = `AND EXISTS (SELECT 1 FROM funnels f WHERE f.id=funnel_enrollments.funnel_id

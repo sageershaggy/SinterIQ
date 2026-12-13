@@ -1,0 +1,168 @@
+import { useState, type CSSProperties } from 'react';
+import { Check } from 'lucide-react';
+import type { Brand } from '../shared/brands';
+import { lockedStages } from '../shared/stages';
+import type { Lead, User } from '../shared/types';
+import { api, json } from './api';
+import { Alert } from './ui';
+import './BrandPanel.css';
+
+function isBeforeCheck(lead: Lead): boolean {
+  if (lead.stage) return lockedStages.includes(lead.stage);
+  return lead.latest_run_id === null;
+}
+
+/**
+ * Compact brand chip for the lead list, company header, and composer:
+ * - "Brand not chosen" before the check (unless already chosen/fixed)
+ * - "Suggested: <brand>" after the check until chosen
+ * - "<brand>" once chosen or fixed
+ */
+export function BrandChip({ lead, brands }: { lead: Lead; brands: readonly Brand[] }) {
+  const chosenOrFixed = lead.brand_id != null || Boolean(lead.brand_fixed_at);
+  if (!chosenOrFixed && isBeforeCheck(lead)) {
+    return <span className="brand-chip is-none">Brand not chosen</span>;
+  }
+  const brandId = lead.brand_id ?? lead.brand?.in_use ?? lead.brand?.suggested ?? null;
+  const brand = brandId != null ? brands.find((b) => b.id === brandId) : undefined;
+  if (!brand) {
+    return <span className="brand-chip is-none">Brand not chosen</span>;
+  }
+  return (
+    <span
+      className="brand-chip"
+      style={{ '--brand-colour': brand.colour } as CSSProperties}
+    >
+      <span className="brand-chip-dot" aria-hidden="true" />
+      {chosenOrFixed ? brand.name : 'Suggested: ' + brand.name}
+    </span>
+  );
+}
+
+/**
+ * Step 4 brand panel on the company page.
+ * Shows server-computed scores per brand from stage Qualified onward; owning BDA or Manager may
+ * choose a brand until the first email attempt fixes it. Sales and non-owner BDAs see read-only.
+ */
+export function BrandPanel({
+  base,
+  lead,
+  brands,
+  user,
+  onSaved,
+  notify,
+}: {
+  base: string;
+  lead: Lead;
+  brands: readonly Brand[];
+  user: User;
+  onSaved: (lead: Lead) => void;
+  notify?: (text: string) => void;
+}) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState('');
+
+  const beforeCheck = isBeforeCheck(lead);
+  const fixed = Boolean(lead.brand_fixed_at);
+  const canChoose =
+    !fixed &&
+    (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id));
+
+  const scores = lead.brand?.scores ?? [];
+  const suggestedId = lead.brand?.suggested ?? null;
+  const inUseId = lead.brand?.in_use ?? null;
+
+  const activeBrands = brands
+    .filter((b) => !b.archived_at)
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const assignedArchived =
+    lead.brand_id != null && !activeBrands.some((b) => b.id === lead.brand_id)
+      ? brands.find((b) => b.id === lead.brand_id)
+      : undefined;
+  const rows = assignedArchived ? [assignedArchived, ...activeBrands] : activeBrands;
+
+  async function chooseBrand(brand: Brand) {
+    setBusy(brand.id);
+    setError('');
+    try {
+      const updated = await api<Lead>(base + '/brand', {
+        method: 'PUT',
+        body: json({ brand_id: brand.id }),
+      });
+      onSaved(updated);
+      notify?.('Emails go out as ' + brand.name);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="brand-panel" aria-label="Brand">
+      <div className="brand-panel-header">
+        <h3>Brand</h3>
+        <span className="brand-panel-sub">Match out of 100</span>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {beforeCheck ? (
+        <p className="muted">
+          Both brands can work with this company. The check shows which one fits better.
+        </p>
+      ) : (
+        <>
+          <div className="brand-rows">
+            {rows.map((brand) => {
+              const scoreEntry = scores.find((s) => s.brand_id === brand.id);
+              const score = scoreEntry?.score ?? 0;
+              const matched = scoreEntry?.matched ?? [];
+              const isSuggested = brand.id === suggestedId;
+              const isInUse = brand.id === inUseId;
+              return (
+                <div className="brand-row" key={brand.id}>
+                  <div className="brand-row-head">
+                    <span
+                      className="brand-chip"
+                      style={{ '--brand-colour': brand.colour } as CSSProperties}
+                    >
+                      <span className="brand-chip-dot" aria-hidden="true" />
+                      {brand.name}
+                    </span>
+                  </div>
+                  <b className="brand-row-score">{score}</b>
+                  <p className="brand-row-services">
+                    {matched.length > 0 ? matched.join(', ') : 'No matching service'}
+                  </p>
+                  <div className="brand-row-actions">
+                    {isSuggested && <span className="brand-meta-chip">Suggested</span>}
+                    {isInUse ? (
+                      <span className="brand-meta-chip is-active">
+                        <Check size={12} />
+                        In use
+                      </span>
+                    ) : canChoose && !brand.archived_at ? (
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={busy !== null}
+                        onClick={() => void chooseBrand(brand)}
+                      >
+                        Use this brand
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {fixed && (
+            <p className="muted brand-fixed-note">
+              Fixed after the first email, so replies stay in one thread.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

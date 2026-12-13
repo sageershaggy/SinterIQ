@@ -143,6 +143,7 @@ test('counts leads by creator and source within range', async () => {
     .set('X-Innovista-Capture', 'chrome');
   assert.equal(ext.status, 201, ext.text);
   const imp = await f.member1.call('post', `${base}/leads/import/rows`, {
+    list_name: 'Team Activity Test',
     leads: [{ name: 'Import Co', website: 'https://import.example.com' }],
   });
   assert.equal(imp.status, 200, imp.text);
@@ -209,7 +210,13 @@ test('counts leads by creator and source within range', async () => {
   const res = await f.admin('get', '/admin/team-activity?from=2026-11-10&to=2026-11-20');
   assert.equal(res.status, 200, res.text);
   const alice = f.rowFor(res.body as TeamActivityRow[], f.member1.id);
-  assert.deepEqual(alice.created, { manual: 1, import: 1, extension: 1, discovery: 1 });
+  assert.deepEqual(alice.created, {
+    manual: 1,
+    import: 1,
+    extension: 1,
+    discovery: 1,
+    inquiry: 0,
+  });
   assert.equal(alice.calls, 1);
   assert.equal(alice.emails_sent, 1);
 });
@@ -263,12 +270,17 @@ test('owned and status breakdown reflect current owner', async () => {
     200,
   );
 
-  // Move l1 to CONTACTED (by Alice) and l3 to WON (by Bob).
+  // Qualify l1 as QUALIFIED, l2 stays UNREVIEWED (RAW), l3 as NEEDS_REVIEW, l4 as NOT_A_TARGET.
+  qualifyLead(f.db, f.project1Id, l1, 'QUALIFIED');
+  qualifyLead(f.db, f.project1Id, l3, 'NEEDS_REVIEW');
+  qualifyLead(f.db, f.project1Id, l4, 'NOT_A_TARGET');
+
+  // Move l1 to QUALIFIED (by Alice) and l3 to NOT_A_FIT (by Bob); assignment already moved all 4 to ASSIGNED (system).
   assert.equal(
     (
       await f.member1.call('put', `${base}/leads/${l1}/pipeline-status`, {
-        from: 'NEW',
-        status: 'CONTACTED',
+        from: 'ASSIGNED',
+        status: 'QUALIFIED',
       })
     ).status,
     200,
@@ -276,17 +288,12 @@ test('owned and status breakdown reflect current owner', async () => {
   assert.equal(
     (
       await f.member2.call('put', `${base}/leads/${l3}/pipeline-status`, {
-        from: 'NEW',
-        status: 'WON',
+        from: 'ASSIGNED',
+        status: 'NOT_A_FIT',
       })
     ).status,
     200,
   );
-
-  // Qualify l1 as QUALIFIED, l2 stays UNREVIEWED (RAW), l3 as NEEDS_REVIEW, l4 as NOT_A_TARGET.
-  qualifyLead(f.db, f.project1Id, l1, 'QUALIFIED');
-  qualifyLead(f.db, f.project1Id, l3, 'NEEDS_REVIEW');
-  qualifyLead(f.db, f.project1Id, l4, 'NOT_A_TARGET');
 
   // Query an old date range: owned counts are current (NOT ranged), while status_changes are ranged.
   const oldRange = await f.admin('get', '/admin/team-activity?from=2025-01-01&to=2025-01-31');
@@ -295,8 +302,8 @@ test('owned and status breakdown reflect current owner', async () => {
   const bobOld = f.rowFor(oldRange.body as TeamActivityRow[], f.member2.id);
 
   assert.equal(aliceOld.owned, 2);
-  assert.equal(aliceOld.owned_by_status.CONTACTED, 1);
-  assert.equal(aliceOld.owned_by_status.NEW, 1);
+  assert.equal(aliceOld.owned_by_status.QUALIFIED, 1);
+  assert.equal(aliceOld.owned_by_status.ASSIGNED, 1);
   assert.equal(aliceOld.owned_by_status.WON, 0);
   assert.deepEqual(aliceOld.qualification, {
     QUALIFIED: 1,
@@ -307,8 +314,8 @@ test('owned and status breakdown reflect current owner', async () => {
   assert.equal(aliceOld.status_changes, 0);
 
   assert.equal(bobOld.owned, 2);
-  assert.equal(bobOld.owned_by_status.WON, 1);
-  assert.equal(bobOld.owned_by_status.NEW, 1);
+  assert.equal(bobOld.owned_by_status.NOT_A_FIT, 1);
+  assert.equal(bobOld.owned_by_status.ASSIGNED, 1);
   assert.deepEqual(bobOld.qualification, {
     QUALIFIED: 0,
     NEEDS_REVIEW: 1,
@@ -340,11 +347,16 @@ test('project filter narrows every number', async () => {
     ).status,
     200,
   );
-  await f.member1.call('put', `/projects/${f.project1Id}/leads/${p1Lead}/pipeline-status`, {
-    from: 'NEW',
-    status: 'INTERESTED',
-  });
   qualifyLead(f.db, f.project1Id, p1Lead, 'QUALIFIED');
+  assert.equal(
+    (
+      await f.member1.call('put', `/projects/${f.project1Id}/leads/${p1Lead}/pipeline-status`, {
+        from: 'ASSIGNED',
+        status: 'QUALIFIED',
+      })
+    ).status,
+    200,
+  );
   recordExtensionCapture(f.db, f.member1.id, f.project1Id, 'saved');
   f.db
     .prepare(
@@ -370,10 +382,15 @@ test('project filter narrows every number', async () => {
     ).status,
     200,
   );
-  await f.member1.call('put', `/projects/${f.project2Id}/leads/${p2Lead}/pipeline-status`, {
-    from: 'NEW',
-    status: 'WON',
-  });
+  assert.equal(
+    (
+      await f.member1.call('put', `/projects/${f.project2Id}/leads/${p2Lead}/pipeline-status`, {
+        from: 'ASSIGNED',
+        status: 'NOT_A_FIT',
+      })
+    ).status,
+    200,
+  );
   qualifyLead(f.db, f.project2Id, p2Lead, 'NEEDS_REVIEW');
   recordExtensionCapture(f.db, f.member1.id, f.project2Id, 'duplicate');
   f.db
@@ -395,8 +412,8 @@ test('project filter narrows every number', async () => {
   assert.equal(aliceAll.created.manual, 2);
   assert.deepEqual(aliceAll.captures, { saved: 1, duplicate: 1, refused: 0 });
   assert.equal(aliceAll.owned, 2);
-  assert.equal(aliceAll.owned_by_status.INTERESTED, 1);
-  assert.equal(aliceAll.owned_by_status.WON, 1);
+  assert.equal(aliceAll.owned_by_status.QUALIFIED, 1);
+  assert.equal(aliceAll.owned_by_status.NOT_A_FIT, 1);
   assert.equal(aliceAll.qualification.QUALIFIED, 1);
   assert.equal(aliceAll.qualification.NEEDS_REVIEW, 1);
   assert.equal(aliceAll.calls, 2);
@@ -409,8 +426,8 @@ test('project filter narrows every number', async () => {
   assert.equal(aliceP1.created.manual, 1);
   assert.deepEqual(aliceP1.captures, { saved: 1, duplicate: 0, refused: 0 });
   assert.equal(aliceP1.owned, 1);
-  assert.equal(aliceP1.owned_by_status.INTERESTED, 1);
-  assert.equal(aliceP1.owned_by_status.WON, 0);
+  assert.equal(aliceP1.owned_by_status.QUALIFIED, 1);
+  assert.equal(aliceP1.owned_by_status.NOT_A_FIT, 0);
   assert.equal(aliceP1.qualification.QUALIFIED, 1);
   assert.equal(aliceP1.qualification.NEEDS_REVIEW, 0);
   assert.equal(aliceP1.calls, 1);
@@ -423,8 +440,8 @@ test('project filter narrows every number', async () => {
   assert.equal(aliceP2.created.manual, 1);
   assert.deepEqual(aliceP2.captures, { saved: 0, duplicate: 1, refused: 0 });
   assert.equal(aliceP2.owned, 1);
-  assert.equal(aliceP2.owned_by_status.INTERESTED, 0);
-  assert.equal(aliceP2.owned_by_status.WON, 1);
+  assert.equal(aliceP2.owned_by_status.QUALIFIED, 0);
+  assert.equal(aliceP2.owned_by_status.NOT_A_FIT, 1);
   assert.equal(aliceP2.qualification.QUALIFIED, 0);
   assert.equal(aliceP2.qualification.NEEDS_REVIEW, 1);
   assert.equal(aliceP2.calls, 1);

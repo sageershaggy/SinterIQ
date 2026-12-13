@@ -56,6 +56,7 @@ export interface ImportProblem {
   name: string;
   reason: string;
 }
+export type MissingContactField = 'contact_name' | 'contact_email' | 'contact_phone';
 export interface PreviewRow {
   /** Line in the file; the header is line 1. */
   row: number;
@@ -63,6 +64,8 @@ export interface PreviewRow {
   derived_name?: true;
   /** The row as it was in the file, in the order of ImportPreview.columns. */
   cells: string[];
+  /** Contact details blank in this row; informational, rows are still importable. */
+  missing: MissingContactField[];
   /** The lead already in this project that the import would match this row to. */
   duplicate: ExistingLead | null;
   /**
@@ -85,6 +88,8 @@ export interface ExistingLead {
   /** Its result predates the current training or record (shown "out of date", never hidden). */
   stale?: boolean;
   archived?: boolean;
+  /** Current stage of the existing company (shared/stages.ts). */
+  stage?: import('./stages').Stage;
   /** Account ID of the current owner, included when the existing lead is assigned. */
   assigned_to?: number;
 }
@@ -107,6 +112,8 @@ export interface ImportPreview {
   columns: string[];
   /** Every row that can be imported, in file order. */
   rows: PreviewRow[];
+  /** Counts of new (non-duplicate, non-repeat) rows missing an email or phone number. */
+  missing_counts: { contact_email: number; contact_phone: number };
   /** Distinct existing leads matched by this file that are already owned by someone else. */
   owned_by_others: number;
   problems: ImportProblem[];
@@ -139,6 +146,8 @@ export interface ImportRowsResult {
   duplicates: string[];
   /** The new leads, so the detailed qualification can be started on exactly these. */
   created_ids: number[];
+  /** Per-person counts of companies assigned during this import. */
+  assigned_by_person?: Array<{ account_id: number; name: string; count: number }>;
   /** Decision-makers saved into lead_contacts from multi-contact / LinkedIn rows. */
   contacts_added?: number;
   warned: number;

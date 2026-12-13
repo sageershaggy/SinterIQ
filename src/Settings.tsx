@@ -13,12 +13,15 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { roleHints, roleLabels, roles, type Role } from '../shared/roles';
 import type { Account, Project, User } from '../shared/types';
 import { totalCreated, type TeamActivityRow } from '../shared/team-activity';
 import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { BrandSettings } from './BrandSettings';
+import { QualifySettings } from './QualifySettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
@@ -106,7 +109,7 @@ export default function Settings({
 
   const waiting = accounts.filter(
     (account) =>
-      account.role === 'researcher' &&
+      account.role !== 'admin' &&
       account.status === 'active' &&
       account.project_ids.length === 0,
   );
@@ -142,7 +145,7 @@ export default function Settings({
               : 'Manage your account security.'}
           </p>
         </div>
-        <Badge value="ready">{user.role === 'admin' ? 'Administrator' : 'Researcher'}</Badge>
+        <Badge value="ready">{roleLabels[user.role]}</Badge>
       </div>
       {error && <Alert>{error}</Alert>}
       {user.role === 'admin' && (
@@ -158,8 +161,8 @@ export default function Settings({
             </button>
           </div>
           <p className="muted">
-            A researcher reaches only the projects assigned to them. Administrators reach every
-            project and also manage provider settings, project creation and team access.
+            A BDA or a Sales person reaches only the projects assigned to them. Managers reach every
+            project.
           </p>
           {waiting.length > 0 && (
             <div className="team-waiting">
@@ -242,7 +245,7 @@ export default function Settings({
                           <span className="muted">No email</span>
                         )}
                       </td>
-                      <td>{account.role === 'admin' ? 'Administrator' : 'Researcher'}</td>
+                      <td>{roleLabels[account.role]}</td>
                       <td>
                         <Badge value={badge.value}>{badge.label}</Badge>
                         {account.status === 'invited' && !account.link_pending && (
@@ -285,31 +288,36 @@ export default function Settings({
                             </button>
                           )}
                           {!isSelf && !(account.role === 'admin' && isLastAdmin) && (
-                            <button
-                              type="button"
-                              className="text-button"
+                            <select
+                              aria-label={'Role for ' + account.name}
+                              value={account.role}
                               disabled={!!busy}
-                              onClick={() =>
-                                runUserAction('role-' + account.id, async () => {
-                                  const nextRole =
-                                    account.role === 'admin' ? 'researcher' : 'admin';
+                              title={roleHints[account.role]}
+                              onChange={(e) => {
+                                const nextRole = e.target.value as Role;
+                                if (nextRole === account.role) return;
+                                void runUserAction('role-' + account.id, async () => {
                                   const result = await api<{ released: number }>(
                                     '/users/' + account.id,
                                     { method: 'PATCH', body: json({ role: nextRole }) },
                                   );
                                   await loadUsers();
                                   notify(
-                                    nextRole === 'admin'
-                                      ? account.name + ' is now an administrator.'
-                                      : account.name +
-                                          ' is now a member.' +
-                                          released(result.released),
+                                    account.name +
+                                      ' is now ' +
+                                      roleLabels[nextRole] +
+                                      '.' +
+                                      released(result.released),
                                   );
-                                })
-                              }
+                                });
+                              }}
                             >
-                              {account.role === 'admin' ? 'Make member' : 'Make admin'}
-                            </button>
+                              {roles.map((r) => (
+                                <option key={r} value={r} title={roleHints[r]}>
+                                  {roleLabels[r]}
+                                </option>
+                              ))}
+                            </select>
                           )}
                           {!isSelf && !(account.status !== 'revoked' && isLastAdmin) && (
                             <button
@@ -512,6 +520,8 @@ export default function Settings({
             </section>
           )}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
+          {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
+          {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}
@@ -535,7 +545,7 @@ export default function Settings({
               <div>
                 <strong>{user.name}</strong>
                 <small>
-                  @{user.username} · {user.role === 'admin' ? 'Administrator' : 'Researcher'}
+                  @{user.username} · {roleLabels[user.role]}
                 </small>
               </div>
             </div>
@@ -790,7 +800,7 @@ function InviteUser({
 }) {
   const [name, setName] = useState(''),
     [email, setEmail] = useState(''),
-    [role, setRole] = useState<'researcher' | 'admin'>('researcher'),
+    [role, setRole] = useState<Role>('researcher'),
     [selected, setSelected] = useState<number[]>([]),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -849,16 +859,16 @@ function InviteUser({
       </label>
       <label>
         Role
-        <select
-          name="role"
-          value={role}
-          onChange={(e) => setRole(e.target.value as 'researcher' | 'admin')}
-        >
-          <option value="researcher">Researcher</option>
-          <option value="admin">Administrator</option>
+        <select name="role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          {roles.map((r) => (
+            <option key={r} value={r} title={roleHints[r]}>
+              {roleLabels[r]}
+            </option>
+          ))}
         </select>
+        <small>{roleHints[role]}</small>
       </label>
-      {role === 'researcher' && projects.length > 0 && (
+      {role !== 'admin' && projects.length > 0 && (
         <div className="form-stack">
           <span className="muted">Projects</span>
           <div className="assignment-list">

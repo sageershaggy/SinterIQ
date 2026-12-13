@@ -3,7 +3,13 @@ import { qualificationStates, type QualificationState } from './lead-filters';
 export interface TeamActivityRow {
   account_id: number;
   name: string;
-  created: { manual: number; import: number; extension: number; discovery: number };
+  created: {
+    manual: number;
+    import: number;
+    extension: number;
+    discovery: number;
+    inquiry: number;
+  };
   captures: { saved: number; duplicate: number; refused: number };
   owned: number;
   owned_by_status: Record<string, number> /* pipeline status → count */;
@@ -40,5 +46,5 @@ export function qualificationFiltersFor(bucket: TeamQualificationBucket): Qualif
 
 /** Total leads created across all tracked creation sources. */
 export function totalCreated(created: TeamActivityRow['created']): number {
-  return created.manual + created.import + created.extension + created.discovery;
+  return created.manual + created.import + created.extension + created.discovery + created.inquiry;
 }

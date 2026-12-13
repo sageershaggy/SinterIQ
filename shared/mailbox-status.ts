@@ -14,3 +14,20 @@ export function sendingGaps(
   if (!settings.has_password) gaps.push('Password missing');
   return gaps;
 }
+
+export const missingPostalAddressWarning =
+  "Add the company's postal address to the signature. Every outreach email should carry it.";
+
+/**
+ * Simple check that a mailbox signature includes a postal address: a line with a digit and at
+ * least two words, or a P.O. Box / PO Box reference.
+ */
+export function hasPostalAddress(signature: string): boolean {
+  for (const rawLine of signature.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/\bp\.?\s*o\.?\s*box\b/i.test(line)) return true;
+    if (/\d/.test(line) && (line.match(/\p{L}+/gu)?.length ?? 0) >= 2) return true;
+  }
+  return false;
+}

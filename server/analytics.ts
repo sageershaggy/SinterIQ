@@ -1,7 +1,9 @@
 import type { Express } from 'express';
 import type { DB } from './database';
 import { positiveId } from './validation';
-import { pipelineStatusSql } from './crm';
+import { stageOpen } from './gate';
+import { stageSql } from './stages';
+import { defaultStage, normalizeStageParam } from '../shared/stages';
 import { latestCallSql } from './calls';
 import { storedListData } from './import';
 import type { FunnelCounts, FunnelStatus } from '../shared/funnels';
@@ -161,7 +163,7 @@ export function computeConversionAnalytics(
         l.outreach_status, l.contact_email, l.contact_phone,
         l.assigned_to, a.name assigned_to_name,
         l.service_fit, l.list_data,
-        (${pipelineStatusSql}) pipeline_status,
+        (${stageSql}) pipeline_status,
         lc.outcome latest_call_outcome,
         lc.next_action_at latest_call_next_action,
         EXISTS (SELECT 1 FROM call_logs cl WHERE cl.project_id=l.project_id AND cl.lead_id=l.id) has_call,
@@ -261,12 +263,13 @@ export function computeConversionAnalytics(
         lead.outreach_status === 'NOT_CONTACTED' &&
         hasContact
       ) {
+        const open = stageOpen(normalizeStageParam(lead.pipeline_status) ?? defaultStage);
         highFitAll.push({
           lead_id: lead.id,
           lead_name: lead.name,
           score: lead.score,
-          contact_email: lead.contact_email,
-          contact_phone: lead.contact_phone,
+          contact_email: open ? lead.contact_email : '',
+          contact_phone: open ? lead.contact_phone : '',
         });
       }
       if (!hasContact) {

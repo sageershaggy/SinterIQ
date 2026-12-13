@@ -1,0 +1,60 @@
+/* Calm lock line for companies that have not passed the qualification check. */
+.gate-lock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 13px 16px;
+  border: 1px solid #ece4ce;
+  border-radius: 9px;
+  background: #f7f3e8;
+  color: #5f5334;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gate-lock > svg {
+  flex: none;
+  color: #7b6f4c;
+}
+.gate-lock-text {
+  flex: 1 1 180px;
+  font-weight: 550;
+}
+.gate-lock.is-compact {
+  gap: 6px 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.gate-lock.is-compact .gate-lock-text {
+  flex: 0 1 auto;
+}
+.contact-locked-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.contact-locked-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.contact-locked-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.contact-on-file-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}

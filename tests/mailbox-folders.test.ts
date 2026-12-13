@@ -95,7 +95,14 @@ async function fixture() {
         contact_email: `${suffix}-${index}@example.net`,
       });
       assert.equal(added.status, 201, added.text);
-      leads.push(added.body as Lead);
+      instance.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Folder QA',?,'person','')",
+        )
+        .run(project.id, added.body.id, stamp(0));
+      const open = await req('get', `/projects/${project.id}/leads/${added.body.id}`);
+      assert.equal(open.status, 200, open.text);
+      leads.push(open.body as Lead);
     }
     const mailbox = `/projects/${project.id}/mailbox`;
     const account = `mailbox-${index}@example.com`;

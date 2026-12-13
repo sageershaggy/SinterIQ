@@ -126,19 +126,61 @@
   line-height: 1.5;
   color: var(--muted);
 }
+.lead-status-reason {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+.lead-status-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lead-status-reason-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.lead-status-reason-field input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.lead-status-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .lead-status-new {
   --status-color: var(--muted);
+}
+.lead-status-assigned {
+  --status-color: #5b6b7c;
+}
+.lead-status-qualified {
+  --status-color: #2f7a57;
+}
+.lead-status-not_a_fit {
+  --status-color: #8b5750;
 }
 .lead-status-contacted {
   --status-color: #3a6590;
 }
-.lead-status-interested {
+.lead-status-replied {
   --status-color: var(--brand);
 }
-.lead-status-meeting_booked {
+.lead-status-audit_sent {
+  --status-color: #5a5da6;
+}
+.lead-status-call_booked {
   --status-color: var(--brand);
 }
-.lead-status-proposal_sent {
+.lead-status-proposal {
   --status-color: #97661a;
 }
 .lead-status-won {
@@ -147,8 +189,8 @@
 .lead-status-lost {
   --status-color: #a2463c;
 }
-.lead-status-not_interested {
-  --status-color: #8b5750;
+.lead-status-later {
+  --status-color: #7c6a43;
 }
 @media (max-width: 560px) {
   .lead-heading-actions {

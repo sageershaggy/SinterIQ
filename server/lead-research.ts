@@ -1,6 +1,8 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
+import { stageOpen } from './gate';
+import { currentStage } from './stages';
 import { researchMissing, researchableFields, type ResearchTraining } from './enrich';
 import type { AiConfig, Generate, ResearchContext } from './ai';
 import type { WebsitePage } from './network';
@@ -684,6 +686,7 @@ export function createLeadResearch(deps: {
   function contactsOf(project: Project, leadId: number): LeadContact[] {
     const training = trainingFor(project);
     const sought = rolesSought([training.summary, ...training.criteria]);
+    const locked = !stageOpen(currentStage(db, project.id, leadId));
     return (
       db
         .prepare(
@@ -691,12 +694,22 @@ export function createLeadResearch(deps: {
         )
         .all(project.id, leadId) as LeadContact[]
     )
-      .map((contact) => ({
-        ...contact,
-        relevant:
-          sought.categories.includes(contact.role_category) ||
-          sought.phrases.some((phrase) => contact.role.toLowerCase().includes(phrase)),
-      }))
+      .map((contact) => {
+        const has_email = Boolean(contact.email?.trim());
+        const has_phone = Boolean(contact.phone?.trim());
+        return {
+          ...contact,
+          email: locked ? '' : contact.email,
+          phone: locked ? '' : contact.phone,
+          evidence: locked ? '' : contact.evidence,
+          locked,
+          has_email,
+          has_phone,
+          relevant:
+            sought.categories.includes(contact.role_category) ||
+            sought.phrases.some((phrase) => contact.role.toLowerCase().includes(phrase)),
+        };
+      })
       .sort((a, b) => Number(b.relevant) - Number(a.relevant) || a.id - b.id);
   }
 
@@ -709,8 +722,15 @@ export function createLeadResearch(deps: {
     app.get('/api/projects/:projectId/leads/:leadId/research-profile', (req, res) => {
       const { project, lead } = scope(req);
       const training = trainingFor(project);
+      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      const rawCitations = citations(project.id, lead);
+      const visibleCitations = locked
+        ? rawCitations.filter(
+            (item) => item.field !== 'contact_email' && item.field !== 'contact_phone',
+          )
+        : rawCitations;
       const profile: ResearchProfile = {
-        citations: citations(project.id, lead),
+        citations: visibleCitations,
         contacts: contactsOf(project, lead.id),
         runs: runs(project.id, lead.id),
         roles_sought: rolesSought([training.summary, ...training.criteria]),

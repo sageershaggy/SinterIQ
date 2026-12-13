@@ -312,8 +312,16 @@ function seed(db: DB, projectId: number, accountId: number, tag: string) {
       projectId,
       at,
     );
-  received(1, true);
+  const linkedMsg = received(1, true);
   received(2, false);
+  insert(
+    "INSERT INTO sales_handoffs (project_id,lead_id,note,source,incoming_message_id,requested_owner_id,owner_id,given_by_id,given_by,given_at) VALUES (?,?,'Interested in a demo.','REPLY',?,NULL,NULL,?,'QA',?)",
+    projectId,
+    lead,
+    linkedMsg,
+    accountId,
+    at,
+  );
   // Updates feeds.
   insert(
     "INSERT INTO notifications (account_id,project_id,lead_id,kind,title,created_at) VALUES (?,?,?,'email','New reply',?)",
@@ -623,6 +631,39 @@ test('deletion is refused without the typed name, without CSRF, to researchers, 
     assert.equal(done.status, 200, done.text);
     assert.ok(!exists());
     assert.equal(snapshots(), 1);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('project delete removes leads referencing a brand while leaving workspace brands intact', async () => {
+  const f = await fixture();
+  try {
+    const brandsBefore = f.db
+      .prepare('SELECT id, name, services_json, colour, sort_order FROM brands ORDER BY id')
+      .all();
+    assert.ok(brandsBefore.length >= 2);
+    const defaultBrandId = (brandsBefore[0] as { id: number }).id;
+
+    const project = (await f.admin('post', '/projects', { name: 'Brand Delete Project' }))
+      .body as Project;
+    const lead = (
+      await f.admin('post', `/projects/${project.id}/leads`, { name: 'Branded Co' })
+    ).body as { id: number };
+    const chosen = await f.admin('put', `/projects/${project.id}/leads/${lead.id}/brand`, {
+      brand_id: defaultBrandId,
+    });
+    assert.equal(chosen.status, 200, chosen.text);
+
+    const del = await f.admin('delete', `/projects/${project.id}`, {
+      confirm_name: 'Brand Delete Project',
+    });
+    assert.equal(del.status, 200, del.text);
+
+    const brandsAfter = f.db
+      .prepare('SELECT id, name, services_json, colour, sort_order FROM brands ORDER BY id')
+      .all();
+    assert.deepEqual(brandsAfter, brandsBefore);
   } finally {
     f.dispose();
   }

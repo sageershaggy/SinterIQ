@@ -8,6 +8,7 @@ import nodemailer from 'nodemailer';
 import type { FetchMessageObject } from 'imapflow';
 import { createApp } from '../server/app';
 import { RecipientRejected, sendMail, type Send, type SmtpConfig } from '../server/email';
+import { unfilledPlaceholders } from '../server/email-blocks';
 import { parseReceived, type ReceivedMail } from '../server/imap';
 import { detectBounce } from '../server/bounces';
 import { emailTemplates } from '../server/email-templates';
@@ -206,6 +207,11 @@ async function fixture(deliver?: Send) {
       assert.equal(added.status, 201, added.text);
       if (qualify)
         assert.equal((await req('post', `${base}/leads/${added.body.id}/qualify`, {})).status, 200);
+      instance.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'QA Administrator',?,'person','')",
+        )
+        .run(project.id, added.body.id, new Date().toISOString());
       return (await req('get', `${base}/leads/${added.body.id}`)).body as Lead;
     },
     async funnel(body: Partial<Funnel> & { steps?: FunnelStep[] } = {}) {
@@ -1077,6 +1083,150 @@ test('a saved template keeps its image, and a campaign built from it sends the i
       ],
     );
     assert.match(sent.text, /Hello Pump Company/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('unfilledPlaceholders detects common placeholder shapes without flagging URLs, emails or Arabic text', () => {
+  const cases: Array<[string, string[]]> = [
+    ['Hi [Your name], quick question.', ['[Your name]']],
+    ['Hello {company} team', ['{company}']],
+    ['Hello {two words} and {step-1_a}', ['{two words}', '{step-1_a}']],
+    ['Hello {{company}} and {{first_name|there}}', []],
+    ['Quick question for <First name>', ['<First name>']],
+    ['Meet <Your Company Name Here>', ['<Your Company Name Here>']],
+    ['Name <a@b.com>', []],
+    ['See https://example.com/[path] for details', []],
+    ['Read [our guide](https://example.com/guide) now', []],
+    ['See [https://example.com] and footnote [1]', []],
+    ['Please check <tbd> and {xx} and <your name>', ['<tbd>', '{xx}', '<your name>']],
+    [
+      'Draft: [Lorem ipsum dolor sit amet consectetur adipiscing elit sed do]',
+      ['[Lorem ipsum dolor sit amet consectetur adipiscing elit sed do]'],
+    ],
+    ['Hi [Insert name], again [Insert name] from {company}', ['[Insert name]', '{company}']],
+    ['مرحبا بكم في دبي، يسعدنا التواصل معكم حول خدماتنا', []],
+    ['We help <50 teams; 5 < 10 and 20 > 15', []],
+  ];
+  assert.equal(cases.length, 15);
+  for (const [input, expected] of cases) {
+    assert.deepEqual(unfilledPlaceholders(input), expected, input);
+  }
+});
+
+test('composer refuses unfilled placeholders in plain text, HTML, blocks and subject without reserving delivery', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@pumps.example');
+    const url = `${f.base}/leads/${lead.id}/email`;
+
+    // 1. Plain-text send with [Your name] -> 400, no SENT email_messages, no email_deliveries.
+    const plain = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Hello from our team',
+      body: 'Hi [Your name], I wanted to share a brief idea for your pump line.',
+    });
+    assert.equal(plain.status, 400, plain.text);
+    assert.equal(plain.body.error, 'Replace the placeholder before sending: [Your name]');
+    assert.equal(
+      (
+        f.db
+          .prepare("SELECT COUNT(*) n FROM email_messages WHERE project_id=? AND status='SENT'")
+          .get(f.project.id) as { n: number }
+      ).n,
+      0,
+    );
+    assert.equal(
+      (f.db.prepare('SELECT COUNT(*) n FROM email_deliveries').get() as { n: number }).n,
+      0,
+    );
+
+    // 2. HTML send with {company} in a paragraph -> 400.
+    const html = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Pump engineering idea',
+      html: '<p>Hello team at {company}, we noticed your industrial pump line.</p>',
+    });
+    assert.equal(html.status, 400, html.text);
+    assert.equal(html.body.error, 'Replace the placeholder before sending: {company}');
+
+    // Blocks send with [Company] -> 400.
+    const blocksSend = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Pump engineering idea',
+      blocks: [
+        {
+          type: 'text',
+          text: 'Hello team at [Company], we noticed your industrial pump line.',
+          align: 'left',
+        },
+      ],
+    });
+    assert.equal(blocksSend.status, 400, blocksSend.text);
+    assert.equal(blocksSend.body.error, 'Replace the placeholder before sending: [Company]');
+
+    // 3. Subject with <First name> -> 400.
+    const subject = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Quick question for <First name>',
+      body: 'We reviewed your engineering site and had a short question for you.',
+    });
+    assert.equal(subject.status, 400, subject.text);
+    assert.equal(subject.body.error, 'Replace the placeholder before sending: <First name>');
+    assert.equal(f.messages.length, 0);
+
+    // 4. {{company}} that resolves -> sent (201); unresolved -> existing 400 about missing fields.
+    const resolved = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Idea for {{company}}',
+      body: 'Hello team at {{company}}, we noticed your pump manufacturing line.',
+    });
+    assert.equal(resolved.status, 201, resolved.text);
+    assert.equal(f.messages.length, 1);
+
+    const blankLead = await f.lead('empty@pumps.example');
+    f.db.prepare("UPDATE leads SET name='' WHERE id=?").run(blankLead.id);
+    const unresolved = await f.req('post', `${f.base}/leads/${blankLead.id}/email`, {
+      to: blankLead.contact_email,
+      subject: 'Idea for your team',
+      body: 'Hello team at {{company}}, we noticed your pump manufacturing line.',
+    });
+    assert.equal(unresolved.status, 400, unresolved.text);
+    assert.match(unresolved.body.error, /Fill missing message fields: company/);
+
+    // 5. Real link https://example.com/[path] and email Name <a@b.com> are not flagged.
+    const safe = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Reference link from Name <a@b.com>',
+      body: 'See https://example.com/[path] or contact Name <a@b.com> for the details.',
+    });
+    assert.equal(safe.status, 201, safe.text);
+    assert.equal(f.messages.length, 2);
+
+    // 6. Preview returns the placeholder warning and still renders (HTML and plain text).
+    const htmlPreview = await f.req('post', `${url}/preview`, {
+      subject: 'Hello {{company}}',
+      html: '<p>Hi [Your name], would a quick call work?</p>',
+    });
+    assert.equal(htmlPreview.status, 200, htmlPreview.text);
+    assert.ok(htmlPreview.body.html.includes('[Your name]'));
+    assert.ok(
+      htmlPreview.body.warnings.includes('Placeholder left in the message: [Your name]'),
+      JSON.stringify(htmlPreview.body.warnings),
+    );
+
+    const plainPreview = await f.req('post', `${url}/preview`, {
+      subject: 'Hello {{company}}',
+      body: 'Hi [Your name], would a quick call work?',
+    });
+    assert.equal(plainPreview.status, 200, plainPreview.text);
+    assert.ok(plainPreview.body.html.includes('[Your name]'));
+    assert.ok(
+      plainPreview.body.warnings.includes('Placeholder left in the message: [Your name]'),
+      JSON.stringify(plainPreview.body.warnings),
+    );
   } finally {
     f.dispose();
   }

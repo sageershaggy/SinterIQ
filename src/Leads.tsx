@@ -18,7 +18,6 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Upload,
   Zap,
   Users,
   Pencil,
@@ -47,6 +46,8 @@ import type {
 } from '../shared/types';
 import { api, date, json, label } from './api';
 import { Alert, Badge, Empty, ExternalLink, Modal, Spinner } from './ui';
+import { ContactLockedInfo } from './CompanyFacts';
+import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
 import { EmailComposer } from './EmailComposer';
 import { EmailHistory } from './EmailHistory';
@@ -72,6 +73,9 @@ import {
 import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
+import { BrandChip, BrandPanel } from './BrandPanel';
+import { CheckCompany, ContactLockedCard } from './CheckCompany';
+import type { Brand } from '../shared/brands';
 import { LeadComments } from './LeadComments';
 import {
   FitQualification,
@@ -86,7 +90,16 @@ import {
   useLeadFacetOptions,
 } from './LeadFilters';
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
+import { AssignDialog } from './AssignDialog';
+import {
+  canGiveToSales,
+  GiveToSalesDialog,
+  WithSalesPanel,
+  type HandoffOrigin,
+} from './GiveToSales';
+import type { Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
+import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
 import { BulkEmailDrafts } from './BulkEmailDrafts';
 import {
@@ -123,9 +136,22 @@ export default function Leads({
 }) {
   const base = '/projects/' + project.id;
   const isAdmin = user.role === 'admin';
+  const isSales = user.role === 'sales';
   const [leads, setLeads] = useState<Lead[]>([]),
+    [brands, setBrands] = useState<Brand[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1);
+  useEffect(() => {
+    let cancelled = false;
+    api<Brand[]>(isAdmin ? '/brands?archived=1' : '/brands')
+      .then((data) => {
+        if (!cancelled) setBrands(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
   // The page's view: the Review queue, or every lead (the count tiles and the queue's "Show").
   // Everything else the old status dropdown offered is a facet in the filter bar now.
   const [search, setSearch] = useState(''),
@@ -142,7 +168,7 @@ export default function Leads({
       }
       return {
         ...emptyFacets,
-        assignee: isAdmin ? [] : [ASSIGNED_TO_ME],
+        assignee: isAdmin || isSales ? [] : [ASSIGNED_TO_ME],
       };
     }),
     [pages, setPages] = useState(1),
@@ -192,6 +218,7 @@ export default function Leads({
   };
   const [selected, setSelected] = useState<number[]>([]),
     [create, setCreate] = useState(false),
+    [inquiring, setInquiring] = useState(false),
     [importing, setImporting] = useState(false),
     [discovering, setDiscovering] = useState(false);
   const [busy, setBusy] = useState(''),
@@ -203,14 +230,16 @@ export default function Leads({
       : `#projects/${project.id}/${queue ? 'review' : 'leads'}`;
   };
   const exportRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLDivElement>(null);
   const [exportOpen, setExportOpen] = useState(false),
-    [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED'>(''),
+    [addOpen, setAddOpen] = useState(false),
+    [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED' | 'QUALIFY_MANY'>(''),
     [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
     [assigning, setAssigning] = useState<number[] | null>(null),
+    [givingLead, setGivingLead] = useState<Lead | null>(null),
     [enrolling, setEnrolling] = useState(false),
     [batchDrafting, setBatchDrafting] = useState(false),
-    [matchingApollo, setMatchingApollo] = useState(false),
-    [assignees, setAssignees] = useState<User[]>([]);
+    [matchingApollo, setMatchingApollo] = useState(false);
   const ready = project.active_version && project.revision === project.trained_revision;
   const reload = () => {
     setRefresh((n) => n + 1);
@@ -230,6 +259,22 @@ export default function Leads({
     return () => clearTimeout(timer);
   }, [search]);
   useEffect(() => {
+    // The Add companies menu closes on an outside click or Escape.
+    if (!addOpen) return;
+    const away = (event: MouseEvent) => {
+      if (!addRef.current?.contains(event.target as Node)) setAddOpen(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [addOpen]);
+  useEffect(() => {
     // The Export menu closes on an outside click or Escape.
     if (!exportOpen) return;
     const away = (event: MouseEvent) => {
@@ -245,12 +290,6 @@ export default function Leads({
       document.removeEventListener('keydown', key);
     };
   }, [exportOpen]);
-  useEffect(() => {
-    if (!isAdmin) return;
-    api<User[]>(base + '/assignees')
-      .then(setAssignees)
-      .catch(() => setAssignees([]));
-  }, [base, isAdmin]);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -328,7 +367,7 @@ export default function Leads({
     setMoving(decision);
     setError('');
     try {
-      const { moved } = await api<{ moved: number }>(base + '/leads/decision', {
+      const { moved } = await api<{ moved: number; skipped: number }>(base + '/leads/decision', {
         method: 'POST',
         body: json({ ids, decision }),
       });
@@ -339,7 +378,7 @@ export default function Leads({
       notify(
         moved
           ? moved + ' lead' + (moved === 1 ? '' : 's') + ' moved to ' + said + '.'
-          : 'Nothing to move: every selected lead is already ' + said + '.',
+          : 'Nothing to move: every selected lead was skipped or is already ' + said + '.',
       );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
@@ -347,47 +386,30 @@ export default function Leads({
       if (mounted.current) setMoving('');
     }
   }
-  async function assignLeads(ids: number[], accountId: number | null) {
-    setBusy('Assigning…');
+  async function qualifyMany() {
+    const ids = selected;
+    if (!ids.length) return;
+    setMoving('QUALIFY_MANY');
     setError('');
-    const who = assignees.find((person) => person.id === accountId)?.name || 'the team';
     try {
-      if (ids.length === 1)
-        await api(base + '/leads/' + ids[0] + '/assignment', {
-          method: 'PUT',
-          body: json({ account_id: accountId }),
-        });
-      else
-        await api(base + '/leads/assign', {
+      const { qualified } = await api<{ qualified: number; skipped: number }>(
+        base + '/leads/qualify-many',
+        {
           method: 'POST',
-          body: json({ ids, account_id: accountId }),
-        });
+          body: json({ ids }),
+        },
+      );
       if (!mounted.current) return;
-      setAssigning(null);
       setSelected([]);
       reload();
-      notify(
-        accountId === null
-          ? ids.length +
-              ' lead' +
-              (ids.length === 1 ? '' : 's') +
-              ' returned to the pool — no longer assigned to anyone.'
-          : ids.length +
-              ' lead' +
-              (ids.length === 1 ? '' : 's') +
-              ' assigned to ' +
-              who +
-              ' for calling. They will see ' +
-              (ids.length === 1 ? 'it' : 'them') +
-              ' in the Review queue under Filters → Assigned to: Me.',
-      );
+      notify('Qualified ' + qualified + ' of ' + ids.length);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
-      if (mounted.current) setBusy('');
+      if (mounted.current) setMoving('');
     }
   }
-  async function takeLeads(ids: number[]) {
+  async function takeLeads(ids: number[], singleName?: string) {
     if (!ids.length) return;
     setBusy('Taking…');
     setError('');
@@ -405,7 +427,16 @@ export default function Leads({
       if (!mounted.current) return;
       setSelected([]);
       reload();
-      notify(ids.length === 1 ? 'Lead assigned to you.' : ids.length + ' leads assigned to you.');
+      const name =
+        singleName ||
+        (ids.length === 1 ? leads.find((item) => item.id === ids[0])?.name : undefined);
+      notify(
+        ids.length === 1 && name
+          ? 'You have ' + name + ' now. Next: check it.'
+          : ids.length === 1
+            ? 'Company assigned to you. Next: check it.'
+            : ids.length + ' companies assigned to you.',
+      );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -573,24 +604,80 @@ export default function Leads({
             </p>
           </div>
           <div className="heading-actions">
-            {!queue && <ArchiveTools project={project} onChange={reload} notify={notify} />}
-            {!queue && (
-              <button className="button secondary" onClick={() => setDiscovering(true)}>
-                <Search size={16} />
-                Discover companies
-              </button>
+            {!queue && !isSales && (
+              <ArchiveTools project={project} onChange={reload} notify={notify} />
             )}
-            <button className="button secondary" onClick={() => setImporting(true)}>
-              <Upload size={16} />
-              Import leads
-            </button>
-            <button className="button primary" onClick={() => setCreate(true)}>
-              <Plus size={17} />
-              Add lead
-            </button>
+            <div className="export-menu" ref={addRef}>
+              <button
+                type="button"
+                className="button primary"
+                aria-expanded={addOpen}
+                aria-haspopup="true"
+                onClick={() => setAddOpen((open) => !open)}
+              >
+                <Plus size={17} />
+                Add companies
+                <ChevronDown size={14} />
+              </button>
+              {addOpen && (
+                <div className="export-dropdown" role="menu" aria-label="Add companies">
+                  {!isSales && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddOpen(false);
+                        setImporting(true);
+                      }}
+                    >
+                      <strong>Upload a database</strong>
+                      <small>A list with email and phone</small>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddOpen(false);
+                      setInquiring(true);
+                    }}
+                  >
+                    <strong>Add an inquiry</strong>
+                    <small>Phone call, email or by hand</small>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddOpen(false);
+                      setCreate(true);
+                    }}
+                  >
+                    <strong>Add one company</strong>
+                    <small>Enter a single company record</small>
+                  </button>
+                  {!queue && !isSales && (
+                    <>
+                      <div className="export-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddOpen(false);
+                          setDiscovering(true);
+                        }}
+                      >
+                        <strong>Find online</strong>
+                        <small>Search by country and industry</small>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-        {!ready && (
+        {!ready && !isSales && (
           <div className="inline-notice">
             <BookOpen size={20} />
             <span>
@@ -610,7 +697,14 @@ export default function Leads({
           trainingVersion={ready ? project.active_version : null}
         />
         {error && <Alert>{error}</Alert>}
-        <QualificationJob project={project} refresh={refresh} notify={notify} onProgress={reload} />
+        {!isSales && (
+          <QualificationJob
+            project={project}
+            refresh={refresh}
+            notify={notify}
+            onProgress={reload}
+          />
+        )}
         <section className="panel leads-panel">
           <div className="result-tabs lead-owner-tabs" role="tablist" aria-label="Lead ownership">
             <button
@@ -667,88 +761,90 @@ export default function Leads({
               are a person's decisions; Not a target is the analysis's own, which is why the two
               rejections are separate files.
             */}
-            <div className="export-menu" ref={exportRef}>
-              <button
-                className="button secondary"
-                aria-expanded={exportOpen}
-                aria-haspopup="true"
-                onClick={() => setExportOpen((open) => !open)}
-              >
-                <ArrowDownToLine size={15} />
-                Export
-                <ChevronDown size={14} />
-              </button>
-              {exportOpen && (
-                <div className="export-dropdown" role="menu">
-                  <a
-                    role="menuitem"
-                    href={
-                      '/api' +
-                      base +
-                      '/leads/export?' +
-                      new URLSearchParams([
-                        ['status', status],
-                        ['search', query],
-                        ...facetParams(facets),
-                      ])
-                    }
-                    onClick={() => setExportOpen(false)}
-                  >
-                    <strong>Current filter</strong>
-                    <small>
-                      {statusFilters(queue).find((o) => o.value === status)?.label}
-                      {query ? ' · matching “' + query + '”' : ''}
-                      {activeFacetCount(facets)
-                        ? ' · ' +
-                          activeFacetCount(facets) +
-                          ' filter' +
-                          (activeFacetCount(facets) === 1 ? '' : 's')
-                        : ''}{' '}
-                      · {total} lead{total === 1 ? '' : 's'}
-                    </small>
-                  </a>
-                  <div className="export-divider" />
-                  <a
-                    role="menuitem"
-                    href={
-                      '/api' +
-                      base +
-                      '/leads/export?' +
-                      new URLSearchParams([
-                        ['mode', 'contacts'],
-                        ['status', status],
-                        ['search', query],
-                        ...facetParams(facets),
-                      ])
-                    }
-                    onClick={() => setExportOpen(false)}
-                  >
-                    <strong>Decision-makers (1 row per contact)</strong>
-                    <small>Current filter · Company + Name, Designation, Email, Phone, LinkedIn</small>
-                  </a>
-                  <a
-                    role="menuitem"
-                    href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
-                    onClick={() => setExportOpen(false)}
-                  >
-                    <strong>Qualified decision-makers (1 row per contact)</strong>
-                    <small>All qualified leads expanded by contact for outreach sheets</small>
-                  </a>
-                  <div className="export-divider" />
-                  {exportLists.map((item) => (
+            {!isSales && (
+              <div className="export-menu" ref={exportRef}>
+                <button
+                  className="button secondary"
+                  aria-expanded={exportOpen}
+                  aria-haspopup="true"
+                  onClick={() => setExportOpen((open) => !open)}
+                >
+                  <ArrowDownToLine size={15} />
+                  Export
+                  <ChevronDown size={14} />
+                </button>
+                {exportOpen && (
+                  <div className="export-dropdown" role="menu">
                     <a
-                      key={item.value}
                       role="menuitem"
-                      href={'/api' + base + '/leads/export?status=' + item.value}
+                      href={
+                        '/api' +
+                        base +
+                        '/leads/export?' +
+                        new URLSearchParams([
+                          ['status', status],
+                          ['search', query],
+                          ...facetParams(facets),
+                        ])
+                      }
                       onClick={() => setExportOpen(false)}
                     >
-                      <strong>{item.label}</strong>
-                      <small>{item.hint}</small>
+                      <strong>Current filter</strong>
+                      <small>
+                        {statusFilters(queue).find((o) => o.value === status)?.label}
+                        {query ? ' · matching “' + query + '”' : ''}
+                        {activeFacetCount(facets)
+                          ? ' · ' +
+                            activeFacetCount(facets) +
+                            ' filter' +
+                            (activeFacetCount(facets) === 1 ? '' : 's')
+                          : ''}{' '}
+                        · {total} lead{total === 1 ? '' : 's'}
+                      </small>
                     </a>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="export-divider" />
+                    <a
+                      role="menuitem"
+                      href={
+                        '/api' +
+                        base +
+                        '/leads/export?' +
+                        new URLSearchParams([
+                          ['mode', 'contacts'],
+                          ['status', status],
+                          ['search', query],
+                          ...facetParams(facets),
+                        ])
+                      }
+                      onClick={() => setExportOpen(false)}
+                    >
+                      <strong>Decision-makers (1 row per contact)</strong>
+                      <small>Current filter · Company + Name, Designation, Email, Phone, LinkedIn</small>
+                    </a>
+                    <a
+                      role="menuitem"
+                      href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
+                      onClick={() => setExportOpen(false)}
+                    >
+                      <strong>Qualified decision-makers (1 row per contact)</strong>
+                      <small>All qualified leads expanded by contact for outreach sheets</small>
+                    </a>
+                    <div className="export-divider" />
+                    {exportLists.map((item) => (
+                      <a
+                        key={item.value}
+                        role="menuitem"
+                        href={'/api' + base + '/leads/export?status=' + item.value}
+                        onClick={() => setExportOpen(false)}
+                      >
+                        <strong>{item.label}</strong>
+                        <small>{item.hint}</small>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           {filtersOpen && (
             <LeadFilterBar
@@ -795,7 +891,7 @@ export default function Leads({
                 : []),
             ]}
           />
-          {selected.length > 0 && (
+          {!isSales && selected.length > 0 && (
             <div className="selection-bar">
               <span>
                 {selected.length} selected
@@ -850,7 +946,7 @@ export default function Leads({
                   onClick={() => setAssigning(selected)}
                 >
                   <UserPlus size={15} />
-                  Assign to…
+                  Assign
                 </button>
               ) : (
                 <button
@@ -919,6 +1015,21 @@ export default function Leads({
               <button
                 className="button secondary"
                 disabled={!!busy || moving !== ''}
+                title="Qualify selected assigned companies that passed the check at or above the qualifying score."
+                onClick={() => void qualifyMany()}
+              >
+                {moving === 'QUALIFY_MANY' ? (
+                  <Spinner text="Qualifying…" />
+                ) : (
+                  <>
+                    <CircleCheck size={15} />
+                    Qualify
+                  </>
+                )}
+              </button>
+              <button
+                className="button secondary"
+                disabled={!!busy || moving !== ''}
                 title="Mark the selected leads Qualified. Their scores and analyses stay as they are."
                 onClick={() => void move('QUALIFIED')}
               >
@@ -983,19 +1094,23 @@ export default function Leads({
               <table>
                 <thead>
                   <tr>
-                    <th className="checkbox-cell">
-                      <input
-                        type="checkbox"
-                        aria-label="Select up to 20 visible leads"
-                        disabled={!!busy}
-                        checked={
-                          selected.length > 0 && selected.length === Math.min(20, leads.length)
-                        }
-                        onChange={(e) =>
-                          setSelected(e.target.checked ? leads.slice(0, 20).map((l) => l.id) : [])
-                        }
-                      />
-                    </th>
+                    {!isSales && (
+                      <th className="checkbox-cell">
+                        <input
+                          type="checkbox"
+                          aria-label="Select up to 20 visible leads"
+                          disabled={!!busy}
+                          checked={
+                            selected.length > 0 && selected.length === Math.min(20, leads.length)
+                          }
+                          onChange={(e) =>
+                            setSelected(
+                              e.target.checked ? leads.slice(0, 20).map((l) => l.id) : [],
+                            )
+                          }
+                        />
+                      </th>
+                    )}
                     <SortHeader column="name" facets={facets} onChange={changeFacets}>
                       Company
                     </SortHeader>
@@ -1006,6 +1121,7 @@ export default function Leads({
                     <th title="Services the latest qualification rates a good (solid) or possible (outline) fit">
                       Service fit
                     </th>
+                    <th>Brand</th>
                     <SortHeader
                       column="score"
                       facets={facets}
@@ -1023,23 +1139,25 @@ export default function Leads({
                 <tbody>
                   {leads.map((lead) => (
                     <tr key={lead.id}>
-                      <td className="checkbox-cell">
-                        <input
-                          type="checkbox"
-                          aria-label={'Select ' + lead.name}
-                          checked={selected.includes(lead.id)}
-                          disabled={
-                            !!busy || (!selected.includes(lead.id) && selected.length >= 20)
-                          }
-                          onChange={(e) =>
-                            setSelected((ids) =>
-                              e.target.checked
-                                ? [...ids, lead.id]
-                                : ids.filter((id) => id !== lead.id),
-                            )
-                          }
-                        />
-                      </td>
+                      {!isSales && (
+                        <td className="checkbox-cell">
+                          <input
+                            type="checkbox"
+                            aria-label={'Select ' + lead.name}
+                            checked={selected.includes(lead.id)}
+                            disabled={
+                              !!busy || (!selected.includes(lead.id) && selected.length >= 20)
+                            }
+                            onChange={(e) =>
+                              setSelected((ids) =>
+                                e.target.checked
+                                  ? [...ids, lead.id]
+                                  : ids.filter((id) => id !== lead.id),
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td>
                         <div className="lead-company">
                           <span className="lead-monogram">
@@ -1054,12 +1172,20 @@ export default function Leads({
                         </div>
                       </td>
                       <td>
-                        {lead.contact_name ? (
+                        {lead.contact_name || lead.has_contact_email || lead.has_contact_phone ? (
                           <>
-                            <span className="industry-text">{lead.contact_name}</span>
+                            <span className="industry-text">
+                              {lead.contact_name || 'Primary contact'}
+                            </span>
                             <small className="table-subtext">
                               {lead.contact_role || 'Role not published'}
                             </small>
+                            {lead.contact_locked && (
+                              <ContactLockedInfo
+                                hasEmail={lead.has_contact_email}
+                                hasPhone={lead.has_contact_phone}
+                              />
+                            )}
                           </>
                         ) : (
                           <span className="muted">—</span>
@@ -1075,6 +1201,9 @@ export default function Leads({
                         <ServiceFitCell lead={lead} />
                       </td>
                       <td>
+                        <BrandChip lead={lead} brands={brands} />
+                      </td>
+                      <td>
                         <FitQualification lead={lead} />
                       </td>
                       <td>
@@ -1086,55 +1215,70 @@ export default function Leads({
                       </td>
                       <td>
                         <div className="row-actions">
-                          <button
-                            className="button small primary"
-                            disabled={!!busy}
-                            title={
-                              ready
-                                ? 'Research this lead with AI against training v' +
-                                  project.active_version
-                                : 'Publish your training before qualifying leads'
-                            }
-                            onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
-                          >
-                            {busy === 'lead-' + lead.id ? (
-                              <Spinner text="" />
-                            ) : (
-                              <>
-                                <Sparkles size={14} />
-                                {!ready
-                                  ? 'Set up'
-                                  : lead.latest_run_id
-                                    ? 'Re-analyze'
-                                    : 'Analyze with AI'}
-                              </>
-                            )}
-                          </button>
-                          <button
-                            className="button small secondary"
-                            onClick={() => setDetail(lead.id, 'email')}
-                            aria-label={'Create email for ' + lead.name}
-                          >
-                            <Mail size={14} />
-                            Email
-                          </button>
-                          {lead.assigned_to === null && (
-                            <button
-                              type="button"
-                              className="button small secondary"
-                              disabled={!!busy}
-                              onClick={() => void takeLeads([lead.id])}
-                              aria-label={'Take ' + lead.name}
-                            >
-                              Take
-                            </button>
-                          )}
-                          {isAdmin && (
-                            <AssignRowButton
-                              lead={lead}
-                              disabled={!!busy}
-                              onClick={() => setAssigning([lead.id])}
-                            />
+                          {!isSales && (
+                            <>
+                              <button
+                                className="button small primary"
+                                disabled={!!busy}
+                                title={
+                                  ready
+                                    ? 'Research this lead with AI against training v' +
+                                      project.active_version
+                                    : 'Publish your training before qualifying leads'
+                                }
+                                onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
+                              >
+                                {busy === 'lead-' + lead.id ? (
+                                  <Spinner text="" />
+                                ) : (
+                                  <>
+                                    <Sparkles size={14} />
+                                    {!ready
+                                      ? 'Set up'
+                                      : lead.latest_run_id
+                                        ? 'Re-analyze'
+                                        : 'Analyze with AI'}
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                className="button small secondary"
+                                onClick={() => setDetail(lead.id, 'email')}
+                                aria-label={'Create email for ' + lead.name}
+                              >
+                                <Mail size={14} />
+                                Email
+                              </button>
+                              {lead.stage === 'REPLIED' && canGiveToSales(lead, user) && (
+                                <button
+                                  type="button"
+                                  className="button small primary"
+                                  disabled={!!busy}
+                                  onClick={() => setGivingLead(lead)}
+                                >
+                                  <ArrowRight size={14} />
+                                  Give to Sales
+                                </button>
+                              )}
+                              {!isAdmin && lead.assigned_to === null && (
+                                <button
+                                  type="button"
+                                  className="button small secondary"
+                                  disabled={!!busy}
+                                  onClick={() => void takeLeads([lead.id], lead.name)}
+                                  aria-label={'Take ' + lead.name}
+                                >
+                                  Take it
+                                </button>
+                              )}
+                              {isAdmin && (
+                                <AssignRowButton
+                                  lead={lead}
+                                  disabled={!!busy}
+                                  onClick={() => setAssigning([lead.id])}
+                                />
+                              )}
+                            </>
                           )}
                           <button
                             className="icon-button"
@@ -1144,15 +1288,17 @@ export default function Leads({
                           >
                             <ArrowUpRight size={18} />
                           </button>
-                          <button
-                            className="icon-button danger"
-                            disabled={!!busy}
-                            onClick={() => setConfirmDelete([lead.id])}
-                            aria-label={'Delete ' + lead.name}
-                            title="Delete lead"
-                          >
-                            <Trash2 size={17} />
-                          </button>
+                          {!isSales && (
+                            <button
+                              className="icon-button danger"
+                              disabled={!!busy}
+                              onClick={() => setConfirmDelete([lead.id])}
+                              aria-label={'Delete ' + lead.name}
+                              title="Delete lead"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1166,7 +1312,9 @@ export default function Leads({
               {total ? Math.min((page - 1) * 30 + 1, total) : 0}–{Math.min(page * 30, total)} of{' '}
               {total} leads
             </span>
-            <span className="fine-print">Select up to 20 leads for a qualification batch.</span>
+            {!isSales && (
+              <span className="fine-print">Select up to 20 leads for a qualification batch.</span>
+            )}
             <Pager page={page} pages={pages} disabled={loading || !!busy} onPage={setPage} />
           </div>
         </section>
@@ -1182,58 +1330,41 @@ export default function Leads({
             }}
           />
         )}
+        {givingLead && (
+          <GiveToSalesDialog
+            projectId={project.id}
+            lead={givingLead}
+            origin={null}
+            onClose={() => setGivingLead(null)}
+            onGiven={(_handoff, toast) => {
+              setGivingLead(null);
+              reload();
+              notify(toast);
+            }}
+          />
+        )}
         {isAdmin && assigning && (
-          <Modal
-            title={
-              assigning.length === 1 ? 'Assign this lead for calling' : 'Assign leads for calling'
+          <AssignDialog
+            projectId={project.id}
+            leadIds={assigning}
+            leadName={
+              assigning.length === 1
+                ? leads.find((item) => item.id === assigning[0])?.name
+                : undefined
+            }
+            currentAssigneeId={
+              assigning.length === 1
+                ? (leads.find((item) => item.id === assigning[0])?.assigned_to ?? null)
+                : undefined
             }
             onClose={() => setAssigning(null)}
-          >
-            <div className="form-stack">
-              <p className="muted">
-                The person you pick sees these {assigning.length === 1 ? 'lead' : 'leads'} in the
-                Review queue under Filters &rarr; &ldquo;Assigned to: Me&rdquo;, where they log
-                each call. Only people with access to {project.name} can be assigned.
-              </p>
-              {assignees.length === 0 ? (
-                <Alert>
-                  No one has access to this project yet. Assign it in Workspace settings.
-                </Alert>
-              ) : (
-                <div className="assignment-list">
-                  {assignees.map((person) => (
-                    <button
-                      key={person.id}
-                      className="assignee-option"
-                      disabled={!!busy}
-                      onClick={() => void assignLeads(assigning, person.id)}
-                    >
-                      <span className="assignee-avatar">{person.name[0]}</span>
-                      <span>
-                        <strong>{person.name}</strong>
-                        <small>
-                          @{person.username} ·{' '}
-                          {person.role === 'admin' ? 'Administrator' : 'Researcher'}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="form-actions">
-                <button className="button secondary" onClick={() => setAssigning(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="text-button"
-                  disabled={!!busy}
-                  onClick={() => void assignLeads(assigning, null)}
-                >
-                  Clear assignment
-                </button>
-              </div>
-            </div>
-          </Modal>
+            onAssigned={(toast) => {
+              setAssigning(null);
+              setSelected([]);
+              reload();
+              notify(toast);
+            }}
+          />
         )}
         {confirmDelete && (
           <Modal title="Delete leads" onClose={() => setConfirmDelete(null)}>
@@ -1275,6 +1406,19 @@ export default function Leads({
               reload();
               setDetail(lead.id);
               notify('Lead added to ' + project.name + '.');
+            }}
+          />
+        )}
+        {inquiring && (
+          <InquiryDialog
+            projectId={project.id}
+            user={user}
+            onClose={() => setInquiring(false)}
+            onSaved={(lead) => {
+              setInquiring(false);
+              reload();
+              setDetail(lead.id);
+              notify(lead.name + ' added');
             }}
           />
         )}
@@ -1333,6 +1477,8 @@ export default function Leads({
         <LeadDetail
           key={detail}
           project={project}
+          user={user}
+          brands={brands}
           leadId={detail}
           tab={detailTab}
           onTab={(tab) => setDetail(detail, tab)}
@@ -1444,17 +1590,24 @@ function LeadForm({
                 name="contact_email"
                 type="email"
                 defaultValue={lead?.contact_email}
+                placeholder={lead?.contact_locked ? 'Hidden until qualified' : undefined}
                 maxLength={200}
               />
             </label>
             <label>
               Phone
-              <input name="contact_phone" defaultValue={lead?.contact_phone} maxLength={40} />
+              <input
+                name="contact_phone"
+                defaultValue={lead?.contact_phone}
+                placeholder={lead?.contact_locked ? 'Hidden until qualified' : undefined}
+                maxLength={40}
+              />
             </label>
           </div>
           <small>
-            Research fills these in from the company website when it publishes them. Anything you
-            enter here is kept as-is.
+            {lead?.contact_locked
+              ? 'Email and phone are hidden until this company is qualified. Leave empty to keep the stored value; type a new value to replace it.'
+              : 'Research fills these in from the company website when it publishes them. Anything you enter here is kept as-is.'}
           </small>
         </fieldset>
         <label>
@@ -1482,6 +1635,8 @@ function LeadForm({
 }
 function LeadDetail({
   project,
+  user,
+  brands,
   leadId,
   onClose,
   onChange,
@@ -1491,6 +1646,8 @@ function LeadDetail({
   onTab: setTab,
 }: {
   project: Project;
+  user: User;
+  brands: Brand[];
   leadId: number;
   onClose: () => void;
   onChange: () => void;
@@ -1499,6 +1656,9 @@ function LeadDetail({
   tab: LeadTab;
   onTab: (tab: LeadTab) => void;
 }) {
+  const isSales = user.role === 'sales';
+  const activeTab: LeadTab =
+    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'overview' : tab;
   const base = '/projects/' + project.id + '/leads/' + leadId;
   const [lead, setLead] = useState<Lead | null>(null),
     [error, setError] = useState(''),
@@ -1509,6 +1669,13 @@ function LeadDetail({
     [decision, setDecision] = useState<Decision>('NEEDS_REVIEW'),
     [reviewNotes, setReviewNotes] = useState('');
   const [enrolling, setEnrolling] = useState(false);
+  const [givingToSales, setGivingToSales] = useState<{
+    origin: HandoffOrigin;
+    fromStage?: Stage;
+  } | null>(null);
+  const [focusReplyId, setFocusReplyId] = useState<number | null>(null);
+  const [focusCallId, setFocusCallId] = useState<number | null>(null);
+  const canGive = lead ? canGiveToSales(lead, user) : false;
   const [researching, setResearching] = useState(false),
     [research, setResearch] = useState<ResearchOutcome | null>(null),
     // What follows a research pass: the qualification it feeds, or why that has to wait.
@@ -1708,28 +1875,38 @@ function LeadDetail({
         ready={!!ready}
         busy={busy}
         researching={researching}
-        onEdit={() => setEditing(true)}
-        onResearch={() => void researchLead()}
-        onQualify={ready ? () => void qualifyLead() : onTraining}
-        onEmail={openEmailComposer}
+        onEdit={isSales ? undefined : () => setEditing(true)}
+        onResearch={isSales ? undefined : () => void researchLead()}
+        onQualify={isSales ? undefined : ready ? () => void qualifyLead() : onTraining}
+        onEmail={isSales ? undefined : openEmailComposer}
+        onGiveToSales={canGive ? () => setGivingToSales({ origin: null }) : undefined}
+        canExport={!isSales}
       >
         {lead && (
           <LeadStatus
             base={base}
             projectBase={'/projects/' + project.id}
             lead={lead}
-            onSaved={(crm) => setLead((current) => current && { ...current, ...crm })}
+            canDecide={!isSales}
+            userRole={user.role}
+            onSaved={(crm) => {
+              setLead((current) => current && { ...current, ...crm });
+              setRefresh((n) => n + 1);
+              onChange();
+            }}
             onDecided={() => {
               setRefresh((n) => n + 1);
               onChange();
             }}
           />
         )}
-        {lead && (
+        {lead && <BrandChip lead={lead} brands={brands} />}
+        {lead && !isSales && (
           <AssignForCalling
             projectId={project.id}
             projectName={project.name}
             lead={lead}
+            user={user}
             onSaved={() => {
               setRefresh((n) => n + 1);
               onChange();
@@ -1737,7 +1914,7 @@ function LeadDetail({
             notify={notify}
           />
         )}
-        {lead && (
+        {lead && !isSales && (
           <LeadArchiveButton
             base={base}
             lead={lead}
@@ -1774,8 +1951,14 @@ function LeadDetail({
                 {(
                   [
                     { id: 'overview', title: 'Overview', icon: Globe },
-                    { id: 'email', title: 'Email & templates', icon: Mail },
-                    { id: 'campaigns', title: 'Campaigns', icon: Users },
+                    {
+                      id: 'email',
+                      title: isSales ? 'Replies' : 'Email & templates',
+                      icon: Mail,
+                    },
+                    ...(!isSales
+                      ? [{ id: 'campaigns' as const, title: 'Campaigns', icon: Users }]
+                      : []),
                     { id: 'reasoning', title: 'Reasoning', icon: ScanLine },
                     {
                       id: 'evidence',
@@ -1787,11 +1970,15 @@ function LeadDetail({
                       title: 'Analysis history',
                       icon: History,
                     },
-                    {
-                      id: 'feedback',
-                      title: 'Training feedback',
-                      icon: MessageSquareWarning,
-                    },
+                    ...(!isSales
+                      ? [
+                          {
+                            id: 'feedback' as const,
+                            title: 'Training feedback',
+                            icon: MessageSquareWarning,
+                          },
+                        ]
+                      : []),
                     {
                       id: 'calls',
                       title: 'Calls',
@@ -1803,34 +1990,80 @@ function LeadDetail({
                   <button
                     key={item.id}
                     role="tab"
-                    aria-selected={tab === item.id}
+                    aria-selected={activeTab === item.id}
                     onClick={() => setTab(item.id)}
-                    className={tab === item.id ? 'active' : ''}
+                    className={activeTab === item.id ? 'active' : ''}
                   >
                     <item.icon size={16} />
                     {item.title}
                   </button>
                 ))}
               </div>
-              {tab === 'overview' && (
-                <CompanyOverview
-                  base={base}
-                  lead={lead}
-                  onTab={setTab}
-                  notify={notify}
-                  onChanged={() => setRefresh((n) => n + 1)}
-                  research={{
-                    missing: missingDetails(lead),
-                    outcome: research,
-                    running: researching,
-                    busy,
-                    ready: !!ready,
-                    onRun: () => void researchLead(),
-                    onQualify: () => (ready ? void qualifyLead() : onTraining()),
-                  }}
-                />
+              {activeTab === 'overview' && (
+                <>
+                  <CheckCompany
+                    projectId={project.id}
+                    base={base}
+                    lead={lead}
+                    user={user}
+                    ready={!!ready}
+                    onTraining={onTraining}
+                    notify={notify}
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
+                    onQualified={(updated) => {
+                      setLead((current) => (current ? { ...current, ...updated } : current));
+                      setRefresh((n) => n + 1);
+                      onChange();
+                      setTab('email');
+                    }}
+                  />
+                  {lead.handoff && (
+                    <WithSalesPanel
+                      handoff={lead.handoff}
+                      onOpenReply={(messageId) => {
+                        setFocusReplyId(messageId);
+                        setTab('email');
+                      }}
+                      onOpenCall={(callId) => {
+                        setFocusCallId(callId);
+                        setTab('calls');
+                      }}
+                    />
+                  )}
+                  <BrandPanel
+                    base={base}
+                    lead={lead}
+                    brands={brands}
+                    user={user}
+                    notify={notify}
+                    onSaved={(updated) => {
+                      setLead((current) => (current ? { ...current, ...updated } : current));
+                      onChange();
+                    }}
+                  />
+                  <CompanyOverview
+                    base={base}
+                    lead={lead}
+                    onTab={setTab}
+                    notify={notify}
+                    onChanged={() => setRefresh((n) => n + 1)}
+                    readOnly={isSales}
+                    research={{
+                      missing: missingDetails(lead),
+                      outcome: research,
+                      running: researching,
+                      busy,
+                      ready: !!ready,
+                      onRun: () => void researchLead(),
+                      onQualify: () => (ready ? void qualifyLead() : onTraining()),
+                    }}
+                  />
+                </>
               )}
-              {tab === 'campaigns' && (
+              {activeTab === 'campaigns' && !isSales && (
                 <div className="company-campaigns">
                   <div className="section-title">
                     <div>
@@ -1841,18 +2074,25 @@ function LeadDetail({
                     </div>
                     <button
                       className="button primary"
-                      disabled={lead.stale || lead.status !== 'QUALIFIED' || !ready}
+                      disabled={isLeadLocked(lead) || lead.stale || lead.status !== 'QUALIFIED' || !ready}
                       onClick={() => setEnrolling(true)}
                     >
                       <Plus size={16} />
                       Add to campaign
                     </button>
                   </div>
-                  {(lead.stale || lead.status !== 'QUALIFIED' || !ready) && (
-                    <Alert>
-                      Campaign enrollment requires a qualified lead on the current published
-                      training. You can create an email draft at any time.
-                    </Alert>
+                  {isLeadLocked(lead) ? (
+                    <GateLock
+                      message={lockMessageFor(lead)}
+                      onOpenCheck={() => setTab('reasoning')}
+                    />
+                  ) : (
+                    (lead.stale || lead.status !== 'QUALIFIED' || !ready) && (
+                      <Alert>
+                        Campaign enrollment requires a qualified lead on the current published
+                        training. You can create an email draft at any time.
+                      </Alert>
+                    )
                   )}
                   {!lead.campaigns?.length && (
                     <p className="muted">This company has no campaigns yet.</p>
@@ -1882,14 +2122,35 @@ function LeadDetail({
                   ))}
                 </div>
               )}
-              {tab === 'reasoning' && !run && (
+              {activeTab === 'reasoning' && (
+                <CheckCompany
+                  projectId={project.id}
+                  base={base}
+                  lead={lead}
+                  user={user}
+                  ready={!!ready}
+                  onTraining={onTraining}
+                  notify={notify}
+                  onChanged={() => {
+                    setRefresh((n) => n + 1);
+                    onChange();
+                  }}
+                  onQualified={(updated) => {
+                    setLead((current) => (current ? { ...current, ...updated } : current));
+                    setRefresh((n) => n + 1);
+                    onChange();
+                    setTab('email');
+                  }}
+                />
+              )}
+              {activeTab === 'reasoning' && !run && (
                 <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
                   {ready
                     ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
                     : 'Publish project training, then return to qualify this lead.'}
                 </Empty>
               )}
-              {tab === 'reasoning' && run && (
+              {activeTab === 'reasoning' && run && (
                 <div className="result-content">
                   <div className="result-metrics">
                     <div>
@@ -1942,13 +2203,15 @@ function LeadDetail({
                             <strong>{lead.contact_name}</strong>
                             {lead.contact_role && <small> · {lead.contact_role}</small>}
                           </span>
-                          <button
-                            className="text-button"
-                            onClick={() => void eraseContact()}
-                            title="Delete this contact from the lead"
-                          >
-                            Remove contact
-                          </button>
+                          {!isSales && (
+                            <button
+                              className="text-button"
+                              onClick={() => void eraseContact()}
+                              title="Delete this contact from the lead"
+                            >
+                              Remove contact
+                            </button>
+                          )}
                         </p>
                       )}
                       {run.result.outreach?.why_qualified && (
@@ -2010,14 +2273,14 @@ function LeadDetail({
                   )}
                 </div>
               )}
-              {tab === 'evidence' && !run && (
+              {activeTab === 'evidence' && !run && (
                 <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
                   {ready
                     ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
                     : 'Publish project training, then return to qualify this lead.'}
                 </Empty>
               )}
-              {tab === 'evidence' && run && (
+              {activeTab === 'evidence' && run && (
                 <div className="evidence-list">
                   <p className="muted">
                     These are the exact source excerpts supplied to this analysis. Source IDs
@@ -2038,14 +2301,14 @@ function LeadDetail({
                   ))}
                 </div>
               )}
-              {tab === 'history' && !run && (
+              {activeTab === 'history' && !run && (
                 <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
                   {ready
                     ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
                     : 'Publish project training, then return to qualify this lead.'}
                 </Empty>
               )}
-              {tab === 'history' && run && (
+              {activeTab === 'history' && run && (
                 <div className="history-list">
                   <h3>Qualification runs</h3>
                   {lead.runs?.map((item) => (
@@ -2087,58 +2350,103 @@ function LeadDetail({
                   )}
                 </div>
               )}
-              {tab === 'email' && (
+              {activeTab === 'email' && (
                 <div className="feedback-tab" ref={emailPanelRef}>
-                  <EmailComposer
-                    base={base}
-                    lead={lead}
-                    startEditing={composeReady}
-                    onCampaign={() => setTab('campaigns')}
-                    onSent={() => {
-                      setRefresh((n) => n + 1);
-                      onChange();
-                      notify('Email sent and logged against this lead.');
-                    }}
-                  />
-                  <OutreachOutcomeForm
-                    base={base}
-                    lead={lead}
-                    onSaved={() => {
-                      setRefresh((n) => n + 1);
-                      onChange();
-                      notify('Response recorded. Further sequence messages stopped.');
-                    }}
-                  />
+                  {!isSales && (
+                    <>
+                      {isLeadLocked(lead) ? (
+                        <ContactLockedCard
+                          lead={lead}
+                          onOpenCheck={() => setTab('reasoning')}
+                        />
+                      ) : (
+                        <EmailComposer
+                          base={base}
+                          lead={lead}
+                          brands={brands}
+                          startEditing={composeReady}
+                          onCampaign={() => setTab('campaigns')}
+                          onOpenCheck={() => setTab('reasoning')}
+                          onSent={() => {
+                            setRefresh((n) => n + 1);
+                            onChange();
+                            notify('Email sent and logged against this lead.');
+                          }}
+                        />
+                      )}
+                      <OutreachOutcomeForm
+                        base={base}
+                        lead={lead}
+                        onSaved={() => {
+                          setRefresh((n) => n + 1);
+                          onChange();
+                          notify('Response recorded. Further sequence messages stopped.');
+                        }}
+                      />
+                    </>
+                  )}
                   <IncomingReplies
                     base={base}
+                    readOnly={isSales}
+                    highlightMessageId={focusReplyId}
+                    onGiveToSales={
+                      canGive
+                        ? (message) =>
+                            setGivingToSales({
+                              origin: { kind: 'reply', id: message.id, text: message.body },
+                            })
+                        : undefined
+                    }
                     onSent={() => {
                       setRefresh((n) => n + 1);
                       onChange();
                     }}
                   />
-                  <EmailHistory base={base} emails={lead.emails || []} />
+                  <EmailHistory
+                    base={base}
+                    emails={lead.emails || []}
+                    loadFiles={!isSales}
+                  />
                 </div>
               )}
-              {tab === 'calls' && (
+              {activeTab === 'calls' && (
                 <LeadCalls
                   projectId={project.id}
                   lead={lead}
                   calls={lead.calls || []}
-                  onSaved={() => {
+                  highlightCallId={focusCallId}
+                  onOpenCheck={() => setTab('reasoning')}
+                  onGiveToSales={
+                    canGive
+                      ? ({ callId, notes, stage }) =>
+                          setGivingToSales({
+                            origin: callId ? { kind: 'call', id: callId, text: notes } : null,
+                            fromStage: stage,
+                          })
+                      : undefined
+                  }
+                  onSaved={(row) => {
+                    if (row?.stage) {
+                      setLead((current) => (current ? { ...current, stage: row.stage } : current));
+                    }
                     setRefresh((n) => n + 1);
                     onChange();
                     notify('Call status saved to the call history.');
                   }}
                 />
               )}
-              {tab === 'comments' && (
+              {activeTab === 'comments' && (
                 <LeadComments
                   base={base}
                   lead={lead}
-                  onSaved={(crm) => setLead((current) => current && { ...current, ...crm })}
+                  onSaved={(crm) => {
+              setLead((current) => current && { ...current, ...crm });
+              setRefresh((n) => n + 1);
+              onChange();
+            }}
                 />
               )}
-              {tab === 'feedback' && (
+              {activeTab === 'feedback' && !isSales && (
                 <FeedbackTab
                   base={base}
                   runId={runId}
@@ -2161,7 +2469,11 @@ function LeadDetail({
                   </button>
                 </div>
               )}
-              {tab === 'reasoning' && run && runId === lead.latest_run_id && !lead.stale && (
+              {!isSales &&
+                activeTab === 'reasoning' &&
+                run &&
+                runId === lead.latest_run_id &&
+                !lead.stale && (
                 <form className="human-review-form" onSubmit={review}>
                   <div className="section-title">
                     <h3>
@@ -2208,6 +2520,22 @@ function LeadDetail({
           </>
         )}
       </div>
+      {givingToSales && lead && (
+        <GiveToSalesDialog
+          projectId={project.id}
+          lead={lead}
+          origin={givingToSales.origin}
+          fromStage={givingToSales.fromStage}
+          onClose={() => setGivingToSales(null)}
+          onGiven={(handoff, toast) => {
+            setGivingToSales(null);
+            setLead((current) => (current ? { ...current, handoff } : current));
+            setRefresh((n) => n + 1);
+            onChange();
+            notify(toast);
+          }}
+        />
+      )}
       {enrolling && (
         <EnrollmentPicker
           projectId={project.id}
@@ -2457,7 +2785,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
         },
         { value: 'ASSIGNED_TO_ME', label: 'Assigned to me' },
         { value: 'ASSIGNED', label: 'Assigned for calling (anyone)' },
-        { value: 'UNASSIGNED', label: 'Qualified, not yet assigned' },
+        { value: 'UNASSIGNED', label: 'No person yet' },
       ],
     },
     {

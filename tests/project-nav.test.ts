@@ -83,6 +83,26 @@ test('switchProjectHash preserves section, clears leadId, and enforces role rule
   // Admin-only mailbox stays mailbox for admins, falls back to overview for researchers
   assert.equal(switchProjectHash(7, 'mailbox', 'admin'), 'projects/7/mailbox');
   assert.equal(switchProjectHash(7, 'mailbox', 'researcher'), 'projects/7/overview');
+
+  // Sales keeps leads/calls/overview, and redirects hidden views to leads
+  assert.equal(switchProjectHash(7, 'leads', 'sales'), 'projects/7/leads');
+  assert.equal(switchProjectHash(7, 'calls', 'sales'), 'projects/7/calls');
+  assert.equal(switchProjectHash(7, 'overview', 'sales'), 'projects/7/overview');
+  for (const hidden of ['review', 'signals', 'funnels', 'mailbox', 'training', 'activity'] as const) {
+    assert.equal(switchProjectHash(7, hidden, 'sales'), 'projects/7/leads');
+  }
+});
+
+test('visibleNavGroups exposes only Lead research and Calls for Sales', () => {
+  const salesGroups = visibleNavGroups('sales');
+  assert.deepEqual(
+    salesGroups.map((g) => g.id),
+    ['prospecting', 'outreach'],
+  );
+  assert.deepEqual(
+    salesGroups.flatMap((g) => g.items.map((item) => item.id)),
+    ['leads', 'calls'],
+  );
 });
 
 test('resolveSelectedProjectId validates route and user-scoped storage against accessible projects', () => {
