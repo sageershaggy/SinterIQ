@@ -1,7 +1,7 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 13 Dec 2026, after task 1.11.
+Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phase 1) and 2.1 (Phase 2).
 
 ## How the work is run
 
@@ -46,19 +46,19 @@ Updated after every merge. Last update: 13 Dec 2026, after task 1.11.
 | 1.8 Give to Sales | merged | p1-t08 | |
 | 1.9 Sales leads + deals | merged | p1-t09 | AGENTS.md scope now allows deals |
 | 1.11 Company header | merged | p1-t11 | |
-| 1.10 Today per role | building | p1-t10 | then 1.12 View as |
+| 1.10 Today per role | merged | p1-t10 | |
 | 1.13 Company DNA | building | p1-t13 | based on an OLD commit (7ba92ee): expect conflicts; after merge, wire `collectSources`+`runDna` into "Check the company" (1.6) |
-| 1.12 View as | to do | — | after 1.10 |
+| 1.12 View as | to do (next free slot) | — | 1.10 is merged |
 | 1.14 DNA view | to do | — | after 1.13 |
-| 0.3 AGENTS.md v2 scope | building | p0-t03 | doc only |
+| 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
-| 2.1 Mailboxes per brand | building | p2-t01 | foundation of Phase 2 |
+| 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
-| 2.2, 2.3, 2.5, 2.6, 2.7, 2.8 | to do | — | after 2.1 (order 2.1 → 2.2 → 2.3/2.5/2.6/2.7 → 2.8) |
+| 2.2, 2.3, 2.5, 2.6, 2.7, 2.8 | to do | — | 2.2 next free slot, then 2.3/2.5/2.6/2.7, then 2.8 |
 | 3.1 Campaigns | building | p3-t01 | 3.2 public form after it |
 | 4.5 AI cost | building | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` at the latest "merge: IMT v2 task 1.11" commit (657 tests pass).
+Phase 1 merged head: `feat/imt-v2-phase-1` after "merge: IMT v2 task 0.3" (670 tests pass). Phase 2 head: `feat/imt-v2-phase-2` after "merge: IMT v2 task 2.1" (Phase 1 up to 1.11 + 2.4 + 2.1).
 
 ## Sandbox
 
