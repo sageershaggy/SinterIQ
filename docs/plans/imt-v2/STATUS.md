@@ -6,6 +6,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 > **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
+- **Sandbox build 16 deployed and verified** at a8d2c82 with a connected database, 1,048 passing local tests, a clean dependency audit and successful GitHub and Jenkins checks. [Release and browser QA](../../guides/browser-qa.md) records 62 live Chrome observations. All three roles opened ten guides. Manager-only settings and mobile width passed. No real sends. The follow-up adds live screenshots and aligns weekly audit settings with adjacent controls. Reviewer sign-off and Phase 6 readiness are still open.
+
 - **Mobile and CI follow-up.** [Defect report](../../guides/browser-qa.md) includes 47 role and page combinations at three widths. Fixed Signals overflow and a duplicated BDA queue. The first GitHub check at 8f38578 stopped before deployment when the test client closed its temporary listener during the 12-request audit test. The revised fixture holds one loopback listener until all responses arrive. The expected 10 accepted and 2 refused requests are unchanged.
 
 - **Release verification.** The original build 15 passed 1,018 tests. The first integration suite passed 1,046 tests. Focused follow-up checks covered the three image layouts, a blocked stage shortcut, and the Chrome capture form fix. The real extension passed 15 local checks including one-time claim and duplicate detection. Final deployment verification belongs to the Sandbox pipeline.
