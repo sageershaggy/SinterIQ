@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **3.5 merged into phase-2** at 80b68b4. Retained both revenue and refresh rules in AGENTS.md. 980 passed on task with Chrome checks plus focused owner-only regression. 1.15 passed 934 after merge. Include all tracked guides, plans and notes in sandbox.
+
 - **Phase 1 guides merged** at c0527aa. All 17 Phase 1 tasks merged. Reviewer walkthrough pending. 3.5 passed 980 and focused owner check, revenue passed 956 post-merge.
 
 - **Sandbox build 10** at 3c5a236. Both 1.17a suites passed 934. Health and all three sandbox accounts verified. View as is at top right for Manager only. 1.15 guides include five screenshots and pass 105/105 coverage. Live reviewer sign-off pending.
@@ -147,7 +149,7 @@ read `REPORT.md`, review, then merge:
 | 3.1 Campaigns | merged into phase-2 | p3-t01 | |
 | 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
 | 3.4 Company tabs | merged into phase-2 | p3-t04 | 940 passed before and after merge |
-| 3.5 Scheduled DNA refresh | in review | p3-t05 | integration with 3.4 passed 973 before UI |
+| 3.5 Scheduled DNA refresh | merged into phase-2 | p3-t05 | 980 passed before merge. Disabled until enabled, manual requalification only. |
 | 3.7 Guides | draft | p3-t07 | 42 acceptance items |
 | 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
 | 5.4 Guides | draft | p5-t04 | 13 acceptance items |
