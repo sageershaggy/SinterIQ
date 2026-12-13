@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **2.6b merged into phase-1** at 5378bbc. Single creation timestamp fixes a 1 ms mismatch in the sandbox run. Task branch passed 934 with no test changes. 3.4 a6e9e0b and 5.3 eec4d1b reviewed, awaiting integration.
+
 - **Navigation and styling merged into local sandbox** at 3d346d7. Phase 1 passed 934 after merge. Sandbox recheck pending. 3.4 passed 940 and 5.3 passed 946 on their task branches. 3.5 server checks passed 33, pending integration after 3.4.
 
 - **1.17 merged into phase-1** at 355ac71. Navigation passed 930 after merge. Styling passed 934 before merge. Chrome verified self-hosted fonts and mobile layout for Manager, BDA and Sales. Recheck before sandbox.
