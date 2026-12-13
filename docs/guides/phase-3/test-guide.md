@@ -2,10 +2,11 @@
 
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
 **Build in scope:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
-**Walkthrough status:** Pending reviewer sign-off.
-**Sandbox prerequisites pending:**
-- **Sandbox AI key, published training rubric, and TEST/sink SMTP mailbox:** Needed on **Sandbox test project** for live Step 3 checks, live DNA/refresh runs, and live first-email scorecard counts.
-3. **Consent wording legal approval (`3.2-A9`):** Sageer (or the legal advisor) must approve the default consent wording before any live production campaign runs.
+**Local Chrome checks on 13 December 2026** passed 64 observations on disposable data. See the [Phase 2 and 3 QA report](../phase-2-3-qa.md) in the repository for scope, screenshots and remaining checks. Sandbox reviewer sign-off is pending.
+
+Confirm an AI key and published training on the intended test project before a live check. Use only a mailbox that captures every message without delivering it externally for send tests.
+
+**Consent wording** needs legal approval before any production campaign runs (`3.2-A9`).
 
 > **Do not send real mail or use live data:** All companies in `test-companies.csv` and in the walkthrough use `example.com`, `example.org`, and `example.net` domains and `555` phone numbers. Never enter real prospect data, real credentials, or passwords into the sandbox, bug reports, or chat logs. Never send outbound mail through a production SMTP mailbox during testing.
 

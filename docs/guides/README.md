@@ -25,6 +25,10 @@ The older build 4 document [phase-1/test-guide-interim.md](phase-1/test-guide-in
 
 Read the [Phase 1 QA report and acceptance coverage](phase-1/qa-report.md) in this repository. The signed-in guide viewer serves the team and test guides only.
 
+## Phase 2 and 3 local QA
+
+The [browser QA report](phase-2-3-qa.md) covers 41 Phase 2 and 64 Phase 3 observations on a disposable local database. Both runs passed. Live sandbox walkthroughs and reviewer sign-off remain open.
+
 ## Project archive checks for releases after build 11
 
 When the health endpoint identifies the application as IMT, sign in as Manager and open project settings. Confirm **Archive project** appears beside the deletion controls. Check that BDA and Sales cannot archive a project. Leave **Sandbox test project** active. Run archive and restore tests only on a disposable project with no queued mail, active jobs or connected mailboxes.
