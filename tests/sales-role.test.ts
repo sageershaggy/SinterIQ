@@ -1040,6 +1040,8 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'PUT /leads/:leadId/sales/deal',
       'POST /leads/:leadId/sales/later',
       'GET /assignees',
+      'GET /campaigns',
+      'GET /campaigns/:id/leads',
     ]);
 
     type StackLayer = {

@@ -36,6 +36,8 @@ import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
 import { installBrands } from './brands';
+import { installCampaigns } from './campaigns';
+import { readChannels, readLanes } from './workspace-lists';
 import { leadBrandInfo, type Brand } from '../shared/brands';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
@@ -283,6 +285,9 @@ function serializeLeadBase(
     service_fit,
     brand_id,
     brand_fixed_at,
+    campaign_id: row.campaign_id ?? null,
+    lane: row.lane ?? null,
+    channel: row.channel ?? null,
     ...(activeBrands
       ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
       : {}),
@@ -632,6 +637,7 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
+  installCampaigns(app, { db, secrets, getProject, getLead, assertAssignee, origin });
   installHandoff(app, db, getProject);
   installCheckDecision(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
@@ -1727,6 +1733,26 @@ export function createApp(options: {
       if (req.body?.list_name !== undefined && req.body?.list_name !== null && String(req.body.list_name) !== '') {
         listName = listNameSchema.parse(String(req.body.list_name));
       }
+      let lane: string | null | undefined;
+      if (req.body?.lane !== undefined && req.body?.lane !== null && String(req.body.lane).trim() !== '') {
+        const rawLane = String(req.body.lane).trim();
+        if (!readLanes(db).includes(rawLane)) {
+          throw new HttpError(400, 'Choose a lane from the workspace lanes list.');
+        }
+        lane = rawLane;
+      }
+      let channel: string | null | undefined;
+      if (
+        req.body?.channel !== undefined &&
+        req.body?.channel !== null &&
+        String(req.body.channel).trim() !== ''
+      ) {
+        const rawChannel = String(req.body.channel).trim();
+        if (!readChannels(db).includes(rawChannel)) {
+          throw new HttpError(400, 'Choose a channel from the workspace channels list.');
+        }
+        channel = rawChannel;
+      }
       const assignment = resolveImportAssign(
         project,
         req.user,
@@ -1753,6 +1779,8 @@ export function createApp(options: {
           assignTo: assignment.assignTo,
           assignMode: assignment.assignMode,
           reassignExisting: assignment.reassignExisting,
+          lane,
+          channel,
           notes: [
             warnings.length + ' imported without a usable website',
             problems.length + ' rows could not be read',

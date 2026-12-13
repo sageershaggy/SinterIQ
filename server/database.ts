@@ -36,6 +36,7 @@ import { installAlertsSchema } from './alerts-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
 import { installIntakeSchema } from './intake-schema';
+import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -203,6 +204,10 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installApolloIndexSchema(db);
   installIntakeSchema(db);
     installAccountSchema(db, dataDir);
+    installCampaignSchema(db);
+    if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
+      applyLaneChannelBackfill(db);
+    }
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     runStageMigration(db, dataDir);

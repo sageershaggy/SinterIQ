@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
 import { shareEvenly } from './assign-even';
 import { advanceStage, currentStage } from './stages';
+import { readChannels, readLanes } from './workspace-lists';
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
 import { notifyLeadAssignment } from './workspace';
@@ -480,6 +481,8 @@ export function insertLead(
     actorId?: number;
     via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry';
     intake?: { channel: 'database' | 'inquiry'; detail: string };
+    lane?: string | null;
+    channel?: string | null;
   },
 ) {
   const duplicate = findDuplicate(db, projectId, lead);
@@ -491,10 +494,19 @@ export function insertLead(
   // Only what a list supplied. What a person types is theirs, spelled their way, here and on the
   // lead form afterwards — the CSV export is where every value is presented capitalised.
   if (provenance.origin === 'import') lead = formatImported(lead);
+  const channel =
+    provenance.channel !== undefined
+      ? provenance.channel
+      : provenance.via === 'import'
+        ? 'Database'
+        : provenance.via === 'discovery'
+          ? 'Online search'
+          : null;
+  const lane = provenance.lane ?? null;
   const id = Number(
     db
       .prepare(
-        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,intake_channel,intake_detail,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,intake_channel,intake_detail,lane,channel,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         projectId,
@@ -516,6 +528,8 @@ export function insertLead(
         provenance.via ?? null,
         provenance.intake?.channel ?? '',
         provenance.intake?.detail ?? '',
+        lane,
+        channel,
         now(),
         now(),
       ).lastInsertRowid,
@@ -552,6 +566,8 @@ export function importLeads(
     assignTo?: number | null;
     assignMode?: 'even' | null;
     reassignExisting?: boolean;
+    lane?: string | null;
+    channel?: string | null;
     /** Further counts for the audit line, in words. Counts only: never row contents. */
     notes: string[];
   },
@@ -598,6 +614,8 @@ export function importLeads(
         actorId: options.actorId,
         via: options.via ?? 'import',
         intake,
+        lane: options.lane,
+        channel: options.channel,
       });
       if (!result.duplicate) {
         createdIds.push(result.id);
@@ -826,6 +844,8 @@ const rowsSchema = z
     assign_to: z.number().int().positive().nullable().optional(),
     assign_mode: z.literal('even').optional(),
     reassign_existing: z.boolean().optional(),
+    lane: z.string().trim().min(1).max(40).nullable().optional(),
+    channel: z.string().trim().min(1).max(40).nullable().optional(),
     // What the quick screen left out, for the audit line. Counts only: rejected rows are never sent.
     screened: z
       .object({
@@ -1087,6 +1107,16 @@ export function installLeadImport(
         input.reassign_existing,
         input.assign_mode,
       );
+      if (input.lane !== undefined && input.lane !== null && !readLanes(db).includes(input.lane)) {
+        throw new HttpError(400, 'Choose a lane from the workspace lanes list.');
+      }
+      if (
+        input.channel !== undefined &&
+        input.channel !== null &&
+        !readChannels(db).includes(input.channel)
+      ) {
+        throw new HttpError(400, 'Choose a channel from the workspace channels list.');
+      }
       const leads: ImportLead[] = [];
       const warnings: ImportProblem[] = [];
       input.leads.forEach((candidate, index) => {
@@ -1125,6 +1155,8 @@ export function installLeadImport(
         assignTo: assignment.assignTo,
         assignMode: assignment.assignMode,
         reassignExisting: assignment.reassignExisting,
+        lane: input.lane ?? null,
+        channel: input.channel !== undefined ? input.channel : undefined,
         notes,
       });
       res.json({

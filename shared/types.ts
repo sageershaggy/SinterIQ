@@ -270,6 +270,9 @@ export interface Lead {
   created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | null;
   intake_channel?: 'database' | 'inquiry' | 'campaign' | '';
   intake_detail?: string;
+  campaign_id?: number | null;
+  lane?: string | null;
+  channel?: string | null;
   call_count?: number;
   next_step: NextStep;
   stale: boolean;
