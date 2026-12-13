@@ -5,7 +5,7 @@
    (a container query), so it holds whether the sidebar is open, collapsed or gone. */
 .lead-header {
   container: lead-header / inline-size;
-  margin-bottom: 26px;
+  margin-bottom: 14px;
   background: white;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -144,6 +144,20 @@
   height: 40px;
   min-height: 0;
   padding-block: 0;
+}
+.flow-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 .lead-header-count {
   display: inline-grid;

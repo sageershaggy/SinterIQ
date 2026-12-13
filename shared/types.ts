@@ -312,6 +312,8 @@ export interface Lead {
   handoff?: import('./handoff').SalesHandoff | null;
   /** True on lead list rows when the company already has a Sales hand-off record. */
   has_handoff?: boolean;
+  /** Sales leads summary (task 1.9), optional until Sales leads merges. */
+  sales?: import('./flow').FlowSales | null;
   emails?: EmailMessage[];
   outreach_status?: string;
   campaigns?: Array<

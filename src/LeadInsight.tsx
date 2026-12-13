@@ -14,6 +14,12 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import {
+  FLOW_READ_ONLY_TIP,
+  flowActionHref,
+  type FlowAction,
+  type FlowGuide,
+} from '../shared/flow';
 import { defaultQualifyThreshold } from '../shared/qualify';
 import {
   qualifiedFloor,
@@ -33,6 +39,7 @@ import {
 } from '../shared/research';
 import { label, safeHref } from './api';
 import { ContactLockedInfo } from './CompanyFacts';
+import { isLeadLocked, lockMessageFor } from './GateLock';
 import { Badge, ExternalLink, Spinner } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import './LeadInsight.css';
@@ -245,8 +252,9 @@ export function ServiceFitList({ run }: { run: Run }) {
 }
 
 /**
- * The lead page header: who the company is, the three things someone does next, and the fit
- * score. The status control and anything else another screen adds goes in `children`.
+ * The lead page header: who the company is, the one next action for the viewer's role (or a
+ * status chip naming who has it), secondary tools, and the fit score. The status control and
+ * anything else another screen adds goes in `children`.
  */
 export function LeadHeader({
   project,
@@ -255,6 +263,10 @@ export function LeadHeader({
   ready,
   busy,
   researching,
+  next,
+  onNext,
+  nextBusy = false,
+  readOnly = false,
   onEdit,
   onResearch,
   onQualify,
@@ -270,6 +282,13 @@ export function LeadHeader({
   ready: boolean;
   busy: boolean;
   researching: boolean;
+  /** Current step and single next action (or status chip) from `flowGuide`. */
+  next?: FlowGuide | null;
+  /** Handles non-Sales next actions; Sales-owned actions link via `flowActionHref`. */
+  onNext?: (action: FlowAction) => void;
+  nextBusy?: boolean;
+  /** True while "View as" is active (task 1.12): disables the primary action with a tooltip. */
+  readOnly?: boolean;
   onEdit?: () => void;
   onResearch?: () => void;
   onQualify?: () => void;
@@ -280,8 +299,20 @@ export function LeadHeader({
 }) {
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
+  const emailLocked = isLeadLocked(lead);
+  const nextHref = lead && next?.action ? flowActionHref(next.action.id, project.id) : null;
+  const showSecondaryGiveToSales = Boolean(
+    onGiveToSales && next?.action?.id !== 'give_to_sales',
+  );
   const showActions = Boolean(
-    onEmail || onGiveToSales || onQualify || onResearch || onEdit || (lead && canExport),
+    next?.action ||
+      next?.chip ||
+      onEmail ||
+      showSecondaryGiveToSales ||
+      onQualify ||
+      onResearch ||
+      onEdit ||
+      (lead && canExport),
   );
   return (
     // The header is the container its layout answers to, so the score panel sits beside the
@@ -334,12 +365,34 @@ export function LeadHeader({
           )}
           {showActions && (
             <div className="lead-header-actions">
-              {onGiveToSales && (
+              {next?.action ? (
+                nextHref && !readOnly ? (
+                  <a className="button primary" href={nextHref}>
+                    {next.action.label}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={!lead || readOnly || nextBusy || busy || researching}
+                    title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                    onClick={() => onNext?.(next.action!.id)}
+                  >
+                    {nextBusy ? <Spinner text="Working…" /> : next.action.label}
+                  </button>
+                )
+              ) : next?.chip ? (
+                <span className="flow-status-chip" role="status">
+                  {next.chip}
+                </span>
+              ) : null}
+              {showSecondaryGiveToSales && onGiveToSales && (
                 <button
                   type="button"
-                  className={lead?.stage === 'REPLIED' ? 'button primary' : 'button secondary'}
+                  className="button secondary"
                   onClick={onGiveToSales}
-                  disabled={!lead || busy || researching}
+                  disabled={!lead || readOnly || busy || researching}
+                  title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
                 >
                   <ArrowRight size={16} />
                   Give to Sales
@@ -348,9 +401,16 @@ export function LeadHeader({
               {onEmail && (
                 <button
                   type="button"
-                  className="button primary"
+                  className="button secondary"
                   onClick={onEmail}
-                  disabled={!lead}
+                  disabled={!lead || emailLocked || readOnly}
+                  title={
+                    emailLocked
+                      ? lockMessageFor(lead)
+                      : readOnly
+                        ? FLOW_READ_ONLY_TIP
+                        : undefined
+                  }
                   aria-label={'Create email for ' + (lead?.name || 'company')}
                 >
                   <Mail size={16} />
