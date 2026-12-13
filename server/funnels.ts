@@ -1498,6 +1498,7 @@ export function createFunnels(options: {
       assertDesignedSteps(req.body);
       const input = funnelSchema.parse(req.body);
       const steps = storedSteps(p.id, input.steps);
+      const createdAt = now();
       const id = Number(
         db
           .prepare(
@@ -1512,8 +1513,8 @@ export function createFunnels(options: {
             input.skip_weekends ? 1 : 0,
             input.track_opens ? 1 : 0,
             input.fit_band,
-            now(),
-            now(),
+            createdAt,
+            createdAt,
             req.user.name,
           ).lastInsertRowid,
       );
