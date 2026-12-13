@@ -24,9 +24,11 @@ import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
 import { ImtListsSettings } from './ImtListsSettings';
+import { DnaQuestionsSettings } from './DnaQuestionsSettings';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
+import { ScorecardTargetsSettings } from './Scorecard';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
@@ -526,9 +528,11 @@ export default function Settings({
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
+          {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
+          {user.role === 'admin' && <ScorecardTargetsSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}

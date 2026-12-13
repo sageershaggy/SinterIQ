@@ -1,0 +1,306 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Target } from 'lucide-react';
+import {
+  DEFAULT_SCORECARD_TARGETS,
+  type ScorecardBy,
+  type ScorecardResponse,
+  type ScorecardTargets,
+  type ScorecardWeek,
+} from '../shared/scorecard';
+import type { Role } from '../shared/roles';
+import { api, json } from './api';
+import { Alert, Spinner } from './ui';
+import {
+  ScorecardStrip,
+  ScorecardTable,
+  ScorecardTodayLineView,
+  scorecardQueryUrl,
+} from './ScorecardView';
+import './Scorecard.css';
+
+export { ScorecardStrip, ScorecardTable, ScorecardTodayLineView, scorecardQueryUrl };
+
+export function ProjectScorecard({
+  projectId,
+  userRole,
+  initialOpen = false,
+  refresh = 0,
+  onEditTargets,
+}: {
+  projectId: number;
+  userRole: Role;
+  initialOpen?: boolean;
+  refresh?: number;
+  onEditTargets?: () => void;
+}) {
+  const [open, setOpen] = useState(initialOpen);
+  const [by, setBy] = useState<ScorecardBy>('none');
+  const [data, setData] = useState<ScorecardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (initialOpen) setOpen(true);
+  }, [initialOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api<ScorecardResponse>(scorecardQueryUrl(projectId, by, 6))
+      .then((res) => {
+        if (!cancelled) {
+          setData(res);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, by, refresh]);
+
+  return (
+    <div className="scorecard-wrap">
+      {error && <Alert>{error}</Alert>}
+      <ScorecardStrip
+        week={data?.weeks[0]}
+        targets={data?.targets ?? DEFAULT_SCORECARD_TARGETS}
+        open={open}
+        onToggle={() => setOpen((prev) => !prev)}
+      />
+      {open &&
+        (loading && !data ? (
+          <section className="panel scorecard-panel">
+            <Spinner text="Loading scorecard…" />
+          </section>
+        ) : data ? (
+          <ScorecardTable
+            data={data}
+            by={by}
+            onChangeBy={setBy}
+            isAdmin={userRole === 'admin'}
+            onEditTargets={onEditTargets}
+            onClose={() => setOpen(false)}
+          />
+        ) : null)}
+    </div>
+  );
+}
+
+export function ScorecardTodayLine({
+  projectId,
+  refresh = 0,
+}: {
+  projectId: number;
+  refresh?: number;
+}) {
+  const [week, setWeek] = useState<ScorecardWeek | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<ScorecardResponse>(scorecardQueryUrl(projectId, 'none', 1))
+      .then((res) => {
+        if (!cancelled) setWeek(res.weeks[0] ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setWeek(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, refresh]);
+
+  if (!week) return null;
+  return <ScorecardTodayLineView projectId={projectId} week={week} />;
+}
+
+export function ScorecardTargetsSettings({
+  notify,
+}: {
+  notify: (message: string) => void;
+}) {
+  const [targets, setTargets] = useState<ScorecardTargets>(DEFAULT_SCORECARD_TARGETS);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api<ScorecardTargets>('/settings/scorecard-targets')
+      .then((data) => {
+        if (!cancelled) {
+          setTargets(data);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api<ScorecardTargets>('/settings/scorecard-targets', {
+        method: 'PUT',
+        body: json(targets),
+      });
+      setTargets(saved);
+      notify('Weekly targets saved.');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateCount(key: keyof ScorecardTargets, raw: string) {
+    const parsed = Number(raw);
+    setTargets((cur) => ({ ...cur, [key]: Number.isFinite(parsed) ? parsed : 0 }));
+  }
+
+  return (
+    <section className="panel" aria-labelledby="scorecard-targets-heading">
+      <div className="section-title">
+        <h2 id="scorecard-targets-heading">
+          <Target size={19} />
+          Weekly targets
+        </h2>
+      </div>
+      <p className="muted">
+        Targets used on the Monday review scorecard. Bounce rate is a maximum (lower is better).
+      </p>
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Spinner text="Loading targets…" />
+      ) : (
+        <form className="form-stack" onSubmit={(e) => void save(e)}>
+          <div className="scorecard-targets-grid">
+            <label>
+              New contacts
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.contacts}
+                onChange={(e) => updateCount('contacts', e.target.value)}
+              />
+            </label>
+            <label>
+              Reply rate (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.1}
+                required
+                disabled={busy}
+                value={targets.reply_rate}
+                onChange={(e) => updateCount('reply_rate', e.target.value)}
+              />
+            </label>
+            <label>
+              Positive replies
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.positive}
+                onChange={(e) => updateCount('positive', e.target.value)}
+              />
+            </label>
+            <label>
+              Audits sent
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.audits}
+                onChange={(e) => updateCount('audits', e.target.value)}
+              />
+            </label>
+            <label>
+              Calls booked
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.calls_booked}
+                onChange={(e) => updateCount('calls_booked', e.target.value)}
+              />
+            </label>
+            <label>
+              Proposals
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.proposals}
+                onChange={(e) => updateCount('proposals', e.target.value)}
+              />
+            </label>
+            <label>
+              Wins
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                required
+                disabled={busy}
+                value={targets.wins}
+                onChange={(e) => updateCount('wins', e.target.value)}
+              />
+            </label>
+            <label>
+              Bounce rate max (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.1}
+                required
+                disabled={busy}
+                value={targets.bounce_rate}
+                onChange={(e) => updateCount('bounce_rate', e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-actions">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? <Spinner text="Saving…" /> : 'Save targets'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

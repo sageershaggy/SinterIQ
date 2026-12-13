@@ -68,6 +68,16 @@ export const salesAllowlist: ReadonlyArray<{
   },
   {
     method: 'GET',
+    path: '/leads/:leadId/dna',
+    pattern: new RegExp(`^/leads/${id}/dna$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/dna/sources',
+    pattern: new RegExp(`^/leads/${id}/dna/sources$`, 'i'),
+  },
+  {
+    method: 'GET',
     path: '/leads/:leadId/incoming',
     pattern: new RegExp(`^/leads/${id}/incoming$`, 'i'),
   },
@@ -160,6 +170,7 @@ export const salesAllowlist: ReadonlyArray<{
     pattern: new RegExp(`^/campaigns/${id}/form-stats$`, 'i'),
   },
   { method: 'GET', path: '/today', pattern: /^\/today$/i },
+  { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
 ];
 
 /**

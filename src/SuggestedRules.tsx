@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, Pencil, RefreshCw, Sparkles, X } from 'lucide-react';
 import type {
+  ApproveSuggestionsResponse,
   RuleSuggestionBasisSummary,
   RuleSuggestionItem,
   RuleSuggestionsResponse,
@@ -9,6 +10,7 @@ import type {
 import type { User } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './SuggestedRules.css';
 
 function basisMeta(basis: SuggestionBasis) {
@@ -37,13 +39,18 @@ function evidenceLine(item: RuleSuggestionItem): string {
 
 export function SuggestedRules({
   projectId,
+  projectRevision,
   user,
+  onApproved,
   notify,
 }: {
   projectId: number;
+  projectRevision: number;
   user: User;
+  onApproved: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + projectId + '/training/suggestions';
   const isManager = user.role === 'admin';
 
@@ -52,6 +59,7 @@ export function SuggestedRules({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
 
@@ -61,6 +69,7 @@ export function SuggestedRules({
     setError('');
     setEditingId(null);
     setExpandedIds({});
+    setSelectedIds([]);
     api<RuleSuggestionsResponse>(base)
       .then((res) => {
         if (!cancelled) setData(res);
@@ -83,6 +92,8 @@ export function SuggestedRules({
       const res = await api<RuleSuggestionsResponse>(base + '/refresh', { method: 'POST' });
       setData(res);
       setEditingId(null);
+      const validIds = new Set(res.items.map((item) => item.id));
+      setSelectedIds((current) => current.filter((id) => validIds.has(id)));
       notify(
         res.items.length === 0
           ? 'Suggestions refreshed. No rules met the threshold.'
@@ -90,6 +101,48 @@ export function SuggestedRules({
             ? 'Suggestions refreshed: 1 rule suggested.'
             : `Suggestions refreshed: ${res.items.length} rules suggested.`,
       );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function toggleSelect(id: number) {
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
+  }
+
+  async function approveSelected() {
+    if (selectedIds.length === 0) return;
+    setBusy('approve');
+    setError('');
+    try {
+      const res = await api<ApproveSuggestionsResponse>(base + '/approve', {
+        method: 'POST',
+        body: json({ ids: selectedIds, revision: projectRevision }),
+      });
+      const handled = new Set(selectedIds);
+      setData((current) =>
+        current
+          ? { ...current, items: current.items.filter((item) => !handled.has(item.id)) }
+          : current,
+      );
+      setSelectedIds([]);
+      if (editingId !== null && handled.has(editingId)) setEditingId(null);
+      onApproved();
+      if (res.approved > 0 && res.skipped.length > 0) {
+        notify(
+          `Approved ${res.approved} ${res.approved === 1 ? 'rule' : 'rules'} (${res.skipped.length} already in the rubric).`,
+        );
+      } else if (res.approved > 0) {
+        notify(
+          `Approved ${res.approved} ${res.approved === 1 ? 'rule' : 'rules'}. Publish version ${(res.project.active_version || 0) + 1} when ready.`,
+        );
+      } else {
+        notify('Selected rules were already in the rubric.');
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -138,6 +191,7 @@ export function SuggestedRules({
           ? { ...current, items: current.items.filter((item) => item.id !== id) }
           : current,
       );
+      setSelectedIds((current) => current.filter((entry) => entry !== id));
       if (editingId === id) setEditingId(null);
       notify('Suggested rule dismissed.');
     } catch (e) {
@@ -164,21 +218,39 @@ export function SuggestedRules({
           </h2>
         </div>
         {isManager && (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={!!busy || loading}
-            onClick={refresh}
-          >
-            {busy === 'refresh' ? (
-              <Spinner text="Refreshing…" />
-            ) : (
-              <>
-                <RefreshCw size={15} />
-                Refresh suggestions
-              </>
+          <div className="suggested-rules-head-actions">
+            {items.length > 0 && (
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly || !!busy || loading || selectedIds.length === 0}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => void approveSelected()}
+              >
+                {busy === 'approve' ? (
+                  <Spinner text="Approving…" />
+                ) : (
+                  <>Approve selected ({selectedIds.length})</>
+                )}
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={readOnly || !!busy || loading}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={refresh}
+            >
+              {busy === 'refresh' ? (
+                <Spinner text="Refreshing…" />
+              ) : (
+                <>
+                  <RefreshCw size={15} />
+                  Refresh suggestions
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
       <p className="muted suggested-rules-intro">
@@ -216,6 +288,17 @@ export function SuggestedRules({
                       return (
                         <article className="suggested-card" key={item.id}>
                           <div className="suggested-card-top">
+                            {isManager && (
+                              <input
+                                type="checkbox"
+                                className="suggested-select-box"
+                                checked={selectedIds.includes(item.id)}
+                                disabled={readOnly || !!busy}
+                                title={readOnly ? readOnlyTip : undefined}
+                                aria-label={'Select rule: ' + item.rule_text}
+                                onChange={() => toggleSelect(item.id)}
+                              />
+                            )}
                             <span
                               className={
                                 'suggested-kind-pill ' +
@@ -281,7 +364,8 @@ export function SuggestedRules({
                                 <button
                                   type="button"
                                   className="button secondary"
-                                  disabled={!!busy}
+                                  disabled={readOnly || !!busy}
+                                  title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => {
                                     setEditingId(item.id);
                                     setEditText(item.rule_text);
@@ -294,7 +378,8 @@ export function SuggestedRules({
                                 <button
                                   type="button"
                                   className="button secondary"
-                                  disabled={!!busy}
+                                  disabled={readOnly || !!busy}
+                                  title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => void dismiss(item.id)}
                                 >
                                   <X size={14} aria-hidden="true" />

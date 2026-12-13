@@ -1586,7 +1586,8 @@ test('the open image answers every request alike, needs no session and counts on
     const otherFunnel = await f.funnel(steps, other);
     await f.enroll(otherFunnel, buyer);
     await f.status(otherFunnel, 'ACTIVE');
-    await f.worker.tick(start + 100);
+    const otherDue = (await f.queue(otherFunnel))[0].next_send_at;
+    await f.worker.tick(Math.max(otherDue, start + 100));
     assert.equal(f.messages.length, 2);
     // First emails carry no open pixel; follow-up steps do.
     assert.equal(openToken(f.messages[0].html), undefined);

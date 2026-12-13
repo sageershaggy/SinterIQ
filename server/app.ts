@@ -86,7 +86,13 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
-import { installRuleSuggestions } from './rule-suggestions';
+import {
+  installRuleSuggestions,
+  recordVersionRules,
+  versionRulesByVersion,
+  versionRulesForVersion,
+} from './rule-suggestions';
+import { installScorecard } from './scorecard';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
@@ -103,6 +109,8 @@ import {
   markNotAFit,
   markQualified,
   qualifiesForStage,
+  retrainingChangedByLead,
+  retrainingChangedForLead,
   stageSql,
 } from './stages';
 import { countSalesNew, installSales } from './sales';
@@ -156,6 +164,8 @@ import {
   leadSummary,
 } from './lead-filters';
 import { createLeadResearch } from './lead-research';
+import { installDnaRoutes } from './dna';
+import { pruneSupersededDnaSources } from './dna-sources';
 import { createTrainingLibrary } from './training-library';
 import {
   HttpError,
@@ -283,6 +293,7 @@ function serializeLeadBase(
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
   latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -299,6 +310,7 @@ function serializeLeadBase(
     stage,
     reviewed: Boolean(row.reviewed),
     stale,
+    result_changed_after_retraining: Boolean(resultChangedAfterRetraining),
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
     service_fit,
@@ -338,6 +350,7 @@ function serializeLead(
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
   latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead {
   const base = serializeLeadBase(
     row,
@@ -346,6 +359,7 @@ function serializeLead(
     qualifyThreshold,
     brandContext,
     latestIntake,
+    resultChangedAfterRetraining,
   );
   return redactContact(base, base.stage);
 }
@@ -365,6 +379,7 @@ function storedServiceFit(value: unknown): LeadServiceFit {
 }
 export const leadQuerySchema = z.object({
   search: text(200).default(''),
+  q: text(200).default(''),
   status: z.enum(leadStatusFilters).default('ALL'),
   assigned_to: z.enum(['any', 'me']).default('any'),
   // The Filters panel: qualification, fit score, calls, industry, location, assignee, lead
@@ -382,11 +397,12 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   const params: (string | number)[] = [project.id];
   where +=
     input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
-  if (input.search) {
+  const searchQuery = input.search || input.q;
+  if (searchQuery) {
     where +=
-      " AND (l.name LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
-    const q = '%' + input.search.replace(/[\\%_]/g, '\\$&') + '%';
-    params.push(q, q, q, q, q);
+      " AND (l.name LIKE ? ESCAPE '\\' OR l.website LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
+    const q = '%' + searchQuery.replace(/[\\%_]/g, '\\$&') + '%';
+    params.push(q, q, q, q, q, q);
   }
   const current = [project.active_version || 0, project.trained_revision || 0, project.revision];
   const stale =
@@ -463,6 +479,8 @@ function getInternalLead(db: DB, project: Project, id: number): Lead {
     listActiveBrands(db),
     getQualifyThreshold(db),
     brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 function getLead(db: DB, project: Project, id: number) {
@@ -473,6 +491,8 @@ function getLead(db: DB, project: Project, id: number) {
     listActiveBrands(db),
     getQualifyThreshold(db),
     brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 
@@ -742,12 +762,16 @@ export function createApp(options: {
     clock: options.clock,
   });
   installHandoff(app, db, getProject);
-  installCheckDecision(app, { db, getProject, getLead });
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
-  installRuleSuggestions(app, { db, getProject });
+  installRuleSuggestions(app, {
+    db,
+    getProject,
+    getAiModel: () => getAiConfig(db, secrets).model,
+  });
+  installScorecard(app, { db, getProject, clock: options.clock });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
@@ -1242,14 +1266,26 @@ export function createApp(options: {
   });
   app.get('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({
-      project,
-      sources: getSources(db, project.id),
-      versions: db
+    const rulesByVersion = versionRulesByVersion(db, project.id);
+    const versions = (
+      db
         .prepare(
           'SELECT version,revision,created_at,created_by FROM training_versions WHERE project_id=? ORDER BY version DESC',
         )
-        .all(project.id),
+        .all(project.id) as Array<{
+        version: number;
+        revision: number;
+        created_at: string;
+        created_by: string;
+      }>
+    ).map((row) => ({
+      ...row,
+      added_rules: rulesByVersion.get(row.version) ?? [],
+    }));
+    res.json({
+      project,
+      sources: getSources(db, project.id),
+      versions,
     });
   });
   app.get('/api/projects/:projectId/usage', (req, res) => {
@@ -1608,6 +1644,7 @@ export function createApp(options: {
       db.prepare(
         'UPDATE projects SET active_version=?,trained_revision=?,updated_at=? WHERE id=?',
       ).run(version, project.revision, now(), project.id);
+      recordVersionRules(db, project.id, version, project.revision);
       db.prepare(
         'UPDATE lead_feedback SET applied_version=? WHERE project_id=? AND applied_version IS NULL',
       ).run(version, project.id);
@@ -1629,7 +1666,11 @@ export function createApp(options: {
       .get(project.id, positiveId(req.params.version)) as Record<string, unknown> | undefined;
     if (!row) throw new HttpError(404, 'Training version not found.');
     const { snapshot_json, ...rest } = row;
-    res.json({ ...rest, snapshot: JSON.parse(String(snapshot_json)) });
+    res.json({
+      ...rest,
+      snapshot: JSON.parse(String(snapshot_json)),
+      added_rules: versionRulesForVersion(db, project.id, Number(rest.version)),
+    });
   });
 
   app.get('/api/projects/:projectId/leads', (req, res) => {
@@ -1674,6 +1715,7 @@ export function createApp(options: {
       project.id,
       rows.map((row) => row.id),
     );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
       leads: rows.map((row) =>
         serializeLead(
@@ -1683,6 +1725,7 @@ export function createApp(options: {
           qualifyThreshold,
           brandContexts.get(row.id),
           latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
         ),
       ),
       total: count,
@@ -2521,7 +2564,7 @@ export function createApp(options: {
    * evaluate against the published training and store the run. The single-lead endpoint and the
    * project-wide qualification job both come through here, so they can never judge differently.
    */
-  async function qualifyLead(project: Project, leadId: number, actor: string) {
+  async function qualifyLead(project: Project, leadId: number, actor: string, dnaCollected = false) {
     const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
@@ -2565,7 +2608,7 @@ export function createApp(options: {
       markStage(stageKey, 'research');
       const researched = await Promise.race([
         leadResearch
-          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate })
+          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate, dnaCollected })
           .then((outcome) => ({ outcome, ranOut: false })),
         new Promise<{ outcome: null; ranOut: true }>((resolve) => {
           const timer = setTimeout(
@@ -2621,6 +2664,8 @@ export function createApp(options: {
       const fetchFailures: string[] = [];
       let oversizedHome = false;
       const readForQualification = async (url: string) => {
+        // The DNA crawler already applied robots and site limits. Never retry a rejected page.
+        if (dnaCollected) throw new HttpError(422, 'No stored website evidence.');
         if (!project.weak_site_opportunity || url !== lead.website) return readWebsite(url);
         try {
           return await readWebsite(url, { measureHealth: true });
@@ -2633,7 +2678,15 @@ export function createApp(options: {
         ? null
         : pages.length && websiteKey(pages[0].page.url) === websiteKey(lead.website)
           ? { pages, failures: [], notes: [] }
-          : await readSite(lead.website, readForQualification, { limit: crawlLimit });
+          : await readSite(lead.website, readForQualification, {
+              limit: crawlLimit,
+              reuseStored: {
+                db,
+                projectId: project.id,
+                leadId: lead.id,
+                measureHealth: project.weak_site_opportunity,
+              },
+            });
       fetchFailures.push(...(reading?.failures || []));
       for (const [index, { page }] of (reading?.pages || []).entries())
         if (!evidence.some((item) => item.content === page.content))
@@ -2815,9 +2868,42 @@ export function createApp(options: {
       })();
     });
   }
+  const dnaRoutes = installDnaRoutes(app, {
+    db,
+    secrets,
+    getProject,
+    getLead,
+    generate: callAi,
+    hasFakeAi: Boolean(options.generate),
+    fetchWebsite: readWebsite,
+    fetchText: options.fetchText,
+    findWebsite: async (project, lead, actor, config) => {
+      await leadResearch.run({ project, lead, actor, origin: 'manual', config });
+    },
+    single,
+    limit: expensiveLimit,
+  });
+  installCheckDecision(app, {
+    db,
+    getProject,
+    getLead,
+    runLeadDna: dnaRoutes.runLeadDna,
+    qualifyLead: (project, id, actor) => qualifyLead(project, id, actor, true),
+    limit: expensiveLimit,
+  });
   app.post('/api/projects/:projectId/leads/:leadId/qualify', expensiveLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(await qualifyLead(project, positiveId(req.params.leadId), req.user.name));
+    const leadId = positiveId(req.params.leadId);
+    const includeDna = Boolean((req.body as { include_dna?: unknown } | undefined)?.include_dna);
+    if (includeDna) {
+      const lead = getLead(db, project, leadId);
+      if (!project.active_version || project.revision !== project.trained_revision)
+        throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+      const dna = await dnaRoutes.runLeadDna(project, lead, req.user);
+      const qualified = await qualifyLead(project, leadId, req.user.name, true);
+      return res.json({ ...qualified, dna });
+    }
+    res.json(await qualifyLead(project, leadId, req.user.name));
   });
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
   const qualificationJobs = createQualificationJobs({
@@ -3136,9 +3222,18 @@ export function createApp(options: {
       project.id,
       rows.map((row) => row.id),
     );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
       leads: rows.map((row) =>
-        serializeLead(row, project, undefined, undefined, undefined, latestIntakes.get(row.id) ?? null),
+        serializeLead(
+          row,
+          project,
+          undefined,
+          undefined,
+          undefined,
+          latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
+        ),
       ),
       count,
       total: count,
@@ -3793,6 +3888,18 @@ export function createApp(options: {
   app.use(errorHandler);
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
-  if (options.runJobs !== false) signalPulls.resume();
+  if (options.runJobs !== false) {
+    signalPulls.resume();
+    const dnaRetentionTimer = setInterval(() => {
+      if (db.open) {
+        try {
+          pruneSupersededDnaSources(db);
+        } catch {
+          // ignore transient lock
+        }
+      }
+    }, 24 * 60 * 60_000);
+    dnaRetentionTimer.unref?.();
+  }
   return { app, db, secrets, errorHandler, outreach, funnels, mailbox, qualificationJobs, signalPulls };
 }

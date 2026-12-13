@@ -6,10 +6,12 @@ import {
   BookOpen,
   ChevronDown,
   ChevronLeft,
+  CircleAlert,
   CircleCheck,
   CircleSlash,
   CircleStop,
   ClipboardCheck,
+  Dna,
   FileText,
   Globe,
   History,
@@ -66,6 +68,7 @@ import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { IncomingReplies } from './IncomingReplies';
 import { QualificationJob } from './QualificationJob';
+import { ProjectScorecard } from './Scorecard';
 import {
   analysisChanged,
   startBrowserAnalysis,
@@ -74,6 +77,8 @@ import {
 } from './analysisActivity';
 import { EnrollmentPicker, OutreachOutcomeForm } from './Funnels';
 import { CompanyOverview, missingDetails } from './CompanyOverview';
+import { CompanyDna } from './CompanyDna';
+import './CompanyDna.css';
 import {
   FitBands,
   LeadHeader,
@@ -119,7 +124,7 @@ import {
   type HandoffOrigin,
 } from './GiveToSales';
 import { LeadSales } from './LeadSales';
-import type { Stage } from '../shared/stages';
+import { stageLabel, type Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -262,7 +267,7 @@ export default function Leads({
   const [busy, setBusy] = useState(''),
     mounted = useRef(true);
   const detail = detailId;
-  const setDetail = (id: number | null, tab: LeadTab = 'overview') => {
+  const setDetail = (id: number | null, tab: LeadTab = 'dna') => {
     window.location.hash = id
       ? leadLink(project.id, id, tab, queue)
       : `#projects/${project.id}/${queue ? 'review' : 'leads'}`;
@@ -729,6 +734,17 @@ export default function Leads({
               <ArrowRight size={15} />
             </button>
           </div>
+        )}
+        {!queue && (
+          <ProjectScorecard
+            projectId={project.id}
+            userRole={user.role}
+            initialOpen={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
+            refresh={refresh}
+            onEditTargets={() => {
+              window.location.hash = '#settings';
+            }}
+          />
         )}
         <LeadCounts
           summary={summary}
@@ -1737,7 +1753,7 @@ function LeadDetail({
 }) {
   const isSales = user.role === 'sales';
   const activeTab: LeadTab =
-    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'overview' : tab;
+    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'dna' : tab;
   const base = '/projects/' + project.id + '/leads/' + leadId;
   const [lead, setLead] = useState<Lead | null>(null),
     [error, setError] = useState(''),
@@ -2134,11 +2150,32 @@ function LeadDetail({
         ) : (
           <>
             <ArchivedNotice lead={lead} />
+            {lead.result_changed_after_retraining && (
+              <div className="inline-notice" role="status">
+                <CircleAlert size={18} />
+                <span>
+                  <strong>Result changed after retraining.</strong> The latest check returned{' '}
+                  {label(lead.status)}, while this company stays at{' '}
+                  {stageLabel(lead.stage || 'NEW')}. Review the new result to resolve.
+                </span>
+                {!isSales && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setTab('reasoning')}
+                  >
+                    Review result
+                    <ArrowRight size={15} />
+                  </button>
+                )}
+              </div>
+            )}
             {lead.legacy_json && <PreviousResearch lead={lead} projectName={project.name} />}
             <>
               <div className="result-tabs" role="tablist" aria-label="Lead details">
                 {(
                   [
+                    { id: 'dna', title: 'DNA', icon: Dna },
                     { id: 'overview', title: 'Overview', icon: Globe },
                     {
                       id: 'email',
@@ -2188,6 +2225,21 @@ function LeadDetail({
                   </button>
                 ))}
               </div>
+              {activeTab === 'dna' && (
+                <CompanyDna
+                  base={base}
+                  lead={lead}
+                  user={user}
+                  readOnly={readOnly}
+                  readOnlyTip={readOnlyTip}
+                  refreshKey={refresh}
+                  notify={notify}
+                  onChanged={() => {
+                    setRefresh((n) => n + 1);
+                    onChange();
+                  }}
+                />
+              )}
               {activeTab === 'overview' && (
                 <>
                   <div ref={checkPanelRef}>

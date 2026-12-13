@@ -1,3 +1,4 @@
+import { ScorecardTodayLine } from './Scorecard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -426,6 +427,7 @@ export default function Today({
         </div>
       </div>
 
+      <ScorecardTodayLine projectId={project.id} />
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (

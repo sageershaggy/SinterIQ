@@ -48,6 +48,8 @@ import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-sche
 import { installContactRhythmSchema } from './contact-rhythm';
 import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 import { installWhatsAppSchema } from './whatsapp-schema';
+import { installDnaSchema } from './dna-schema';
+import { installScorecardSchema } from './scorecard-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -228,8 +230,10 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     if ((db.prepare('SELECT COUNT(*) n FROM campaign_submissions').get() as { n: number }).n > 0) {
       applyCameToUsBackfill(db);
     }
+    installDnaSchema(db);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
+    installScorecardSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);
