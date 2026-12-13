@@ -1021,6 +1021,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'POST /leads',
       'GET /lead-facets',
       'GET /leads/:leadId',
+      'GET /leads/:leadId/image',
       'GET /leads/:leadId/crm',
       'PUT /leads/:leadId/pipeline-status',
       'POST /leads/:leadId/comments',

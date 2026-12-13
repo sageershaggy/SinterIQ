@@ -24,6 +24,7 @@ import { assertStageMigrationAllowed, runStageMigration } from './stage-migratio
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
 import { installAuditSchema } from './audit-schema';
+import { installCompanyImageSchema } from './company-image-schema';
 import { installEmailSchema } from './email-schema';
 import { installVideoSchema } from './video-schema';
 import { installContactOutreachSchema } from './contact-outreach-schema';
@@ -204,6 +205,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installEmailSchema(db);
   installVideoSchema(db);
   installAuditSchema(db);
+  installCompanyImageSchema(db);
   installContactOutreachSchema(db);
   installFunnelTrackingSchema(db);
   installQualificationJobSchema(db);
