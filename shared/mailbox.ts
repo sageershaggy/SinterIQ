@@ -1,7 +1,8 @@
 export interface IncomingSettings {
-  /** A mailbox belongs to exactly one project. */
+  /** A mailbox belongs to one project and one brand. */
   project_id: number;
-  /** Other projects polling this same inbox; each would ingest its own copy of every message. */
+  mailbox_id?: number;
+  /** Other mailboxes polling this same inbox; each ingests its own copy of every message. */
   shared_with: string[];
   host: string;
   username: string;
@@ -11,6 +12,44 @@ export interface IncomingSettings {
   revision: number;
   last_sync: string;
   last_error: string;
+}
+export interface MailboxIncomingPublic {
+  host: string;
+  username: string;
+  folder: string;
+  enabled: boolean;
+  has_password: boolean;
+  last_sync: string;
+  last_error: string;
+  shared_with: string[];
+}
+export interface MailboxPublic {
+  id: number;
+  project_id: number;
+  project_name?: string;
+  brand_id: number;
+  brand_name: string;
+  brand_colour?: string;
+  owner: { id: number; name: string } | null;
+  active: boolean;
+  from_name: string;
+  from_email: string;
+  reply_to: string;
+  copy_to: string;
+  signature: string;
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  has_password: boolean;
+  configured: boolean;
+  warning?: string;
+  incoming: MailboxIncomingPublic;
+  revision: number;
+}
+export interface ProjectMailSettings {
+  booking_link: string;
+  outreach_proof: string;
 }
 export const replyCategories = [
   'INTERESTED',

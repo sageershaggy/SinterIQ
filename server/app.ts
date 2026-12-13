@@ -15,6 +15,7 @@ import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
+import { installMailboxes } from './mailboxes';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -1032,6 +1033,7 @@ export function createApp(options: {
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
   );
+  installMailboxes(app, { db, secrets, getProject, deliver, mailbox, mailLimit, single });
   const readUpload = pool(
     3,
     'Your previous document is still being read. Upload the next one when it has finished.',
@@ -3398,11 +3400,12 @@ export function createApp(options: {
       status: savedSetup ? readStatus(db, current) : null,
     });
   });
-  /** Every project sends from its own mailbox, so these routes are project-scoped. */
+  // Deprecated aliases for the project's primary mailbox (lowest id); remove in Phase 6.
   app.get('/api/projects/:projectId/mailbox/email', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(publicEmailSettings(getEmailConfig(db, secrets, project.id)));
   });
+  // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
   app.put('/api/projects/:projectId/mailbox/email', adminOnly, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = emailSettingsSchema.parse(req.body);
@@ -3430,30 +3433,35 @@ export function createApp(options: {
     if (input.host && !input.from_email)
       throw new HttpError(400, 'A sender address is required — recipients must see who sent it.');
     db.transaction(() => {
-      saveEmailConfig(db, project.id, {
-        host: input.host,
-        port: input.port,
-        secure: input.secure,
-        username: input.username,
-        from_name: input.from_name,
-        from_email: input.from_email,
-        reply_to: input.reply_to,
-        copy_to: input.copy_to,
-        signature: input.signature,
-        booking_link: input.booking_link,
-        outreach_proof: input.outreach_proof,
-        // Undefined keeps the stored secret; null clears it.
-        password: input.clear_password
-          ? null
-          : input.password
-            ? secrets.encrypt(input.password)
-            : undefined,
-      });
+      saveEmailConfig(
+        db,
+        project.id,
+        {
+          host: input.host,
+          port: input.port,
+          secure: input.secure,
+          username: input.username,
+          from_name: input.from_name,
+          from_email: input.from_email,
+          reply_to: input.reply_to,
+          copy_to: input.copy_to,
+          signature: input.signature,
+          booking_link: input.booking_link,
+          outreach_proof: input.outreach_proof,
+          // Undefined keeps the stored secret; null clears it.
+          password: input.clear_password
+            ? null
+            : input.password
+              ? secrets.encrypt(input.password)
+              : undefined,
+        },
+        req.user.name,
+      );
       audit(db, project.id, req.user.name, 'settings.email_updated', 'Project mailbox updated.');
     })();
     res.json(publicEmailSettings(getEmailConfig(db, secrets, project.id)));
   });
-  /** Sends to the project's own sender address, so setup is proven before any lead is mailed. */
+  // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
   app.post(
     '/api/projects/:projectId/mailbox/email/test',
     adminOnly,

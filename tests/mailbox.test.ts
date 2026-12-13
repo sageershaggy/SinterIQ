@@ -8,7 +8,7 @@ import { createApp, getProject } from '../server/app';
 import { hash, openDatabase } from '../server/database';
 import { getEmailConfig, type Send, type SmtpConfig } from '../server/email';
 import { createMailbox } from '../server/mailbox';
-import { adoptWorkspaceMailbox } from '../server/mailbox-schema';
+import { adoptWorkspaceMailbox, migrateToMailboxes } from '../server/mailbox-schema';
 import {
   parseReceived,
   readInbox,
@@ -216,7 +216,7 @@ test('incoming credentials are encrypted, disabled by default, revision protecte
     assert.ok(!current.text.includes(settings.password));
     // The mailbox lives on the project now; the old workspace singleton is not written at all.
     const stored = f.db
-      .prepare('SELECT imap_password FROM project_mailboxes WHERE project_id=?')
+      .prepare('SELECT imap_password FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1')
       .get(f.project.id) as { imap_password: string };
     assert.ok(stored.imap_password.startsWith('enc:v1:'));
     assert.ok(!stored.imap_password.includes(settings.password));
@@ -519,7 +519,7 @@ test('a second project mailbox is saved beside the first one, never over it', as
     const secret = () =>
       (
         f.db
-          .prepare('SELECT smtp_password FROM project_mailboxes WHERE project_id=?')
+          .prepare('SELECT smtp_password FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1')
           .get(f.project.id) as { smtp_password: string }
       ).smtp_password;
     const before = secret();
@@ -992,7 +992,7 @@ test('two projects on one inbox keep separate cursors and separate copies', asyn
     const second = await f.addProject('Sales project', 'Other customer', 'buyer@example.org');
     const cursor = (projectId: number) =>
       f.db
-        .prepare('SELECT uid_validity,last_uid FROM project_mailbox_cursors WHERE project_id=?')
+        .prepare('SELECT uid_validity,last_uid FROM mailbox_imap_cursors WHERE project_id=?')
         .get(projectId);
     await f.connect();
     f.setBatch({ uid_validity: '7', last_uid: 40, messages: [response(40)] });
@@ -1045,7 +1045,7 @@ test('repointing an inbox drops its resume point instead of reusing another acco
   try {
     const cursor = () =>
       f.db
-        .prepare('SELECT uid_validity,last_uid FROM project_mailbox_cursors WHERE project_id=?')
+        .prepare('SELECT uid_validity,last_uid FROM mailbox_imap_cursors WHERE project_id=?')
         .get(f.project.id);
     await f.connect();
     assert.equal((await f.sync()).body.received, 1);
@@ -1219,7 +1219,9 @@ test('adopting the workspace mailbox copies sending everywhere, polls the first 
     // starts from — legacy workspace rows, no project mailboxes — is rebuilt deliberately.
     const owner = (db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
     const later = project('Second project');
-    db.prepare("DELETE FROM meta WHERE key='project_mailboxes_v1'").run();
+    db.prepare("DELETE FROM meta WHERE key IN ('project_mailboxes_v1','mailboxes_v1')").run();
+    db.prepare('DELETE FROM mailboxes').run();
+    db.prepare('DELETE FROM mailbox_imap_cursors').run();
     db.prepare('DELETE FROM project_mailboxes').run();
     db.prepare('DELETE FROM project_mailbox_cursors').run();
     const smtpSecret = secrets.encrypt('fixture-only-legacy-smtp');
@@ -1260,6 +1262,7 @@ test('adopting the workspace mailbox copies sending everywhere, polls the first 
     ).run(stamp, stamp);
 
     adoptWorkspaceMailbox(db);
+    migrateToMailboxes(db);
 
     // Sending is copied to every project, ciphertext included, so no project stops sending.
     for (const id of [owner, later]) {
@@ -1334,9 +1337,10 @@ test('adopting the workspace mailbox copies sending everywhere, polls the first 
     // The guard makes a second pass a no-op, for both new projects and repointed mailboxes.
     const third = project('Third project');
     db.prepare(
-      "UPDATE project_mailboxes SET smtp_host='repointed.example.com' WHERE project_id=?",
+      "UPDATE mailboxes SET smtp_host='repointed.example.com' WHERE project_id=?",
     ).run(owner);
     adoptWorkspaceMailbox(db);
+    migrateToMailboxes(db);
     assert.equal(getEmailConfig(db, secrets, third).configured, false);
     assert.equal(
       (db.prepare('SELECT count(*) n FROM project_mailboxes').get() as { n: number }).n,
@@ -1443,11 +1447,14 @@ test('mail received before the split is not ingested again when UID validity rol
     ).run(legacyKey, '12', reply.uid);
     // Opening the database already ran adoption against an empty workspace, so undo its work
     // and let it run once more against the install just described.
-    db.prepare("DELETE FROM meta WHERE key='project_mailboxes_v1'").run();
+    db.prepare("DELETE FROM meta WHERE key IN ('project_mailboxes_v1','mailboxes_v1')").run();
+    db.prepare('DELETE FROM mailboxes').run();
+    db.prepare('DELETE FROM mailbox_imap_cursors').run();
     db.prepare('DELETE FROM project_mailboxes').run();
     db.prepare('DELETE FROM project_mailbox_cursors').run();
 
     adoptWorkspaceMailbox(db);
+    migrateToMailboxes(db);
 
     // Adoption hands this project the inbox, its resume point and the mail already received.
     assert.deepEqual(

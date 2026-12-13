@@ -105,6 +105,8 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
     projectId: number;
     leadId: number;
     actor: string;
+    sentByAccountId?: number | null;
+    kind?: 'outreach' | 'reply';
     config: SmtpConfig;
     to: string;
     subject: string;
@@ -117,6 +119,9 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
   }) {
     const recipient = recipientKey(options.to);
     const key = options.deliveryKey || crypto.randomUUID();
+    const mailKind = options.kind ?? 'outreach';
+    const sentByAccountId = options.sentByAccountId ?? null;
+    const mailboxId = options.config.mailbox_id ?? null;
     const internetMessageId =
       '<' +
       crypto.randomUUID() +
@@ -128,8 +133,8 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
       throw new HttpError(400, 'Use a subject of 1–400 characters.');
     // from_email is recorded so history still says who sent it after a project's mailbox changes.
     const record = db.prepare(`INSERT INTO email_messages
-      (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,from_email)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`);
+      (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,from_email,mailbox_id,sent_by_account_id,kind)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     let pendingMessageId: number | undefined;
     const log = (status: 'SENT' | 'FAILED', error = '') => {
       if (
@@ -161,10 +166,14 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
           options.actor,
           now(),
           options.config.from_email,
+          mailboxId,
+          sentByAccountId,
+          mailKind,
         ).lastInsertRowid,
       );
     };
     let deliveryId: number;
+    let mailboxBrandId: number | undefined;
     try {
       const reservation = db.transaction(() => {
         if (db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key))
@@ -184,6 +193,16 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         // otherwise send one project's mail from another project's address.
         if (options.config.project_id !== options.projectId)
           throw new HttpError(500, 'The mailbox does not belong to this project.');
+        const mailboxRow =
+          mailboxId !== null
+            ? (db
+                .prepare('SELECT id, brand_id, active FROM mailboxes WHERE id=? AND project_id=?')
+                .get(mailboxId, options.projectId) as
+                | { id: number; brand_id: number; active: number }
+                | undefined)
+            : undefined;
+        if (!mailboxRow || !mailboxRow.active)
+          throw new HttpError(500, 'The mailbox does not belong to this project.');
         assertAddress(options.config.from_email, 'Sender');
         assertAddress(options.config.reply_to || options.config.from_email, 'Reply-to');
         if (options.config.copy_to) assertAddress(options.config.copy_to, 'Copy address');
@@ -195,14 +214,21 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
           throw new HttpError(409, 'A message is already being sent to this recipient.');
         options.beforeSend?.();
         assertStageOpen(db, options.projectId, options.leadId);
-        assertBrandMailboxAndFix(db, options.projectId, options.leadId);
+        assertBrandMailboxAndFix(
+          db,
+          options.projectId,
+          options.leadId,
+          mailboxRow.brand_id,
+          mailKind,
+        );
         const id = Number(
           db
             .prepare(
               `INSERT INTO email_deliveries
-          (delivery_key,project_id,lead_id,recipient,status,started_at) VALUES (?,?,?,?,'SENDING',?)`,
+          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id) VALUES (?,?,?,?,'SENDING',?,?)`,
             )
-            .run(key, options.projectId, options.leadId, recipient, Date.now()).lastInsertRowid,
+            .run(key, options.projectId, options.leadId, recipient, Date.now(), mailboxRow.id)
+            .lastInsertRowid,
         );
         const messageId = log(
           'FAILED',
@@ -215,10 +241,11 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         );
         for (const file of options.files || [])
           attach.run(messageId, file.fileId, file.cid ? 'inline' : 'attachment');
-        return { id, messageId };
+        return { id, messageId, brandId: mailboxRow.brand_id };
       })();
       deliveryId = reservation.id;
       pendingMessageId = reservation.messageId;
+      mailboxBrandId = reservation.brandId;
       db.prepare(
         'UPDATE email_messages SET internet_message_id=? WHERE project_id=? AND lead_id=? AND id=?',
       ).run(internetMessageId, options.projectId, options.leadId, pendingMessageId);
@@ -326,6 +353,11 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         `UPDATE leads SET outreach_status=CASE WHEN outreach_status='NOT_CONTACTED' THEN 'CONTACTED' ELSE outreach_status END
         WHERE id=? AND project_id=?`,
       ).run(options.leadId, options.projectId);
+      if (mailboxBrandId !== undefined) {
+        db.prepare(
+          'UPDATE leads SET brand_id=? WHERE id=? AND project_id=? AND brand_id IS NULL',
+        ).run(mailboxBrandId, options.leadId, options.projectId);
+      }
       advanceStage(db, { projectId: options.projectId, leadId: options.leadId, to: 'CONTACTED' });
       audit(
         db,

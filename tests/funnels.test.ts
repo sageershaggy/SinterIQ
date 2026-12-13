@@ -296,8 +296,8 @@ test('lead drafts and project templates persist before qualification without ove
     const restored = await f.req('get', url);
     assert.equal(restored.body.saved.revision, 1);
     assert.deepEqual(restored.body.saved.document.blocks, draft.blocks);
-    assert.equal(restored.body.mailbox.host, undefined);
-    assert.equal(restored.body.mailbox.username, undefined);
+    assert.equal(restored.body.mailbox?.host, undefined);
+    assert.equal(restored.body.mailbox?.username, undefined);
     assert.equal((await f.req('get', f.base + '/leads/' + lead.id)).body.status, 'UNREVIEWED');
     const template = {
       name: 'Project introduction',

@@ -3,6 +3,7 @@ import { text, requiredText, webUrl } from './validation';
 import type { Evidence, Lead, LeadServiceFit, Qualification } from '../shared/types';
 import type { DB } from './database';
 import { latestAcceptedSignal } from './signals';
+import { getProjectMailSettings } from './email';
 
 /**
  * A typed block model, rendered server-side into email-safe HTML.
@@ -205,9 +206,7 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
 export function mergeContext(db: DB, lead: Lead, senderName: string): MergeContext {
   const signal = latestAcceptedSignal(db, lead.project_id, lead.id);
   const qual = currentQualificationContext(db, lead);
-  const mailbox = db
-    .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
-    .get(lead.project_id) as { booking_link?: string } | undefined;
+  const mailbox = getProjectMailSettings(db, lead.project_id);
   return {
     company: lead.name,
     contact_name: lead.contact_name,

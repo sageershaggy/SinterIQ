@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Inbox,
   Send,
@@ -8,15 +8,26 @@ import {
   Settings,
   ArrowUpRight,
   Mail,
+  Pencil,
+  Plus,
+  Power,
 } from 'lucide-react';
-import type { MailFolder, MailPage, MailRow } from '../shared/mailbox';
+import type {
+  MailFolder,
+  MailPage,
+  MailRow,
+  MailboxPublic,
+  ProjectMailSettings,
+} from '../shared/mailbox';
 import type { Lead, Project } from '../shared/types';
 import { api, json, label } from './api';
 import { Alert, Badge, Empty, Spinner } from './ui';
 import { leadLink } from './navigation';
 import { ReplyForm } from './IncomingReplies';
 import { MailboxSettings } from './MailboxSettings';
-import { MailboxStatus } from './MailboxStatus';
+import { mailboxStatusBadge } from './MailboxesSettings';
+import './BrandPanel.css';
+import './MailboxesSettings.css';
 
 const folders = [
   { id: 'inbox', title: 'Inbox', icon: Inbox },
@@ -24,6 +35,7 @@ const folders = [
   { id: 'sent', title: 'Sent', icon: Send },
   { id: 'drafts', title: 'My drafts', icon: FileEdit },
 ] as const;
+
 export default function Mailbox({
   project,
   notify,
@@ -32,21 +44,58 @@ export default function Mailbox({
   notify: (message: string) => void;
 }) {
   const base = '/projects/' + project.id + '/mailbox';
-  const [folder, setFolder] = useState<MailFolder>('inbox'),
-    [query, setQuery] = useState('');
-  const [page, setPage] = useState(1),
-    [data, setData] = useState<MailPage | null>(null);
-  const [selected, setSelected] = useState<MailRow | null>(null),
-    [refresh, setRefresh] = useState(0);
-  const [configuring, setConfiguring] = useState(false);
-  const [busy, setBusy] = useState(false),
-    [loading, setLoading] = useState(true),
-    [error, setError] = useState('');
+  const [folder, setFolder] = useState<MailFolder>('inbox');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<MailPage | null>(null);
+  const [selected, setSelected] = useState<MailRow | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [mailboxes, setMailboxes] = useState<MailboxPublic[]>([]);
+  const [mailboxesLoading, setMailboxesLoading] = useState(true);
+  const [filterMailboxId, setFilterMailboxId] = useState<number | null>(null);
+  const [editorMode, setEditorMode] = useState<'closed' | 'add' | number>('closed');
+  const [showDefaults, setShowDefaults] = useState(false);
+  const [defaults, setDefaults] = useState<ProjectMailSettings>({
+    booking_link: '',
+    outreach_proof: '',
+  });
+  const [savingDefaults, setSavingDefaults] = useState(false);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setMailboxesLoading(true);
+    Promise.all([
+      api<{ items: MailboxPublic[] }>(`/projects/${project.id}/mailboxes`),
+      api<ProjectMailSettings>(`/projects/${project.id}/mailbox/project`),
+    ])
+      .then(([listRes, projSettings]) => {
+        if (cancelled) return;
+        setMailboxes(listRes.items);
+        setDefaults(projSettings);
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setMailboxesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, refresh]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     const timer = setTimeout(() => {
-      api<MailPage>(`${base}?folder=${folder}&page=${page}&q=${encodeURIComponent(query)}`)
+      const mbParam = filterMailboxId !== null ? `&mailbox_id=${filterMailboxId}` : '';
+      api<MailPage>(
+        `${base}?folder=${folder}&page=${page}&q=${encodeURIComponent(query)}${mbParam}`,
+      )
         .then((result) => {
           if (!cancelled) {
             setData(result);
@@ -64,19 +113,13 @@ export default function Mailbox({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [base, folder, page, query, refresh]);
+  }, [base, folder, page, query, filterMailboxId, refresh]);
+
   useEffect(() => {
     const timer = setInterval(() => setRefresh((n) => n + 1), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const offered = useRef(false);
-  useEffect(() => {
-    // A project with no mailbox yet has nothing to read, so the first screen is the form
-    // that gives it one. Only offered once, so hiding it stays hidden.
-    if (!data || offered.current) return;
-    offered.current = true;
-    if (!data.outgoing_configured && !data.incoming.enabled) setConfiguring(true);
-  }, [data]);
+
   async function open(row: MailRow) {
     setSelected(row);
     setError('');
@@ -94,6 +137,53 @@ export default function Mailbox({
       }
     }
   }
+
+  async function toggleMailbox(mb: MailboxPublic) {
+    setTogglingId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${project.id}/mailboxes/${mb.id}`,
+        {
+          method: 'PUT',
+          body: json({ revision: mb.revision, active: !mb.active }),
+        },
+      );
+      setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      notify(updated.active ? 'Mailbox switched on.' : 'Mailbox switched off.');
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function saveDefaults(event: FormEvent) {
+    event.preventDefault();
+    setSavingDefaults(true);
+    setError('');
+    try {
+      const saved = await api<ProjectMailSettings>(`/projects/${project.id}/mailbox/project`, {
+        method: 'PUT',
+        body: json(defaults),
+      });
+      setDefaults(saved);
+      notify('Project email defaults saved.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingDefaults(false);
+    }
+  }
+
+  const enabledMailboxes = mailboxes.filter((m) => m.incoming.enabled);
+  const syncTargets =
+    filterMailboxId !== null
+      ? enabledMailboxes.filter((m) => m.id === filterMailboxId)
+      : enabledMailboxes;
+  const erroredMailboxes = mailboxes.filter((m) => m.incoming.enabled && m.incoming.last_error);
+
   const companyHref =
     selected?.project_id && selected.lead_id
       ? leadLink(
@@ -102,37 +192,64 @@ export default function Mailbox({
           selected.kind === 'queue' ? 'campaigns' : 'email',
         )
       : '';
+
   return (
     <>
       <div className="page-heading">
         <div>
           <span className="eyebrow">THIS PROJECT’S CONVERSATIONS</span>
           <h1>
-            Mailbox<span className="heading-dot">.</span>
+            Mailboxes<span className="heading-dot">.</span>
           </h1>
           <p>
-            Incoming messages, scheduled follow-ups and sent emails for {project.name}, connected to
-            each company.
+            Sending mailboxes, incoming replies, scheduled follow-ups and sent emails for{' '}
+            {project.name}.
           </p>
         </div>
         <div className="mail-heading-actions">
+          {editorMode !== 'closed' ? (
+            <button
+              className="button secondary"
+              onClick={() => setEditorMode('closed')}
+            >
+              <Inbox size={15} />
+              Back to messages
+            </button>
+          ) : (
+            <>
+              <button
+                className="button secondary"
+                aria-pressed={showDefaults}
+                onClick={() => setShowDefaults((current) => !current)}
+              >
+                <Settings size={15} />
+                Project defaults
+              </button>
+              <button
+                className="button primary"
+                onClick={() => setEditorMode('add')}
+              >
+                <Plus size={15} />
+                Add mailbox
+              </button>
+            </>
+          )}
           <button
             className="button secondary"
-            aria-pressed={configuring}
-            onClick={() => setConfiguring((current) => !current)}
-          >
-            {configuring ? <Inbox size={15} /> : <Settings size={15} />}
-            {configuring ? 'Back to messages' : 'Configure email'}
-          </button>
-          <button
-            className="button primary"
-            disabled={busy || !data?.incoming.enabled}
+            disabled={busy || syncTargets.length === 0}
             onClick={async () => {
               setBusy(true);
               setError('');
               try {
-                const result = await api<{ received: number }>(base + '/sync', { method: 'POST' });
-                notify(`Inbox synced · ${result.received} new messages`);
+                let totalReceived = 0;
+                for (const target of syncTargets) {
+                  const result = await api<{ received: number }>(
+                    `/projects/${project.id}/mailboxes/${target.id}/sync`,
+                    { method: 'POST' },
+                  );
+                  totalReceived += result.received;
+                }
+                notify(`Inbox synced · ${totalReceived} new messages`);
                 setRefresh((n) => n + 1);
               } catch (e) {
                 setError((e as Error).message);
@@ -145,229 +262,414 @@ export default function Mailbox({
           </button>
         </div>
       </div>
+
       {error && <Alert>{error}</Alert>}
-      {/* Which mailbox this project sends from and receives at, and what is still missing. */}
-      <MailboxStatus
-        project={project}
-        incoming={data?.incoming ?? null}
-        refresh={refresh}
-        onConfigure={configuring ? undefined : () => setConfiguring(true)}
-      />
-      {data?.incoming.last_error && !configuring && <Alert>{data.incoming.last_error}</Alert>}
-      {configuring ? (
+
+      {editorMode === 'closed' && erroredMailboxes.length > 0 && (
+        <Alert>
+          {erroredMailboxes
+            .map((m) => `${m.from_email || 'Mailbox #' + m.id}: ${m.incoming.last_error}`)
+            .join(' · ')}
+        </Alert>
+      )}
+
+      {showDefaults && editorMode === 'closed' && (
+        <section className="panel">
+          <div className="section-title">
+            <h2>
+              <Settings size={19} />
+              Project email defaults
+            </h2>
+          </div>
+          <p className="muted">
+            Shared across every mailbox in {project.name}.
+          </p>
+          <form className="form-stack" onSubmit={saveDefaults}>
+            <label>
+              Booking link (optional)
+              <input
+                type="url"
+                value={defaults.booking_link}
+                onChange={(e) => setDefaults({ ...defaults, booking_link: e.target.value })}
+                maxLength={2000}
+                placeholder="https://cal.com/your-team/intro"
+              />
+              <small>
+                Public https:// scheduling link exposed via {'{{booking_link}}'} and used by AI
+                outreach and reply drafts.
+              </small>
+            </label>
+            <label>
+              Proof for AI emails (optional)
+              <textarea
+                rows={4}
+                value={defaults.outreach_proof}
+                onChange={(e) => setDefaults({ ...defaults, outreach_proof: e.target.value })}
+                maxLength={3000}
+                placeholder="One per line: client type, what you did, result, timeframe."
+              />
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setShowDefaults(false)}
+              >
+                Close
+              </button>
+              <button className="button primary" disabled={savingDefaults}>
+                {savingDefaults ? <Spinner text="Saving…" /> : 'Save defaults'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {editorMode !== 'closed' ? (
         <MailboxSettings
           project={project}
+          mailboxId={editorMode === 'add' ? null : editorMode}
           notify={notify}
-          onSaved={() => setRefresh((n) => n + 1)}
+          onCancel={() => setEditorMode('closed')}
+          onSaved={(saved) => {
+            setRefresh((n) => n + 1);
+            if (editorMode === 'add' && saved) setEditorMode(saved.id);
+          }}
+          onDeleted={() => {
+            setEditorMode('closed');
+            setFilterMailboxId(null);
+            setRefresh((n) => n + 1);
+          }}
         />
       ) : (
-        <section className="mail-center">
-          <nav className="mail-folders" aria-label="Mailbox folders">
-            {folders.map((item) => (
+        <>
+          <section className="panel mailboxes-panel" aria-label={`Mailboxes for ${project.name}`}>
+            <div className="section-title">
+              <h2>
+                <Mail size={19} />
+                Mailboxes
+                <Badge value="ready">{mailboxes.length}</Badge>
+              </h2>
               <button
-                key={item.id}
-                aria-pressed={folder === item.id}
-                className={folder === item.id ? 'active' : ''}
-                onClick={() => {
-                  setFolder(item.id);
-                  setPage(1);
-                  setSelected(null);
-                  setData(null);
-                }}
+                type="button"
+                className="button secondary small"
+                onClick={() => setEditorMode('add')}
               >
-                <item.icon size={17} />
-                {item.title}
-                <span>{data?.counts[item.id] ?? '–'}</span>
+                <Plus size={14} />
+                Add mailbox
               </button>
-            ))}
-          </nav>
-          <div className="mail-content">
-            <div className="mail-list-toolbar">
-              <label className="visually-hidden" htmlFor="mail-search">
-                Search mailbox
-              </label>
-              <input
-                id="mail-search"
-                type="search"
-                placeholder="Search company, subject or email…"
-                value={query}
-                maxLength={200}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(1);
-                  setSelected(null);
-                }}
-              />
-              <span className="muted">{data?.total ?? 0} messages</span>
             </div>
-            {folder === 'outbox' && (
-              <p className="mail-folder-hint">
-                Scheduled campaigns and delivery attempts needing attention. An unknown delivery is
-                never retried automatically.
+            {mailboxesLoading && mailboxes.length === 0 ? (
+              <Spinner text="Loading mailboxes…" />
+            ) : mailboxes.length === 0 ? (
+              <p className="muted">
+                No mailboxes connected to {project.name} yet. Click Add mailbox to connect one.
               </p>
-            )}
-            {folder === 'drafts' && (
-              <p className="mail-folder-hint">
-                Your private saved drafts. Open a company to continue designing or send.
-              </p>
-            )}
-            <div className={'mail-split ' + (selected ? 'has-message' : '')}>
-              <div
-                className="mail-list"
-                aria-label={label(folder) + ' messages'}
-                aria-busy={loading}
-              >
-                {loading && !data ? (
-                  <Spinner text="Loading messages…" />
-                ) : data?.items.length ? (
-                  data.items.map((row) => (
-                    <button
-                      className={
-                        'mail-list-item ' +
-                        (selected?.id === row.id && selected.kind === row.kind ? 'selected' : '') +
-                        (row.status === 'UNREAD' ? ' unread' : '')
-                      }
-                      key={row.kind + row.id}
-                      onClick={() => open(row)}
-                    >
-                      <span className="mail-item-top">
-                        <strong>{row.company || row.address || 'Unknown sender'}</strong>
-                        <time>
-                          {new Date(row.timestamp).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                          })}
-                        </time>
-                      </span>
-                      <span className="mail-subject">{row.subject || 'Untitled draft'}</span>
-                      <span className="mail-item-bottom">
-                        <span>{row.address}</span>
-                        <span>{label(row.status)}</span>
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <Empty
-                    icon={<Inbox size={25} />}
-                    title={
-                      query
-                        ? 'No matching messages'
-                        : folder === 'inbox' && !data?.incoming.enabled
-                          ? 'Connect this project’s inbox'
-                          : 'No messages here yet'
-                    }
-                    action={
-                      !query && folder === 'inbox' && !data?.incoming.enabled ? (
-                        <button className="button secondary" onClick={() => setConfiguring(true)}>
-                          <Settings size={15} /> Configure email
-                        </button>
-                      ) : undefined
-                    }
-                  >
-                    {folder === 'inbox'
-                      ? `Connect the inbox for ${project.name} in its mailbox settings, then sync it. Only mail this project receives appears here.`
-                      : `Emails and campaigns for leads in ${project.name} will appear here.`}
-                  </Empty>
-                )}
-                <div className="mail-pagination">
-                  <button
-                    className="button secondary small"
-                    disabled={page === 1 || loading}
-                    onClick={() => {
-                      setPage((n) => n - 1);
-                      setSelected(null);
-                    }}
-                  >
-                    Previous
-                  </button>
-                  <span>Page {page}</span>
-                  <button
-                    className="button secondary small"
-                    disabled={!data || page * 30 >= data.total || loading}
-                    onClick={() => {
-                      setPage((n) => n + 1);
-                      setSelected(null);
-                    }}
-                  >
-                    Next
-                  </button>
-                </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="mailboxes-table">
+                  <thead>
+                    <tr>
+                      <th>Mailbox</th>
+                      <th>Owner</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mailboxes.map((mb) => {
+                      const status = mailboxStatusBadge(mb);
+                      return (
+                        <tr key={mb.id}>
+                          <td>
+                            <div className="mailboxes-address-cell">
+                              <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
+                              <div className="mailboxes-sub">
+                                <span
+                                  className="brand-chip"
+                                  style={
+                                    {
+                                      '--brand-colour': mb.brand_colour || '#2f6f4e',
+                                    } as CSSProperties
+                                  }
+                                >
+                                  <span className="brand-chip-dot" aria-hidden="true" />
+                                  {mb.brand_name}
+                                </span>
+                                {mb.incoming.enabled && <span>Inbox connected</span>}
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            {mb.owner ? mb.owner.name : <span className="muted">Shared</span>}
+                          </td>
+                          <td>
+                            <Badge value={status.value}>{status.label}</Badge>
+                          </td>
+                          <td>
+                            <div className="mailboxes-actions">
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() => setEditorMode(mb.id)}
+                              >
+                                <Pencil size={14} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={togglingId === mb.id}
+                                onClick={() => void toggleMailbox(mb)}
+                              >
+                                <Power size={14} />
+                                {mb.active ? 'Switch off' : 'Switch on'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <article className="mail-reader" aria-label="Message details">
-                {!selected ? (
-                  <div className="mail-reader-empty">
-                    <Mail size={32} />
-                    <h3>Every {project.name} conversation, in one place</h3>
-                    <p>Choose a message to read it or open its company.</p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="mail-reader-actions">
-                      <button className="text-button" onClick={() => setSelected(null)}>
-                        Back to messages
-                      </button>
-                      <Badge value={selected.status === 'SENT' ? 'ready' : 'draft'}>
-                        {label(selected.status)}
-                      </Badge>
-                    </div>
-                    <h2>{selected.subject || 'Untitled draft'}</h2>
-                    <p className="muted">
-                      {selected.kind === 'incoming' ? 'From' : 'To'}: {selected.address}
-                      <br />
-                      {new Date(selected.timestamp).toLocaleString()}
-                    </p>
-                    {companyHref && (
-                      <a className="button secondary small" href={companyHref}>
-                        <ArrowUpRight size={14} />
-                        {selected.kind === 'draft'
-                          ? 'Continue draft'
-                          : selected.kind === 'queue'
-                            ? 'Open campaign'
-                            : 'Open company & templates'}
-                      </a>
-                    )}
-                    <div className="mail-message-body preserve-text">
-                      {selected.body ||
-                        (selected.kind === 'queue'
-                          ? 'This campaign message is waiting for its scheduled send time and an active campaign.'
-                          : selected.kind === 'draft'
-                            ? 'Open the draft to see its designed preview and continue editing.'
-                            : 'No text preview available.')}
-                    </div>
-                    {selected.notice && <Alert>{selected.notice}</Alert>}
-                    {selected.kind === 'incoming' &&
-                      (selected.project_id && selected.lead_id ? (
-                        <ReplyForm
-                          key={selected.id}
-                          base={`/projects/${selected.project_id}/leads/${selected.lead_id}`}
-                          message={{
-                            id: selected.id,
-                            from_email: selected.address,
-                            subject: selected.subject,
-                          }}
-                          onSent={() => {
-                            setRefresh((n) => n + 1);
-                            notify('Reply sent.');
-                          }}
-                        />
-                      ) : (
-                        <LinkMessage
-                          key={selected.id}
-                          project={project}
-                          message={selected}
-                          onLinked={() => {
-                            setSelected(null);
-                            setRefresh((n) => n + 1);
-                            notify('Message linked to the company.');
-                          }}
-                        />
-                      ))}
-                  </>
+            )}
+          </section>
+
+          <section className="mail-center">
+            <nav className="mail-folders" aria-label="Mailbox folders">
+              {folders.map((item) => (
+                <button
+                  key={item.id}
+                  aria-pressed={folder === item.id}
+                  className={folder === item.id ? 'active' : ''}
+                  onClick={() => {
+                    setFolder(item.id);
+                    setPage(1);
+                    setSelected(null);
+                    setData(null);
+                  }}
+                >
+                  <item.icon size={17} />
+                  {item.title}
+                  <span>{data?.counts[item.id] ?? '–'}</span>
+                </button>
+              ))}
+            </nav>
+            <div className="mail-content">
+              <div className="mail-list-toolbar">
+                <label className="visually-hidden" htmlFor="mail-search">
+                  Search mailbox
+                </label>
+                <input
+                  id="mail-search"
+                  type="search"
+                  placeholder="Search company, subject or email…"
+                  value={query}
+                  maxLength={200}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(1);
+                    setSelected(null);
+                  }}
+                />
+                {mailboxes.length > 1 && folder !== 'drafts' && (
+                  <select
+                    aria-label="Filter by mailbox"
+                    value={filterMailboxId === null ? '' : String(filterMailboxId)}
+                    onChange={(e) => {
+                      setFilterMailboxId(e.target.value ? Number(e.target.value) : null);
+                      setPage(1);
+                      setSelected(null);
+                    }}
+                  >
+                    <option value="">All mailboxes</option>
+                    {mailboxes.map((mb) => (
+                      <option key={mb.id} value={mb.id}>
+                        {mb.from_email || `Mailbox #${mb.id}`} ({mb.brand_name})
+                      </option>
+                    ))}
+                  </select>
                 )}
-              </article>
+                <span className="muted">{data?.total ?? 0} messages</span>
+              </div>
+              {folder === 'outbox' && (
+                <p className="mail-folder-hint">
+                  Scheduled campaigns and delivery attempts needing attention. An unknown delivery
+                  is never retried automatically.
+                </p>
+              )}
+              {folder === 'drafts' && (
+                <p className="mail-folder-hint">
+                  Your private saved drafts. Open a company to continue designing or send.
+                </p>
+              )}
+              <div className={'mail-split ' + (selected ? 'has-message' : '')}>
+                <div
+                  className="mail-list"
+                  aria-label={label(folder) + ' messages'}
+                  aria-busy={loading}
+                >
+                  {loading && !data ? (
+                    <Spinner text="Loading messages…" />
+                  ) : data?.items.length ? (
+                    data.items.map((row) => (
+                      <button
+                        className={
+                          'mail-list-item ' +
+                          (selected?.id === row.id && selected.kind === row.kind
+                            ? 'selected'
+                            : '') +
+                          (row.status === 'UNREAD' ? ' unread' : '')
+                        }
+                        key={row.kind + row.id}
+                        onClick={() => open(row)}
+                      >
+                        <span className="mail-item-top">
+                          <strong>{row.company || row.address || 'Unknown sender'}</strong>
+                          <time>
+                            {new Date(row.timestamp).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
+                          </time>
+                        </span>
+                        <span className="mail-subject">{row.subject || 'Untitled draft'}</span>
+                        <span className="mail-item-bottom">
+                          <span>{row.address}</span>
+                          <span>{label(row.status)}</span>
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <Empty
+                      icon={<Inbox size={25} />}
+                      title={
+                        query
+                          ? 'No matching messages'
+                          : folder === 'inbox' && enabledMailboxes.length === 0
+                            ? 'Connect a mailbox inbox'
+                            : 'No messages here yet'
+                      }
+                      action={
+                        !query && folder === 'inbox' && enabledMailboxes.length === 0 ? (
+                          <button
+                            className="button secondary"
+                            onClick={() =>
+                              setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')
+                            }
+                          >
+                            <Settings size={15} />{' '}
+                            {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
+                          </button>
+                        ) : undefined
+                      }
+                    >
+                      {folder === 'inbox'
+                        ? `Connect an inbox on a mailbox for ${project.name}, then sync it. Only mail this project receives appears here.`
+                        : `Emails and campaigns for leads in ${project.name} will appear here.`}
+                    </Empty>
+                  )}
+                  <div className="mail-pagination">
+                    <button
+                      className="button secondary small"
+                      disabled={page === 1 || loading}
+                      onClick={() => {
+                        setPage((n) => n - 1);
+                        setSelected(null);
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <span>Page {page}</span>
+                    <button
+                      className="button secondary small"
+                      disabled={!data || page * 30 >= data.total || loading}
+                      onClick={() => {
+                        setPage((n) => n + 1);
+                        setSelected(null);
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+                <article className="mail-reader" aria-label="Message details">
+                  {!selected ? (
+                    <div className="mail-reader-empty">
+                      <Mail size={32} />
+                      <h3>Every {project.name} conversation, in one place</h3>
+                      <p>Choose a message to read it or open its company.</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mail-reader-actions">
+                        <button className="text-button" onClick={() => setSelected(null)}>
+                          Back to messages
+                        </button>
+                        <Badge value={selected.status === 'SENT' ? 'ready' : 'draft'}>
+                          {label(selected.status)}
+                        </Badge>
+                      </div>
+                      <h2>{selected.subject || 'Untitled draft'}</h2>
+                      <p className="muted">
+                        {selected.kind === 'incoming' ? 'From' : 'To'}: {selected.address}
+                        <br />
+                        {new Date(selected.timestamp).toLocaleString()}
+                      </p>
+                      {companyHref && (
+                        <a className="button secondary small" href={companyHref}>
+                          <ArrowUpRight size={14} />
+                          {selected.kind === 'draft'
+                            ? 'Continue draft'
+                            : selected.kind === 'queue'
+                              ? 'Open campaign'
+                              : 'Open company & templates'}
+                        </a>
+                      )}
+                      <div className="mail-message-body preserve-text">
+                        {selected.body ||
+                          (selected.kind === 'queue'
+                            ? 'This campaign message is waiting for its scheduled send time and an active campaign.'
+                            : selected.kind === 'draft'
+                              ? 'Open the draft to see its designed preview and continue editing.'
+                              : 'No text preview available.')}
+                      </div>
+                      {selected.notice && <Alert>{selected.notice}</Alert>}
+                      {selected.kind === 'incoming' &&
+                        (selected.project_id && selected.lead_id ? (
+                          <ReplyForm
+                            key={selected.id}
+                            base={`/projects/${selected.project_id}/leads/${selected.lead_id}`}
+                            message={{
+                              id: selected.id,
+                              from_email: selected.address,
+                              subject: selected.subject,
+                            }}
+                            onSent={() => {
+                              setRefresh((n) => n + 1);
+                              notify('Reply sent.');
+                            }}
+                          />
+                        ) : (
+                          <LinkMessage
+                            key={selected.id}
+                            project={project}
+                            message={selected}
+                            onLinked={() => {
+                              setSelected(null);
+                              setRefresh((n) => n + 1);
+                              notify('Message linked to the company.');
+                            }}
+                          />
+                        ))}
+                    </>
+                  )}
+                </article>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </>
       )}
     </>
   );
@@ -389,7 +691,6 @@ function LinkMessage({
     [error, setError] = useState('');
   useEffect(() => {
     let cancelled = false;
-    // A narrower search can drop the chosen company, so the selection resets with the list.
     setLeadId('');
     const timer = setTimeout(() => {
       api<{ leads: Lead[] }>(
