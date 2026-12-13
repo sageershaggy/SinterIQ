@@ -127,12 +127,14 @@ test('qualification totals include repair calls, with project-scoped usage and n
     runs: 1,
     input_tokens: 2400,
     output_tokens: 600,
+    by_feature: [],
   });
   await usage(admin, unmetered, '').expect(200, {
     days: 30,
     runs: 1,
     input_tokens: 0,
     output_tokens: 0,
+    by_feature: [],
   });
 
   const password = 'Disposable-usage-researcher-2026';
@@ -162,6 +164,7 @@ test('qualification totals include repair calls, with project-scoped usage and n
     runs: 1,
     input_tokens: 2400,
     output_tokens: 600,
+    by_feature: [],
   });
   db.prepare('UPDATE qualification_runs SET created_at=? WHERE project_id=? AND lead_id=?').run(
     new Date(Date.now() - 2 * 86_400_000).toISOString(),
@@ -173,5 +176,6 @@ test('qualification totals include repair calls, with project-scoped usage and n
     runs: 0,
     input_tokens: 0,
     output_tokens: 0,
+    by_feature: [],
   });
 });

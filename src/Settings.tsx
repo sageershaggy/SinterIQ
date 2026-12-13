@@ -20,6 +20,7 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
 import { QualifySettings } from './QualifySettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
@@ -521,6 +522,7 @@ export default function Settings({
             </section>
           )}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
+          {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
