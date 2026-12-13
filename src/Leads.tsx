@@ -90,6 +90,13 @@ import {
 } from './LeadFilters';
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
 import { AssignDialog } from './AssignDialog';
+import {
+  canGiveToSales,
+  GiveToSalesDialog,
+  WithSalesPanel,
+  type HandoffOrigin,
+} from './GiveToSales';
+import type { Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -228,6 +235,7 @@ export default function Leads({
     [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED'>(''),
     [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
     [assigning, setAssigning] = useState<number[] | null>(null),
+    [givingLead, setGivingLead] = useState<Lead | null>(null),
     [enrolling, setEnrolling] = useState(false),
     [batchDrafting, setBatchDrafting] = useState(false),
     [matchingApollo, setMatchingApollo] = useState(false);
@@ -1202,6 +1210,17 @@ export default function Leads({
                                 <Mail size={14} />
                                 Email
                               </button>
+                              {lead.stage === 'REPLIED' && canGiveToSales(lead, user) && (
+                                <button
+                                  type="button"
+                                  className="button small primary"
+                                  disabled={!!busy}
+                                  onClick={() => setGivingLead(lead)}
+                                >
+                                  <ArrowRight size={14} />
+                                  Give to Sales
+                                </button>
+                              )}
                               {!isAdmin && lead.assigned_to === null && (
                                 <button
                                   type="button"
@@ -1269,6 +1288,19 @@ export default function Leads({
               setEnrolling(false);
               reload();
               notify(message);
+            }}
+          />
+        )}
+        {givingLead && (
+          <GiveToSalesDialog
+            projectId={project.id}
+            lead={givingLead}
+            origin={null}
+            onClose={() => setGivingLead(null)}
+            onGiven={(_handoff, toast) => {
+              setGivingLead(null);
+              reload();
+              notify(toast);
             }}
           />
         )}
@@ -1598,6 +1630,13 @@ function LeadDetail({
     [decision, setDecision] = useState<Decision>('NEEDS_REVIEW'),
     [reviewNotes, setReviewNotes] = useState('');
   const [enrolling, setEnrolling] = useState(false);
+  const [givingToSales, setGivingToSales] = useState<{
+    origin: HandoffOrigin;
+    fromStage?: Stage;
+  } | null>(null);
+  const [focusReplyId, setFocusReplyId] = useState<number | null>(null);
+  const [focusCallId, setFocusCallId] = useState<number | null>(null);
+  const canGive = lead ? canGiveToSales(lead, user) : false;
   const [researching, setResearching] = useState(false),
     [research, setResearch] = useState<ResearchOutcome | null>(null),
     // What follows a research pass: the qualification it feeds, or why that has to wait.
@@ -1801,6 +1840,7 @@ function LeadDetail({
         onResearch={isSales ? undefined : () => void researchLead()}
         onQualify={isSales ? undefined : ready ? () => void qualifyLead() : onTraining}
         onEmail={isSales ? undefined : openEmailComposer}
+        onGiveToSales={canGive ? () => setGivingToSales({ origin: null }) : undefined}
         canExport={!isSales}
       >
         {lead && (
@@ -1922,6 +1962,19 @@ function LeadDetail({
               </div>
               {activeTab === 'overview' && (
                 <>
+                  {lead.handoff && (
+                    <WithSalesPanel
+                      handoff={lead.handoff}
+                      onOpenReply={(messageId) => {
+                        setFocusReplyId(messageId);
+                        setTab('email');
+                      }}
+                      onOpenCall={(callId) => {
+                        setFocusCallId(callId);
+                        setTab('calls');
+                      }}
+                    />
+                  )}
                   <BrandPanel
                     base={base}
                     lead={lead}
@@ -2249,6 +2302,15 @@ function LeadDetail({
                   <IncomingReplies
                     base={base}
                     readOnly={isSales}
+                    highlightMessageId={focusReplyId}
+                    onGiveToSales={
+                      canGive
+                        ? (message) =>
+                            setGivingToSales({
+                              origin: { kind: 'reply', id: message.id, text: message.body },
+                            })
+                        : undefined
+                    }
                     onSent={() => {
                       setRefresh((n) => n + 1);
                       onChange();
@@ -2266,8 +2328,21 @@ function LeadDetail({
                   projectId={project.id}
                   lead={lead}
                   calls={lead.calls || []}
+                  highlightCallId={focusCallId}
                   onOpenCheck={() => setTab('reasoning')}
-                  onSaved={() => {
+                  onGiveToSales={
+                    canGive
+                      ? ({ callId, notes, stage }) =>
+                          setGivingToSales({
+                            origin: callId ? { kind: 'call', id: callId, text: notes } : null,
+                            fromStage: stage,
+                          })
+                      : undefined
+                  }
+                  onSaved={(row) => {
+                    if (row?.stage) {
+                      setLead((current) => (current ? { ...current, stage: row.stage } : current));
+                    }
                     setRefresh((n) => n + 1);
                     onChange();
                     notify('Call status saved to the call history.');
@@ -2359,6 +2434,22 @@ function LeadDetail({
           </>
         )}
       </div>
+      {givingToSales && lead && (
+        <GiveToSalesDialog
+          projectId={project.id}
+          lead={lead}
+          origin={givingToSales.origin}
+          fromStage={givingToSales.fromStage}
+          onClose={() => setGivingToSales(null)}
+          onGiven={(handoff, toast) => {
+            setGivingToSales(null);
+            setLead((current) => (current ? { ...current, handoff } : current));
+            setRefresh((n) => n + 1);
+            onChange();
+            notify(toast);
+          }}
+        />
+      )}
       {enrolling && (
         <EnrollmentPicker
           projectId={project.id}

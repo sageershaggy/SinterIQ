@@ -1395,3 +1395,104 @@ test('project lead brand route answers 404 for a project the caller cannot reach
   });
   assert.equal(res.status, 404, res.text);
 });
+
+test('handoff access: GET handoff is 200 for Sales member, POST handoff & GET sales-people are 403 for Sales, all three are 404 outside the project', async () => {
+  const f = await systemEmailFixture();
+  const openProject = (await f.admin('post', '/projects', { name: 'Handoff Open Project' })).body as {
+    id: number;
+  };
+  const hiddenProject = (await f.admin('post', '/projects', { name: 'Handoff Hidden Project' }))
+    .body as { id: number };
+  const openLead = (
+    await f.admin('post', `/projects/${openProject.id}/leads`, { name: 'Open Co' })
+  ).body as { id: number };
+  const hiddenLead = (
+    await f.admin('post', `/projects/${hiddenProject.id}/leads`, { name: 'Hidden Co' })
+  ).body as { id: number };
+
+  const salesCreated = await f.admin('post', '/users', {
+    name: 'Team Sales',
+    username: 'team-sales-handoff',
+    password: 'Disposable-sales-handoff-2026',
+    role: 'sales',
+  });
+  assert.equal(salesCreated.status, 201, salesCreated.text);
+  assert.equal(
+    (
+      await f.admin('put', `/users/${salesCreated.body.id}/projects`, {
+        project_ids: [openProject.id],
+      })
+    ).status,
+    200,
+  );
+
+  const salesAgent = request.agent(f.app);
+  const login = await salesAgent
+    .post('/api/auth/login')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'team-sales-handoff', password: 'Disposable-sales-handoff-2026' });
+  assert.equal(login.status, 200, login.text);
+  const sales = (method: 'get' | 'post', url: string, body?: object) => {
+    const r = salesAgent[method]('/api' + url)
+      .set('Host', 'team.example.com')
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', login.body.csrf_token);
+    return body === undefined ? r : r.send(body);
+  };
+
+  // Sales member of openProject: GET handoff -> 200 (allowlisted), POST handoff & GET sales-people -> 403.
+  const gotNull = await sales('get', `/projects/${openProject.id}/leads/${openLead.id}/handoff`);
+  assert.equal(gotNull.status, 200, gotNull.text);
+  assert.equal(gotNull.body, null);
+
+  assert.equal(
+    (
+      await sales('post', `/projects/${openProject.id}/leads/${openLead.id}/handoff`, {
+        note: 'Sales cannot give.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await sales('get', `/projects/${openProject.id}/sales-people`)).status, 403);
+
+  // Outside the project: Sales gets 404 on allowlisted GET handoff (and 403 on unlisted POST/sales-people);
+  // an unassigned BDA gets 404 on all three so project membership cannot be probed.
+  assert.equal(
+    (await sales('get', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`)).status,
+    404,
+  );
+  assert.equal(
+    (
+      await sales('post', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`, {
+        note: 'Hidden.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await sales('get', `/projects/${hiddenProject.id}/sales-people`)).status, 403);
+
+  assert.equal(
+    (await f.researcher('get', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`))
+      .status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${hiddenProject.id}/leads/${hiddenLead.id}/handoff`, {
+        note: 'Hidden.',
+        from_stage: 'NEW',
+        from: null,
+        to: null,
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await f.researcher('get', `/projects/${hiddenProject.id}/sales-people`)).status, 404);
+});

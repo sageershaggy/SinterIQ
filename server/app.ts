@@ -78,6 +78,7 @@ import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
+import { installHandoff, readHandoff } from './handoff';
 import { advanceStage, currentStage, markNotAFit, markQualified, stageSql } from './stages';
 import { redactContact, stageOpen } from './gate';
 import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
@@ -276,6 +277,9 @@ function serializeLeadBase(
       ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
       : {}),
     list_data: storedListData(row.list_data),
+    ...('has_handoff' in row
+      ? { has_handoff: Boolean((row as { has_handoff?: unknown }).has_handoff) }
+      : {}),
     ...('quick_raw' in row
       ? {
           quick: readQuickSummary((row as { quick_raw?: unknown }).quick_raw, row, project),
@@ -600,6 +604,7 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
+  installHandoff(app, db, getProject);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -1454,7 +1459,7 @@ export function createApp(options: {
       .prepare(
         'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
           stageSql +
-          ') stage,' +
+          ') stage,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
           quickSummarySql +
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -2115,6 +2120,7 @@ export function createApp(options: {
         )
         .all(lead.id, project.id),
       ...leadCrm(db, project.id, lead.id, req.user),
+      handoff: readHandoff(db, project.id, lead.id),
       emails: db
         .prepare(
           'SELECT * FROM email_messages WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',

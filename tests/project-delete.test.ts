@@ -312,8 +312,16 @@ function seed(db: DB, projectId: number, accountId: number, tag: string) {
       projectId,
       at,
     );
-  received(1, true);
+  const linkedMsg = received(1, true);
   received(2, false);
+  insert(
+    "INSERT INTO sales_handoffs (project_id,lead_id,note,source,incoming_message_id,requested_owner_id,owner_id,given_by_id,given_by,given_at) VALUES (?,?,'Interested in a demo.','REPLY',?,NULL,NULL,?,'QA',?)",
+    projectId,
+    lead,
+    linkedMsg,
+    accountId,
+    at,
+  );
   // Updates feeds.
   insert(
     "INSERT INTO notifications (account_id,project_id,lead_id,kind,title,created_at) VALUES (?,?,?,'email','New reply',?)",

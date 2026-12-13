@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
+  ArrowRight,
   ArrowUpRight,
   Factory,
   Globe,
@@ -244,6 +245,7 @@ export function LeadHeader({
   onResearch,
   onQualify,
   onEmail,
+  onGiveToSales,
   canExport = true,
   children,
 }: {
@@ -258,12 +260,15 @@ export function LeadHeader({
   onResearch?: () => void;
   onQualify?: () => void;
   onEmail?: () => void;
+  onGiveToSales?: () => void;
   canExport?: boolean;
   children?: ReactNode;
 }) {
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
-  const showActions = Boolean(onEmail || onQualify || onResearch || onEdit || (lead && canExport));
+  const showActions = Boolean(
+    onEmail || onGiveToSales || onQualify || onResearch || onEdit || (lead && canExport),
+  );
   return (
     // The header is the container its layout answers to, so the score panel sits beside the
     // company at any width that leaves room for it, whatever the sidebar is doing.
@@ -315,6 +320,17 @@ export function LeadHeader({
           )}
           {showActions && (
             <div className="lead-header-actions">
+              {onGiveToSales && (
+                <button
+                  type="button"
+                  className={lead?.stage === 'REPLIED' ? 'button primary' : 'button secondary'}
+                  onClick={onGiveToSales}
+                  disabled={!lead || busy || researching}
+                >
+                  <ArrowRight size={16} />
+                  Give to Sales
+                </button>
+              )}
               {onEmail && (
                 <button
                   type="button"

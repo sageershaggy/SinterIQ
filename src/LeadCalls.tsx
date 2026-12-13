@@ -1,6 +1,8 @@
-import { CalendarClock, Mail, Phone } from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowRight, CalendarClock, Mail, Phone } from 'lucide-react';
 import type { CallLog, Lead } from '../shared/types';
-import { callOutcomes } from '../shared/calls';
+import { callOutcomes, type CallQueueRow } from '../shared/calls';
+import type { Stage } from '../shared/stages';
 import { date } from './api';
 import { CallStatusBadge, CallStatusForm, formatDay } from './CallStatus';
 import { ContactLockedInfo, GateLock, isLeadLocked, lockMessageFor } from './GateLock';
@@ -16,14 +18,23 @@ export function LeadCalls({
   calls,
   onSaved,
   onOpenCheck,
+  onGiveToSales,
+  highlightCallId,
 }: {
   projectId: number;
   lead: Lead;
   calls: CallLog[];
-  onSaved: () => void;
+  onSaved: (row?: CallQueueRow) => void;
   onOpenCheck?: () => void;
+  onGiveToSales?: (info: { callId: number | null; notes: string; stage?: Stage }) => void;
+  highlightCallId?: number | null;
 }) {
   const locked = isLeadLocked(lead);
+  useEffect(() => {
+    if (!highlightCallId) return;
+    const el = document.getElementById('call-log-' + highlightCallId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightCallId, calls.length]);
   return (
     <div className="lead-calls">
       <div className="call-contact">
@@ -74,7 +85,16 @@ export function LeadCalls({
           projectId={projectId}
           leadId={lead.id}
           options={callOutcomes}
-          onSaved={() => onSaved()}
+          onSaved={(row) => {
+            onSaved(row);
+            if (row.call_status === 'INTERESTED' && onGiveToSales) {
+              onGiveToSales({
+                callId: row.last_call_id ?? null,
+                notes: row.last_call_notes,
+                stage: row.stage,
+              });
+            }
+          }}
           onOpenCheck={onOpenCheck}
         />
       )}
@@ -82,7 +102,11 @@ export function LeadCalls({
       {calls.length ? (
         <ol className="lead-call-history">
           {calls.map((call) => (
-            <li key={call.id}>
+            <li
+              key={call.id}
+              id={'call-log-' + call.id}
+              className={highlightCallId === call.id ? 'is-highlighted' : undefined}
+            >
               <div>
                 <CallStatusBadge outcome={call.outcome} />
                 {call.next_action_at && (
@@ -94,6 +118,16 @@ export function LeadCalls({
                 <small>
                   {call.created_by} · {date(call.created_at)}
                 </small>
+                {call.outcome === 'INTERESTED' && onGiveToSales && (
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    onClick={() => onGiveToSales({ callId: call.id, notes: call.notes })}
+                  >
+                    <ArrowRight size={13} />
+                    Give to Sales
+                  </button>
+                )}
               </div>
               {call.notes && <p>{call.notes}</p>}
             </li>

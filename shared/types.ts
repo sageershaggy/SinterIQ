@@ -305,6 +305,10 @@ export interface Lead {
   pipeline_status?: import('./crm').PipelineStatus;
   pipeline_changes?: import('./crm').PipelineChange[];
   comments?: import('./crm').LeadComment[];
+  /** Sales hand-off record (shared/handoff.ts), present on lead detail (null if not given). */
+  handoff?: import('./handoff').SalesHandoff | null;
+  /** True on lead list rows when the company already has a Sales hand-off record. */
+  has_handoff?: boolean;
   emails?: EmailMessage[];
   outreach_status?: string;
   campaigns?: Array<

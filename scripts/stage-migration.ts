@@ -8,6 +8,7 @@ import {
   summarizeStageMigration,
 } from '../server/stage-migration';
 import { planBrandAdoption } from '../server/brand-schema';
+import { planLegacyHandoffs } from '../server/handoff-schema';
 import { stages, type Stage } from '../shared/stages';
 
 const USAGE = 'Usage: npm run stages:dry-run -- <path-to-innovista.db>';
@@ -89,6 +90,9 @@ function run() {
     );
     const stagesAlreadyApplied =
       hasMeta && Boolean(db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY));
+    const handoffCount = planLegacyHandoffs(db, stagesAlreadyApplied ? undefined : plan);
+    console.log(`Legacy Sales hand-offs to create (BEFORE_V2): ${handoffCount}`);
+
     const plannedStages = stagesAlreadyApplied
       ? undefined
       : new Map<string, Stage>(plan.map((row) => [`${row.projectId}:${row.leadId}`, row.to]));
