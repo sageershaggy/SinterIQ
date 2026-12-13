@@ -269,6 +269,8 @@ export function installMailboxesSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS deliveries_mailbox_day ON email_deliveries(mailbox_id, started_at);
     CREATE INDEX IF NOT EXISTS incoming_mailbox_id ON incoming_messages(mailbox_id, id DESC);
     CREATE INDEX IF NOT EXISTS email_bounces_mailbox ON email_bounces(mailbox_id, created_at);
+    CREATE INDEX IF NOT EXISTS email_messages_sender_day
+      ON email_messages(sent_by_account_id, status, kind, created_at);
   `);
 }
 

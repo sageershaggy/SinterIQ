@@ -14,6 +14,10 @@ import {
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
+  EMAIL_RANGE_MAX,
+  EMAIL_RANGE_MIN,
+  EMAIL_TARGET_MAX,
+  EMAIL_TARGET_MIN,
   RAMP_CAP_MAX,
   RAMP_CAP_MIN,
   WARMUP_DAYS_MAX,
@@ -24,6 +28,7 @@ import {
   todayInWorkspaceTimeZone,
   warmupState,
   workspaceDayBounds,
+  type EmailTargetRange,
   type MailboxWarmup,
   type SendingPolicy,
   type WarmupRampStep,
@@ -39,6 +44,10 @@ export {
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
+  EMAIL_RANGE_MAX,
+  EMAIL_RANGE_MIN,
+  EMAIL_TARGET_MAX,
+  EMAIL_TARGET_MIN,
   RAMP_CAP_MAX,
   RAMP_CAP_MIN,
   WARMUP_DAYS_MAX,
@@ -49,6 +58,7 @@ export {
   todayInWorkspaceTimeZone,
   warmupState,
   workspaceDayBounds,
+  type EmailTargetRange,
   type MailboxWarmup,
   type SendingPolicy,
   type WarmupRampStep,
@@ -165,6 +175,35 @@ export function readSendingPolicy(db: DB): SendingPolicy {
       ? stored.bounce_window_days
       : DEFAULT_SENDING_POLICY.bounce_window_days;
 
+  const email_target =
+    typeof stored.email_target === 'number' &&
+    Number.isInteger(stored.email_target) &&
+    stored.email_target >= EMAIL_TARGET_MIN &&
+    stored.email_target <= EMAIL_TARGET_MAX
+      ? stored.email_target
+      : DEFAULT_SENDING_POLICY.email_target;
+
+  let email_range: EmailTargetRange =
+    email_target >= DEFAULT_SENDING_POLICY.email_range.min &&
+    email_target <= DEFAULT_SENDING_POLICY.email_range.max
+      ? { ...DEFAULT_SENDING_POLICY.email_range }
+      : { min: email_target, max: email_target };
+  if (stored.email_range && typeof stored.email_range === 'object' && !Array.isArray(stored.email_range)) {
+    const rawRange = stored.email_range as { min?: unknown; max?: unknown };
+    if (
+      typeof rawRange.min === 'number' &&
+      Number.isInteger(rawRange.min) &&
+      typeof rawRange.max === 'number' &&
+      Number.isInteger(rawRange.max) &&
+      rawRange.min >= EMAIL_RANGE_MIN &&
+      rawRange.max <= EMAIL_RANGE_MAX &&
+      rawRange.min <= email_target &&
+      email_target <= rawRange.max
+    ) {
+      email_range = { min: rawRange.min, max: rawRange.max };
+    }
+  }
+
   return {
     revision,
     timezone,
@@ -174,6 +213,8 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     bounce_pause_percent,
     bounce_min_sample,
     bounce_window_days,
+    email_target,
+    email_range,
   };
 }
 
@@ -236,6 +277,13 @@ const rampStepSchema = z
   })
   .strict();
 
+const emailRangeSchema = z
+  .object({
+    min: z.number().int().min(EMAIL_RANGE_MIN).max(EMAIL_RANGE_MAX),
+    max: z.number().int().min(EMAIL_RANGE_MIN).max(EMAIL_RANGE_MAX),
+  })
+  .strict();
+
 const updateSendingPolicySchema = z
   .object({
     revision: z.number().int().min(1),
@@ -261,6 +309,8 @@ const updateSendingPolicySchema = z
       .min(BOUNCE_WINDOW_DAYS_MIN)
       .max(BOUNCE_WINDOW_DAYS_MAX)
       .optional(),
+    email_target: z.number().int().min(EMAIL_TARGET_MIN).max(EMAIL_TARGET_MAX).optional(),
+    email_range: emailRangeSchema.optional(),
   })
   .strict();
 
@@ -302,6 +352,13 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         throw new HttpError(409, 'Sending settings changed. Reload before saving.');
       }
       const raw = readRawPolicyRecord(db);
+      const nextTarget = input.email_target ?? current.email_target;
+      const nextRange: EmailTargetRange = input.email_range
+        ? { min: input.email_range.min, max: input.email_range.max }
+        : { ...current.email_range };
+      if (nextRange.min > nextRange.max || nextTarget < nextRange.min || nextTarget > nextRange.max) {
+        throw new HttpError(400, 'Daily email target must be within the target range.');
+      }
       const next: SendingPolicy = {
         revision: current.revision + 1,
         timezone: nextTimezone ?? current.timezone,
@@ -313,6 +370,8 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         bounce_pause_percent: input.bounce_pause_percent ?? current.bounce_pause_percent,
         bounce_min_sample: input.bounce_min_sample ?? current.bounce_min_sample,
         bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
+        email_target: nextTarget,
+        email_range: nextRange,
       };
       db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
         SENDING_POLICY_KEY,
@@ -323,7 +382,7 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         null,
         req.user.name,
         'settings.sending_updated',
-        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}.`,
+        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}, email_target=${next.email_target}, email_range=${next.email_range.min}-${next.email_range.max}.`,
       );
       return next;
     })();

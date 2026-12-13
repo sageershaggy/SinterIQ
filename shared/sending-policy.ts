@@ -18,6 +18,15 @@ export const BOUNCE_MIN_SAMPLE_MIN = 20;
 export const BOUNCE_MIN_SAMPLE_MAX = 500;
 export const BOUNCE_WINDOW_DAYS_MIN = 1;
 export const BOUNCE_WINDOW_DAYS_MAX = 30;
+export const EMAIL_TARGET_MIN = 10;
+export const EMAIL_TARGET_MAX = 200;
+export const EMAIL_RANGE_MIN = 1;
+export const EMAIL_RANGE_MAX = 250;
+
+export interface EmailTargetRange {
+  min: number;
+  max: number;
+}
 
 export interface WarmupRampStep {
   week: number;
@@ -33,6 +42,8 @@ export interface SendingPolicy {
   bounce_pause_percent: number;
   bounce_min_sample: number;
   bounce_window_days: number;
+  email_target: number;
+  email_range: EmailTargetRange;
 }
 
 export interface MailboxWarmup {
@@ -55,6 +66,8 @@ export const DEFAULT_SENDING_POLICY: SendingPolicy = {
   bounce_pause_percent: 2,
   bounce_min_sample: 50,
   bounce_window_days: 7,
+  email_target: 55,
+  email_range: { min: 50, max: 60 },
 };
 
 const defaultParsedTz: ParsedTimeZone = { kind: 'iana', zone: 'Asia/Dubai', raw: 'Asia/Dubai' };

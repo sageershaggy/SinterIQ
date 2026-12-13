@@ -178,7 +178,7 @@ export function createOutreach(
           status,
           error,
           options.actor,
-          now(),
+          new Date(clock()).toISOString(),
           options.config.from_email,
           mailboxId,
           sentByAccountId,

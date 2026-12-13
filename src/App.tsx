@@ -46,6 +46,7 @@ import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
 import { NoPersonYet } from './NoPersonYet';
 import { NotFitWeek } from './NotFitWeek';
+import { BusinessDevelopmentToday, DailyEmailProgressCell } from './DailyProgress';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
@@ -699,8 +700,10 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       icon={<BookOpen />}
                     />
                   </div>
+                  {user.role !== 'sales' && <DailyEmailProgressCell refresh={refresh} />}
                   {user.role === 'admin' && (
                     <>
+                      <BusinessDevelopmentToday refresh={refresh} />
                       <NoPersonYet
                         key={'npy-' + activeProject.id}
                         projectId={activeProject.id}

@@ -112,6 +112,13 @@ export default function Settings({
     };
   }, [user.role]);
 
+  useEffect(() => {
+    const query = window.location.hash.split('?')[1] || '';
+    if (new URLSearchParams(query).get('section') === 'mailboxes') {
+      document.getElementById('settings-mailboxes')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [user.role]);
+
   const waiting = accounts.filter(
     (account) =>
       account.role !== 'admin' &&
