@@ -242,9 +242,11 @@ export function installCompose(
     outreach: ReturnType<typeof createOutreach>;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
+    clock?: () => number;
   },
 ) {
   const { db, secrets, getProject, getLead, outreach, funnels } = options;
+  const clock = options.clock ?? Date.now;
   const perUser = (limit: number, error: string) =>
     rateLimit({
       windowMs: 15 * 60_000,
@@ -295,6 +297,7 @@ export function installCompose(
       from_name: string;
       brand_name: string;
     } | null = null;
+    let mailboxError = '';
     try {
       const picked = pickMailbox(db, secrets, {
         projectId: project.id,
@@ -302,7 +305,7 @@ export function installCompose(
         accountId: req.user.id,
         accountRole: req.user.role,
         kind: 'outreach',
-        nowMs: Date.now(),
+        nowMs: clock(),
       });
       offerMailbox = {
         mailbox_id: picked.mailbox_id,
@@ -311,7 +314,11 @@ export function installCompose(
         brand_name: brandName,
       };
     } catch (err) {
-      if (!(err instanceof HttpError && err.status === 409)) throw err;
+      if (err instanceof HttpError && err.status === 409) {
+        mailboxError = err.message;
+      } else {
+        throw err;
+      }
     }
     const bounce = lead.contact_email
       ? (db
@@ -331,6 +338,7 @@ export function installCompose(
       saved,
       mailbox: offerMailbox,
       mailbox_brand: brandName,
+      mailbox_error: mailboxError,
       ...funnels.campaignOptions(project, lead),
       bounced: bounce || null,
       files: fileMeta(db, project.id, document?.attachment_ids || []),
@@ -375,6 +383,7 @@ export function installCompose(
       if (incoming.mailbox_id !== null) pinnedMailboxId = incoming.mailbox_id;
     }
     const brandId = leadEffectiveBrandId(db, lead);
+    const sendNowMs = clock();
     const picked = pickMailbox(db, secrets, {
       projectId: project.id,
       brandId,
@@ -382,7 +391,7 @@ export function installCompose(
       accountRole: req.user.role,
       kind: mailKind,
       pinnedMailboxId,
-      nowMs: Date.now(),
+      nowMs: sendNowMs,
     });
     const config = picked.config;
     const sender = config.from_name || req.user.name;
@@ -540,6 +549,7 @@ export function installCompose(
       html: built.html,
       inReplyTo,
       files,
+      nowMs: sendNowMs,
       beforeSend: () => {
         const account = db
           .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
@@ -596,7 +606,7 @@ export function installCompose(
       accountId: req.user.id,
       accountRole: req.user.role,
       kind: 'outreach',
-      nowMs: Date.now(),
+      nowMs: clock(),
     });
     const context = mergeContext(db, lead, config.from_name || req.user.name);
     const subject = applyMerge(input.subject, context);

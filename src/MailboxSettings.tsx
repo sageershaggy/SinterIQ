@@ -3,10 +3,20 @@ import { Mail, Power, Send, Trash2, Users } from 'lucide-react';
 import type { Brand } from '../shared/brands';
 import type { MailboxPublic } from '../shared/mailbox';
 import { sendingGaps } from '../shared/mailbox-status';
+import {
+  DAILY_CAP_MAX,
+  DAILY_CAP_MIN,
+  DEFAULT_SENDING_POLICY,
+  todayInWorkspaceTimeZone,
+  type SendingPolicy,
+} from '../shared/sending-policy';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Badge, Spinner } from './ui';
 import { IncomingSettings } from './IncomingSettings';
+import './MailboxesSettings.css';
+
+type WarmupMode = 'keep' | 'today' | 'warmed';
 
 interface ProjectMemberOption {
   id: number;
@@ -28,13 +38,14 @@ interface MailboxFormState {
   reply_to: string;
   copy_to: string;
   signature: string;
+  daily_cap: number;
   has_password: boolean;
   configured: boolean;
   revision: number;
   warning?: string;
 }
 
-function emptyForm(defaultBrandId: number): MailboxFormState {
+function emptyForm(defaultBrandId: number, defaultDailyCap: number): MailboxFormState {
   return {
     brand_id: defaultBrandId,
     owner_id: null,
@@ -48,6 +59,7 @@ function emptyForm(defaultBrandId: number): MailboxFormState {
     reply_to: '',
     copy_to: '',
     signature: '',
+    daily_cap: defaultDailyCap,
     has_password: false,
     configured: false,
     revision: 0,
@@ -68,6 +80,7 @@ function fromMailbox(mb: MailboxPublic): MailboxFormState {
     reply_to: mb.reply_to,
     copy_to: mb.copy_to,
     signature: mb.signature,
+    daily_cap: mb.daily_cap,
     has_password: mb.has_password,
     configured: mb.configured,
     revision: mb.revision,
@@ -96,8 +109,10 @@ export function MailboxSettings({
 }) {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [members, setMembers] = useState<ProjectMemberOption[]>([]);
+  const [policy, setPolicy] = useState<SendingPolicy>(DEFAULT_SENDING_POLICY);
   const [form, setForm] = useState<MailboxFormState | null>(null);
   const [stored, setStored] = useState<MailboxPublic | null>(null);
+  const [warmupMode, setWarmupMode] = useState<WarmupMode>('today');
   const [password, setPassword] = useState('');
   const [clearPassword, setClearPassword] = useState(false);
   const [test, setTest] = useState('');
@@ -128,26 +143,30 @@ export function MailboxSettings({
     Promise.all([
       api<Brand[]>('/brands'),
       api<ProjectMemberOption[]>(`/projects/${project.id}/assignees`),
+      api<SendingPolicy>('/settings/sending').catch(() => DEFAULT_SENDING_POLICY),
       activeMailboxId !== null
         ? api<{ items: MailboxPublic[] }>(`/projects/${project.id}/mailboxes`)
         : Promise.resolve({ items: [] as MailboxPublic[] }),
     ])
-      .then(([brandList, memberList, mailboxRes]) => {
+      .then(([brandList, memberList, sendingPolicy, mailboxRes]) => {
         if (cancelled) return;
         setBrands(brandList);
         setMembers(memberList);
+        setPolicy(sendingPolicy);
         if (activeMailboxId !== null) {
           const found = mailboxRes.items.find((m) => m.id === activeMailboxId);
           if (found) {
             setStored(found);
             setForm(fromMailbox(found));
+            setWarmupMode(found.warmup_started_on ? 'keep' : 'warmed');
             setSharedWith(found.incoming.shared_with);
           } else {
             setError('Mailbox not found.');
           }
         } else {
           setStored(null);
-          setForm(emptyForm(brandList[0]?.id ?? 1));
+          setForm(emptyForm(brandList[0]?.id ?? 1, sendingPolicy.default_daily_cap));
+          setWarmupMode('today');
           setSharedWith([]);
         }
       })
@@ -235,6 +254,12 @@ export function MailboxSettings({
               setError('');
               setTest('');
               try {
+                const warmupPayload =
+                  warmupMode === 'today'
+                    ? { warmup_started_on: todayInWorkspaceTimeZone(Date.now(), policy.timezone) }
+                    : warmupMode === 'warmed'
+                      ? { warmup_started_on: null }
+                      : {};
                 let saved: MailboxPublic;
                 if (isEditing && activeMailboxId !== null) {
                   saved = await api<MailboxPublic>(
@@ -257,6 +282,8 @@ export function MailboxSettings({
                         reply_to: form.reply_to,
                         copy_to: form.copy_to,
                         signature: form.signature,
+                        daily_cap: form.daily_cap,
+                        ...warmupPayload,
                       }),
                     },
                   );
@@ -277,12 +304,15 @@ export function MailboxSettings({
                       reply_to: form.reply_to,
                       copy_to: form.copy_to,
                       signature: form.signature,
+                      daily_cap: form.daily_cap,
+                      ...warmupPayload,
                     }),
                   });
                   setActiveMailboxId(saved.id);
                 }
                 setStored(saved);
                 setForm(fromMailbox(saved));
+                setWarmupMode(saved.warmup_started_on ? 'keep' : 'warmed');
                 setPassword('');
                 setClearPassword(false);
                 setIncomingRefresh((n) => n + 1);
@@ -434,6 +464,52 @@ export function MailboxSettings({
                 project.
               </small>
             </label>
+            <label>
+              Starting daily cap (10 to 50)
+              <input
+                type="number"
+                min={DAILY_CAP_MIN}
+                max={DAILY_CAP_MAX}
+                step={1}
+                required
+                value={form.daily_cap}
+                onChange={(e) => setForm({ ...form, daily_cap: Number(e.target.value) || 0 })}
+              />
+            </label>
+            <fieldset className="mailbox-warmup-choice">
+              <legend>Warm-up</legend>
+              {isEditing && stored?.warmup_started_on && (
+                <label className="mailbox-warmup-option">
+                  <input
+                    type="radio"
+                    name={'warmup-mode-' + (activeMailboxId ?? 'new')}
+                    checked={warmupMode === 'keep'}
+                    onChange={() => setWarmupMode('keep')}
+                  />
+                  <span>
+                    Keep current warm-up ({stored.warmup.label}, started {stored.warmup_started_on})
+                  </span>
+                </label>
+              )}
+              <label className="mailbox-warmup-option">
+                <input
+                  type="radio"
+                  name={'warmup-mode-' + (activeMailboxId ?? 'new')}
+                  checked={warmupMode === 'today'}
+                  onChange={() => setWarmupMode('today')}
+                />
+                <span>This mailbox is new, warm-up starts today</span>
+              </label>
+              <label className="mailbox-warmup-option">
+                <input
+                  type="radio"
+                  name={'warmup-mode-' + (activeMailboxId ?? 'new')}
+                  checked={warmupMode === 'warmed'}
+                  onChange={() => setWarmupMode('warmed')}
+                />
+                <span>Already warmed outside the app</span>
+              </label>
+            </fieldset>
             <label>
               Signature
               <textarea

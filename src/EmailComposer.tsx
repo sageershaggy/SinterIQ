@@ -52,6 +52,7 @@ interface Offer {
     brand_name: string;
   } | null;
   mailbox_brand?: string;
+  mailbox_error?: string;
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
@@ -479,7 +480,13 @@ export function EmailComposer({
       setStage('sent');
       onSent();
     } catch (e) {
-      setSendError((e as Error).message);
+      const msg = (e as Error).message;
+      setSendError(msg);
+      if (/reached today's limit/i.test(msg)) {
+        setOffer((current) =>
+          current ? { ...current, mailbox: null, mailbox_error: msg } : current,
+        );
+      }
     } finally {
       setSending(false);
     }
@@ -516,6 +523,9 @@ export function EmailComposer({
     offer.mailbox_brand ||
     brands?.find((b) => b.id === (lead.brand_id ?? lead.brand?.in_use))?.name ||
     'this brand';
+  const mailboxError = offer.mailbox
+    ? ''
+    : offer.mailbox_error || 'No mailbox for ' + brandLabel + ' is ready. Ask a Manager.';
   const from = offer.mailbox
     ? 'Sending as ' +
       (offer.mailbox.from_name
@@ -524,7 +534,7 @@ export function EmailComposer({
       ' (' +
       offer.mailbox.brand_name +
       ')'
-    : 'No mailbox for ' + brandLabel + ' is ready. Ask a Manager.';
+    : mailboxError;
 
   if (stage === 'sent' && sent)
     return (
@@ -675,9 +685,7 @@ export function EmailComposer({
           </button>
         </div>
       </div>
-      {!offer.mailbox && (
-        <Alert>No mailbox for {brandLabel} is ready. Ask a Manager.</Alert>
-      )}
+      {!offer.mailbox && <Alert>{mailboxError}</Alert>}
       {bouncedHere && (
         <Alert>
           Email to {bouncedHere.recipient} bounced on {date(bouncedHere.created_at)}, so it cannot
@@ -1050,6 +1058,7 @@ export function EmailComposer({
         <button
           type="button"
           className="button primary"
+          title={!offer.mailbox ? mailboxError : undefined}
           disabled={
             sending ||
             previewPending ||

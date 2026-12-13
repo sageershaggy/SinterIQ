@@ -5,6 +5,13 @@ import { assertStageOpen } from './gate';
 import { advanceStage } from './stages';
 import { assertBrandMailboxAndFix } from './brands';
 import { assertAddress, RecipientRejected, type Send, type SmtpConfig } from './email';
+import {
+  DailyCapReachedError,
+  effectiveCap,
+  mailboxDailyLimitMessage,
+  readSendingPolicy,
+  sentToday,
+} from './sending-policy';
 import { HttpError } from './validation';
 import { notifyLead } from './workspace';
 import { primaryMailTo, recordBounce } from './bounces';
@@ -86,7 +93,12 @@ export function assertCanContact(db: DB, recipient: string) {
     throw new HttpError(409, 'The three-email limit for this recipient has been reached.');
 }
 
-export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
+export function createOutreach(
+  db: DB,
+  deliver: Send,
+  publicOrigin: string,
+  clock: () => number = Date.now,
+) {
   function recover() {
     // SMTP acceptance may have preceded a crash. Never automatically resend that attempt.
     db.prepare(
@@ -94,11 +106,11 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
       WHERE EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=email_messages.id
         AND d.project_id=email_messages.project_id AND d.lead_id=email_messages.lead_id
         AND d.status='SENDING' AND d.started_at<?)`,
-    ).run(Date.now() - 10 * 60_000);
+    ).run(clock() - 10 * 60_000);
     db.prepare(
       `UPDATE email_deliveries SET status='UNKNOWN',error='Delivery interrupted; check the mailbox before contacting again.'
       WHERE status='SENDING' AND started_at<?`,
-    ).run(Date.now() - 10 * 60_000);
+    ).run(clock() - 10 * 60_000);
   }
 
   async function send(options: {
@@ -116,12 +128,14 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
     beforeSend?: () => void;
     inReplyTo?: string;
     files?: OutgoingFile[];
+    nowMs?: number;
   }) {
     const recipient = recipientKey(options.to);
     const key = options.deliveryKey || crypto.randomUUID();
     const mailKind = options.kind ?? 'outreach';
     const sentByAccountId = options.sentByAccountId ?? null;
     const mailboxId = options.config.mailbox_id ?? null;
+    const sendNowMs = options.nowMs ?? clock();
     const internetMessageId =
       '<' +
       crypto.randomUUID() +
@@ -196,13 +210,30 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         const mailboxRow =
           mailboxId !== null
             ? (db
-                .prepare('SELECT id, brand_id, active FROM mailboxes WHERE id=? AND project_id=?')
+                .prepare(
+                  'SELECT id, brand_id, active, daily_cap, warmup_started_on FROM mailboxes WHERE id=? AND project_id=?',
+                )
                 .get(mailboxId, options.projectId) as
-                | { id: number; brand_id: number; active: number }
+                | {
+                    id: number;
+                    brand_id: number;
+                    active: number;
+                    daily_cap: number;
+                    warmup_started_on: string;
+                  }
                 | undefined)
             : undefined;
         if (!mailboxRow || !mailboxRow.active)
           throw new HttpError(500, 'The mailbox does not belong to this project.');
+        // Re-check the mailbox's daily cap inside the reservation transaction so interleaved
+        // composer and worker sends can never exceed it. Replies are never refused by the cap.
+        if (mailKind === 'outreach') {
+          const policy = readSendingPolicy(db);
+          const cap = effectiveCap(mailboxRow, policy, sendNowMs);
+          if (sentToday(db, mailboxRow.id, sendNowMs, policy.timezone) >= cap) {
+            throw new DailyCapReachedError(mailboxDailyLimitMessage(cap));
+          }
+        }
         assertAddress(options.config.from_email, 'Sender');
         assertAddress(options.config.reply_to || options.config.from_email, 'Reply-to');
         if (options.config.copy_to) assertAddress(options.config.copy_to, 'Copy address');
@@ -227,7 +258,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
               `INSERT INTO email_deliveries
           (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id) VALUES (?,?,?,?,'SENDING',?,?)`,
             )
-            .run(key, options.projectId, options.leadId, recipient, Date.now(), mailboxRow.id)
+            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id)
             .lastInsertRowid,
         );
         const messageId = log(
