@@ -26,6 +26,14 @@ import {
   tryPickMailboxForPreview,
 } from './mailbox-pick';
 import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
+import {
+  countImagesInNodes,
+  countWords,
+  findPlaceholders,
+  firstEmailProblems,
+  isFirstEmail,
+  placeholderProblems,
+} from './first-email-guards';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
 import type { createFunnels } from './funnels';
@@ -99,55 +107,80 @@ const outreachCraft = [
   '4) If sender_proof is supplied, add one short proof line taken only from it, picking the item closest to this company (same industry, country or problem). Copy client types, numbers and timeframes exactly; never invent, round or combine them. If sender_proof is empty, leave proof out rather than make any up.',
   '5) End with one low-effort question, such as offering to send a short note, idea or example. Do not ask for a meeting or a call unless the angle is meeting.',
   'Subject: 2 to 6 words, about them and not us, specific to the observation, no hype, no "introduction" or "quick question".',
-  'Body: 50 to 100 words, 3 to 5 short paragraphs, plain and conversational, like one person writing to another. No bold, no bullet lists, no headings, no exclamation marks, no buzzwords such as "leverage", "synergy" or "cutting-edge".',
+  'Body: 40 to 70 words (under 80 words for a first email), 3 to 5 short paragraphs, plain and conversational, like one person writing to another. No bold, no bullet lists, no headings, no exclamation marks, no buzzwords such as "leverage", "synergy" or "cutting-edge".',
+  'For a first email: plain paragraphs only, no link, no image, no booking link.',
   'For the follow_up angle: add one new useful point or a different angle; never write "just following up" or "bumping this".',
   'If specific_evidence is false there is nothing verified that is particular to this company: do not pretend to have noticed anything. Write a short, honest note that names their industry and one priority typical for it, and say in "notes" that research on this lead would make the email stronger.',
 ].join(' ');
-const batchDraftAiPrompt = [
-  'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
-  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
-  'Rules: if a base_template is provided, keep its purpose and any offer it makes, but rewrite it to follow the structure below, tailored to this company using verified facts in company, project, qualification, site_health_findings, signal, sender_proof and booking_link.',
-  'If no base_template is provided, write for the requested angle (intro, follow_up, meeting, or weak_website).',
-  'If custom_instruction is supplied, follow it as long as it does not break the rules on facts.',
-  outreachCraft,
-  'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
-  'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
-  'Use only these HTML tags: p, br, a.',
-  'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
-  'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
-  '"notes" is one or two sentences naming the observation and proof used.',
-].join(' ');
+const buildBatchDraftAiPrompt = (firstEmail: boolean) =>
+  [
+    'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
+    'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+    'Rules: if a base_template is provided, keep its purpose and any offer it makes, but rewrite it to follow the structure below, tailored to this company using verified facts in company, project, qualification, site_health_findings, signal, sender_proof and booking_link.',
+    'If no base_template is provided, write for the requested angle (intro, follow_up, meeting, or weak_website).',
+    'If custom_instruction is supplied, follow it as long as it does not break the rules on facts.',
+    outreachCraft,
+    'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
+    ...(firstEmail
+      ? [
+          'This is a first email: stay under 80 words, plain paragraphs only, no link, no image, and no booking link.',
+          'Use only these HTML tags: p, br.',
+        ]
+      : [
+          'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
+          'Use only these HTML tags: p, br, a.',
+        ]),
+    'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
+    'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
+    '"notes" is one or two sentences naming the observation and proof used.',
+  ].join(' ');
 const suggestionSchema = z.object({
   subject: requiredText(200),
   html: z.string().min(1).max(maxEmailHtml),
   notes: text(600).default(''),
 });
-const improvePrompt = [
-  'You edit short business outreach emails. Improve the draft so it is more likely to get a reply,',
-  'grounding it in the verified research evidence supplied alongside the draft.',
-  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
-  'Keep what the author is offering and asking for; restructure and tighten the wording around it.',
-  outreachCraft,
-  'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
-  'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote, img.',
-  'Keep every <img> tag and every link URL exactly as given.',
-  'Never invent facts, figures, clients, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
-  'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
-  '"notes" is one or two sentences on what you changed.',
-].join(' ');
-const draftAiPrompt = [
-  'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
-  'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
-  'Rules: write for the requested angle (intro, follow_up, meeting, or weak_website).',
-  'Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, sender_proof and booking_link fields.',
-  outreachCraft,
-  'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
-  'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
-  'Use only these HTML tags: p, br, a.',
-  'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
-  'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
-  '"notes" is one or two sentences naming the observation and proof used.',
-].join(' ');
+const buildImprovePrompt = (firstEmail: boolean) =>
+  [
+    'You edit short business outreach emails. Improve the draft so it is more likely to get a reply,',
+    'grounding it in the verified research evidence supplied alongside the draft.',
+    'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+    'Keep what the author is offering and asking for; restructure and tighten the wording around it.',
+    outreachCraft,
+    'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
+    ...(firstEmail
+      ? [
+          'This is a first email: stay under 80 words, plain paragraphs only, no link, no image, and no booking link.',
+          'Use only these HTML tags: p, br.',
+        ]
+      : [
+          'Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote, img.',
+          'Keep every <img> tag and every link URL exactly as given.',
+        ]),
+    'Never invent facts, figures, clients, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
+    'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
+    '"notes" is one or two sentences on what you changed.',
+  ].join(' ');
+const buildDraftAiPrompt = (firstEmail: boolean) =>
+  [
+    'You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence.',
+    'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
+    'Rules: write for the requested angle (intro, follow_up, meeting, or weak_website).',
+    'Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, sender_proof and booking_link fields.',
+    outreachCraft,
+    'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
+    ...(firstEmail
+      ? [
+          'This is a first email: stay under 80 words, plain paragraphs only, no link, no image, and no booking link.',
+          'Use only these HTML tags: p, br.',
+        ]
+      : [
+          'If booking_link is supplied and the angle is meeting, include it as a clean link for scheduling a short call.',
+          'Use only these HTML tags: p, br, a.',
+        ]),
+    'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
+    'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
+    '"notes" is one or two sentences naming the observation and proof used.',
+  ].join(' ');
 
 /**
  * Strictly non-PII verified evidence context for AI email drafting and rewriting.
@@ -333,6 +366,7 @@ export function installCompose(
         siteHealthIssue: qual.site_health_issue,
         signalQuote: signal?.quote || '',
         bookingLink: projectMail.booking_link,
+        first: isFirstEmail(db, project.id, lead.id),
       }),
       to: lead.contact_email,
       saved,
@@ -455,7 +489,14 @@ export function installCompose(
                 'An image in this email is no longer available. Add it again.',
               );
             inline = rendered.inline;
-            return { html: rendered.html, text: rendered.text };
+            return {
+              html: rendered.html,
+              text: rendered.text,
+              bodyText: emailText(rendered.nodes),
+              bodyHtml: serializeEmailHtml(rendered.nodes),
+              inlineImages: countImagesInNodes(rendered.nodes),
+              designed: false,
+            };
           })()
         : input.blocks
           ? (() => {
@@ -488,7 +529,14 @@ export function installCompose(
                   400,
                   'Replace the placeholder before sending: ' + placeholders.join(', '),
                 );
-              return { html: rendered.html, text: rendered.text };
+              return {
+                html: rendered.html,
+                text: rendered.text,
+                bodyText: rendered.bodyText,
+                bodyHtml: null as string | null,
+                inlineImages: 0,
+                designed: true,
+              };
             })()
           : (() => {
               if (input.body.trim().length < 20)
@@ -518,8 +566,23 @@ export function installCompose(
                   includeFooter: false,
                 }),
                 text: body.merged,
+                bodyText: body.merged,
+                bodyHtml: null as string | null,
+                inlineImages: 0,
+                designed: false,
               };
             })();
+    if (!input.reply_to_message_id && isFirstEmail(db, project.id, lead.id)) {
+      const guardError = firstEmailProblems({
+        subject,
+        text: built.bodyText,
+        html: built.bodyHtml,
+        attachments: input.attachment_ids.length,
+        inline_images: Math.max(inline.length, built.inlineImages),
+        designed: built.designed,
+      }).find((problem) => problem.severity === 'error');
+      if (guardError) throw new HttpError(400, guardError.message);
+    }
     // Every file must belong to this project and together fit in one message.
     const loaded = loadFiles(
       db,
@@ -597,6 +660,7 @@ export function installCompose(
         html: z.string().max(maxEmailHtml).optional(),
         blocks: z.array(z.unknown()).max(60).optional(),
         body: text(20000).optional(),
+        attachment_ids: z.array(z.number().int().positive()).max(10).default([]),
       })
       .strict()
       .parse(req.body);
@@ -610,6 +674,43 @@ export function installCompose(
     });
     const context = mergeContext(db, lead, config.from_name || req.user.name);
     const subject = applyMerge(input.subject, context);
+    const mergedPreviewText = input.preview_text
+      ? applyMerge(input.preview_text, context).merged
+      : '';
+    const firstEmail = isFirstEmail(db, project.id, lead.id);
+    const guardsFor = (
+      bodyText: string,
+      bodyHtml: string | null,
+      inlineImages: number,
+      designed: boolean,
+    ) => {
+      const list = firstEmail
+        ? firstEmailProblems({
+            subject: subject.merged,
+            text: bodyText,
+            html: bodyHtml,
+            attachments: input.attachment_ids.length,
+            inline_images: inlineImages,
+            designed,
+          })
+        : placeholderProblems({
+            subject: subject.merged,
+            text: bodyText,
+            html: bodyHtml,
+            previewText: mergedPreviewText,
+          });
+      if (firstEmail && mergedPreviewText && !list.some((p) => p.code === 'PLACEHOLDER')) {
+        const previewPh = findPlaceholders(mergedPreviewText);
+        if (previewPh.length) {
+          list.unshift({
+            code: 'PLACEHOLDER',
+            severity: 'error',
+            message: `Fill in ${previewPh[0]} before sending.`,
+          });
+        }
+      }
+      return list;
+    };
     const frame = {
       context,
       fromName: config.from_name,
@@ -624,12 +725,17 @@ export function installCompose(
         images: 'data',
         loadImages: imageLoader(db, project.id),
       });
+      const bodyText = emailText(rendered.nodes);
+      const bodyHtml = serializeEmailHtml(rendered.nodes);
       return void res.json({
         html: rendered.html,
         text: rendered.text,
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
         warnings: checkHtml(rendered, subject.merged),
         block_problems: [],
+        first_email: firstEmail,
+        word_count: countWords(bodyText),
+        guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
       });
     }
     if (!input.blocks && input.body !== undefined) {
@@ -667,12 +773,23 @@ export function installCompose(
         missing_merge_fields: missing,
         warnings,
         block_problems: [],
+        first_email: firstEmail,
+        word_count: countWords(body.merged),
+        guard_problems: guardsFor(body.merged, null, 0, false),
       });
     }
     // Problems are reported, not thrown: the editor shows them beside the block.
     const { blocks, problems } = validateBlocks(input.blocks || []);
     if (!blocks.length)
-      return void res.json({ html: '', text: '', warnings: [], block_problems: problems });
+      return void res.json({
+        html: '',
+        text: '',
+        warnings: [],
+        block_problems: problems,
+        first_email: firstEmail,
+        word_count: 0,
+        guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
+      });
     const rendered = renderBlocks(blocks, frame);
     res.json({
       html: rendered.html,
@@ -680,6 +797,9 @@ export function installCompose(
       missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
       warnings: checkBlocks(blocks, rendered, subject.merged),
       block_problems: problems,
+      first_email: firstEmail,
+      word_count: countWords(rendered.bodyText),
+      guard_problems: guardsFor(rendered.bodyText, null, 0, true),
     });
   });
 
@@ -695,14 +815,16 @@ export function installCompose(
     if (!emailText(nodes).trim())
       throw new HttpError(400, 'Write a first version; the AI improves what is already there.');
     const evidence = leadEmailEvidence(db, project, lead);
+    const firstEmail = isFirstEmail(db, project.id, lead.id);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
-    })(getAiConfig(db, secrets), improvePrompt, {
+    })(getAiConfig(db, secrets), buildImprovePrompt(firstEmail), {
       subject: input.subject,
       html: serializeEmailHtml(nodes),
+      first_email: firstEmail,
       ...evidence,
       merge_fields: mergeFields,
     });
@@ -744,13 +866,15 @@ export function installCompose(
     assertStageOpen(db, project.id, lead.id);
     const input = draftAiSchema.parse(req.body ?? {});
     const evidence = leadEmailEvidence(db, project, lead);
+    const firstEmail = isFirstEmail(db, project.id, lead.id);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
-    })(getAiConfig(db, secrets), draftAiPrompt, {
+    })(getAiConfig(db, secrets), buildDraftAiPrompt(firstEmail), {
       angle: input.angle,
+      first_email: firstEmail,
       ...evidence,
       merge_fields: mergeFields,
     });
@@ -908,13 +1032,15 @@ export function installCompose(
 
       try {
         const leadEvidence = leadEmailEvidence(db, project, leadRow);
+        const firstEmail = isFirstEmail(db, project.id, leadRow.id);
         const raw = await meteredGenerate(db, options.generate, {
           feature: 'drafts',
           projectId: project.id,
           leadId: leadRow.id,
           actor: req.user.name,
-        })(aiConfig, batchDraftAiPrompt, {
+        })(aiConfig, buildBatchDraftAiPrompt(firstEmail), {
           angle: input.angle,
+          first_email: firstEmail,
           ...(baseTemplate ? { base_template: baseTemplate } : {}),
           ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
           ...leadEvidence,

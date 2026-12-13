@@ -4,6 +4,9 @@ import type { Evidence, Lead, LeadServiceFit, Qualification } from '../shared/ty
 import type { DB } from './database';
 import { latestAcceptedSignal } from './signals';
 import { getProjectMailSettings } from './email';
+import { unfilledPlaceholders } from '../shared/first-email-guards';
+
+export { unfilledPlaceholders };
 
 /**
  * A typed block model, rendered server-side into email-safe HTML.
@@ -257,61 +260,6 @@ export function applyMerge(value: string, context: MergeContext) {
   return { merged, missing: [...missing] };
 }
 
-const aiPlaceholderLeftover = /\b(?:your\s+name|insert|lorem\s+ipsum|xx+|tbd)\b/i;
-
-/**
- * Finds unfilled placeholder shapes in plain text, in order and without duplicates:
- * single-brace {company}, square-bracket [Your name], plain-text <First name>, and
- * common AI leftovers inside brackets. Ignores {{merge}} syntax, URLs and email addresses.
- */
-export function unfilledPlaceholders(value: string): string[] {
-  if (!value) return [];
-  const urlSpans: Array<[number, number]> = [];
-  for (const m of value.matchAll(/https?:\/\/[^\s<>()"']+/gi)) {
-    const start = m.index ?? 0;
-    const cleaned = m[0].replace(/[.,;:!?]+$/, '');
-    urlSpans.push([start, start + cleaned.length]);
-  }
-  const insideUrl = (start: number, end: number) =>
-    urlSpans.some(([uStart, uEnd]) => start >= uStart && end <= uEnd);
-
-  const hits: Array<{ index: number; match: string }> = [];
-  const add = (index: number, match: string) => {
-    if (!insideUrl(index, index + match.length)) hits.push({ index, match });
-  };
-
-  for (const m of value.matchAll(/(?<!\{)\{([^{}\r\n]{1,120})\}(?!\})/g)) {
-    const inner = m[1];
-    const standard =
-      inner.length <= 40 && /^[A-Za-z0-9 _-]+$/.test(inner) && /[A-Za-z]/.test(inner);
-    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
-  }
-
-  for (const m of value.matchAll(/\[([^\[\]\r\n]{1,120})\](?!\(http)/gi)) {
-    const inner = m[1];
-    if (/http/i.test(inner)) continue;
-    const standard = inner.length <= 40 && /\p{L}/u.test(inner);
-    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
-  }
-
-  for (const m of value.matchAll(/<([^<>\r\n@]{1,120})>/g)) {
-    const inner = m[1];
-    const standard = /^[A-Z][A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+){0,3}$/.test(inner);
-    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
-  }
-
-  hits.sort((a, b) => a.index - b.index);
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-  for (const hit of hits) {
-    if (!seen.has(hit.match)) {
-      seen.add(hit.match);
-      ordered.push(hit.match);
-    }
-  }
-  return ordered;
-}
-
 /** Checks each block's text fields without bracket-wrapping image alt text. */
 export function unfilledPlaceholdersInBlocks(
   blocks: EmailBlock[],
@@ -484,6 +432,7 @@ export function validateBlocks(input: unknown[]): {
 export interface RenderedEmail {
   html: string;
   text: string;
+  bodyText: string;
   missingMergeFields: string[];
   placeholders: string[];
 }
@@ -536,6 +485,7 @@ export function renderBlocks(
     .join('\n\n');
   return {
     ...emailDocument(body, plain, options),
+    bodyText: plain,
     missingMergeFields: [...missing],
     placeholders: unfilledPlaceholdersInBlocks(blocks, options.context),
   };
