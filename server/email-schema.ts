@@ -53,5 +53,6 @@ export function installEmailSchema(db: DB) {
   add('leads', 'archived_at', 'TEXT');
   add('leads', 'archived_reason', "TEXT NOT NULL DEFAULT ''");
   add('leads', 'archived_by', "TEXT NOT NULL DEFAULT ''");
+  add('email_messages', 'created_by_id', 'INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS leads_project_archived ON leads(project_id,archived_at)');
 }

@@ -7,6 +7,7 @@ import {
   formatSlotInZone,
   overdueLabel,
   SALES_TABS,
+  salesSteps,
   waitLabel,
   type DealOutcome,
   type SalesLeadRow,
@@ -49,19 +50,40 @@ function rowToTarget(row: SalesLeadRow): SalesDialogTarget {
   };
 }
 
+function parseSalesQuery(
+  query: string,
+  role: User['role'],
+): { tab: SalesStep | null; who: string | null } {
+  if (!query) return { tab: null, who: null };
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  const rawTab = params.get('tab') ?? '';
+  const tab = (salesSteps as readonly string[]).includes(rawTab) ? (rawTab as SalesStep) : null;
+  const rawWho = params.get('who') ?? '';
+  let who: string | null = null;
+  if (rawWho === 'all' || rawWho === 'mine') {
+    who = rawWho;
+  } else if (role === 'admin' && /^[1-9]\d*$/.test(rawWho)) {
+    who = rawWho;
+  }
+  return { tab, who };
+}
+
 export default function SalesLeads({
   project,
   user,
+  query = '',
   onChange,
   notify,
 }: {
   project: Project;
   user: User;
+  query?: string;
   onChange: () => void;
   notify: (message: string) => void;
 }) {
-  const [who, setWho] = useState<'all' | 'mine'>('all');
-  const [tab, setTab] = useState<SalesStep>('new');
+  const initialQuery = parseSalesQuery(query, user.role);
+  const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
+  const [tab, setTab] = useState<SalesStep>(initialQuery.tab ?? 'new');
   const [data, setData] = useState<SalesLeadsData | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,6 +91,12 @@ export default function SalesLeads({
   const [busyKey, setBusyKey] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [dialog, setDialog] = useState<DialogState>(null);
+
+  useEffect(() => {
+    const parsed = parseSalesQuery(query, user.role);
+    if (parsed.tab) setTab(parsed.tab);
+    if (parsed.who) setWho(parsed.who);
+  }, [query, user.role]);
 
   useEffect(() => {
     let cancelled = false;
@@ -199,7 +227,22 @@ export default function SalesLeads({
             >
               Schedule call
             </button>
-            {user.role === 'sales' && (
+            {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
+          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
+            <span className="sales-who-pill" aria-pressed="true">
+              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
+            </span>
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={false}
+              onClick={() => setWho('all')}
+            >
+              All of Sales
+            </button>
+          </div>
+        )}
+        {user.role === 'sales' && (
               <button
                 type="button"
                 className="button primary small"
@@ -328,6 +371,21 @@ export default function SalesLeads({
             {data && <span className="sales-open-count">{data.open_count} open</span>}
           </div>
         </div>
+        {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
+          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
+            <span className="sales-who-pill" aria-pressed="true">
+              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
+            </span>
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={false}
+              onClick={() => setWho('all')}
+            >
+              All of Sales
+            </button>
+          </div>
+        )}
         {user.role === 'sales' && (
           <div className="sales-who-pills" role="group" aria-label="Whose leads">
             <button

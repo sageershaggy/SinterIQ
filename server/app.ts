@@ -77,6 +77,7 @@ import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
+import { installToday } from './today';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, installCheckDecision } from './check-decision';
@@ -646,7 +647,8 @@ export function createApp(options: {
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
     res.json({ rows: extensionUsage(db, req.query) });
   });
-  installTeamActivity(app, db);
+  installTeamActivity(app, db, options.clock);
+  installToday(app, db, getProject, options.clock);
   app.post('/api/projects/:projectId/signals', async (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
@@ -3071,7 +3073,7 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
     const input = callSchema.parse(req.body);
-    const id = recordCall(db, project, lead, input, req.user.name);
+    const id = recordCall(db, project, lead, input, req.user.name, req.user.id);
     res.status(201).json({ id });
   });
   /**

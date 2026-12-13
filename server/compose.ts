@@ -493,6 +493,7 @@ export function installCompose(
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
+      actorId: req.user.id,
       config,
       to,
       subject,

@@ -105,6 +105,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
     projectId: number;
     leadId: number;
     actor: string;
+    actorId?: number | null;
     config: SmtpConfig;
     to: string;
     subject: string;
@@ -128,8 +129,8 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
       throw new HttpError(400, 'Use a subject of 1–400 characters.');
     // from_email is recorded so history still says who sent it after a project's mailbox changes.
     const record = db.prepare(`INSERT INTO email_messages
-      (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,from_email)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`);
+      (project_id,lead_id,to_email,subject,body,status,error,created_by_id,created_by,created_at,from_email)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
     let pendingMessageId: number | undefined;
     const log = (status: 'SENT' | 'FAILED', error = '') => {
       if (
@@ -158,6 +159,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
           options.text,
           status,
           error,
+          options.actorId ?? null,
           options.actor,
           now(),
           options.config.from_email,
