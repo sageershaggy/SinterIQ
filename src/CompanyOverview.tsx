@@ -379,9 +379,13 @@ export function CompanyOverview({
     setErasing(true);
     setError('');
     try {
-      const contacts = await api<LeadContact[]>(base + path, { method: 'DELETE' });
+      const result = await api<
+        LeadContact[] | { contacts: LeadContact[]; whatsapp_notice?: string }
+      >(base + path, { method: 'DELETE' });
+      const contacts = Array.isArray(result) ? result : result.contacts;
+      const notice = Array.isArray(result) ? undefined : result.whatsapp_notice;
       setProfile((current) => (current ? { ...current, contacts } : current));
-      notify?.(message);
+      notify?.(notice ? message + ' ' + notice : message);
       onChanged?.();
     } catch (e) {
       setError((e as Error).message);

@@ -45,6 +45,7 @@ import { installApolloIndexSchema } from './apollo-index';
 import { applyCameToUsBackfill, installIntakeSchema } from './intake-schema';
 import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
 import { installContactRhythmSchema } from './contact-rhythm';
+import { installWhatsAppSchema } from './whatsapp-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -216,6 +217,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installCampaignSchema(db);
     installContactRhythmSchema(db);
     installIntakeSchema(db);
+    installWhatsAppSchema(db);
     if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
       applyLaneChannelBackfill(db);
     }

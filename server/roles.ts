@@ -122,6 +122,31 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/leads/:leadId/ai-cost',
     pattern: new RegExp(`^/leads/${id}/ai-cost$`, 'i'),
   },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/whatsapp',
+    pattern: new RegExp(`^/leads/${id}/whatsapp$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/opt-in',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/opt-in$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/opt-out',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/opt-out$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/draft',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/draft$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/link',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/link$`, 'i'),
+  },
   { method: 'GET', path: '/assignees', pattern: /^\/assignees$/i },
   { method: 'GET', path: '/campaigns', pattern: /^\/campaigns$/i },
   {

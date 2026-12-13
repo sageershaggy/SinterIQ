@@ -61,6 +61,7 @@ import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
 import { EmailComposer } from './EmailComposer';
 import { EmailHistory } from './EmailHistory';
+import { CompanyWhatsApp } from './CompanyWhatsApp';
 import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { IncomingReplies } from './IncomingReplies';
@@ -1928,9 +1929,15 @@ function LeadDetail({
   async function eraseContact() {
     setError('');
     try {
-      await api(base + '/contact', { method: 'DELETE' });
+      const updated = await api<Lead & { whatsapp_notice?: string }>(base + '/contact', {
+        method: 'DELETE',
+      });
       setRefresh((n) => n + 1);
-      notify('Contact removed from this lead.');
+      notify(
+        updated.whatsapp_notice
+          ? 'Contact removed from this lead. ' + updated.whatsapp_notice
+          : 'Contact removed from this lead.',
+      );
     } catch (e) {
       setError((e as Error).message);
     }
@@ -2555,6 +2562,13 @@ function LeadDetail({
                       setRefresh((n) => n + 1);
                       onChange();
                     }}
+                  />
+                  <CompanyWhatsApp
+                    base={base}
+                    lead={lead}
+                    user={user}
+                    refresh={refresh}
+                    notify={notify}
                   />
                   <EmailHistory
                     base={base}
