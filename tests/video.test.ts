@@ -5,18 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import type { LeadAiCost } from '../shared/ai-cost';
 
 test('Video from verified facts, approval, reply restrictions and accepted delivery', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-video-'));
   const prompts: string[] = [];
+  const validScenes = [
+    { at: '0:00', text: 'Hi {{contact_first_name|there}}, thanks for your time.' },
+    { at: '0:12', text: 'The mobile catalog loads slowly.' },
+    { at: '0:38', text: 'A faster catalog could simplify quote requests.' },
+    { at: '1:10', text: 'Can we walk through a draft together?' },
+  ];
+  const fixtureModel = 'offline-video-fixture';
   let smtpCalls = 0;
   let delivery = 'ok';
   const { app, db, secrets } = createApp({
     dataDir,
     origin: 'https://video.example.com',
     runJobs: false,
-    generate: async (_, system, input) => {
+    generate: async (config, system, input, options) => {
       prompts.push(system + JSON.stringify(input));
+      if (config.model === fixtureModel) {
+        options?.onUsage?.({ input_tokens: 800, output_tokens: 120 });
+        options?.onUsage?.({ input_tokens: 200, output_tokens: 30 });
+        return { scenes: validScenes };
+      }
       return {
         scenes: ['Hi {{contact_first_name|there}}', 'Save 11 hours', 'Try a demo', 'Ready?'].map(
           (text, i) => ({ text, at: '0:0' + i }),
@@ -215,7 +228,56 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   assert.equal(sent.status, 'SENT');
   assert.equal(sent.sent_message_id, accepted.body.id);
   await admin('put', v + '/link', { url: 'https://loom.com/new' }).expect(409);
-  await admin('post', v + '/script', {}).expect(201);
+  await t.test(
+    'A valid AI script is saved once with metered usage and private audit details',
+    async () => {
+      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('model',?)").run(fixtureModel);
+      await admin('put', '/settings/ai-cost/prices', {
+        prices: { [fixtureModel]: { in_per_m: 2, out_per_m: 6 } },
+      }).expect(200);
+      const before = prompts.length;
+      const response = await admin('post', v + '/script', {}).expect(201);
+      assert.equal(prompts.length, before + 1);
+      const prompt = prompts[before];
+      assert.match(prompt, /Slow mobile catalog/);
+      assert.match(prompt, /Simplify quote requests/);
+      const privateFields = /Hannah|Weber|5550192|kestrel\.example|offline-test|secretvideo/i;
+      assert.doesNotMatch(prompt, privateFields);
+      const stored = (await bda('get', v).expect(200)).body.video;
+      assert.equal(stored.id, response.body.video.id);
+      assert.equal(stored.script_source, 'AI');
+      assert.equal(stored.status, 'SCRIPT');
+      assert.deepEqual(stored.script, validScenes);
+      assert.doesNotMatch(JSON.stringify(stored), privateFields);
+      const usage = db
+        .prepare(
+          "SELECT * FROM ai_usage_events WHERE project_id=? AND lead_id=? AND feature='video_script' AND model=?",
+        )
+        .all(project, id, fixtureModel);
+      assert.equal(usage.length, 1);
+      const costs: LeadAiCost = (await bda('get', base + '/ai-cost').expect(200)).body;
+      const events = costs.events.filter((event) => event.model === fixtureModel);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].feature, 'video_script');
+      assert.equal(events[0].units, 1);
+      assert.equal(events[0].input_tokens, 1000);
+      assert.equal(events[0].output_tokens, 150);
+      assert.equal(events[0].cost_source, 'price_table');
+      assert.equal(events[0].cost_micros, 2900);
+      const audit = db
+        .prepare(
+          "SELECT * FROM audit_events WHERE project_id=? AND action='video.script_drafted' ORDER BY id DESC LIMIT 1",
+        )
+        .get(project);
+      assert.ok(audit);
+      const metadata = JSON.stringify({ usage, events, audit });
+      assert.doesNotMatch(metadata, privateFields);
+      assert.doesNotMatch(
+        metadata,
+        /Slow mobile catalog|Simplify quote requests|walk through a draft|Draft a 90-second|contact_first_name/i,
+      );
+    },
+  );
   await admin('put', v + '/link', { url: 'https://loom.com/new' }).expect(200);
   const next = (await admin('get', v + '/prefill').expect(200)).body;
   delivery = 'unknown';
