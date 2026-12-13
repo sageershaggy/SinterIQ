@@ -1,6 +1,6 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { Check } from 'lucide-react';
-import type { Brand } from '../shared/brands';
+import type { Brand, BrandSuggestionResponse } from '../shared/brands';
 import { lockedStages } from '../shared/stages';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
@@ -41,8 +41,9 @@ export function BrandChip({ lead, brands }: { lead: Lead; brands: readonly Brand
 
 /**
  * Step 4 brand panel on the company page.
- * Shows server-computed scores per brand from stage Qualified onward; owning BDA or Manager may
- * choose a brand until the first email attempt fixes it. Sales and non-owner BDAs see read-only.
+ * Shows server-computed match scores out of 100 and one-line reasons per brand from stage
+ * Qualified onward; owning BDA or Manager may choose a brand until the first email fixes it.
+ * Sales and non-owner BDAs see read-only.
  */
 export function BrandPanel({
   base,
@@ -61,24 +62,55 @@ export function BrandPanel({
 }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [suggestion, setSuggestion] = useState<BrandSuggestionResponse | null>(null);
 
   const beforeCheck = isBeforeCheck(lead);
-  const fixed = Boolean(lead.brand_fixed_at);
+
+  useEffect(() => {
+    if (beforeCheck) {
+      setSuggestion(null);
+      return;
+    }
+    let cancelled = false;
+    api<BrandSuggestionResponse>(base + '/brand-suggestion')
+      .then((data) => {
+        if (!cancelled) setSuggestion(data);
+      })
+      .catch(() => {
+        // Fall back quietly to lead.brand already loaded with the company record.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    base,
+    beforeCheck,
+    lead.id,
+    lead.revision,
+    lead.latest_run_id,
+    lead.brand_id,
+    lead.brand_fixed_at,
+    lead.stale,
+  ]);
+
+  const fixed = suggestion?.fixed ?? Boolean(lead.brand_fixed_at);
   const canChoose =
     !fixed &&
     (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id));
 
-  const scores = lead.brand?.scores ?? [];
-  const suggestedId = lead.brand?.suggested ?? null;
-  const inUseId = lead.brand?.in_use ?? null;
+  const scores = suggestion?.brands ?? lead.brand?.scores ?? [];
+  const suggestedId = suggestion?.suggested_brand_id ?? lead.brand?.suggested ?? null;
+  const weak = suggestion?.weak ?? lead.brand?.weak ?? false;
+  const chosenId = suggestion ? suggestion.brand_id : lead.brand_id ?? null;
+  const inUseId = chosenId ?? suggestedId;
 
   const activeBrands = brands
     .filter((b) => !b.archived_at)
     .slice()
     .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   const assignedArchived =
-    lead.brand_id != null && !activeBrands.some((b) => b.id === lead.brand_id)
-      ? brands.find((b) => b.id === lead.brand_id)
+    chosenId != null && !activeBrands.some((b) => b.id === chosenId)
+      ? brands.find((b) => b.id === chosenId)
       : undefined;
   const rows = assignedArchived ? [assignedArchived, ...activeBrands] : activeBrands;
 
@@ -90,6 +122,7 @@ export function BrandPanel({
         method: 'PUT',
         body: json({ brand_id: brand.id }),
       });
+      setSuggestion((current) => (current ? { ...current, brand_id: brand.id } : current));
       onSaved(updated);
       notify?.('Emails go out as ' + brand.name);
     } catch (e) {
@@ -112,11 +145,18 @@ export function BrandPanel({
         </p>
       ) : (
         <>
+          {weak && (
+            <p className="brand-weak-note">
+              <span className="brand-meta-chip is-weak">Weak match</span>
+              <span>No clear match. Choose the brand you want to use.</span>
+            </p>
+          )}
           <div className="brand-rows">
             {rows.map((brand) => {
               const scoreEntry = scores.find((s) => s.brand_id === brand.id);
               const score = scoreEntry?.score ?? 0;
-              const matched = scoreEntry?.matched ?? [];
+              const services = scoreEntry?.services ?? brand.services;
+              const reason = scoreEntry?.reason ?? '';
               const isSuggested = brand.id === suggestedId;
               const isInUse = brand.id === inUseId;
               return (
@@ -131,9 +171,10 @@ export function BrandPanel({
                     </span>
                   </div>
                   <b className="brand-row-score">{score}</b>
-                  <p className="brand-row-services">
-                    {matched.length > 0 ? matched.join(', ') : 'No matching service'}
-                  </p>
+                  {services.length > 0 && (
+                    <p className="brand-row-services">{services.join(' · ')}</p>
+                  )}
+                  {reason && <p className="brand-row-reason">{reason}</p>}
                   <div className="brand-row-actions">
                     {isSuggested && <span className="brand-meta-chip">Suggested</span>}
                     {isInUse ? (
@@ -158,7 +199,7 @@ export function BrandPanel({
           </div>
           {fixed && (
             <p className="muted brand-fixed-note">
-              Fixed after the first email, so replies stay in one thread.
+              Brand is fixed after the first email, so replies stay in one thread.
             </p>
           )}
         </>

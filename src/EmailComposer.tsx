@@ -118,6 +118,7 @@ export function EmailComposer({
   onSent,
   onCampaign,
   onOpenCheck,
+  onChangeBrand,
 }: {
   base: string;
   lead: Lead;
@@ -125,6 +126,7 @@ export function EmailComposer({
   onSent: () => void;
   onCampaign: () => void;
   onOpenCheck?: () => void;
+  onChangeBrand?: () => void;
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
@@ -701,7 +703,16 @@ export function EmailComposer({
             <div className="compose-from">
               <span>From</span>
               <strong>{from}</strong>
-              {brands && brands.length > 0 && <BrandChip lead={lead} brands={brands} />}
+              {brands && brands.length > 0 && (
+                <div className="compose-from-brand">
+                  <BrandChip lead={lead} brands={brands} />
+                  {!lead.brand_fixed_at && onChangeBrand && (
+                    <button type="button" className="text-button" onClick={onChangeBrand}>
+                      Change brand
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <label>
               To

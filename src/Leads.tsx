@@ -2367,6 +2367,13 @@ function LeadDetail({
                           startEditing={composeReady}
                           onCampaign={() => setTab('campaigns')}
                           onOpenCheck={() => setTab('reasoning')}
+                          onChangeBrand={
+                            !lead.brand_fixed_at &&
+                            (user.role === 'admin' ||
+                              (user.role === 'researcher' && lead.assigned_to === user.id))
+                              ? () => setTab('overview')
+                              : undefined
+                          }
                           onSent={() => {
                             setRefresh((n) => n + 1);
                             onChange();
