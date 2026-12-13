@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lucide-react';
 import { api, json, label } from './api';
 import { Alert, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
-import type { User } from '../shared/types';
+import { stageLabels } from '../shared/stages';
+import type { Assignee } from '../shared/types';
 import {
   notScreened,
   screenBatchSize,
@@ -14,6 +15,7 @@ import {
   type PreviewRow,
   type ScreenVerdict,
 } from '../shared/lead-import';
+import './AssignDialog.css';
 import './LeadImport.css';
 
 /** Verdicts by file line, so a row keeps its verdict whichever batch it was screened in. */
@@ -148,9 +150,13 @@ export function ImportModal({
     unscreened: false,
   });
   const [onDuplicate, setOnDuplicate] = useState<'skip' | 'update'>('skip');
-  const [members, setMembers] = useState<User[]>([]);
-  const [assignTo, setAssignTo] = useState<number | null>(null);
+  const [listName, setListName] = useState('');
+  const [previousLists, setPreviousLists] = useState<string[]>([]);
+  const [members, setMembers] = useState<Assignee[]>([]);
+  const [assignChoice, setAssignChoice] = useState<'even' | number | null>(null);
   const [reassignExisting, setReassignExisting] = useState(false);
+  const listNameId = useId();
+  const listSuggestionsId = useId();
   const [sheet, setSheet] = useState('');
   const [filterCity, setFilterCity] = useState('');
   const [filterIndustry, setFilterIndustry] = useState('');
@@ -170,9 +176,20 @@ export function ImportModal({
     };
   }, []);
   useEffect(() => {
+    let cancelled = false;
+    api<{ lists: string[] }>(base + '/lists')
+      .then((res) => {
+        if (!cancelled) setPreviousLists(res.lists);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [base]);
+  useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
-    api<User[]>('/projects/' + projectId + '/assignees')
+    api<Assignee[]>('/projects/' + projectId + '/assignees')
       .then((list) => {
         if (!cancelled) setMembers(list);
       })
@@ -182,6 +199,7 @@ export function ImportModal({
     };
   }, [isAdmin, projectId]);
 
+  const bdas = members.filter((member) => member.role === 'researcher');
   const screened = screenState !== 'off';
   const groups = preview && groupRows(preview, verdicts, screened);
   const chosen = !groups
@@ -194,6 +212,10 @@ export function ImportModal({
           ...(include.unscreened ? groups.unscreened : []),
         ]
       : groups.ready;
+  const canShareEvenly = isAdmin && chosen.length > 1 && bdas.length > 0;
+  const effectiveAssign =
+    assignChoice === 'even' && !canShareEvenly ? null : assignChoice;
+  const assignTo = typeof effectiveAssign === 'number' ? effectiveAssign : null;
   const leftOut = {
     rejected: groups && screened && !include.rejected ? groups.rejected : [],
     unclear: groups && screened && !include.unclear ? groups.unclear : [],
@@ -266,7 +288,11 @@ export function ImportModal({
       setPreview(loaded);
       if (loaded.active_sheet) setSheet(loaded.active_sheet);
       if (loaded.truncated || (loaded.sheets && loaded.sheets.length > 1)) setSlicerOpen(true);
-      setScreenOn(loaded.screening.available);
+      setScreenOn(false);
+      if (isAdmin) {
+        const freshCount = loaded.rows.filter((r) => !r.duplicate && !r.repeat_of).length;
+        setAssignChoice(freshCount > 1 && bdas.length > 0 ? 'even' : null);
+      }
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -309,6 +335,11 @@ export function ImportModal({
   }
   async function importChosen() {
     if (!preview || !groups) return;
+    const cleanList = listName.trim();
+    if (!cleanList) {
+      setError('Write which database this list is from.');
+      return;
+    }
     setBusy('Importing…');
     setError('');
     try {
@@ -318,14 +349,17 @@ export function ImportModal({
       const imported = await api<ImportRowsResult>(base + '/rows', {
         method: 'POST',
         body: json({
+          list_name: cleanList,
           leads: rows.map((row) => (row.derived_name ? { ...row.lead, name: '' } : row.lead)),
           on_duplicate: onDuplicate,
-          ...(isAdmin && assignTo !== null
-            ? {
-                assign_to: assignTo,
-                ...(reassignExisting && ownedByOthers > 0 ? { reassign_existing: true } : {}),
-              }
-            : {}),
+          ...(isAdmin && effectiveAssign === 'even'
+            ? { assign_mode: 'even' as const }
+            : isAdmin && assignTo !== null
+              ? {
+                  assign_to: assignTo,
+                  ...(reassignExisting && ownedByOthers > 0 ? { reassign_existing: true } : {}),
+                }
+              : {}),
           ...(screened
             ? {
                 screened: {
@@ -350,8 +384,16 @@ export function ImportModal({
         leftOut.unscreened.length ? number(leftOut.unscreened.length) + ' not screened' : '',
       ].filter(Boolean);
       const summary = [...kept, ...out].join(' · ') + (out.length ? ' (not imported)' : '');
-      setResult({ ...imported, summary });
-      onImported(summary + '.');
+      const assignText =
+        imported.assigned_by_person && imported.assigned_by_person.length > 0
+          ? imported.assigned_by_person.map((item) => item.name + ': ' + item.count).join(', ')
+          : 'No person yet: ' + imported.created;
+      const toast =
+        imported.created > 0
+          ? plural(imported.created, 'company', 'companies') + ' added. ' + assignText
+          : summary + '.';
+      setResult({ ...imported, summary: imported.created > 0 ? toast : summary });
+      onImported(toast);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -377,10 +419,26 @@ export function ImportModal({
     : [];
   const reasonOf = (row: PreviewRow) =>
     row.duplicate
-      ? 'Matches ' + row.duplicate.name + ' in this project' + standingOf(row.duplicate) + '.'
+      ? 'Already in IMT' +
+        (row.duplicate.stage ? ' · ' + stageLabels[row.duplicate.stage] : '') +
+        standingOf(row.duplicate) +
+        '.'
       : row.repeat_of
-        ? 'Same company as row ' + row.repeat_of + ' of this file.'
+        ? 'Same as row ' + row.repeat_of
         : verdicts[row.row]?.reason || '';
+  const newRowsCount = preview ? preview.rows.filter((r) => !r.duplicate && !r.repeat_of).length : 0;
+  const previewSummaryLine = preview && groups
+    ? [
+        plural(newRowsCount, 'new company', 'new companies'),
+        number(groups.duplicate.length) + ' already here',
+        ...(preview.missing_counts.contact_phone > 0
+          ? [number(preview.missing_counts.contact_phone) + ' without a phone number']
+          : []),
+        ...(preview.missing_counts.contact_email > 0
+          ? [number(preview.missing_counts.contact_email) + ' without an email']
+          : []),
+      ].join(', ') + '.'
+    : '';
   // Rows answered from an earlier screen of the same rows against the same published training.
   const reused = Object.values(verdicts).filter((verdict) => verdict.reused).length;
   const downloadButton = leftOutRows.length > 0 && preview && file && (
@@ -395,7 +453,7 @@ export function ImportModal({
   );
 
   return (
-    <Modal title="Import research leads" onClose={onClose}>
+    <Modal title="Upload a database" onClose={onClose}>
       <div className="form-stack lead-import">
         {!preview && (
           <>
@@ -600,13 +658,94 @@ export function ImportModal({
               items={preview.warnings}
             />
 
-            {screenState === 'off' && (
-              <ImportGroup
-                tone="ready"
-                title="Ready to import"
-                rows={groups.ready}
-                reasonOf={reasonOf}
+            <div className="import-list-name">
+              <label htmlFor={listNameId}>Which database is this from?</label>
+              <input
+                id={listNameId}
+                type="text"
+                list={previousLists.length > 0 ? listSuggestionsId : undefined}
+                maxLength={120}
+                value={listName}
+                disabled={Boolean(busy)}
+                placeholder="e.g. GCC IT Channel Distributors"
+                onChange={(e) => setListName(e.target.value)}
               />
+              {previousLists.length > 0 && (
+                <datalist id={listSuggestionsId}>
+                  {previousLists.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              )}
+            </div>
+
+            {screenState === 'off' && (
+              <>
+                <div className="import-preview-wrap">
+                  <table className="import-preview-table">
+                    <thead>
+                      <tr>
+                        <th>Company</th>
+                        <th>Person</th>
+                        <th>Email</th>
+                        <th>Phone</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {preview.rows.slice(0, 30).map((row) => (
+                        <tr key={row.row}>
+                          <td>
+                            <strong>{row.lead.name}</strong>
+                            {(row.lead.industry || row.lead.city) && (
+                              <small className="import-preview-sub">
+                                {[row.lead.industry, row.lead.city].filter(Boolean).join(' · ')}
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            {row.lead.contact_name ? (
+                              row.lead.contact_name
+                            ) : (
+                              <span className="import-missing-chip">Missing</span>
+                            )}
+                          </td>
+                          <td>
+                            {row.duplicate ? (
+                              <span className="import-status-chip">
+                                Already in IMT
+                                {row.duplicate.stage
+                                  ? ' · ' + stageLabels[row.duplicate.stage]
+                                  : ''}
+                              </span>
+                            ) : row.repeat_of ? (
+                              <span className="import-status-chip">Same as row {row.repeat_of}</span>
+                            ) : row.missing.includes('contact_email') ? (
+                              <span className="import-missing-chip">Missing</span>
+                            ) : (
+                              row.lead.contact_email
+                            )}
+                          </td>
+                          <td className="import-preview-phone">
+                            {row.duplicate || row.repeat_of ? (
+                              row.lead.contact_phone || <span className="muted">—</span>
+                            ) : row.missing.includes('contact_phone') ? (
+                              <span className="import-missing-chip">Missing</span>
+                            ) : (
+                              row.lead.contact_phone
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {preview.rows.length > 30 && (
+                    <p className="import-preview-more">
+                      Showing the first 30 of {number(preview.rows.length)} rows.
+                    </p>
+                  )}
+                </div>
+                <p className="import-summary-line">{previewSummaryLine}</p>
+              </>
             )}
 
             {screenState === 'running' && (
@@ -752,25 +891,54 @@ export function ImportModal({
             )}
             {isAdmin && screenState !== 'running' && (
               <div className="import-assign">
-                <label>
-                  Assign imported leads to
-                  <select
-                    value={assignTo === null ? '' : String(assignTo)}
+                <span className="import-assign-label">Who checks these companies?</span>
+                <div
+                  className="assign-pick-grid"
+                  role="group"
+                  aria-label="Who checks these companies?"
+                >
+                  {canShareEvenly && (
+                    <button
+                      type="button"
+                      className="assign-pick-card"
+                      aria-pressed={effectiveAssign === 'even'}
+                      disabled={Boolean(busy)}
+                      onClick={() => {
+                        setAssignChoice('even');
+                        setReassignExisting(false);
+                      }}
+                    >
+                      <strong>Share evenly</strong>
+                      <span>Everyone in business development gets the same number</span>
+                    </button>
+                  )}
+                  {bdas.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      className="assign-pick-card"
+                      aria-pressed={effectiveAssign === member.id}
+                      disabled={Boolean(busy)}
+                      onClick={() => setAssignChoice(member.id)}
+                    >
+                      <strong>{member.name}</strong>
+                      <span>{member.open_count} waiting for a check now</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="assign-pick-card"
+                    aria-pressed={effectiveAssign === null}
                     disabled={Boolean(busy)}
-                    onChange={(e) => {
-                      const next = e.target.value ? Number(e.target.value) : null;
-                      setAssignTo(next);
-                      if (next === null) setReassignExisting(false);
+                    onClick={() => {
+                      setAssignChoice(null);
+                      setReassignExisting(false);
                     }}
                   >
-                    <option value="">Nobody</option>
-                    {members.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <strong>Decide later</strong>
+                    <span>Goes to the &ldquo;No person yet&rdquo; list</span>
+                  </button>
+                </div>
                 {assignTo !== null && ownedByOthers > 0 && (
                   <label className="checkbox-label import-also">
                     <input
@@ -878,6 +1046,7 @@ export function ImportModal({
                 type="button"
                 disabled={
                   Boolean(busy) ||
+                  !listName.trim() ||
                   (!chosen.length &&
                     !(onDuplicate === 'update' && groups!.duplicate.length) &&
                     !(isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0))
@@ -885,12 +1054,12 @@ export function ImportModal({
                 onClick={() => void importChosen()}
               >
                 {chosen.length
-                  ? 'Import ' + plural(chosen.length, 'lead')
+                  ? 'Add ' + plural(chosen.length, 'company', 'companies')
                   : onDuplicate === 'update' && groups!.duplicate.length
-                    ? 'Update ' + plural(groups!.duplicate.length, 'existing lead')
+                    ? 'Update ' + plural(groups!.duplicate.length, 'existing company', 'existing companies')
                     : isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0
-                      ? 'Reassign ' + plural(ownedByOthers, 'existing lead')
-                      : 'Import ' + plural(chosen.length, 'lead')}
+                      ? 'Reassign ' + plural(ownedByOthers, 'existing company', 'existing companies')
+                      : 'Add ' + plural(chosen.length, 'company', 'companies')}
               </button>
             )}
         </div>

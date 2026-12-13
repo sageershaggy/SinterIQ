@@ -235,18 +235,91 @@ label.import-group-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--canvas);
 }
-.import-assign > label:first-child {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.import-assign-label {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
+}
+.import-list-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.import-list-name label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.import-preview-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 260px;
+  background: #fff;
+}
+.import-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.import-preview-table th,
+.import-preview-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.import-preview-table th {
+  position: sticky;
+  top: 0;
+  background: var(--canvas);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+.import-preview-table tr:last-child td {
+  border-bottom: 0;
+}
+.import-preview-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.import-preview-phone {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.import-preview-more {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+}
+.import-summary-line {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.import-missing-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #fef3c7;
+  color: #92400e;
+}
+.import-status-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--pale);
+  color: var(--ink-secondary);
 }
 .import-rows li {
   display: flex;

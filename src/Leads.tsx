@@ -18,7 +18,6 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Upload,
   Zap,
   Users,
   Pencil,
@@ -92,6 +91,7 @@ import {
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
 import { AssignDialog } from './AssignDialog';
 import { ImportModal } from './LeadImport';
+import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
 import { BulkEmailDrafts } from './BulkEmailDrafts';
 import {
@@ -210,6 +210,7 @@ export default function Leads({
   };
   const [selected, setSelected] = useState<number[]>([]),
     [create, setCreate] = useState(false),
+    [inquiring, setInquiring] = useState(false),
     [importing, setImporting] = useState(false),
     [discovering, setDiscovering] = useState(false);
   const [busy, setBusy] = useState(''),
@@ -221,7 +222,9 @@ export default function Leads({
       : `#projects/${project.id}/${queue ? 'review' : 'leads'}`;
   };
   const exportRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLDivElement>(null);
   const [exportOpen, setExportOpen] = useState(false),
+    [addOpen, setAddOpen] = useState(false),
     [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED'>(''),
     [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
     [assigning, setAssigning] = useState<number[] | null>(null),
@@ -246,6 +249,22 @@ export default function Leads({
     }, 250);
     return () => clearTimeout(timer);
   }, [search]);
+  useEffect(() => {
+    // The Add companies menu closes on an outside click or Escape.
+    if (!addOpen) return;
+    const away = (event: MouseEvent) => {
+      if (!addRef.current?.contains(event.target as Node)) setAddOpen(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [addOpen]);
   useEffect(() => {
     // The Export menu closes on an outside click or Escape.
     if (!exportOpen) return;
@@ -556,22 +575,74 @@ export default function Leads({
             {!queue && !isSales && (
               <ArchiveTools project={project} onChange={reload} notify={notify} />
             )}
-            {!queue && !isSales && (
-              <button className="button secondary" onClick={() => setDiscovering(true)}>
-                <Search size={16} />
-                Discover companies
+            <div className="export-menu" ref={addRef}>
+              <button
+                type="button"
+                className="button primary"
+                aria-expanded={addOpen}
+                aria-haspopup="true"
+                onClick={() => setAddOpen((open) => !open)}
+              >
+                <Plus size={17} />
+                Add companies
+                <ChevronDown size={14} />
               </button>
-            )}
-            {!isSales && (
-              <button className="button secondary" onClick={() => setImporting(true)}>
-                <Upload size={16} />
-                Import leads
-              </button>
-            )}
-            <button className="button primary" onClick={() => setCreate(true)}>
-              <Plus size={17} />
-              Add lead
-            </button>
+              {addOpen && (
+                <div className="export-dropdown" role="menu" aria-label="Add companies">
+                  {!isSales && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddOpen(false);
+                        setImporting(true);
+                      }}
+                    >
+                      <strong>Upload a database</strong>
+                      <small>A list with email and phone</small>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddOpen(false);
+                      setInquiring(true);
+                    }}
+                  >
+                    <strong>Add an inquiry</strong>
+                    <small>Phone call, email or by hand</small>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAddOpen(false);
+                      setCreate(true);
+                    }}
+                  >
+                    <strong>Add one company</strong>
+                    <small>Enter a single company record</small>
+                  </button>
+                  {!queue && !isSales && (
+                    <>
+                      <div className="export-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddOpen(false);
+                          setDiscovering(true);
+                        }}
+                      >
+                        <strong>Find online</strong>
+                        <small>Search by country and industry</small>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
         {!ready && !isSales && (
@@ -1264,6 +1335,19 @@ export default function Leads({
               reload();
               setDetail(lead.id);
               notify('Lead added to ' + project.name + '.');
+            }}
+          />
+        )}
+        {inquiring && (
+          <InquiryDialog
+            projectId={project.id}
+            user={user}
+            onClose={() => setInquiring(false)}
+            onSaved={(lead) => {
+              setInquiring(false);
+              reload();
+              setDetail(lead.id);
+              notify(lead.name + ' added');
             }}
           />
         )}

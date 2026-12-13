@@ -84,7 +84,7 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     const row: TeamActivityRow = {
       account_id: account.id,
       name: account.name,
-      created: { manual: 0, import: 0, extension: 0, discovery: 0 },
+      created: { manual: 0, import: 0, extension: 0, discovery: 0, inquiry: 0 },
       captures: { saved: 0, duplicate: 0, refused: 0 },
       owned: 0,
       owned_by_status: emptyOwnedByStatus(),
@@ -106,7 +106,8 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
         SUM(CASE WHEN l.created_via = 'manual' THEN 1 ELSE 0 END) AS manual,
         SUM(CASE WHEN l.created_via = 'import' THEN 1 ELSE 0 END) AS import,
         SUM(CASE WHEN l.created_via = 'extension' THEN 1 ELSE 0 END) AS extension,
-        SUM(CASE WHEN l.created_via = 'discovery' THEN 1 ELSE 0 END) AS discovery
+        SUM(CASE WHEN l.created_via = 'discovery' THEN 1 ELSE 0 END) AS discovery,
+        SUM(CASE WHEN l.created_via = 'inquiry' THEN 1 ELSE 0 END) AS inquiry
       FROM leads l
       WHERE l.created_by IS NOT NULL
         AND l.archived_at IS NULL
@@ -128,6 +129,7 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     import: number;
     extension: number;
     discovery: number;
+    inquiry: number;
   }>;
   for (const item of createdRows) {
     const target = byId.get(item.account_id);
@@ -136,6 +138,7 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     target.created.import = item.import;
     target.created.extension = item.extension;
     target.created.discovery = item.discovery;
+    target.created.inquiry = item.inquiry;
   }
 
   // 2. Chrome extension captures (ranged).
@@ -295,6 +298,7 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
     'Created (Import)',
     'Created (Extension)',
     'Created (Discovery)',
+    'Created (Inquiry)',
     'Created (Total)',
     'Captures (Saved)',
     'Captures (Duplicate)',
@@ -318,6 +322,7 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
       row.created.import,
       row.created.extension,
       row.created.discovery,
+      row.created.inquiry,
       totalCreated(row.created),
       row.captures.saved,
       row.captures.duplicate,

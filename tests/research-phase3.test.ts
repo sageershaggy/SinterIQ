@@ -318,6 +318,7 @@ test('nothing found: Needs review saying what was searched, never Not a target; 
 
     // The team's own list data is evidence: a lead judged on it that scores low is Not a target.
     const imported = await f.post('/projects/' + project.id + '/leads/import/rows', {
+      list_name: 'Listed Valve List',
       leads: [{ name: 'Listed Valve Works', country: 'Oman', list_data: { Event: 'Valve World 2026' } }],
     });
     assert.equal(imported.status, 200, JSON.stringify(imported.body));
@@ -984,6 +985,7 @@ test('research is not repeated on the same revision — not by a new run, a job,
     // Importing the same row again finds the lead: nothing new, the revision does not move, and
     // the website research found, written another way, is not a change either.
     const imported = await f.post('/projects/' + project.id + '/leads/import/rows', {
+      list_name: 'Kestrel List',
       on_duplicate: 'update',
       leads: [
         { name: 'Kestrel Pump Works', country: 'Germany' },

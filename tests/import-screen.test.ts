@@ -482,6 +482,7 @@ test('chosen rows import atomically through the same write path and report the n
     });
     // One bad row imports nothing.
     const bad = await f.post(base + '/import/rows', {
+      list_name: 'Test List',
       leads: [lead({ name: 'Good Row' }), lead({ name: 'Bad Row', contact_email: 'not-an-email' })],
     });
     assert.equal(bad.status, 400);
@@ -489,6 +490,7 @@ test('chosen rows import atomically through the same write path and report the n
     assert.equal(f.count('leads'), 1);
 
     const imported = await f.post(base + '/import/rows', {
+      list_name: 'Test List',
       leads: [
         lead({ name: 'Alpha Pumps', industry: 'Pump manufacturing' }),
         lead({ name: 'Existing Pumps', country: 'Germany' }),
@@ -520,6 +522,7 @@ test('chosen rows import atomically through the same write path and report the n
     );
 
     const updated = await f.post(base + '/import/rows', {
+      list_name: 'Test List',
       leads: [lead({ name: 'Existing Pumps', country: 'Germany' })],
       on_duplicate: 'update',
     });
@@ -533,7 +536,7 @@ test('chosen rows import atomically through the same write path and report the n
     const large = Array.from({ length: 220 }, (_, i) =>
       lead({ name: 'Large Import ' + i, notes: 'x'.repeat(9000) }),
     );
-    const big = await f.post(base + '/import/rows', { leads: large });
+    const big = await f.post(base + '/import/rows', { list_name: 'Large Test List', leads: large });
     assert.equal(big.status, 200, JSON.stringify(big.body).slice(0, 300));
     assert.equal(big.body.created, 220);
     // Every other route still refuses a body over 1 MB.
@@ -569,7 +572,7 @@ test('an import keeps the list’s other columns as list data, never a personal 
     assert.equal(row.lead.contact_name, '');
 
     // The dialog sends the previewed row back, and the lead keeps its list data.
-    const imported = await f.post(base + '/import/rows', { leads: [row.lead] });
+    const imported = await f.post(base + '/import/rows', { list_name: 'Fair List', leads: [row.lead] });
     assert.equal(imported.status, 200, JSON.stringify(imported.body));
     const id = imported.body.created_ids[0] as number;
     const url = '/api' + base + '/' + id;
@@ -597,6 +600,7 @@ test('an import keeps the list’s other columns as list data, never a personal 
     // stay, and like any other merged change it moves the revision and clears the review.
     f.db.prepare('UPDATE leads SET reviewed=1 WHERE id=?').run(id);
     const merged = await f.post(base + '/import/rows', {
+      list_name: 'Fair List',
       leads: [lead({ name: 'Fair Pumps', list_data: { 'FUNDING ROUND': 'Series C', Hall: '4' } })],
       on_duplicate: 'update',
     });
@@ -608,11 +612,13 @@ test('an import keeps the list’s other columns as list data, never a personal 
     assert.equal(after.reviewed, false);
     // The same columns again change nothing, and skipping a duplicate never touches them.
     const same = await f.post(base + '/import/rows', {
+      list_name: 'Fair List',
       leads: [lead({ name: 'Fair Pumps', list_data: { Hall: '4' } })],
       on_duplicate: 'update',
     });
     assert.deepEqual([same.body.updated, same.body.skipped], [0, 1]);
     const skipped = await f.post(base + '/import/rows', {
+      list_name: 'Fair List',
       leads: [lead({ name: 'Fair Pumps', list_data: { Hall: '9' } })],
     });
     assert.equal(skipped.body.skipped, 1);
@@ -622,6 +628,7 @@ test('an import keeps the list’s other columns as list data, never a personal 
 
     // A hand-made request is cleaned by the same rule, and held to the same limits.
     const crafted = await f.post(base + '/import/rows', {
+      list_name: 'Crafted List',
       leads: [
         lead({
           name: 'Crafted Pumps',

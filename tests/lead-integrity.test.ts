@@ -217,6 +217,7 @@ async function importRows(
   onDuplicate: 'skip' | 'update' = 'skip',
 ) {
   const response = await f.post('/projects/' + project.id + '/leads/import/rows', {
+    list_name: 'Integrity Test List',
     leads: rows,
     on_duplicate: onDuplicate,
   });
@@ -477,6 +478,7 @@ test('re-importing the same rows creates nothing and keeps the status, score and
       score: 100,
       stale: false,
       archived: false,
+      stage: 'NEW',
     });
   } finally {
     f.dispose();

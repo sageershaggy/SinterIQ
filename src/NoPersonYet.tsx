@@ -15,6 +15,7 @@ const viaLabels: Record<NonNullable<Lead['created_via']>, string> = {
   extension: 'Chrome capture',
   discovery: 'Discovery',
   manual: 'Added by hand',
+  inquiry: 'Inquiry',
 };
 
 function sourceLine(lead: Lead): string {

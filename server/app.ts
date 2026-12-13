@@ -150,6 +150,7 @@ import {
   importRowsPath,
   insertLead,
   installLeadImport,
+  listNameSchema,
   requireImportable,
 } from './lead-import';
 import { csvCell } from '../shared/csv';
@@ -1494,22 +1495,76 @@ export function createApp(options: {
     if (!row) return res.json({ duplicate: false, lead: null });
     res.json({ duplicate: true, lead: row });
   });
+  const inquiryWayLabels = {
+    phone: 'Phone call',
+    email: 'Email',
+    hand: 'By hand',
+  } as const;
+  const createLeadSchema = leadSchema
+    .extend({
+      intake: z
+        .object({
+          channel: z.literal('inquiry'),
+          way: z.enum(['phone', 'email', 'hand']),
+          ask: text(2000).default(''),
+        })
+        .strict()
+        .optional(),
+      assign_to: z.number().int().positive().nullable().optional(),
+    })
+    .strict();
   app.post('/api/projects/:projectId/leads', (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
     try {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       scopedProject = project.id;
-      const input = leadSchema.parse(req.body);
+      const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(req.body);
       if (input.website) checkedUrl(input.website);
+      if (intake && !input.contact_phone && !input.contact_email) {
+        throw new HttpError(400, 'Write a phone number or an email address.');
+      }
+      if (assignTo !== undefined && assignTo !== null) {
+        if (req.user.role === 'sales') {
+          throw new HttpError(403, 'Sales cannot assign companies.');
+        }
+        if (req.user.role !== 'admin' && assignTo !== req.user.id) {
+          throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
+        }
+        assertAssignee(project, assignTo);
+      }
       // Typed by a person, so research never replaces these values on its own.
-      const result = insertLead(db, project.id, input, {
-        origin: 'person',
-        actor: req.user.name,
-        actorId: req.user.id,
-        via: chromeCapture ? 'extension' : 'manual',
-      });
-      if (result.duplicate) {
+      const outcome = db.transaction(() => {
+        const result = insertLead(db, project.id, input, {
+          origin: 'person',
+          actor: req.user.name,
+          actorId: req.user.id,
+          via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
+          intake: intake
+            ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] }
+            : undefined,
+        });
+        if (result.duplicate) return { duplicate: result.duplicate };
+        const id = result.id!;
+        if (intake && intake.ask) {
+          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+          db.prepare(
+            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+          ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+        }
+        if (assignTo !== undefined && assignTo !== null) {
+          const stamp = now();
+          db.prepare(
+            'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+          ).run(assignTo, stamp, stamp, id, project.id);
+          advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
+          notifyLeadAssignment(db, project, id, 1, assignTo, req.user.name);
+        }
+        audit(db, project.id, req.user.name, 'lead.created', input.name);
+        notifyLead(db, project.id, id, 'created', input.name + ' was added.');
+        return { id };
+      })();
+      if (outcome.duplicate) {
         if (chromeCapture)
           recordExtensionCapture(
             db,
@@ -1517,18 +1572,16 @@ export function createApp(options: {
             project.id,
             'duplicate',
             null,
-            result.duplicate.id,
+            outcome.duplicate.id,
           );
         return res.status(409).json({
-          error: 'This lead already exists in this project: ' + result.duplicate.name,
-          existing_id: result.duplicate.id,
+          error: 'This lead already exists in this project: ' + outcome.duplicate.name,
+          existing_id: outcome.duplicate.id,
         });
       }
-      audit(db, project.id, req.user.name, 'lead.created', input.name);
-      notifyLead(db, project.id, result.id!, 'created', input.name + ' was added.');
       if (chromeCapture)
-        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, result.id!);
-      res.status(201).json(getLead(db, project, result.id!));
+        recordExtensionCapture(db, req.user.id, project.id, 'saved', null, outcome.id!);
+      res.status(201).json(getLead(db, project, outcome.id!));
     } catch (error) {
       if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
       throw error;
@@ -1557,14 +1610,22 @@ export function createApp(options: {
     user: User,
     assignTo: number | null | undefined,
     reassignExisting: boolean | undefined,
+    assignMode?: 'even',
   ) {
-    if (assignTo !== undefined || reassignExisting !== undefined) {
+    if (assignTo !== undefined || reassignExisting !== undefined || assignMode !== undefined) {
       if (user.role !== 'admin')
         throw new HttpError(403, 'Only an administrator can assign imported leads.');
     }
     const target = assignTo ?? null;
+    if (assignMode === 'even' && target !== null) {
+      throw new HttpError(400, 'Choose either one person or share evenly, not both.');
+    }
     if (target !== null) assertAssignee(project, target);
-    return { assignTo: target, reassignExisting: Boolean(reassignExisting) };
+    return {
+      assignTo: target,
+      assignMode: assignMode ?? null,
+      reassignExisting: Boolean(reassignExisting),
+    };
   }
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
@@ -1593,7 +1654,11 @@ export function createApp(options: {
         req.body?.reassign_existing !== undefined &&
         req.body?.reassign_existing !== null &&
         String(req.body.reassign_existing).trim() !== '';
-      if ((hasAssignField || hasReassignField) && req.user.role !== 'admin')
+      const hasAssignModeField =
+        req.body?.assign_mode !== undefined &&
+        req.body?.assign_mode !== null &&
+        String(req.body.assign_mode).trim() !== '';
+      if ((hasAssignField || hasReassignField || hasAssignModeField) && req.user.role !== 'admin')
         throw new HttpError(403, 'Only an administrator can assign imported leads.');
       let assignTo: number | null | undefined;
       if (hasAssignField) {
@@ -1606,6 +1671,12 @@ export function createApp(options: {
           assignTo = n;
         }
       }
+      let assignMode: 'even' | undefined;
+      if (hasAssignModeField) {
+        const raw = String(req.body.assign_mode).trim();
+        if (raw === 'even') assignMode = 'even';
+        else throw new HttpError(400, 'assign_mode must be even.');
+      }
       let reassignExisting: boolean | undefined;
       if (hasReassignField) {
         const raw = String(req.body.reassign_existing).trim().toLowerCase();
@@ -1613,7 +1684,17 @@ export function createApp(options: {
         else if (raw === 'false' || raw === '0') reassignExisting = false;
         else throw new HttpError(400, 'reassign_existing must be true or false.');
       }
-      const assignment = resolveImportAssign(project, req.user, assignTo, reassignExisting);
+      let listName: string | undefined;
+      if (req.body?.list_name !== undefined && req.body?.list_name !== null && String(req.body.list_name) !== '') {
+        listName = listNameSchema.parse(String(req.body.list_name));
+      }
+      const assignment = resolveImportAssign(
+        project,
+        req.user,
+        assignTo,
+        reassignExisting,
+        assignMode,
+      );
       if (!req.file) throw new HttpError(400, 'Choose a file to import.');
       // 'update' refreshes the leads that already exist instead of skipping them.
       const onDuplicate = req.body.on_duplicate === 'update' ? 'update' : 'skip';
@@ -1627,9 +1708,11 @@ export function createApp(options: {
           actor: req.user.name,
           actorId: req.user.id,
           via: 'import',
+          listName,
           leads,
           onDuplicate,
           assignTo: assignment.assignTo,
+          assignMode: assignment.assignMode,
           reassignExisting: assignment.reassignExisting,
           notes: [
             warnings.length + ' imported without a usable website',

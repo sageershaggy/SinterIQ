@@ -1041,6 +1041,7 @@ test('the lead list’s own columns reach qualification as a source of their own
     const project = await readyProject(f);
     const base = '/projects/' + project.id + '/leads';
     const imported = await f.post(base + '/import/rows', {
+      list_name: 'Hannover Messe',
       leads: [
         {
           name: 'Fair Pumps',

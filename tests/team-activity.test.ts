@@ -143,6 +143,7 @@ test('counts leads by creator and source within range', async () => {
     .set('X-Innovista-Capture', 'chrome');
   assert.equal(ext.status, 201, ext.text);
   const imp = await f.member1.call('post', `${base}/leads/import/rows`, {
+    list_name: 'Team Activity Test',
     leads: [{ name: 'Import Co', website: 'https://import.example.com' }],
   });
   assert.equal(imp.status, 200, imp.text);
@@ -209,7 +210,13 @@ test('counts leads by creator and source within range', async () => {
   const res = await f.admin('get', '/admin/team-activity?from=2026-11-10&to=2026-11-20');
   assert.equal(res.status, 200, res.text);
   const alice = f.rowFor(res.body as TeamActivityRow[], f.member1.id);
-  assert.deepEqual(alice.created, { manual: 1, import: 1, extension: 1, discovery: 1 });
+  assert.deepEqual(alice.created, {
+    manual: 1,
+    import: 1,
+    extension: 1,
+    discovery: 1,
+    inquiry: 0,
+  });
   assert.equal(alice.calls, 1);
   assert.equal(alice.emails_sent, 1);
 });

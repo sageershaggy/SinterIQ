@@ -908,7 +908,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       name: 'No Assign Field Co',
       assign_to: f.adminId,
     });
-    assert.equal(addedWithAssign.status, 400, addedWithAssign.text);
+    assert.equal(addedWithAssign.status, 403, addedWithAssign.text);
 
     // PUT /leads/:leadId/pipeline-status (Sales may move a company at REPLIED or later to PROPOSAL).
     f.db

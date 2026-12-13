@@ -15,6 +15,38 @@ import './CompanyFacts.css';
 
 export { ContactLockedInfo };
 
+/** Plain description of how a company came into the project. */
+export function intakeLabel(lead: Pick<Lead, 'intake_channel' | 'intake_detail' | 'created_via'>): string {
+  const detail = (lead.intake_detail ?? '').trim();
+  if (lead.intake_channel === 'database') {
+    return detail ? 'Database · ' + detail : 'Database';
+  }
+  if (lead.intake_channel === 'inquiry') {
+    return detail ? 'Inquiry · ' + detail : 'Inquiry';
+  }
+  if (lead.intake_channel === 'campaign') {
+    return detail ? 'Campaign · ' + detail : 'Campaign';
+  }
+  if (lead.created_via === 'import') return 'Database';
+  if (lead.created_via === 'inquiry') return 'Inquiry';
+  if (lead.created_via === 'extension') return 'Chrome capture';
+  if (lead.created_via === 'discovery') return 'Found online';
+  if (lead.created_via === 'manual') return 'Added by hand';
+  return '';
+}
+
+/** Shows how the company came in inside the Company facts list. */
+export function CameInFact({ lead }: { lead: Lead }) {
+  const text = intakeLabel(lead);
+  if (!text) return null;
+  return (
+    <>
+      <dt>Came in</dt>
+      <dd>{text}</dd>
+    </>
+  );
+}
+
 const fieldWords: Record<TrackedField, string> = {
   name: 'company name',
   website: 'website',

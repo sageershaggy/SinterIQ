@@ -63,6 +63,7 @@ test('previews a company name from a business email domain and refuses free mail
 test('research can replace a derived import name with the company name on its verified site', async (t) => {
   const { db, post } = await fixture(t);
   const imported = await post('/import/rows').send({
+    list_name: 'Derived Name Test',
     leads: [{ name: '', contact_email: 'ahmed@kestrel-pumps.ae' }],
   });
   assert.equal(imported.status, 200, JSON.stringify(imported.body));

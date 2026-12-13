@@ -21,7 +21,7 @@ import type {
 } from '../shared/types';
 import type { LeadContact, ResearchProfile } from '../shared/research';
 import type { LeadTab } from './navigation';
-import { CompanyFact } from './CompanyFacts';
+import { CameInFact, CompanyFact } from './CompanyFacts';
 import { fieldProvenance } from '../shared/field-history';
 import { api, date, json, label } from './api';
 import { Alert, Badge, ExternalLink, Spinner } from './ui';
@@ -652,6 +652,7 @@ export function CompanyOverview({
             </CompanyFact>
             <dt>Assigned to</dt>
             <dd>{lead.assigned_to_name || blank('Unassigned')}</dd>
+            <CameInFact lead={lead} />
           </dl>
           {lead.notes && (
             <details className="company-notes">
