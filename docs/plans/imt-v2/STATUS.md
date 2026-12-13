@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Sandbox guide index and phase integration merged** at 16cb88b. Combined phase suite passed 1006 before the sandbox merge. See docs/guides/README.md for the build matrix and links. All four guide sets cover 198 items. Verify health and the three roles after deployment. Project archive remains on its own branch with 48 targeted tests passed.
+
 - **Guide books and authenticated guide page merged into phase-2** at f33c483. Phase 2 passed 996 after 3.5. Guide serving passed 944. Phase 3 and 5 guide drafts cover 42 and 13 items. Keep the full docs/guides folder, plans and notes on sandbox. Check the deployed build before live testing.
 
 - **3.5 merged into phase-2** at 80b68b4. Retained both revenue and refresh rules in AGENTS.md. 980 passed on task with Chrome checks plus focused owner-only regression. 1.15 passed 934 after merge. Include all tracked guides, plans and notes in sandbox.
