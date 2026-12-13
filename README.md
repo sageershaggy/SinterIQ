@@ -1,4 +1,4 @@
-# Innovista Research AI
+# Innovista Marketing Tool (IMT)
 
 A project-based workspace for lead generation, company DNA and evidence-led qualification, branded outreach, Sales hand-offs and deals across three roles (Manager, BDA, Sales).
 
@@ -157,7 +157,7 @@ Open **Signals** in a project to review posts that suggest a company needs a ser
 ### Capture a job post in Chrome
 
 1. Open **Settings → Chrome extension**. Select **Open Chrome Web Store** if configured, or **Download Chrome extension** and extract the ZIP. To load the folder containing `manifest.json`, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**.
-2. Open a public job post, click the extension in the Chrome toolbar and select **Send to Innovista**. If prompted, sign in to Innovista.
+2. Open a public job post, click the extension in the Chrome toolbar and select **Send to IMT**. If prompted, sign in to IMT.
 3. In **Review captured post**, choose a project, review the URL, title and text, then select **Save post**. Select **Open Signals** to see the project's inbox.
 
 Administrators can see **Chrome capture usage** by member and project. The [Chrome Web Store guide](docs/chrome-web-store.md) covers the build and distribution.

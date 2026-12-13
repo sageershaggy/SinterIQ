@@ -1,10 +1,10 @@
 # IMT Phase 5 Sandbox Test Guide
 
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build in scope:** **Pending** — drafted before Phase 5 deployment to the sandbox (covers tasks **5.1**, **5.2**, and **5.3**, aligned with the integrated company tabs, **Pipeline**, and scheduled DNA refresh).
-**Sandbox screenshots:** **Pending** — to be captured from the sandbox after deployment.
-**Walkthrough status:** **Pending** — live reviewer walkthrough on the sandbox has not been executed yet (orchestrator verifies after deploy).
-**Sandbox prerequisites pending:** Phase 5 deployed to https://imt.sb.zengineeringapp.com, plus an **AI provider key** and a **published training version** on the test project (required for live requalification job execution in `5.2-A2` and `5.2-A4`, and optional model pricing in **Settings → AI cost** to check the dollar estimate in the publish dialog).
+**Build in scope:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
+Screenshots from build 11 appear in the [team guide](user-guide.md).
+**Walkthrough status:** Pending reviewer sign-off.
+**Sandbox prerequisites pending:** An **AI provider key** and a **published training version** on the test project (required for live requalification job execution in `5.2-A2` and `5.2-A4`, and optional model pricing in **Settings → AI cost** to check the dollar estimate in the publish dialog).
 
 > **Safety rule:** All companies in [`test-companies.csv`](test-companies.csv) use fictional `example.com`, `example.org`, and `example.net` domains and `555` phone numbers. Never send real outbound emails or calls to test companies, and never write passwords, API keys, or real prospect data into guides, bug reports, or test notes.
 
@@ -125,7 +125,7 @@ Run these checks to confirm the server enforces every Phase 5 permission, valida
 
 Run this full flow on a fresh test project (`Phase 5 Sandbox Test`) across `sb-manager`, `sb-bda`, and `sb-sales` using [`test-companies.csv`](test-companies.csv).
 
-> **Sandbox status for this walkthrough:** **Pending.** Run after Phase 5 is deployed to https://imt.sb.zengineeringapp.com and an AI provider key is configured on the sandbox.
+> **Sandbox status for this walkthrough:** **Pending.** Run after an AI provider key is configured on the sandbox.
 
 ### Part 1 — Setup and initial outcomes (`sb-manager`, `sb-bda`, `sb-sales`)
 
@@ -186,7 +186,7 @@ Run this full flow on a fresh test project (`Phase 5 Sandbox Test`) across `sb-m
 
 Do **not** file bugs for these items while testing Phase 5:
 
-1. **Pre-deploy draft status:** Sandbox build SHA/number, live sandbox screenshots (`docs/guides/phase-5/img/`), and the live reviewer walkthrough are **Pending** until Phase 5 is deployed to https://imt.sb.zengineeringapp.com and verified by the orchestrator.
+1. **Sandbox verification.** Build 11 was checked with all three roles. Use the current build number when recording results.
 2. **D13 superseded original Task 5.2 wording:** Task 5.2 originally proposed making `POST .../training/publish` Manager-only, and Open Question 1 noted Sageer could keep BDA publish rights. On 13 Dec, **D13** confirmed that **Managers and assigned BDAs** may edit and publish training rules (and run single-lead or explicit `scope: 'ids'` checks), while **only Managers** refresh, edit, dismiss, and batch-approve suggestions, view the impact estimate, change `weak_site_opportunity`, and start project-wide requalification jobs (`stale`, `raw`, `stale_and_raw`, `all`).
 3. **Draft edits immediately flag leads as needing requalification:** By existing design (`staleSql`), saving draft rules marks existing leads as needing requalification before publish; the `/training/impact` endpoint intentionally ignores the draft flag so its `will_become_out_of_date` number accurately reflects leads current under the active version.
 4. **No automatic requalification — neither on publish nor from scheduled DNA refresh:** Publishing a new training version waits for an explicit Manager click (**Requalify now**). Likewise, scheduled DNA refresh (**Settings → Company refresh**, disabled by default; verified in `tests/dna-refresh.test.ts`) never queues or runs automatic requalification — a material website change only shows a **Requalify** suggestion button under **Profile → What changed** for the owning BDA or Manager.
@@ -207,7 +207,7 @@ File one report per failed test case using the template below. **Never include p
 
 ```text
 Test case ID: (for example 5.2-A1 or N5-04)
-Build:        (sandbox build number and commit SHA from the app footer, once deployed)
+Build:        (sandbox build number and commit SHA from the app footer)
 Page / URL:   (for example https://imt.sb.zengineeringapp.com/#projects/2/training or #projects/2/pipeline)
 Account:      (sb-manager / sb-bda / sb-sales)
 Steps:

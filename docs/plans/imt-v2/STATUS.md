@@ -7,12 +7,16 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Sandbox guide index and phase integration merged** at 16cb88b. Combined phase suite passed 1006 before the sandbox merge. See docs/guides/README.md for the build matrix and links. All four guide sets cover 198 items. Verify health and the three roles after deployment. Project archive remains on its own branch with 48 targeted tests passed.
+
+- **Guide books and authenticated guide page merged into phase-2** at f33c483. Phase 2 passed 996 after 3.5. Guide serving passed 944. Phase 3 and 5 guide drafts cover 42 and 13 items. Keep the full docs/guides folder, plans and notes on sandbox. Check the deployed build before live testing.
+
 - **3.5 merged into phase-2** at 80b68b4. Retained both revenue and refresh rules in AGENTS.md. 980 passed on task with Chrome checks plus focused owner-only regression. 1.15 passed 934 after merge. Include all tracked guides, plans and notes in sandbox.
 
 - **Phase 1 guides merged** at c0527aa. All 17 Phase 1 tasks merged. Reviewer walkthrough pending. 3.5 passed 980 and focused owner check, revenue passed 956 post-merge.
 
 - **Sandbox build 10** at 3c5a236. Both 1.17a suites passed 934. Health and all three sandbox accounts verified. View as is at top right for Manager only. 1.15 guides include five screenshots and pass 105/105 coverage. Live reviewer sign-off pending.
-- **In progress** 0.4, 1.15, 3.5 UI, 3.7, 5.4 and offline validation for 4.2 and 4.3. D11 and video defaults pending. 5.3 integrated with the new Profile link in b271e47. 3.5 is suggestion-only for requalification.
+- **In progress** 0.4, live verification of 3.7 and 5.4 and offline validation for 4.2 and 4.3. D11 and video defaults pending. 5.3 integrated with the new Profile link in b271e47. 3.5 is suggestion-only for requalification.
 - **Local CPU** Another Codex terminal is active. Keep test concurrency at 4, limit new full suites to one at a time, run our processes below normal priority on four of twelve processors while sharing this machine.
 
 - **5.3 merged into phase-2** at a2bc9de. 946 passed before merge, 3.4 passed 940 after merge. 3.5 server with company tabs passed 973. Revenue retest in progress.
@@ -150,9 +154,9 @@ read `REPORT.md`, review, then merge:
 | 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
 | 3.4 Company tabs | merged into phase-2 | p3-t04 | 940 passed before and after merge |
 | 3.5 Scheduled DNA refresh | merged into phase-2 | p3-t05 | 980 passed before merge. Disabled until enabled, manual requalification only. |
-| 3.7 Guides | draft | p3-t07 | 42 acceptance items |
+| 3.7 Guides | merged draft into phase-2 | p3-t07 | 42 acceptance items |
 | 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
-| 5.4 Guides | draft | p5-t04 | 13 acceptance items |
+| 5.4 Guides | merged draft into phase-2 | p5-t04 | 13 acceptance items |
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |

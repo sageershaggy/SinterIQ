@@ -275,7 +275,7 @@ export function DnaRefreshSettingsView({
               onChange={(e) => onDraftChange?.({ dna_refresh_enabled: e.target.checked })}
             />
             <span>
-              <strong>Enable scheduled company refresh</strong>
+              <strong>Enable scheduled company refresh</strong>{' '}
               <small>
                 Starts off by default. When off, scheduled runs stay paused while manual refreshes
                 remain available within the limits below.

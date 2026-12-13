@@ -309,7 +309,7 @@ test('signup on an allowed domain emails a working invite', async () => {
   assert.equal(f.mail.length, 1);
   const [message] = f.mail;
   assert.equal(message.to, 'new@zengineering.in');
-  assert.equal(message.subject, 'Set your Innovista password');
+  assert.equal(message.subject, 'Set your IMT password');
   assert.ok(message.text.startsWith('Hello,\n\n'), message.text);
   assert.ok(!message.text.includes('New Person'), message.text);
   assert.ok(message.text.includes('It works once and expires in 72 hours.'), message.text);
@@ -397,8 +397,8 @@ test('email casing and whitespace match the existing account', async () => {
   assert.deepEqual(
     f.mail.map((m) => [m.to, m.subject]),
     [
-      ['ali@zengineering.in', 'Reset your Innovista password'],
-      ['ali@zengineering.in', 'Reset your Innovista password'],
+      ['ali@zengineering.in', 'Reset your IMT password'],
+      ['ali@zengineering.in', 'Reset your IMT password'],
     ],
   );
   assert.ok(f.mail[0].text.startsWith('Hello,\n\n'), f.mail[0].text);
@@ -505,7 +505,7 @@ test('forgot sends a reset only to active accounts', async () => {
   };
   await forgot('ali@zengineering.in');
   assert.equal(f.mail.length, 1);
-  assert.equal(f.mail[0].subject, 'Reset your Innovista password');
+  assert.equal(f.mail[0].subject, 'Reset your IMT password');
   assert.ok(f.mail[0].text.includes('It works once and expires in 60 minutes.'));
   await forgot('nobody@zengineering.in');
   await forgot('a@evil.com@zengineering.in');

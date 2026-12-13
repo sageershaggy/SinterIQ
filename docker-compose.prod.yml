@@ -83,14 +83,14 @@ services:
       # same disk as the database is not a backup. Must be writable by uid 1000.
       - ${BACKUP_HOST_PATH:-/srv/innovista-research-ai/backups}:/app/backups
 
-      # ---- OPTIONAL: one-time SinterIQ -> Innovista legacy migration ----
+      # ---- OPTIONAL: legacy import for old installations only ----
       # Disabled by default. server.ts looks for ./sintertechnik.db in the
       # working directory and SKIPS the import when the file is absent, so
       # uncommenting the line below is what enables the legacy import.
       #
       # The import runs ONLY on first database initialization. Enabling it
       # against an already-initialized innovista-research-ai_data volume imports nothing —
-      # you would have to remove the volume first.
+      # keep the existing volume to preserve workspace data.
       #
       # Before uncommenting, the file MUST already exist at
       # LEGACY_DB_HOST_PATH: Docker turns a missing bind source into a

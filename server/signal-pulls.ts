@@ -515,6 +515,10 @@ export function createSignalPulls(deps: {
 
   function remainsCurrent(query: SourceQuery, allowDisabled = false) {
     if (!db.open) return false;
+    const project = db
+      .prepare('SELECT archived_at FROM projects WHERE id=?')
+      .get(query.project_id) as { archived_at: string | null } | undefined;
+    if (!project || project.archived_at) return false;
     const row = byId(query.project_id, query.id);
     if (!row) return false;
     return (
@@ -665,7 +669,12 @@ export function createSignalPulls(deps: {
     running = true;
     try {
       const groups = db
-        .prepare('SELECT DISTINCT project_id,source FROM signal_queries WHERE enabled=1')
+        .prepare(
+          `SELECT DISTINCT q.project_id, q.source
+           FROM signal_queries q
+           JOIN projects p ON p.id=q.project_id
+           WHERE q.enabled=1 AND p.archived_at IS NULL`,
+        )
         .all() as Pick<SourceQuery, 'project_id' | 'source'>[];
       const stamp = now.toISOString();
       const nowMs = now.getTime();

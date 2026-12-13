@@ -309,7 +309,19 @@ export function createMailbox(options: {
     const config = stored(mailboxId);
     if (!config || !config.enabled) return { received: 0 };
     const projectId = config.project_id;
+    const isProjectArchived = () =>
+      Boolean(
+        (
+          db.prepare('SELECT archived_at FROM projects WHERE id=?').get(projectId) as
+            | { archived_at: string | null }
+            | undefined
+        )?.archived_at,
+      );
+    if (isProjectArchived()) return { received: 0 };
     const stillAuthorized = () => {
+      if (isProjectArchived()) {
+        throw new HttpError(409, 'This project is archived. Restore it first.');
+      }
       const latest = stored(mailboxId);
       if (!latest || latest.revision !== config.revision)
         throw new HttpError(
@@ -470,7 +482,12 @@ export function createMailbox(options: {
    */
   async function syncAll() {
     const mailboxes = db
-      .prepare('SELECT id, project_id FROM mailboxes WHERE imap_enabled=1 ORDER BY project_id, id')
+      .prepare(
+        `SELECT m.id, m.project_id FROM mailboxes m
+         JOIN projects p ON p.id=m.project_id
+         WHERE m.imap_enabled=1 AND p.archived_at IS NULL
+         ORDER BY m.project_id, m.id`,
+      )
       .all() as Array<{ id: number; project_id: number }>;
     let received = 0;
     const failures: string[] = [];

@@ -81,7 +81,7 @@ export function createWebSearch(request: typeof publicRequest = publicRequest): 
         Authorization: 'Bearer ' + apiKey,
         'Content-Type': 'application/json',
         'HTTP-Referer': 'https://innovista-ai.local',
-        'X-Title': 'Innovista Research AI',
+        'X-Title': 'IMT',
       },
       body: JSON.stringify({
         model: searchModel,

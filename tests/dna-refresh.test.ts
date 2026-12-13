@@ -3275,3 +3275,558 @@ test('29. createApp integration: fetch guards (robotsRequest + pre-DNS allowUrl)
   ).map((r) => r.url);
   assert.deepEqual(snapUrls, ['https://guardco.example.com', 'https://guardco.example.com/about']);
 });
+
+test('30. archived project skips eligibility, scheduled runDue and manual refresh, then resumes cleanly after restore', async (t) => {
+  let currentNow = DUBAI_23_00;
+  const fetchedUrls: string[] = [];
+  const aiCompanies: string[] = [];
+  const sitePages = new Map<string, WebsitePage>();
+
+  const ws = await setupFullApp(t, {
+    runJobs: false,
+    clock: () => currentNow,
+    fetchText: async () => 'User-agent: *\nAllow: /\n',
+    fetchWebsite: async (url) => {
+      fetchedUrls.push(url);
+      const page = sitePages.get(url);
+      if (!page) throw new Error('Missing fixture page: ' + url);
+      return page;
+    },
+    generate: async (_config, _system, input, options) => {
+      const typed = input as { company: string; candidates: Array<{ id: string; text: string }> };
+      aiCompanies.push(typed.company);
+      options?.onUsage?.({ input_tokens: 240, output_tokens: 70 });
+      return {
+        notes: typed.candidates.slice(0, 1).map((c) => ({
+          id: c.id,
+          text: c.text.slice(0, 160),
+        })),
+        material: false,
+      };
+    },
+  });
+
+  const projArchive = await ws.createPublishedProject('Archive DNA Project');
+  const projActive = await ws.createPublishedProject('Active DNA Project');
+  const bdaMember = await ws.createUser('arch-dna-bda1', 'Archive BDA', 'researcher', [projArchive]);
+  const bdaOutside = await ws.createUser('arch-dna-bda2', 'Outside BDA', 'researcher', [projActive]);
+  const salesMember = await ws.createUser('arch-dna-sales1', 'Archive Sales', 'sales', [projArchive]);
+
+  const seedEligibleLead = async (
+    projectId: number,
+    name: string,
+    url: string,
+    score: number,
+    assignedTo: number | null,
+  ) => {
+    const created = await ws.adminAgent
+      .post(`/api/projects/${projectId}/leads`)
+      .set(ws.adminHeaders)
+      .send({ name, website: url });
+    assert.equal(created.status, 201, created.text);
+    const leadId = created.body.id as number;
+    const oldStamp = new Date(DUBAI_23_00 - 15 * DAY_MS).toISOString();
+    const qRunId = Number(
+      ws.db
+        .prepare(
+          `INSERT INTO qualification_runs
+             (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens)
+           VALUES (?,?,1,1,'{"decision":"QUALIFIED"}','[]','gemini','gemini-2.5-flash',?,?,100,40)`,
+        )
+        .run(projectId, leadId, oldStamp, 'App Manager').lastInsertRowid,
+    );
+    ws.db
+      .prepare(
+        `UPDATE leads SET status='QUALIFIED', score=?, latest_run_id=?, training_version=1, qualified_revision=revision, assigned_to=?
+         WHERE id=? AND project_id=?`,
+      )
+      .run(score, qRunId, assignedTo, leadId, projectId);
+
+    const basePage: WebsitePage = {
+      url,
+      content: [
+        `${name} builds industrial heat exchangers for chemical plants in Europe.`,
+        `${name} operates testing laboratories in Hamburg and Antwerp.`,
+        `${name} provides preventive maintenance contracts for process operators.`,
+      ].join(' '),
+      truncated: false,
+    };
+    saveSnapshot(ws.db, projectId, leadId, [{ page: basePage, category: 'home' }], oldStamp);
+    sitePages.set(url, {
+      url,
+      content:
+        basePage.content +
+        ` ${name} opened a new manufacturing workshop in Rotterdam for modular assemblies.`,
+      truncated: false,
+    });
+    return { leadId, basePage };
+  };
+
+  const { leadId: leadArchive, basePage: archiveBasePage } = await seedEligibleLead(
+    projArchive,
+    'ArchiveCo',
+    'https://archiveco.example.com',
+    90,
+    bdaMember.id,
+  );
+  const { leadId: leadActive } = await seedEligibleLead(
+    projActive,
+    'ActiveCo',
+    'https://activeco.example.com',
+    85,
+    bdaOutside.id,
+  );
+
+  const histAt = new Date(DUBAI_23_00 - 2 * DAY_MS).toISOString();
+  dbInsertChange(ws.db, projArchive, leadArchive, 'ArchiveCo expanded into Benelux.', histAt);
+
+  const enableRes = await ws.adminAgent
+    .put('/api/settings/dna-refresh')
+    .set(ws.adminHeaders)
+    .send({ dna_refresh_enabled: true });
+  assert.equal(enableRes.status, 200, enableRes.text);
+
+  // Before archive: both projects' leads are eligible and ArchiveCo has a scheduled next_due_at.
+  assert.deepEqual(
+    ws.dnaRefresh.listDueLeads(DUBAI_23_00).map((r) => r.id),
+    [leadArchive, leadActive],
+  );
+  const beforeArchiveChanges = await ws.adminAgent
+    .get(`/api/projects/${projArchive}/leads/${leadArchive}/dna/changes`)
+    .set('X-Requested-With', 'Innovista');
+  assert.equal(beforeArchiveChanges.status, 200, beforeArchiveChanges.text);
+  assert.ok(beforeArchiveChanges.body.next_due_at !== null, 'active project lead must have next_due_at');
+  assert.equal(beforeArchiveChanges.body.changes.length, 1);
+
+  // Archive projArchive.
+  const archiveRes = await ws.adminAgent
+    .post(`/api/projects/${projArchive}/archive`)
+    .set(ws.adminHeaders)
+    .send({});
+  assert.equal(archiveRes.status, 200, archiveRes.text);
+
+  // Eligibility: archived project lead excluded from listDueLeads and next_due_at is null (read-only 200).
+  assert.deepEqual(
+    ws.dnaRefresh.listDueLeads(DUBAI_23_00).map((r) => r.id),
+    [leadActive],
+  );
+  const archivedLeadChanges = await ws.adminAgent
+    .get(`/api/projects/${projArchive}/leads/${leadArchive}/dna/changes`)
+    .set('X-Requested-With', 'Innovista');
+  assert.equal(archivedLeadChanges.status, 200, archivedLeadChanges.text);
+  assert.equal(archivedLeadChanges.body.next_due_at, null, 'archived project lead must not be due');
+  assert.equal(archivedLeadChanges.body.changes.length, 1, 'stored change history stays readable');
+
+  const archivedProjChanges = await ws.adminAgent
+    .get(`/api/projects/${projArchive}/changes`)
+    .set('X-Requested-With', 'Innovista');
+  assert.equal(archivedProjChanges.status, 200, archivedProjChanges.text);
+  assert.equal(archivedProjChanges.body.changes.length, 1);
+
+  // Manual refresh refused for Manager and assigned BDA (409), 404 for outsider BDA, 403 for Sales.
+  const mgrArchived = await ws.adminAgent
+    .post(`/api/projects/${projArchive}/leads/${leadArchive}/dna/refresh`)
+    .set(ws.adminHeaders)
+    .send({});
+  assert.equal(mgrArchived.status, 409, mgrArchived.text);
+  assert.equal(mgrArchived.body.error, 'This project is archived. Restore it first.');
+
+  const bdaArchived = await bdaMember.agent
+    .post(`/api/projects/${projArchive}/leads/${leadArchive}/dna/refresh`)
+    .set(bdaMember.headers)
+    .send({});
+  assert.equal(bdaArchived.status, 409, bdaArchived.text);
+  assert.equal(bdaArchived.body.error, 'This project is archived. Restore it first.');
+
+  const outsideArchived = await bdaOutside.agent
+    .post(`/api/projects/${projArchive}/leads/${leadArchive}/dna/refresh`)
+    .set(bdaOutside.headers)
+    .send({});
+  assert.equal(outsideArchived.status, 404, outsideArchived.text);
+
+  const salesArchived = await salesMember.agent
+    .post(`/api/projects/${projArchive}/leads/${leadArchive}/dna/refresh`)
+    .set(salesMember.headers)
+    .send({});
+  assert.equal(salesArchived.status, 403, salesArchived.text);
+
+  // Direct refreshOne also refuses archived projects with 409 and creates zero run rows.
+  await assert.rejects(
+    () =>
+      ws.dnaRefresh.refreshOne(
+        getProject(ws.db, projArchive),
+        leadArchive,
+        'App Manager',
+        'MANUAL',
+        DUBAI_23_00,
+      ),
+    (err: unknown) =>
+      err instanceof HttpError &&
+      err.status === 409 &&
+      err.message === 'This project is archived. Restore it first.',
+  );
+
+  // Scheduled runDue runs only the active project, never the archived project.
+  const tickWhileArchived = await ws.dnaRefresh.runDue(DUBAI_23_00);
+  assert.equal(tickWhileArchived.checked, 1);
+  assert.equal(tickWhileArchived.paused, '');
+  assert.deepEqual(fetchedUrls, ['https://activeco.example.com']);
+  assert.deepEqual(aiCompanies, ['ActiveCo']);
+  assert.equal(
+    (
+      ws.db
+        .prepare('SELECT COUNT(*) AS n FROM dna_refresh_runs WHERE project_id=?')
+        .get(projArchive) as { n: number }
+    ).n,
+    0,
+  );
+
+  // Restore projArchive: eligibility, scheduled refresh, and manual refresh all resume cleanly.
+  const restoreRes = await ws.adminAgent
+    .post(`/api/projects/${projArchive}/restore`)
+    .set(ws.adminHeaders)
+    .send({});
+  assert.equal(restoreRes.status, 200, restoreRes.text);
+
+  assert.deepEqual(
+    ws.dnaRefresh.listDueLeads(DUBAI_23_00).map((r) => r.id),
+    [leadArchive],
+  );
+  const restoredChanges = await ws.adminAgent
+    .get(`/api/projects/${projArchive}/leads/${leadArchive}/dna/changes`)
+    .set('X-Requested-With', 'Innovista');
+  assert.equal(restoredChanges.status, 200, restoredChanges.text);
+  assert.ok(restoredChanges.body.next_due_at !== null, 'restored project lead must be eligible again');
+
+  const tickAfterRestore = await ws.dnaRefresh.runDue(DUBAI_23_00);
+  assert.equal(tickAfterRestore.checked, 1);
+  assert.equal(tickAfterRestore.paused, '');
+  assert.deepEqual(fetchedUrls, ['https://activeco.example.com', 'https://archiveco.example.com']);
+  assert.deepEqual(aiCompanies, ['ActiveCo', 'ArchiveCo']);
+
+  // After cooldown passes, manual refresh on the restored project succeeds (202 -> CHANGED).
+  currentNow = DUBAI_23_00 + 7 * HOUR_MS;
+  sitePages.set('https://archiveco.example.com', {
+    url: 'https://archiveco.example.com',
+    content:
+      archiveBasePage.content +
+      ' ArchiveCo opened a new manufacturing workshop in Rotterdam for modular assemblies.' +
+      ' ArchiveCo launched a high-pressure titanium plate exchanger series for offshore rigs.',
+    truncated: false,
+  });
+  const manualAfterRestore = await ws.adminAgent
+    .post(`/api/projects/${projArchive}/leads/${leadArchive}/dna/refresh`)
+    .set(ws.adminHeaders)
+    .send({});
+  assert.equal(manualAfterRestore.status, 202, manualAfterRestore.text);
+  await ws.dnaRefresh.waitForBackground();
+
+  const manualRun = ws.db
+    .prepare('SELECT status FROM dna_refresh_runs WHERE id=?')
+    .get(manualAfterRestore.body.run_id) as { status: string };
+  assert.equal(manualRun.status, 'CHANGED');
+
+  // Standalone route guard (without createApp archive middleware) enforces the same 409/404/403 split.
+  const h = createHarness(t);
+  const hLead = h.insertQualifiedLead({
+    projectId: h.projectA,
+    name: 'StandaloneArchCo',
+    website: 'https://standalonearch.example.com',
+  });
+  h.db
+    .prepare('UPDATE projects SET archived_at=?, archived_by=? WHERE id=?')
+    .run(new Date(DUBAI_23_00).toISOString(), h.manager.name, h.projectA);
+
+  const hMgr = await h.asUser(h.manager).post(`/projects/${h.projectA}/leads/${hLead}/dna/refresh`);
+  assert.equal(hMgr.status, 409, hMgr.text);
+  assert.equal(hMgr.body.error, 'This project is archived. Restore it first.');
+
+  const hBda = await h.asUser(h.bda1).post(`/projects/${h.projectA}/leads/${hLead}/dna/refresh`);
+  assert.equal(hBda.status, 409, hBda.text);
+  assert.equal(hBda.body.error, 'This project is archived. Restore it first.');
+
+  const hOutside = await h.asUser(h.bda2).post(`/projects/${h.projectA}/leads/${hLead}/dna/refresh`);
+  assert.equal(hOutside.status, 404, hOutside.text);
+
+  const hSales = await h.asUser(h.sales1).post(`/projects/${h.projectA}/leads/${hLead}/dna/refresh`);
+  assert.equal(hSales.status, 403, hSales.text);
+});
+
+test('31. archiving a project mid-fetch, mid-AI or mid-batch skips cleanly without writes, then resumes after restore', async (t) => {
+  const fetchedUrls: string[] = [];
+  let onFetch: ((url: string) => void) | null = null;
+  let onAi: (() => void) | null = null;
+  let aiCallCount = 0;
+
+  const h = createHarness(t, {
+    fetchText: async () => 'User-agent: *\nAllow: /\n',
+    fetchPage: async (url) => {
+      fetchedUrls.push(url);
+      onFetch?.(url);
+      const page = h.pagesByUrl.get(url);
+      if (!page) throw new Error('Missing fixture: ' + url);
+      return page;
+    },
+    generate: async (_config, _system, input, options) => {
+      aiCallCount++;
+      options?.onUsage?.({ input_tokens: 200, output_tokens: 60 });
+      onAi?.();
+      const typed = input as { candidates: Array<{ id: string; text: string }> };
+      return {
+        notes: typed.candidates.slice(0, 1).map((c) => ({ id: c.id, text: c.text.slice(0, 150) })),
+        material: true,
+      };
+    },
+  });
+
+  const earlier = new Date(DUBAI_23_00 - 10 * DAY_MS).toISOString();
+  const archiveStamp = new Date(DUBAI_23_00).toISOString();
+  const archiveProject = (projectId: number) => {
+    h.db
+      .prepare('UPDATE projects SET archived_at=?, archived_by=? WHERE id=?')
+      .run(archiveStamp, h.manager.name, projectId);
+  };
+  const restoreProject = (projectId: number) => {
+    h.db.prepare("UPDATE projects SET archived_at=NULL, archived_by='' WHERE id=?").run(projectId);
+  };
+
+  const leadA = h.insertQualifiedLead({
+    projectId: h.projectA,
+    name: 'InFlightCo',
+    website: 'https://inflightco.example.com',
+    score: 90,
+    assignedTo: h.bda1.id,
+  });
+  const basePage: WebsitePage = {
+    url: 'https://inflightco.example.com',
+    content: [
+      'InFlightCo manufactures precision pneumatic valves for cleanroom laboratories.',
+      'InFlightCo operates engineering offices in Basel and Zurich.',
+      'InFlightCo serves pharmaceutical equipment builders across Europe.',
+    ].join(' '),
+    truncated: false,
+  };
+  saveSnapshot(h.db, h.projectA, leadA, [{ page: basePage, category: 'home' }], earlier);
+  h.pagesByUrl.set('https://inflightco.example.com', {
+    url: 'https://inflightco.example.com',
+    content:
+      basePage.content +
+      ' InFlightCo opened an automated cleanroom assembly hall in Munich for biopharma valves.',
+    truncated: false,
+  });
+
+  // 1. Archive mid-fetch -> SKIPPED with 'Project was archived.', zero AI, zero writes.
+  onFetch = (url) => {
+    if (url === 'https://inflightco.example.com') archiveProject(h.projectA);
+  };
+  const midFetchRes = await h.dnaRefresh.refreshOne(
+    getProject(h.db, h.projectA),
+    leadA,
+    h.manager.name,
+    'MANUAL',
+    DUBAI_23_00,
+  );
+  onFetch = null;
+
+  assert.equal(midFetchRes.status, 'SKIPPED');
+  assert.equal(midFetchRes.skip_reason, 'Project was archived.');
+  assert.equal(aiCallCount, 0);
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM company_changes WHERE project_id=?')
+        .get(h.projectA) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM notifications WHERE project_id=?')
+        .get(h.projectA) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT fetched_at FROM company_page_snapshots WHERE project_id=? AND lead_id=?')
+        .get(h.projectA, leadA) as { fetched_at: string }
+    ).fetched_at,
+    earlier,
+  );
+
+  // 2. Restore and archive mid-AI -> immediate retry works (no cooldown/lock), skips commit cleanly.
+  restoreProject(h.projectA);
+  onAi = () => {
+    archiveProject(h.projectA);
+  };
+  const midAiRes = await h.dnaRefresh.refreshOne(
+    getProject(h.db, h.projectA),
+    leadA,
+    h.manager.name,
+    'MANUAL',
+    DUBAI_23_00,
+  );
+  onAi = null;
+
+  assert.equal(midAiRes.status, 'SKIPPED');
+  assert.equal(midAiRes.skip_reason, 'Project was archived.');
+  assert.equal(midAiRes.input_tokens, 200);
+  assert.equal(midAiRes.output_tokens, 60);
+  assert.equal(aiCallCount, 1);
+
+  const midAiRow = h.db
+    .prepare('SELECT status, skip_reason, reserved_tokens, input_tokens, output_tokens FROM dna_refresh_runs WHERE id=?')
+    .get(midAiRes.run_id) as {
+    status: string;
+    skip_reason: string;
+    reserved_tokens: number;
+    input_tokens: number;
+    output_tokens: number;
+  };
+  assert.deepEqual(midAiRow, {
+    status: 'SKIPPED',
+    skip_reason: 'Project was archived.',
+    reserved_tokens: 0,
+    input_tokens: 200,
+    output_tokens: 60,
+  });
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM company_changes WHERE project_id=?')
+        .get(h.projectA) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM notifications WHERE project_id=?')
+        .get(h.projectA) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT fetched_at FROM company_page_snapshots WHERE project_id=? AND lead_id=?')
+        .get(h.projectA, leadA) as { fetched_at: string }
+    ).fetched_at,
+    earlier,
+  );
+
+  // 3. Restore again -> immediate manual refresh now completes and writes change + snapshot.
+  restoreProject(h.projectA);
+  const afterRestoreRes = await h.dnaRefresh.refreshOne(
+    getProject(h.db, h.projectA),
+    leadA,
+    h.manager.name,
+    'MANUAL',
+    DUBAI_23_00,
+  );
+  assert.equal(afterRestoreRes.status, 'CHANGED');
+  assert.equal(afterRestoreRes.notes_saved, 1);
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM company_changes WHERE project_id=? AND lead_id=?')
+        .get(h.projectA, leadA) as { n: number }
+    ).n,
+    1,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT fetched_at FROM company_page_snapshots WHERE project_id=? AND lead_id=?')
+        .get(h.projectA, leadA) as { fetched_at: string }
+    ).fetched_at,
+    archiveStamp,
+  );
+
+  // 4. Mid-batch archive during runDue: projectD archived while projectC runs -> skipped with zero
+  // fetches, zero runs and zero pause notifications (even when daily cap is reached), then runs after restore.
+  const projectC = h.createProject('Batch Active C', true);
+  const projectD = h.createProject('Batch Archived D', true);
+  const leadC = h.insertQualifiedLead({
+    projectId: projectC,
+    name: 'BatchActiveCo',
+    website: 'https://batchactive.example.com',
+    score: 95,
+  });
+  const leadD = h.insertQualifiedLead({
+    projectId: projectD,
+    name: 'BatchArchivedCo',
+    website: 'https://batcharchived.example.com',
+    score: 85,
+  });
+  h.pagesByUrl.set('https://batchactive.example.com', {
+    url: 'https://batchactive.example.com',
+    content: 'BatchActiveCo builds hydraulic actuators for marine steering systems.',
+    truncated: false,
+  });
+  h.pagesByUrl.set('https://batcharchived.example.com', {
+    url: 'https://batcharchived.example.com',
+    content: 'BatchArchivedCo builds rotary compressors for food processing plants.',
+    truncated: false,
+  });
+
+  // 1 completed run already exists today (afterRestoreRes); dna_daily_max=2 means projectC fills the cap.
+  setDnaSettings(h.db, { dna_refresh_enabled: true, dna_daily_max: 2 }, h.manager.name);
+  fetchedUrls.length = 0;
+  onFetch = (url) => {
+    if (url === 'https://batchactive.example.com') {
+      archiveProject(projectD);
+    }
+  };
+  const batchRes = await h.dnaRefresh.runDue(DUBAI_23_00);
+  onFetch = null;
+
+  assert.equal(batchRes.checked, 1);
+  assert.equal(batchRes.paused, '');
+  assert.deepEqual(fetchedUrls, ['https://batchactive.example.com']);
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM dna_refresh_runs WHERE project_id=?')
+        .get(projectD) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM notifications WHERE project_id=?')
+        .get(projectD) as { n: number }
+    ).n,
+    0,
+  );
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT COUNT(*) AS n FROM dna_refresh_runs WHERE project_id=? AND lead_id=?')
+        .get(projectC, leadC) as { n: number }
+    ).n,
+    1,
+  );
+
+  // Restore projectD and lift daily cap -> scheduled runDue now picks up leadD cleanly.
+  restoreProject(projectD);
+  setDnaSettings(h.db, { dna_daily_max: 10 }, h.manager.name);
+  const restoredBatchRes = await h.dnaRefresh.runDue(DUBAI_23_00);
+  assert.equal(restoredBatchRes.checked, 1);
+  assert.equal(restoredBatchRes.paused, '');
+  assert.deepEqual(fetchedUrls, [
+    'https://batchactive.example.com',
+    'https://batcharchived.example.com',
+  ]);
+  assert.equal(
+    (
+      h.db
+        .prepare('SELECT status FROM dna_refresh_runs WHERE project_id=? AND lead_id=?')
+        .get(projectD, leadD) as { status: string }
+    ).status,
+    'BASELINE',
+  );
+});

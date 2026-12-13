@@ -506,6 +506,10 @@ function recordPauseOnce(
       audit(db, null, DNA_REFRESH_ACTOR, 'dna.refresh_paused', cause);
     }
     for (const projectId of new Set(projectIds)) {
+      const projectRow = db
+        .prepare('SELECT archived_at FROM projects WHERE id = ?')
+        .get(projectId) as { archived_at: string | null } | undefined;
+      if (!projectRow || projectRow.archived_at) continue;
       const projKey = `dna_refresh_paused_proj:${cause}:${day}:${projectId}`;
       const projInserted = db
         .prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)')
@@ -543,23 +547,28 @@ class SchedulePausedError extends Error {
   }
 }
 
+const PROJECT_ARCHIVED_ERROR = 'This project is archived. Restore it first.';
+const PROJECT_ARCHIVED_SKIP = 'Project was archived.';
+const CHANGED_DURING_REFRESH_SKIP = 'Company website or project changed during refresh';
+
 function isLeadAndProjectUnchanged(
   db: DB,
   projectId: number,
   leadId: number,
   expectedWebsite: string,
-): { ok: true; lead: LeadRefreshRow } | { ok: false } {
+): { ok: true; lead: LeadRefreshRow } | { ok: false; reason: 'archived' | 'changed' } {
   const projectRow = db
-    .prepare('SELECT id FROM projects WHERE id = ?')
-    .get(projectId) as { id: number } | undefined;
-  if (!projectRow) return { ok: false };
+    .prepare('SELECT id, archived_at FROM projects WHERE id = ?')
+    .get(projectId) as { id: number; archived_at: string | null } | undefined;
+  if (!projectRow) return { ok: false, reason: 'changed' };
+  if (projectRow.archived_at) return { ok: false, reason: 'archived' };
   const currentLead = db
     .prepare(
       'SELECT id, project_id, name, website, score, assigned_to FROM leads WHERE id = ? AND project_id = ?',
     )
     .get(leadId, projectId) as LeadRefreshRow | undefined;
-  if (!currentLead) return { ok: false };
-  if (currentLead.website.trim() !== expectedWebsite.trim()) return { ok: false };
+  if (!currentLead) return { ok: false, reason: 'changed' };
+  if (currentLead.website.trim() !== expectedWebsite.trim()) return { ok: false, reason: 'changed' };
   return { ok: true, lead: currentLead };
 }
 
@@ -748,6 +757,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
            FROM leads l
            JOIN projects p ON p.id = l.project_id
            WHERE l.archived_at IS NULL
+             AND p.archived_at IS NULL
              AND l.website <> ''
              AND l.score IS NOT NULL
              AND l.score >= ?
@@ -806,6 +816,9 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
       const freshLead = isLeadAndProjectUnchanged(db, projectId, lead.id, lead.website);
       if (!freshLead.ok) {
+        if (freshLead.reason === 'archived') {
+          throw new HttpError(409, PROJECT_ARCHIVED_ERROR);
+        }
         throw new HttpError(404, 'Lead not found.');
       }
 
@@ -877,7 +890,11 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   ): { ok: true; lead: LeadRefreshRow } | { ok: false; skipReason: string } {
     const leadCheck = isLeadAndProjectUnchanged(db, projectId, leadId, expectedWebsite);
     if (!leadCheck.ok) {
-      return { ok: false, skipReason: 'Company website or project changed during refresh' };
+      return {
+        ok: false,
+        skipReason:
+          leadCheck.reason === 'archived' ? PROJECT_ARCHIVED_SKIP : CHANGED_DURING_REFRESH_SKIP,
+      };
     }
 
     if (opts.checkCaps) {
@@ -1007,8 +1024,11 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         });
       } catch {
         if (!db.open) return failRun('Refresh interrupted');
-        if (!isLeadAndProjectUnchanged(db, project.id, lead.id, initialWebsite).ok) {
-          return skipRun('Company website or project changed during refresh');
+        const check = isLeadAndProjectUnchanged(db, project.id, lead.id, initialWebsite);
+        if (!check.ok) {
+          return skipRun(
+            check.reason === 'archived' ? PROJECT_ARCHIVED_SKIP : CHANGED_DURING_REFRESH_SKIP,
+          );
         }
         return failRun('The website could not be read');
       }
@@ -1018,7 +1038,11 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       // Verify unchanged lead website and project after fetch awaits before reading/writing.
       const postFetchLead = isLeadAndProjectUnchanged(db, project.id, lead.id, initialWebsite);
       if (!postFetchLead.ok) {
-        return skipRun('Company website or project changed during refresh');
+        return skipRun(
+          postFetchLead.reason === 'archived'
+            ? PROJECT_ARCHIVED_SKIP
+            : CHANGED_DURING_REFRESH_SKIP,
+        );
       }
       const activeLead = postFetchLead.lead;
 
@@ -1434,6 +1458,16 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         notes_saved: notes.length,
       };
     } catch {
+      if (db.open) {
+        const check = isLeadAndProjectUnchanged(db, project.id, lead.id, initialWebsite);
+        if (!check.ok) {
+          return skipRun(
+            check.reason === 'archived' ? PROJECT_ARCHIVED_SKIP : CHANGED_DURING_REFRESH_SKIP,
+            inputTokens,
+            outputTokens,
+          );
+        }
+      }
       // Never store or expose raw provider error text or stack traces.
       return failRun('Refresh failed', inputTokens, outputTokens);
     }
@@ -1447,6 +1481,13 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     nowMs: number,
     opts: { enforceScheduleEnabled: boolean },
   ): Promise<DnaRefreshRunResult> {
+    const projectRow = db
+      .prepare('SELECT archived_at FROM projects WHERE id = ?')
+      .get(project.id) as { archived_at: string | null } | undefined;
+    if (!projectRow) throw new HttpError(404, 'Project not found.');
+    if (project.archived_at || projectRow.archived_at) {
+      throw new HttpError(409, PROJECT_ARCHIVED_ERROR);
+    }
     const lead = db
       .prepare('SELECT id, project_id, name, website, score, assigned_to FROM leads WHERE project_id = ? AND id = ?')
       .get(project.id, leadId) as LeadRefreshRow | undefined;
@@ -1502,18 +1543,19 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       }
       if (!hasAiProvider()) return { checked, paused: 'no ai provider' };
 
-      const capStop = checkSpendCaps(db, freshSettings, nowMs);
-      if (capStop) {
-        recordPauseOnce(db, capStop, [row.project_id], nowMs);
-        return { checked, paused: capStop };
-      }
-
       let project: Project;
       try {
         project = deps.getProject(db, row.project_id);
       } catch (err) {
         if (err instanceof HttpError && err.status === 404) continue;
         throw err;
+      }
+      if (project.archived_at) continue;
+
+      const capStop = checkSpendCaps(db, freshSettings, nowMs);
+      if (capStop) {
+        recordPauseOnce(db, capStop, [row.project_id], nowMs);
+        return { checked, paused: capStop };
       }
 
       let result: DnaRefreshRunResult;
@@ -1564,12 +1606,21 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   ): LeadDnaChangesResponse {
     const lead = db
       .prepare(
-        `SELECT l.id, l.score, l.website, l.archived_at, (${stageSql}) AS stage
+        `SELECT l.id, l.score, l.website, l.archived_at, (${stageSql}) AS stage,
+                p.archived_at AS project_archived_at
          FROM leads l
+         JOIN projects p ON p.id = l.project_id
          WHERE l.project_id = ? AND l.id = ?`,
       )
       .get(projectId, leadId) as
-      | { id: number; score: number | null; website: string; archived_at: string | null; stage: string }
+      | {
+          id: number;
+          score: number | null;
+          website: string;
+          archived_at: string | null;
+          stage: string;
+          project_archived_at: string | null;
+        }
       | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found.');
 
@@ -1622,6 +1673,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       !band ||
       !lead.website.trim() ||
       Boolean(lead.archived_at) ||
+      Boolean(lead.project_archived_at) ||
       ['NOT_A_FIT', 'LOST', 'WON', 'NOT_INTERESTED'].includes(lead.stage);
 
     let nextDueAt: string | null = null;
@@ -1777,6 +1829,9 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           throw new HttpError(403, 'Sales cannot do this.');
         }
         const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
+        if (project.archived_at) {
+          throw new HttpError(409, PROJECT_ARCHIVED_ERROR);
+        }
         const leadId = positiveId(req.params.leadId);
         const lead = db
           .prepare(
