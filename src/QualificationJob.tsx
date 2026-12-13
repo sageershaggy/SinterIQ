@@ -49,6 +49,8 @@ export function QualificationJob({
   notify,
   onProgress,
   variant = 'list',
+  openScope = null,
+  onOpenScopeHandled,
 }: {
   project: Project;
   /** Changes when the page around it reloaded its leads, so the counts follow. */
@@ -57,6 +59,9 @@ export function QualificationJob({
   /** Leads changed: called as the job makes progress (at most every 5 s) and when it ends. */
   onProgress?: () => void;
   variant?: 'list' | 'training';
+  /** Opens the existing start dialog for this scope once counts for the active version are ready. */
+  openScope?: QualificationJobScope | null;
+  onOpenScopeHandled?: () => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id + '/qualification-jobs';
@@ -83,6 +88,14 @@ export function QualificationJob({
       cancelled = true;
     };
   }, [base, refresh, changed, project.active_version, project.revision]);
+  useEffect(() => {
+    if (!openScope || !state) return;
+    if (state.training_version !== project.active_version) return;
+    setError('');
+    setStarting(openScope);
+    onOpenScopeHandled?.();
+  }, [openScope, state, project.active_version]);
+
   useEffect(() => {
     if (!running) return;
     let cancelled = false;

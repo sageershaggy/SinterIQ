@@ -120,6 +120,9 @@ export function FitScore({ lead }: { lead: Lead }) {
           {lead.stale ? label(lead.status) + ' · requalify' : label(lead.status)}
         </Badge>
         {lead.reviewed && <Badge value="ready">Human reviewed</Badge>}
+        {lead.result_changed_after_retraining && (
+          <Badge value="stale">Result changed after retraining</Badge>
+        )}
       </div>
       <button
         type="button"

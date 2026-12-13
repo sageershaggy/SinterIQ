@@ -32,5 +32,15 @@ export function installRuleSuggestionsSchema(db: DB) {
       ON rule_suggestions(project_id, basis, kind, feature_key) WHERE status = 'PENDING';
     CREATE INDEX IF NOT EXISTS rule_suggestions_project
       ON rule_suggestions(project_id, status);
+    CREATE TABLE IF NOT EXISTS training_version_rules (
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      version INTEGER NOT NULL,
+      suggestion_id INTEGER NOT NULL REFERENCES rule_suggestions(id),
+      kind TEXT NOT NULL,
+      rule_text TEXT NOT NULL,
+      PRIMARY KEY (project_id, version, suggestion_id)
+    );
+    CREATE INDEX IF NOT EXISTS training_version_rules_suggestion
+      ON training_version_rules(project_id, suggestion_id);
   `);
 }

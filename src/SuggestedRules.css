@@ -8,6 +8,13 @@
   flex-wrap: wrap;
 }
 
+.suggested-rules-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .suggested-rules-intro {
   margin: 0 0 16px;
 }
@@ -78,6 +85,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.suggested-select-box {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--brand);
 }
 
 .suggested-kind-pill {
