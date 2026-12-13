@@ -30,7 +30,6 @@ import {
   PhoneCall,
   MessageSquare,
 } from 'lucide-react';
-import { roleLabels } from '../shared/roles';
 import { nextStepBands } from '../shared/types';
 import type {
   Project,
@@ -87,6 +86,7 @@ import {
   useLeadFacetOptions,
 } from './LeadFilters';
 import { AssignForCalling, AssignRowButton } from './LeadAssign';
+import { AssignDialog } from './AssignDialog';
 import { ImportModal } from './LeadImport';
 import { LeadDiscovery } from './LeadDiscovery';
 import { BulkEmailDrafts } from './BulkEmailDrafts';
@@ -211,8 +211,7 @@ export default function Leads({
     [assigning, setAssigning] = useState<number[] | null>(null),
     [enrolling, setEnrolling] = useState(false),
     [batchDrafting, setBatchDrafting] = useState(false),
-    [matchingApollo, setMatchingApollo] = useState(false),
-    [assignees, setAssignees] = useState<User[]>([]);
+    [matchingApollo, setMatchingApollo] = useState(false);
   const ready = project.active_version && project.revision === project.trained_revision;
   const reload = () => {
     setRefresh((n) => n + 1);
@@ -247,12 +246,6 @@ export default function Leads({
       document.removeEventListener('keydown', key);
     };
   }, [exportOpen]);
-  useEffect(() => {
-    if (!isAdmin) return;
-    api<User[]>(base + '/assignees')
-      .then(setAssignees)
-      .catch(() => setAssignees([]));
-  }, [base, isAdmin]);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -349,47 +342,7 @@ export default function Leads({
       if (mounted.current) setMoving('');
     }
   }
-  async function assignLeads(ids: number[], accountId: number | null) {
-    setBusy('Assigning…');
-    setError('');
-    const who = assignees.find((person) => person.id === accountId)?.name || 'the team';
-    try {
-      if (ids.length === 1)
-        await api(base + '/leads/' + ids[0] + '/assignment', {
-          method: 'PUT',
-          body: json({ account_id: accountId }),
-        });
-      else
-        await api(base + '/leads/assign', {
-          method: 'POST',
-          body: json({ ids, account_id: accountId }),
-        });
-      if (!mounted.current) return;
-      setAssigning(null);
-      setSelected([]);
-      reload();
-      notify(
-        accountId === null
-          ? ids.length +
-              ' lead' +
-              (ids.length === 1 ? '' : 's') +
-              ' returned to the pool — no longer assigned to anyone.'
-          : ids.length +
-              ' lead' +
-              (ids.length === 1 ? '' : 's') +
-              ' assigned to ' +
-              who +
-              ' for calling. They will see ' +
-              (ids.length === 1 ? 'it' : 'them') +
-              ' in the Review queue under Filters → Assigned to: Me.',
-      );
-    } catch (e) {
-      if (mounted.current) setError((e as Error).message);
-    } finally {
-      if (mounted.current) setBusy('');
-    }
-  }
-  async function takeLeads(ids: number[]) {
+  async function takeLeads(ids: number[], singleName?: string) {
     if (!ids.length) return;
     setBusy('Taking…');
     setError('');
@@ -407,7 +360,16 @@ export default function Leads({
       if (!mounted.current) return;
       setSelected([]);
       reload();
-      notify(ids.length === 1 ? 'Lead assigned to you.' : ids.length + ' leads assigned to you.');
+      const name =
+        singleName ||
+        (ids.length === 1 ? leads.find((item) => item.id === ids[0])?.name : undefined);
+      notify(
+        ids.length === 1 && name
+          ? 'You have ' + name + ' now. Next: check it.'
+          : ids.length === 1
+            ? 'Company assigned to you. Next: check it.'
+            : ids.length + ' companies assigned to you.',
+      );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -865,7 +827,7 @@ export default function Leads({
                   onClick={() => setAssigning(selected)}
                 >
                   <UserPlus size={15} />
-                  Assign to…
+                  Assign
                 </button>
               ) : (
                 <button
@@ -1141,15 +1103,15 @@ export default function Leads({
                                 <Mail size={14} />
                                 Email
                               </button>
-                              {lead.assigned_to === null && (
+                              {!isAdmin && lead.assigned_to === null && (
                                 <button
                                   type="button"
                                   className="button small secondary"
                                   disabled={!!busy}
-                                  onClick={() => void takeLeads([lead.id])}
+                                  onClick={() => void takeLeads([lead.id], lead.name)}
                                   aria-label={'Take ' + lead.name}
                                 >
-                                  Take
+                                  Take it
                                 </button>
                               )}
                               {isAdmin && (
@@ -1212,56 +1174,27 @@ export default function Leads({
           />
         )}
         {isAdmin && assigning && (
-          <Modal
-            title={
-              assigning.length === 1 ? 'Assign this lead for calling' : 'Assign leads for calling'
+          <AssignDialog
+            projectId={project.id}
+            leadIds={assigning}
+            leadName={
+              assigning.length === 1
+                ? leads.find((item) => item.id === assigning[0])?.name
+                : undefined
+            }
+            currentAssigneeId={
+              assigning.length === 1
+                ? (leads.find((item) => item.id === assigning[0])?.assigned_to ?? null)
+                : undefined
             }
             onClose={() => setAssigning(null)}
-          >
-            <div className="form-stack">
-              <p className="muted">
-                The person you pick sees these {assigning.length === 1 ? 'lead' : 'leads'} in the
-                Review queue under Filters &rarr; &ldquo;Assigned to: Me&rdquo;, where they log
-                each call. Only people with access to {project.name} can be assigned.
-              </p>
-              {assignees.length === 0 ? (
-                <Alert>
-                  No one has access to this project yet. Assign it in Workspace settings.
-                </Alert>
-              ) : (
-                <div className="assignment-list">
-                  {assignees.map((person) => (
-                    <button
-                      key={person.id}
-                      className="assignee-option"
-                      disabled={!!busy}
-                      onClick={() => void assignLeads(assigning, person.id)}
-                    >
-                      <span className="assignee-avatar">{person.name[0]}</span>
-                      <span>
-                        <strong>{person.name}</strong>
-                        <small>
-                          @{person.username} · {roleLabels[person.role]}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="form-actions">
-                <button className="button secondary" onClick={() => setAssigning(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="text-button"
-                  disabled={!!busy}
-                  onClick={() => void assignLeads(assigning, null)}
-                >
-                  Clear assignment
-                </button>
-              </div>
-            </div>
-          </Modal>
+            onAssigned={(toast) => {
+              setAssigning(null);
+              setSelected([]);
+              reload();
+              notify(toast);
+            }}
+          />
         )}
         {confirmDelete && (
           <Modal title="Delete leads" onClose={() => setConfirmDelete(null)}>
@@ -1767,6 +1700,7 @@ function LeadDetail({
             projectId={project.id}
             projectName={project.name}
             lead={lead}
+            user={user}
             onSaved={() => {
               setRefresh((n) => n + 1);
               onChange();
@@ -2520,7 +2454,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
         },
         { value: 'ASSIGNED_TO_ME', label: 'Assigned to me' },
         { value: 'ASSIGNED', label: 'Assigned for calling (anyone)' },
-        { value: 'UNASSIGNED', label: 'Qualified, not yet assigned' },
+        { value: 'UNASSIGNED', label: 'No person yet' },
       ],
     },
     {

@@ -6,8 +6,8 @@ const now = Date.now();
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 
 export const harnessAssignees = [
-  { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' },
-  { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher' },
+  { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin', open_count: 0 },
+  { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher', open_count: 2 },
 ];
 
 /** Six rows built on the harness's own lead, so the detail page still opens from the first. */

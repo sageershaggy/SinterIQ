@@ -42,6 +42,7 @@ import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
+import { NoPersonYet } from './NoPersonYet';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
@@ -684,6 +685,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       icon={<BookOpen />}
                     />
                   </div>
+                  {user.role === 'admin' && (
+                    <NoPersonYet
+                      key={'npy-' + activeProject.id}
+                      projectId={activeProject.id}
+                      refresh={refresh}
+                      onAssigned={reload}
+                      notify={setNotice}
+                    />
+                  )}
                   {user.role !== 'sales' && (
                     <>
                       <ProjectUsage

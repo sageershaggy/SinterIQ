@@ -1330,3 +1330,43 @@ test('bulk assign sends one summary notification per assignee and skips self-ass
     .all(adminId);
   assert.equal(selfNotes.length, 0);
 });
+
+test('unreachable project answers 404 on every assignment and no-person-yet route', async () => {
+  const f = await ownershipFixture();
+  // Create a second project that member1 cannot reach, with a lead in it.
+  const secretProject = await f.admin('post', '/projects', { name: 'Secret Project' });
+  assert.equal(secretProject.status, 201, secretProject.text);
+  const pid = secretProject.body.id as number;
+  const leadRes = await f.admin('post', `/projects/${pid}/leads`, { name: 'Hidden Co' });
+  assert.equal(leadRes.status, 201, leadRes.text);
+  const leadId = leadRes.body.id as number;
+
+  assert.equal((await f.member1('get', `/projects/${pid}/no-person-yet`)).status, 404);
+  assert.equal((await f.member1('get', `/projects/${pid}/assignees`)).status, 404);
+  assert.equal(
+    (
+      await f.member1('put', `/projects/${pid}/leads/${leadId}/assignment`, {
+        account_id: f.member1Id,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.member1('post', `/projects/${pid}/leads/assign`, {
+        ids: [leadId],
+        account_id: f.member1Id,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.member1('post', `/projects/${pid}/leads/assign`, {
+        ids: [leadId],
+        mode: 'even',
+      })
+    ).status,
+    404,
+  );
+});

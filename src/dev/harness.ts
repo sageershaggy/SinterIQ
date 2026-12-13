@@ -835,6 +835,7 @@ const routes: Array<[RegExp, (route: string) => unknown]> = [
   // whole screen load, which is exactly what the 404 default is there to make visible.
   [/^\/projects\/2\/training\/analyses$/, () => []],
   [/^\/projects\/2\/assignees$/, () => harnessAssignees],
+  [/^\/projects\/2\/no-person-yet$/, () => ({ leads: [], count: 0 })],
   [/^\/projects\/2\/calls(\?.*)?$/, () => callQueue],
   // The email composer, campaign picker, archive tools and funnels page (see emailFixtures.ts).
   ...emailRoutes(lead),

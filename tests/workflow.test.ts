@@ -2099,10 +2099,12 @@ test('qualified leads are assigned for calling and reach the review queue with c
     assert.ok(exported.text.includes('Calling Researcher'));
     assert.ok(exported.text.includes('CALLBACK'));
     assert.ok(exported.text.includes('Stuttgart'));
-    // Unassigning returns the lead to the pool.
+    // Unassigning returns the lead to the pool; because a call moved its stage to CONTACTED,
+    // it is no longer in "No person yet" (UNASSIGNED = unowned NEW/ASSIGNED).
     assert.equal((await f.put(leadBase + '/assignment', { account_id: null })).status, 200);
     assert.equal((await f.agent.get('/api' + base + '/leads?status=ASSIGNED')).body.total, 0);
-    assert.equal((await f.agent.get('/api' + base + '/leads?status=UNASSIGNED')).body.total, 1);
+    assert.equal((await f.agent.get('/api' + base + '/leads?status=UNASSIGNED')).body.total, 0);
+    assert.equal((await f.agent.get('/api' + base + '/leads?assignee=none')).body.total, 1);
   } finally {
     f.dispose();
   }
