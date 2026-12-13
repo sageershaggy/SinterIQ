@@ -7,7 +7,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
-- **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge suite running.
+- **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge lint, build and 686 tests passed. Local sandbox merge a6af4a2 under test before pushing.
 
 - **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.12 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
 - **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
