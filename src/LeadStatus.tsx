@@ -1,37 +1,37 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, History } from 'lucide-react';
+import type { LeadCrm } from '../shared/crm';
+import type { Role } from '../shared/roles';
 import {
-  defaultPipelineStatus,
-  pipelineStatusLabels,
-  pipelineStatuses,
-  type LeadCrm,
-  type PipelineChange,
-  type PipelineStatus,
-} from '../shared/crm';
+  allowedStageMoves,
+  defaultStage,
+  isBackwardMove,
+  stageActorLabel,
+  stageLabel,
+  stageLabels,
+  type Stage,
+  type StageChange,
+} from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import './LeadStatus.css';
 
 /**
- * The two decisions a person can make about the qualification itself, offered from this same
- * control because that is where people look for a lead's status. They are not pipeline values
- * and are never the select's value: picking one is an instruction, and the control goes back to
- * showing the pipeline status. Qualified and Disqualified move the status alone — no run, no
- * score, no revision — so nothing is re-qualified and no result goes stale.
+ * The two qualification decisions a person can make by hand, prefixed so their select values
+ * never collide with the stage key `QUALIFIED`.
  */
 const handDecisions = [
-  { value: 'QUALIFIED', label: 'Qualified' },
-  { value: 'DISQUALIFIED', label: 'Disqualified' },
+  { value: 'decide:QUALIFIED', decision: 'QUALIFIED' as const, label: 'Qualified' },
+  { value: 'decide:DISQUALIFIED', decision: 'DISQUALIFIED' as const, label: 'Disqualified' },
 ] as const;
-type HandDecision = (typeof handDecisions)[number]['value'];
-const isHandDecision = (value: string): value is HandDecision =>
-  handDecisions.some((item) => item.value === value);
+type HandDecision = (typeof handDecisions)[number]['decision'];
+const handDecisionFor = (value: string): HandDecision | null =>
+  handDecisions.find((item) => item.value === value)?.decision ?? null;
 
 /**
- * The manual lead status, for the top right of the lead header. It is the team's own pipeline
- * and deliberately separate from the AI qualification: moving it records who, when and from
- * what, and never touches the fit score or the decision. The qualification a person sets by
- * hand is offered from here too, as its own group.
+ * The company stage control, for the top right of the lead header. Lists only the moves rules
+ * 3-7 allow for this viewer (the server remains authoritative). Moving back asks for confirmation
+ * with an optional reason.
  */
 export function LeadStatus({
   base,
@@ -40,6 +40,7 @@ export function LeadStatus({
   onSaved,
   onDecided,
   canDecide = true,
+  userRole = 'researcher',
 }: {
   /** The lead's API path, /projects/:id/leads/:id. */
   base: string;
@@ -51,23 +52,31 @@ export function LeadStatus({
   onDecided?: (decision: HandDecision) => void;
   /** Sales cannot change qualification status (POST /leads/decision). */
   canDecide?: boolean;
+  /** Stored role of the signed-in account, used to list only permitted moves. */
+  userRole?: Role;
 }) {
   const id = useId();
-  const status = lead.pipeline_status || defaultPipelineStatus;
-  const changes = lead.pipeline_changes || [];
+  const stage: Stage = lead.stage || lead.pipeline_status || defaultStage;
+  const changes: StageChange[] = lead.stage_changes || lead.pipeline_changes || [];
+  const allowed = allowedStageMoves(lead, stage, userRole);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(false),
+    [pendingBack, setPendingBack] = useState<Stage | null>(null),
+    [backReason, setBackReason] = useState('');
   const box = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open && !pendingBack) return;
     const close = (event: Event) => {
       if (
         event instanceof KeyboardEvent
           ? event.key === 'Escape'
           : !box.current?.contains(event.target as Node)
-      )
+      ) {
         setOpen(false);
+        setPendingBack(null);
+      }
     };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', close);
@@ -75,10 +84,9 @@ export function LeadStatus({
       document.removeEventListener('mousedown', close);
       document.removeEventListener('keydown', close);
     };
-  }, [open]);
-  /** Sets the qualification by hand, through the same endpoint the lead list's Move uses. */
+  }, [open, pendingBack]);
+
   async function decide(decision: HandDecision) {
-    if (lead.status === decision) return;
     setBusy(true);
     setError('');
     try {
@@ -93,51 +101,79 @@ export function LeadStatus({
       setBusy(false);
     }
   }
-  async function change(next: PipelineStatus) {
-    if (next === status) return;
+
+  async function commitMove(next: Stage, reason = '') {
+    if (next === stage) return;
     setBusy(true);
     setError('');
     try {
       onSaved(
         await api<LeadCrm>(base + '/pipeline-status', {
           method: 'PUT',
-          body: json({ from: status, status: next }),
+          body: json({ from: stage, status: next, ...(reason.trim() ? { reason: reason.trim() } : {}) }),
         }),
       );
+      setPendingBack(null);
+      setBackReason('');
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
+  function onSelect(value: string) {
+    const decision = handDecisionFor(value);
+    if (decision) {
+      void decide(decision);
+      return;
+    }
+    const next = value as Stage;
+    if (next === stage) return;
+    if (isBackwardMove(stage, next)) {
+      setOpen(false);
+      setError('');
+      setBackReason('');
+      setPendingBack(next);
+      return;
+    }
+    void commitMove(next);
+  }
+
+  function confirmMoveBack(event: FormEvent) {
+    event.preventDefault();
+    if (!pendingBack) return;
+    void commitMove(pendingBack, backReason);
+  }
+
   return (
     <div className="lead-status" ref={box}>
-      <div className={'lead-status-control lead-status-' + status.toLowerCase()}>
-        <label htmlFor={id}>Lead status</label>
+      <div className={'lead-status-control lead-status-' + stage.toLowerCase()}>
+        <label htmlFor={id}>Stage</label>
         <span className="lead-status-dot" aria-hidden="true" />
         <select
           id={id}
-          value={status}
-          disabled={busy}
-          onChange={(e) =>
-            void (isHandDecision(e.target.value)
-              ? decide(e.target.value)
-              : change(e.target.value as PipelineStatus))
-          }
+          value={stage}
+          disabled={busy || (allowed.length <= 1 && !canDecide)}
+          onChange={(e) => onSelect(e.target.value)}
         >
-          <optgroup label="Pipeline">
-            {pipelineStatuses.map((value) => (
+          <optgroup label="Stage">
+            {allowed.map((value) => (
               <option key={value} value={value}>
-                {pipelineStatusLabels[value]}
+                {stageLabels[value]}
               </option>
             ))}
           </optgroup>
           {canDecide && (
             <optgroup label="Set the qualification">
               {handDecisions.map((item) => (
-                <option key={item.value} value={item.value} disabled={lead.status === item.value}>
+                <option
+                  key={item.value}
+                  value={item.value}
+                  disabled={lead.status === item.decision && lead.reviewed}
+                >
                   {item.label}
-                  {lead.status === item.value ? ' (already)' : ''}
+                  {lead.status === item.decision && lead.reviewed ? ' (already)' : ''}
                 </option>
               ))}
             </optgroup>
@@ -147,9 +183,12 @@ export function LeadStatus({
           type="button"
           className="lead-status-history-button"
           aria-expanded={open}
-          aria-label="Status history"
-          title="Status history"
-          onClick={() => setOpen((value) => !value)}
+          aria-label="Stage history"
+          title="Stage history"
+          onClick={() => {
+            setPendingBack(null);
+            setOpen((value) => !value);
+          }}
         >
           <History size={15} />
         </button>
@@ -159,9 +198,48 @@ export function LeadStatus({
           {error}
         </p>
       )}
+      {pendingBack && (
+        <form
+          className="lead-status-popover lead-status-confirm"
+          role="dialog"
+          aria-label="Move stage back"
+          onSubmit={confirmMoveBack}
+        >
+          <strong>
+            Move {lead.name} back to {stageLabels[pendingBack]}?
+          </strong>
+          <label className="lead-status-reason-field">
+            <span>Reason (optional)</span>
+            <input
+              type="text"
+              value={backReason}
+              maxLength={200}
+              placeholder="Why is this company moving back?"
+              autoFocus
+              onChange={(e) => setBackReason(e.target.value)}
+            />
+          </label>
+          <div className="lead-status-confirm-actions">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={busy}
+              onClick={() => {
+                setPendingBack(null);
+                setBackReason('');
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="button primary small" disabled={busy}>
+              Move back
+            </button>
+          </div>
+        </form>
+      )}
       {open && (
-        <div className="lead-status-popover" role="dialog" aria-label="Status history">
-          <strong>Status history</strong>
+        <div className="lead-status-popover" role="dialog" aria-label="Stage history">
+          <strong>Stage history</strong>
           <StatusHistory changes={changes} />
         </div>
       )}
@@ -169,12 +247,12 @@ export function LeadStatus({
   );
 }
 
-/** Every change of the manual status, newest first: who moved it, when, and from what. */
-export function StatusHistory({ changes }: { changes: PipelineChange[] }) {
+/** Every stage move, newest first: actor, timestamp, and reason when present. */
+export function StatusHistory({ changes }: { changes: StageChange[] }) {
   if (!changes.length)
     return (
       <p className="lead-status-empty">
-        Not changed yet. Every lead starts as {pipelineStatusLabels[defaultPipelineStatus]}.
+        Not changed yet. Every company starts as {stageLabels[defaultStage]}.
       </p>
     );
   return (
@@ -182,12 +260,13 @@ export function StatusHistory({ changes }: { changes: PipelineChange[] }) {
       {changes.map((item) => (
         <li key={item.id}>
           <span className="lead-status-move">
-            {pipelineStatusLabels[item.from_status] || item.from_status}
+            {stageLabel(item.from_status)}
             <ArrowRight size={12} aria-label="to" />
-            <strong>{pipelineStatusLabels[item.to_status] || item.to_status}</strong>
+            <strong>{stageLabel(item.to_status)}</strong>
           </span>
+          {item.reason && <p className="lead-status-reason">{item.reason}</p>}
           <small>
-            {item.created_by} ·{' '}
+            {stageActorLabel(item)} ·{' '}
             {new Date(item.created_at).toLocaleString(undefined, {
               day: 'numeric',
               month: 'short',

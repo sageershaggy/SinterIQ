@@ -10,7 +10,12 @@
 import { quickVerdictLabels, quickVerdicts } from './quick-decision';
 import { nextStepBands, type CallOutcome } from './types';
 import { callOutcomeStage, type CallStage } from './calls';
-import { pipelineStatusLabels, pipelineStatuses, type PipelineStatus } from './crm';
+import {
+  normalizeStageParam,
+  stageLabels,
+  stages,
+  type Stage,
+} from './stages';
 
 /**
  * Where a lead stands in qualification. A partition: every lead is in exactly one state, and it
@@ -146,10 +151,10 @@ export const callOutcomeStatus = Object.fromEntries(
   Object.entries(callOutcomeStage).map(([outcome, stage]) => [outcome, stageStatus[stage]]),
 ) as Record<CallOutcome, Exclude<CallStatus, 'ASSIGNED' | 'NONE'>>;
 
-/** Lead status: the manual CRM status people set on the lead page (shared/crm.ts). */
-export const leadStatuses = pipelineStatuses;
-export type LeadStatusValue = PipelineStatus;
-export const leadStatusLabels = pipelineStatusLabels;
+/** Stage: the one stage people see and filter on (shared/stages.ts). */
+export const leadStatuses = stages;
+export type LeadStatusValue = Stage;
+export const leadStatusLabels = stageLabels;
 
 /** Email status: the outreach status the mail and funnel code maintains. */
 export const emailStatuses = [
@@ -515,7 +520,14 @@ export function parseFacetParams(query: string): LeadFacets {
     city: pickUnique(params, 'city'),
     assignee: pickMatching(params, 'assignee', assigneePattern),
     creator: pickMatching(params, 'creator', creatorPattern),
-    lead_status: pickKnown(params, 'lead_status', leadStatuses),
+    lead_status: (() => {
+      const out: Stage[] = [];
+      for (const raw of params.getAll('lead_status')) {
+        const mapped = normalizeStageParam(raw);
+        if (mapped && !out.includes(mapped)) out.push(mapped);
+      }
+      return out;
+    })(),
     email_status: pickKnown(params, 'email_status', emailStatuses),
     research: pickKnown(params, 'research', researchStatuses),
     service_fit: pickUnique(params, 'service_fit'),
@@ -550,4 +562,5 @@ export interface LeadFacetOptions {
   assignee: Array<{ value: string; label: string; count: number }>;
   creator: Array<{ value: string; label: string; count: number }>;
   service_fit: Array<{ value: string; count: number }>;
+  stage: Array<{ value: Stage; count: number }>;
 }

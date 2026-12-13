@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { MessageSquare, Pencil, Trash2 } from 'lucide-react';
-import { pipelineStatusLabels, type LeadComment, type LeadCrm } from '../shared/crm';
+import type { LeadComment, LeadCrm } from '../shared/crm';
+import { stageActorLabel, stageLabel } from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import type { LeadTab } from './navigation';
@@ -10,16 +11,18 @@ import './LeadComments.css';
 
 /** Status changes and comments as entries for the lead's recent-activity timeline. */
 export function crmEvents(lead: Lead) {
+  const changes = lead.stage_changes || lead.pipeline_changes || [];
   return [
-    ...(lead.pipeline_changes || []).map((item) => ({
+    ...changes.map((item) => ({
       key: 'status-' + item.id,
       when: item.created_at,
-      title: 'Lead status · ' + (pipelineStatusLabels[item.to_status] || item.to_status),
+      title: 'Stage · ' + stageLabel(item.to_status),
       detail:
         'From ' +
-        (pipelineStatusLabels[item.from_status] || item.from_status) +
-        ', by ' +
-        item.created_by,
+        stageLabel(item.from_status) +
+        ', ' +
+        stageActorLabel(item) +
+        (item.reason ? ' — ' + item.reason : ''),
       tab: 'comments' as LeadTab,
     })),
     ...(lead.comments || []).map((item) => ({
@@ -116,8 +119,8 @@ export function LeadComments({
         )}
       </section>
       <aside className="lead-comments-side">
-        <h3>Status history</h3>
-        <StatusHistory changes={lead.pipeline_changes || []} />
+        <h3>Stage history</h3>
+        <StatusHistory changes={lead.stage_changes || lead.pipeline_changes || []} />
       </aside>
     </div>
   );

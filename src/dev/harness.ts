@@ -215,15 +215,29 @@ const lead = {
       created_at: ago(60 * 26),
     },
   ],
-  // Manual CRM layer (src/LeadStatus.tsx, src/LeadComments.tsx).
+  // Stage and CRM layer (src/LeadStatus.tsx, src/LeadComments.tsx).
+  stage: 'CONTACTED',
+  stage_changes: [
+    {
+      id: 1,
+      from_status: 'QUALIFIED',
+      to_status: 'CONTACTED',
+      created_by: 'IMT',
+      created_at: ago(95),
+      cause: 'system',
+      reason: '',
+    },
+  ],
   pipeline_status: 'CONTACTED',
   pipeline_changes: [
     {
       id: 1,
-      from_status: 'NEW',
+      from_status: 'QUALIFIED',
       to_status: 'CONTACTED',
-      created_by: 'Workspace Administrator',
+      created_by: 'IMT',
       created_at: ago(95),
+      cause: 'system',
+      reason: '',
     },
   ],
   comments: [

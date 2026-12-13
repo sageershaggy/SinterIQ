@@ -283,7 +283,10 @@ export interface Lead {
   reviews?: Review[];
   feedback?: LeadFeedback[];
   calls?: CallLog[];
-  /** Manual CRM layer (shared/crm.ts); never part of the qualification. */
+  /** The company's current stage and append-only history (shared/stages.ts); never part of qualification. */
+  stage?: import('./stages').Stage;
+  stage_changes?: import('./stages').StageChange[];
+  /** Aliases of stage and stage_changes kept for one release (shared/crm.ts). */
   pipeline_status?: import('./crm').PipelineStatus;
   pipeline_changes?: import('./crm').PipelineChange[];
   comments?: import('./crm').LeadComment[];

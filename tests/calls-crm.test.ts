@@ -354,9 +354,9 @@ test('calls, statuses and comments never change the qualification, fit score, de
       201,
     );
     for (const [from, status] of [
-      ['NEW', 'LOST'],
-      ['LOST', 'NOT_INTERESTED'],
-      ['NOT_INTERESTED', 'WON'],
+      ['CONTACTED', 'REPLIED'],
+      ['REPLIED', 'PROPOSAL'],
+      ['PROPOSAL', 'AUDIT_SENT'],
     ])
       assert.equal(
         (await send(f.caller, 'put', leadUrl + '/pipeline-status', { from, status })).status,
@@ -371,7 +371,8 @@ test('calls, statuses and comments never change the qualification, fit score, de
     assert.equal(detail.status, 'QUALIFIED');
     assert.equal(detail.score, 86);
     assert.equal(detail.stale, false);
-    assert.equal(detail.pipeline_status, 'WON');
+    assert.equal(detail.pipeline_status, 'AUDIT_SENT');
+    assert.equal(detail.stage, 'AUDIT_SENT');
   } finally {
     f.dispose();
   }
@@ -386,11 +387,15 @@ test('the manual lead status records who moved it, when, and from what, and refu
     assert.equal(fresh.pipeline_status, 'NEW');
     assert.deepEqual(fresh.pipeline_changes, []);
 
-    const contacted = await send(f.admin, 'put', url, { from: 'NEW', status: 'CONTACTED' });
+    // Mark qualified so manual moves past the check gate are permitted.
+    f.db.prepare("UPDATE leads SET status='QUALIFIED' WHERE id=?").run(item.id);
+    const qualified = await send(f.admin, 'put', url, { from: 'NEW', status: 'QUALIFIED' });
+    assert.equal(qualified.status, 200, qualified.text);
+    const contacted = await send(f.admin, 'put', url, { from: 'QUALIFIED', status: 'CONTACTED' });
     assert.equal(contacted.status, 200, contacted.text);
     assert.equal((contacted.body as LeadCrm).pipeline_status, 'CONTACTED');
     // A second person still looking at "New" is told rather than silently overwritten.
-    const stale = await send(f.caller, 'put', url, { from: 'NEW', status: 'INTERESTED' });
+    const stale = await send(f.caller, 'put', url, { from: 'NEW', status: 'REPLIED' });
     assert.equal(stale.status, 409, stale.text);
     assert.match(stale.body.error, /Contacted/);
     const same = await send(f.caller, 'put', url, { from: 'CONTACTED', status: 'CONTACTED' });
@@ -400,35 +405,38 @@ test('the manual lead status records who moved it, when, and from what, and refu
       400,
     );
     assert.equal(
-      (await send(f.caller, 'put', url, { status: 'INTERESTED' })).status,
+      (await send(f.caller, 'put', url, { status: 'REPLIED' })).status,
       400,
       'the status the person saw is required',
     );
-    const meeting = await send(f.caller, 'put', url, {
+    const replied = await send(f.caller, 'put', url, {
       from: 'CONTACTED',
-      status: 'MEETING_BOOKED',
+      status: 'REPLIED',
     });
-    assert.equal(meeting.status, 200, meeting.text);
+    assert.equal(replied.status, 200, replied.text);
 
     const crm = (await f.caller.agent.get('/api' + url.replace('/pipeline-status', '/crm')))
       .body as LeadCrm;
-    assert.equal(crm.pipeline_status, 'MEETING_BOOKED');
+    assert.equal(crm.pipeline_status, 'REPLIED');
+    assert.equal(crm.stage, 'REPLIED');
     assert.deepEqual(
       crm.pipeline_changes.map((c) => [c.from_status, c.to_status, c.created_by]),
       [
-        ['CONTACTED', 'MEETING_BOOKED', 'Main Caller'],
-        ['NEW', 'CONTACTED', 'Calling Admin'],
+        ['CONTACTED', 'REPLIED', 'Main Caller'],
+        ['QUALIFIED', 'CONTACTED', 'Calling Admin'],
+        ['NEW', 'QUALIFIED', 'Calling Admin'],
       ],
     );
     assert.ok(crm.pipeline_changes.every((c) => c.created_at));
     const audit = f.db
       .prepare(
-        "SELECT actor,detail FROM audit_events WHERE action='lead.status_changed' ORDER BY id",
+        "SELECT actor,detail FROM audit_events WHERE action='lead.stage_changed' ORDER BY id",
       )
       .all();
     assert.deepEqual(audit, [
-      { actor: 'Calling Admin', detail: 'Pipeline Pumps: New → Contacted' },
-      { actor: 'Main Caller', detail: 'Pipeline Pumps: Contacted → Meeting booked' },
+      { actor: 'Calling Admin', detail: 'Pipeline Pumps: New → Qualified' },
+      { actor: 'Calling Admin', detail: 'Pipeline Pumps: Qualified → Contacted' },
+      { actor: 'Main Caller', detail: 'Pipeline Pumps: Contacted → Replied' },
     ]);
   } finally {
     f.dispose();
@@ -561,10 +569,14 @@ test('project membership is the boundary: every calling and CRM route answers 40
     assert.deepEqual(own.body.rows, []);
     assert.ok(!own.text.includes('Members Only Pumps'));
     assert.equal(theirs.project_id, f.other.id);
-    // Nothing the outsider tried was recorded.
+    // Nothing the outsider tried was recorded (the single event is the earlier assignment).
     assert.equal((f.db.prepare('SELECT COUNT(*) n FROM call_logs').get() as { n: number }).n, 0);
     assert.equal(
-      (f.db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }).n,
+      (
+        f.db
+          .prepare("SELECT COUNT(*) n FROM lead_status_events WHERE cause='person'")
+          .get() as { n: number }
+      ).n,
       0,
     );
     assert.equal(
@@ -594,7 +606,7 @@ test('deleting a lead deletes its status history and comments with it', async ()
         (
           await send(f.admin, 'put', lead + '/pipeline-status', {
             from: 'NEW',
-            status: 'CONTACTED',
+            status: 'NOT_A_FIT',
           })
         ).status,
         200,

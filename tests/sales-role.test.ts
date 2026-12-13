@@ -333,6 +333,7 @@ function buildOldDatabase(dir: string) {
 
   db.prepare("INSERT INTO meta (key,value) VALUES ('initialized',?)").run(created);
   db.prepare("INSERT INTO meta (key,value) VALUES ('signup_domains_v1','1')").run();
+  db.prepare("INSERT INTO meta (key,value) VALUES ('imt_stages_v1','{\"total\":0,\"written\":0}')").run();
 
   db.prepare(
     'INSERT INTO accounts (id,username,name,password_hash,role,active,created_at,email,removed_at,last_seen_at,password_set) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -909,16 +910,21 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
     });
     assert.equal(addedWithAssign.status, 400, addedWithAssign.text);
 
-    // PUT /leads/:leadId/pipeline-status.
+    // PUT /leads/:leadId/pipeline-status (Sales may move a company at REPLIED or later to PROPOSAL).
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'CONTACTED','REPLIED',NULL,'IMT',?,'system','')",
+      )
+      .run(p1.id, lead1.id, new Date().toISOString());
     const statusOk = await sales.call('put', `/projects/${p1.id}/leads/${lead1.id}/pipeline-status`, {
-      from: 'NEW',
-      status: 'CONTACTED',
+      from: 'REPLIED',
+      status: 'PROPOSAL',
     });
     assert.equal(statusOk.status, 200, statusOk.text);
     const statusHidden = await sales.call(
       'put',
       `/projects/${p2.id}/leads/${lead2.id}/pipeline-status`,
-      { from: 'NEW', status: 'CONTACTED' },
+      { from: 'REPLIED', status: 'PROPOSAL' },
     );
     assert.equal(statusHidden.status, 404, statusHidden.text);
 
