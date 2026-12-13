@@ -1033,6 +1033,12 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/research-profile',
       'GET /leads/:leadId/dna',
       'GET /leads/:leadId/dna/sources',
+      'GET /leads/:leadId/video',
+      'GET /leads/:leadId/video/prefill',
+      'POST /leads/:leadId/video/script',
+      'PUT /leads/:leadId/video/script',
+      'PUT /leads/:leadId/video/link',
+      // Keep plain /email in the denied set. Only a specific video reply may pass.
       'GET /leads/:leadId/incoming',
       'GET /leads/:leadId/handoff',
       'GET /leads/:leadId/brand-suggestion',

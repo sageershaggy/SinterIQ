@@ -30,6 +30,7 @@ import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace'
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
+import type { VideoAudit } from './video';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
@@ -501,6 +502,7 @@ function getLead(db: DB, project: Project, id: number) {
 }
 
 export function createApp(options: {
+  videoAudit?: VideoAudit;
   dataDir: string;
   legacyPath?: string;
   production?: boolean;
@@ -986,7 +988,7 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock });
+  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: options.videoAudit });
   installArchive(app, { db, getProject });
   installProjectDeletion(app, {
     db,
@@ -3597,6 +3599,7 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM lead_videos WHERE lead_id=? AND project_id=?').run(lead.id, project.id);
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,

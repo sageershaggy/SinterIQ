@@ -11,6 +11,7 @@ import { CompanyOutreachView, type OutreachSectionId } from './CompanyTabsView';
 import { LeadAiCostLine } from './LeadAiCostLine';
 import { ContactLockedCard } from './CheckCompany';
 import { EmailComposer } from './EmailComposer';
+import { CompanyVideo } from './CompanyVideo';
 import { EmailHistory } from './EmailHistory';
 import { CompanyWhatsApp } from './CompanyWhatsApp';
 import { IncomingReplies } from './IncomingReplies';
@@ -179,13 +180,24 @@ export function CompanyOutreach({
       emailRef={emailRef}
       sequencesRef={sequencesRef}
       callsRef={callsRef}
-      emailHeader={<LeadAiCostLine base={base} refresh={refresh} />}
+      emailHeader={
+        <>
+          <LeadAiCostLine base={base} refresh={refresh} />
+          {!locked && (
+            <CompanyVideo
+              key={base}
+              base={base}
+              refresh={refresh}
+              isSales={isSales}
+              notify={notify}
+              onChanged={onChanged}
+            />
+          )}
+        </>
+      }
       composer={
         locked ? (
-          <ContactLockedCard
-            lead={lead}
-            onOpenCheck={onJumpCheck}
-          />
+          <ContactLockedCard lead={lead} onOpenCheck={onJumpCheck} />
         ) : (
           <EmailComposer
             base={base}
@@ -235,17 +247,9 @@ export function CompanyOutreach({
         />
       }
       whatsapp={
-        <CompanyWhatsApp
-          base={base}
-          lead={lead}
-          user={user}
-          refresh={refresh}
-          notify={notify}
-        />
+        <CompanyWhatsApp base={base} lead={lead} user={user} refresh={refresh} notify={notify} />
       }
-      emailHistory={
-        <EmailHistory base={base} emails={lead.emails || []} loadFiles={!isSales} />
-      }
+      emailHistory={<EmailHistory base={base} emails={lead.emails || []} loadFiles={!isSales} />}
       sequences={sequencesBody}
       calls={
         <LeadCalls

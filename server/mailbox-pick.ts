@@ -47,6 +47,8 @@ export interface PickMailboxInput {
   brandId: number;
   accountId: number;
   accountRole: Role;
+  /** Internal only, after the composer verifies the exact prepared Sales video reply. */
+  verifiedVideoReply?: boolean;
   kind: 'outreach' | 'reply';
   pinnedMailboxId?: number;
   nowMs: number;
@@ -116,7 +118,7 @@ export function mailboxNotReadyMessage(brandName: string): string {
  *    by sent_today / effective_cap ASC, id ASC. Replies skip the cap filter.
  */
 export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): PickedMailbox {
-  if (input.accountRole === 'sales') {
+  if (input.accountRole === 'sales' && !input.verifiedVideoReply) {
     throw new HttpError(403, 'Sales cannot send email.');
   }
 

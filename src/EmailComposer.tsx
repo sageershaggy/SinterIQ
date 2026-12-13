@@ -43,6 +43,90 @@ import {
 } from './emailFiles';
 import { useViewAs } from './ViewAs';
 import './EmailComposer.css';
+import { emailText, parseEmailHtml } from '../shared/email-html';
+import type { VideoPrefill } from '../shared/video';
+
+/** A one-off video never loads a private draft, a sequence, or the general Sales composer. */
+export function VideoEmailComposer({
+  base,
+  initial,
+  isSales,
+  onClose,
+  onSent,
+}: {
+  base: string;
+  initial: VideoPrefill;
+  isSales: boolean;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const { readOnly } = useViewAs();
+  const [message, setMessage] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const projectId = Number(base.split('/leads/')[0].split('/').pop());
+  async function send() {
+    if (busy || readOnly) return;
+    setBusy(true);
+    try {
+      await api(base + '/email', { method: 'POST', body: json(message) });
+      onSent();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="Send the video"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      wide
+    >
+      <div className="video-fields">
+        <label>
+          To
+          <input value={message.to} readOnly />
+        </label>
+        <label>
+          Subject
+          <input
+            value={message.subject}
+            readOnly={isSales || busy}
+            onChange={(e) => setMessage({ ...message, subject: e.target.value })}
+          />
+        </label>
+        {isSales ? (
+          <p className="video-preview">{emailText(parseEmailHtml(message.html, { projectId }))}</p>
+        ) : (
+          <RichEmailEditor
+            value={message.html}
+            projectId={projectId}
+            mergeFields={[]}
+            onChange={(html) => setMessage((m) => ({ ...m, html }))}
+            onError={setError}
+          />
+        )}
+        {error && <Alert>{error}</Alert>}
+        <div className="video-actions">
+          <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => void send()}
+            disabled={busy || readOnly}
+          >
+            {busy ? 'Sending…' : 'Send the video'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 interface Offer {
   subject: string;

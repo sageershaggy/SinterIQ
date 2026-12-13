@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { installVideo, videoDelivery, type VideoAudit } from './video';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
@@ -62,6 +63,7 @@ import type { Lead, Project, User } from '../shared/types';
  */
 const sendSchema = z
   .object({
+    video_id: z.number().int().positive().optional(),
     reply_to_message_id: z.number().int().positive().optional(),
     to: requiredText(200),
     subject: requiredText(200).min(3),
@@ -273,6 +275,7 @@ export function installCompose(
     getProject: (db: DB, id: number, user?: User) => Project;
     getLead: (db: DB, project: Project, id: number) => Lead;
     outreach: ReturnType<typeof createOutreach>;
+    videoAudit?: VideoAudit;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
     clock?: () => number;
@@ -291,6 +294,7 @@ export function installCompose(
     });
   const mailLimit = perUser(60, 'Email send limit reached. Please retry in 15 minutes.');
   const aiLimit = perUser(30, 'AI suggestion limit reached. Please retry in 15 minutes.');
+  installVideo(app, options, aiLimit);
   const scope = (projectId: unknown, leadId: unknown, user: User) => {
     const project = getProject(db, positiveId(projectId), user);
     return { project, lead: getLead(db, project, positiveId(leadId)) };
@@ -391,11 +395,31 @@ export function installCompose(
   });
 
   app.post(lead(''), mailLimit, async (req, res) => {
+    if (
+      req.user.role === 'sales' &&
+      (!req.body?.video_id ||
+        Object.keys(req.body).some((key) => !['video_id', 'subject', 'to', 'html'].includes(key)))
+    )
+      throw new HttpError(403, 'Sales can only send the prepared video reply.');
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
+    const video = input.video_id
+      ? videoDelivery(
+          db,
+          lead,
+          req.user,
+          {
+            video_id: input.video_id,
+            to: input.to,
+            html: input.html ?? '',
+            subject: input.subject,
+          },
+          options.videoAudit,
+        )
+      : undefined;
     // One header-safe recipient per request. Bulk sending is a separate, throttled path.
     const to = assertAddress(input.to, 'The recipient address');
     let inReplyTo: string | undefined;
@@ -423,6 +447,7 @@ export function installCompose(
       brandId,
       accountId: req.user.id,
       accountRole: req.user.role,
+      verifiedVideoReply: !!video && req.user.role === 'sales',
       kind: mailKind,
       pinnedMailboxId,
       nowMs: sendNowMs,
@@ -599,7 +624,9 @@ export function installCompose(
         contentType: file.content_type,
       })),
     ];
+    video?.start(built.bodyHtml);
     const id = await outreach.send({
+      deliveryKey: video?.key,
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
@@ -619,17 +646,22 @@ export function installCompose(
           .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
           .get(req.user.id) as User | undefined;
         if (!account) throw new HttpError(409, 'Your account is no longer active.');
-        if (account.role === 'sales')
+        if (account.role === 'sales' && (!video || req.user.role !== 'sales'))
           throw new HttpError(
             409,
             'The person who started this sequence can no longer send outreach.',
           );
         getProject(db, project.id, account);
         const current = getLead(db, project, lead.id);
+        video?.verify(current,account);
         if (current.revision !== lead.revision)
           throw new HttpError(409, 'Lead details changed. Review the message again.');
       },
+    }).catch(error => {
+      video?.fail();
+      throw error;
     });
+    video?.finish(id);
     if (input.clear_draft)
       db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
         project.id,

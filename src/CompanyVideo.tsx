@@ -1,0 +1,340 @@
+import { useEffect, useState } from 'react';
+import { Video } from 'lucide-react';
+import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
+import { api, date, json } from './api';
+import { Alert, Badge, Modal } from './ui';
+import { useViewAs } from './ViewAs';
+import { VideoEmailComposer } from './EmailComposer';
+import './CompanyVideo.css';
+
+export function CompanyVideo({
+  base,
+  refresh,
+  isSales,
+  notify,
+  onChanged,
+}: {
+  base: string;
+  refresh: number;
+  isSales: boolean;
+  notify: (text: string) => void;
+  onChanged: () => void;
+}) {
+  const { readOnly } = useViewAs();
+  const [data, setData] = useState<CompanyVideoResponse>();
+  const [editor, setEditor] = useState<CompanyVideoRecord>();
+  const [url, setUrl] = useState('');
+  const [message, setMessage] = useState<VideoPrefill>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [revision, reload] = useState(0);
+  const path = base + '/video';
+  const video = data?.video;
+  useEffect(() => {
+    let active = true;
+    api<CompanyVideoResponse>(path)
+      .then((value) => {
+        if (active) {
+          setData(value);
+          setUrl(value.video?.video_url ?? '');
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path, refresh, revision]);
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setError('');
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save(kind: 'script' | 'link', payload?: object) {
+    const result = await api<{ video: CompanyVideoRecord }>(path + '/' + kind, {
+      method: payload ? 'PUT' : 'POST',
+      body: json(payload ?? {}),
+    });
+    setData((prev) => prev && { ...prev, video: result.video });
+    setUrl(result.video.video_url);
+    setEditor(payload ? undefined : result.video);
+    if (payload) notify(kind === 'script' ? 'Video script saved.' : 'Video link saved.');
+  }
+  if (!data) return error ? <Alert>{error}</Alert> : null;
+  const disabled = readOnly || busy || !data.eligible || video?.pending;
+  const sent = video?.status === 'SENT';
+  return (
+    <section className="panel video-fields" aria-label="Company video">
+      <div className="section-title">
+        <h3>
+          <Video size={18} /> Company video
+        </h3>
+        {video && <Badge value={video.status} />}
+      </div>
+      {data.reason ? (
+        <p className="muted">{data.reason}</p>
+      ) : video?.pending ? (
+        <Alert>
+          Check the mailbox before contacting this company again. Delivery is unconfirmed.
+        </Alert>
+      ) : (
+        <>
+          <p className="muted">Video is made outside IMT. Paste the link here.</p>
+          <div className="video-actions">
+            {video && (
+              <button type="button" className="button secondary" onClick={() => setEditor(video)}>
+                {sent ? 'View script' : 'Edit script'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="button secondary"
+              disabled={disabled}
+              onClick={() => void run(() => save('script'))}
+            >
+              {busy ? 'Working…' : video ? 'Draft a new script' : 'Draft video script'}
+            </button>
+          </div>
+          {video && !sent && (
+            <>
+              <label>
+                Video link
+                <input
+                  type="url"
+                  placeholder="https://"
+                  value={url}
+                  disabled={disabled}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </label>
+              <small className="muted">
+                {data.hosts.length
+                  ? 'Allowed hosts include ' + data.hosts.join(', ') + '.'
+                  : 'Ask a Manager to add a video host.'}
+              </small>
+              <div className="video-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={disabled || !url.trim() || url === video.video_url}
+                  onClick={() =>
+                    void run(() => save('link', { url, expected_updated_at: video.updated_at }))
+                  }
+                >
+                  Save video link
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={disabled || video.status !== 'READY' || url !== video.video_url}
+                  onClick={() =>
+                    void run(async () => setMessage(await api<VideoPrefill>(path + '/prefill')))
+                  }
+                >
+                  Send the video
+                </button>
+                {(video.status !== 'READY' || url !== video.video_url) && (
+                  <small>Save the video link first.</small>
+                )}
+              </div>
+            </>
+          )}
+          {video?.sent_at && (
+            <p>
+              Sent {date(video.sent_at)} ·{' '}
+              <a href={video.video_url} target="_blank" rel="noopener noreferrer">
+                Open video
+              </a>
+            </p>
+          )}
+        </>
+      )}
+      {error && !editor && <Alert>{error}</Alert>}
+      {editor && (
+        <Modal
+          title="Video script"
+          onClose={() => {
+            if (!busy) {
+              setEditor(undefined);
+              setError('');
+            }
+          }}
+        >
+          <div className="video-fields">
+            <p className="muted">
+              {editor.script_source === 'AI'
+                ? 'AI draft'
+                : editor.script_source === 'PERSON'
+                  ? 'Edited by your team'
+                  : 'Template draft'}{' '}
+              · 90 seconds · Keep the greeting placeholder and use only numbers from the company
+              facts.
+            </p>
+            {editor.script.map((scene, i) => (
+              <label key={i}>
+                {scene.at}
+                <textarea
+                  rows={3}
+                  maxLength={600}
+                  readOnly={disabled || sent}
+                  value={scene.text}
+                  onChange={(e) =>
+                    setEditor({
+                      ...editor,
+                      script: editor.script.map((s, index) =>
+                        i === index ? { ...s, text: e.target.value } : s,
+                      ),
+                    })
+                  }
+                />
+              </label>
+            ))}
+            {error && <Alert>{error}</Alert>}
+            <div className="video-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() =>
+                  void run(async () => {
+                    await navigator.clipboard.writeText(
+                      editor.script.map((s) => s.at + ' ' + s.text).join('\n\n'),
+                    );
+                    notify('Script copied.');
+                  })
+                }
+              >
+                Copy script
+              </button>
+              {!sent && (
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={disabled}
+                  onClick={() =>
+                    void run(() =>
+                      save('script', {
+                        script: editor.script,
+                        expected_updated_at: editor.updated_at,
+                      }),
+                    )
+                  }
+                >
+                  Save script
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+      {message && (
+        <VideoEmailComposer
+          base={base}
+          initial={message}
+          isSales={isSales}
+          onClose={() => setMessage(undefined)}
+          onSent={() => {
+            setMessage(undefined);
+            reload((n) => n + 1);
+            onChanged();
+            notify('Video sent and logged.');
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+export function VideoSettings({ notify }: { notify: (text: string) => void }) {
+  const { readOnly } = useViewAs();
+  const [text, setText] = useState('');
+  const [score, setScore] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  const path = '/settings/video-hosts';
+  type Config = { hosts: string[]; min_score: number };
+  function apply(value: Config) {
+    setText(value.hosts.join('\n'));
+    setScore(String(value.min_score));
+  }
+  useEffect(() => {
+    api<Config>(path)
+      .then(apply)
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(false));
+  }, []);
+  return (
+    <section className="panel" aria-label="Video hosts">
+      <div className="section-title">
+        <h2>
+          <Video size={20} />
+          Video hosts
+        </h2>
+      </div>
+      <form
+        className="video-fields"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (readOnly || busy) return;
+          setBusy(true);
+          setError('');
+          try {
+            const hosts = text
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            apply(
+              await api<Config>(path, {
+                method: 'PUT',
+                body: json({ hosts, min_score: Number(score) }),
+              }),
+            );
+            notify('Video settings saved.');
+          } catch (err) {
+            setError((err as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Allowed domains and their subdomains
+          <textarea
+            rows={5}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={busy || readOnly}
+          />
+        </label>
+        <small className="muted">
+          Enter up to 30 domains, one per line. Leave the list empty to block video links.
+        </small>
+        <label>
+          Minimum score before a reply
+          <input
+            type="number"
+            min={0}
+            max={100}
+            required
+            value={score}
+            onChange={(e) => setScore(e.target.value)}
+            disabled={busy || readOnly}
+          />
+        </label>
+        {error && <Alert>{error}</Alert>}
+        <div>
+          <button className="button primary" disabled={busy || readOnly}>
+            Save video settings
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

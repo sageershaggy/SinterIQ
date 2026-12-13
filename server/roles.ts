@@ -19,6 +19,32 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'POST', path: '/leads', pattern: /^\/leads$/i },
   { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
   { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
+  { method: 'GET', path: '/leads/:leadId/video', pattern: new RegExp(`^/leads/${id}/video$`, 'i') },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/video/prefill',
+    pattern: new RegExp(`^/leads/${id}/video/prefill$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/video/script',
+    pattern: new RegExp(`^/leads/${id}/video/script$`, 'i'),
+  },
+  {
+    method: 'PUT',
+    path: '/leads/:leadId/video/script',
+    pattern: new RegExp(`^/leads/${id}/video/script$`, 'i'),
+  },
+  {
+    method: 'PUT',
+    path: '/leads/:leadId/video/link',
+    pattern: new RegExp(`^/leads/${id}/video/link$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/email',
+    pattern: new RegExp(`^/leads/${id}/email$`, 'i'),
+  },
   {
     method: 'GET',
     path: '/leads/:leadId/intake',
@@ -192,7 +218,8 @@ export function salesGuard(req: Request, _res: Response, next: NextFunction) {
   const allowed = salesAllowlist.some(
     (entry) => entry.method === method && entry.pattern.test(rel),
   );
-  if (!allowed) throw new HttpError(403, 'Sales cannot do this.');
+  if (!allowed || (/\/email$/i.test(rel) && !Number.isSafeInteger(req.body?.video_id)))
+    throw new HttpError(403, 'Sales cannot do this.');
   next();
 }
 
