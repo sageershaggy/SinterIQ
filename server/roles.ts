@@ -1,0 +1,86 @@
+import type { NextFunction, Request, Response } from 'express';
+import { HttpError } from './validation';
+
+const id = '[1-9]\\d*';
+
+/**
+ * Project routes (relative to /api/projects/:projectId) that a Sales account may call.
+ * Everything else under /api/projects/:projectId answers 403 before the project is read.
+ * Later tasks (1.8-1.10) add their Sales routes here, each with tests.
+ */
+export const salesAllowlist: ReadonlyArray<{
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  path: string;
+  pattern: RegExp;
+}> = [
+  { method: 'GET', path: '', pattern: /^$/i },
+  { method: 'GET', path: '/leads', pattern: /^\/leads$/i },
+  { method: 'GET', path: '/leads/check-duplicate', pattern: /^\/leads\/check-duplicate$/i },
+  { method: 'POST', path: '/leads', pattern: /^\/leads$/i },
+  { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
+  { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
+  { method: 'GET', path: '/leads/:leadId/crm', pattern: new RegExp(`^/leads/${id}/crm$`, 'i') },
+  {
+    method: 'PUT',
+    path: '/leads/:leadId/pipeline-status',
+    pattern: new RegExp(`^/leads/${id}/pipeline-status$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/comments',
+    pattern: new RegExp(`^/leads/${id}/comments$`, 'i'),
+  },
+  {
+    method: 'PUT',
+    path: '/leads/:leadId/comments/:commentId',
+    pattern: new RegExp(`^/leads/${id}/comments/${id}$`, 'i'),
+  },
+  {
+    method: 'DELETE',
+    path: '/leads/:leadId/comments/:commentId',
+    pattern: new RegExp(`^/leads/${id}/comments/${id}$`, 'i'),
+  },
+  { method: 'GET', path: '/calls', pattern: /^\/calls$/i },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/calls',
+    pattern: new RegExp(`^/leads/${id}/calls$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/call-status',
+    pattern: new RegExp(`^/leads/${id}/call-status$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/contacts',
+    pattern: new RegExp(`^/leads/${id}/contacts$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/research-profile',
+    pattern: new RegExp(`^/leads/${id}/research-profile$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/incoming',
+    pattern: new RegExp(`^/leads/${id}/incoming$`, 'i'),
+  },
+  { method: 'GET', path: '/assignees', pattern: /^\/assignees$/i },
+];
+
+/**
+ * Deny-by-default guard for Sales on `/api/projects/:projectId`.
+ * Mounted after session auth and before every project route so disallowed paths answer 403
+ * without reading the project (preventing membership probing).
+ */
+export function salesGuard(req: Request, _res: Response, next: NextFunction) {
+  if (req.user?.role !== 'sales') return next();
+  const rel = req.path.replace(/\/+$/, '');
+  const method = req.method.toUpperCase();
+  const allowed = salesAllowlist.some(
+    (entry) => entry.method === method && entry.pattern.test(rel),
+  );
+  if (!allowed) throw new HttpError(403, 'Sales cannot do this.');
+  next();
+}

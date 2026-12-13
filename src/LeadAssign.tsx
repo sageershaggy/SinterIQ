@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pencil, UserPlus } from 'lucide-react';
+import { roleLabels } from '../shared/roles';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Modal, Spinner } from './ui';
@@ -147,8 +148,7 @@ export function AssignForCalling({
                     <span>
                       <strong>{person.name}</strong>
                       <small>
-                        @{person.username} ·{' '}
-                        {person.role === 'admin' ? 'Administrator' : 'Researcher'}
+                        @{person.username} · {roleLabels[person.role]}
                         {lead.assigned_to === person.id ? ' · assigned now' : ''}
                       </small>
                     </span>

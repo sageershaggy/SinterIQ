@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
+import { salesGuard } from './roles';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
@@ -552,6 +553,7 @@ export function createApp(options: {
     },
   });
   installAuth(app, db, production, { secrets, deliver, origin });
+  app.use('/api/projects/:projectId', salesGuard);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -1505,6 +1507,8 @@ export function createApp(options: {
       | undefined;
     if (!account || !account.active || account.removed_at)
       throw new HttpError(404, 'That team member was not found.');
+    if (account.role === 'sales')
+      throw new HttpError(400, 'Sales people take companies from Sales leads, not by assignment.');
     if (!canReach(db, { ...account, username: '' } as User, project.id))
       throw new HttpError(
         400,
@@ -2699,7 +2703,7 @@ export function createApp(options: {
     res.json(
       db
         .prepare(
-          "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
+          "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND a.role<>'sales' AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
         )
         .all(project.id),
     );

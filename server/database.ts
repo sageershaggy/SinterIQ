@@ -58,15 +58,16 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secrets = secretStore(dataDir);
   const db = new Database(path.join(dataDir, 'innovista.db'));
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.exec(`
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+    db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-      password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','researcher')),
+      password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','researcher','sales')),
       active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sessions (
@@ -192,12 +193,16 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAlertsSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
-  installAccountSchema(db);
-  if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
-    initialize(db, secrets, legacyPath);
-  preserveLegacyResearch(db, legacyPath);
-  adoptWorkspaceMailbox(db);
-  return { db, secrets };
+    installAccountSchema(db, dataDir);
+    if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
+      initialize(db, secrets, legacyPath);
+    preserveLegacyResearch(db, legacyPath);
+    adoptWorkspaceMailbox(db);
+    return { db, secrets };
+  } catch (error) {
+    if (db.open) db.close();
+    throw error;
+  }
 }
 
 const seedRubric: Rubric = {

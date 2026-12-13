@@ -96,6 +96,7 @@ function ConflictNote({
   typed,
   busy,
   onApply,
+  canApply = true,
 }: {
   conflict: DetailConflict;
   url: string;
@@ -105,6 +106,7 @@ function ConflictNote({
   typed: boolean;
   busy: boolean;
   onApply: () => void;
+  canApply?: boolean;
 }) {
   return (
     <div className="fact-conflict">
@@ -125,9 +127,11 @@ function ConflictNote({
         <summary>Show the sentence</summary>
         <blockquote>“{conflict.quote}”</blockquote>
       </details>
-      <button type="button" className="button small secondary" disabled={busy} onClick={onApply}>
-        Use website value
-      </button>
+      {canApply && (
+        <button type="button" className="button small secondary" disabled={busy} onClick={onApply}>
+          Use website value
+        </button>
+      )}
     </div>
   );
 }
@@ -332,6 +336,7 @@ export function CompanyOverview({
   research,
   onChanged,
   notify,
+  readOnly = false,
 }: {
   /** The lead's API path, for the research profile and contact erasure. */
   base: string;
@@ -340,6 +345,8 @@ export function CompanyOverview({
   research: ResearchControls;
   onChanged?: () => void;
   notify?: (text: string) => void;
+  /** Sales views company details read-only (no research, qualify, conflict apply, erase or campaigns). */
+  readOnly?: boolean;
 }) {
   const [profile, setProfile] = useState<ResearchProfile | null>(null),
     [error, setError] = useState(''),
@@ -429,6 +436,7 @@ export function CompanyOverview({
             }
             busy={applying || research.busy || research.running}
             onApply={() => void applyConflict(item)}
+            canApply={!readOnly}
           />
         ))
       : undefined;
@@ -570,20 +578,24 @@ export function CompanyOverview({
               .length || 0}{' '}
             in progress
           </strong>
-          <button className="text-button" onClick={() => onTab('campaigns')}>
-            View follow-ups
-          </button>
+          {!readOnly && (
+            <button className="text-button" onClick={() => onTab('campaigns')}>
+              View follow-ups
+            </button>
+          )}
         </div>
       </div>
-      <QuickDecisionCard
-        base={base}
-        lead={lead}
-        ready={research.ready}
-        onQualify={research.onQualify}
-        onDecided={onChanged}
-        notify={notify}
-      />
-      {(!!research.missing.length || !!research.outcome) && (
+      {!readOnly && (
+        <QuickDecisionCard
+          base={base}
+          lead={lead}
+          ready={research.ready}
+          onQualify={research.onQualify}
+          onDecided={onChanged}
+          notify={notify}
+        />
+      )}
+      {!readOnly && (!!research.missing.length || !!research.outcome) && (
         <ResearchSection lead={lead} research={research} />
       )}
       <div className="company-overview-grid">
@@ -733,14 +745,16 @@ export function CompanyOverview({
                 AI qualification researches the blank details first, then checks every approved
                 rule as meets, does not meet or unable to verify, and returns a fit score.
               </p>
-              <button
-                className="button primary"
-                disabled={research.running || research.busy}
-                onClick={research.onQualify}
-              >
-                <Sparkles size={15} />
-                {research.ready ? 'Run AI qualification' : 'Open training'}
-              </button>
+              {!readOnly && (
+                <button
+                  className="button primary"
+                  disabled={research.running || research.busy}
+                  onClick={research.onQualify}
+                >
+                  <Sparkles size={15} />
+                  {research.ready ? 'Run AI qualification' : 'Open training'}
+                </button>
+              )}
             </div>
           )}
           {!!latest?.result.gaps.length && (
@@ -763,7 +777,8 @@ export function CompanyOverview({
           void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
         }
         onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
-        base={base}
+        base={readOnly ? undefined : base}
+        canErase={!readOnly}
         onEnrolled={(message) => {
           notify?.(message);
           onChanged?.();

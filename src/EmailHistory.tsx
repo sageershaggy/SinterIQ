@@ -14,13 +14,21 @@ interface SentFile {
 }
 
 /** Everything sent to this lead, newest first, with the files each message carried. */
-export function EmailHistory({ base, emails }: { base: string; emails: EmailMessage[] }) {
+export function EmailHistory({
+  base,
+  emails,
+  loadFiles = true,
+}: {
+  base: string;
+  emails: EmailMessage[];
+  loadFiles?: boolean;
+}) {
   const projectId = Number(base.split('/leads/')[0].split('/').pop());
   const [files, setFiles] = useState<Record<number, SentFile[]>>({});
   const newest = emails[0]?.id;
   useEffect(() => {
     let cancelled = false;
-    if (!emails.length) return;
+    if (!loadFiles || !emails.length) return;
     api<Record<number, SentFile[]>>(base + '/email/files')
       .then((result) => {
         if (!cancelled) setFiles(result);
@@ -31,7 +39,7 @@ export function EmailHistory({ base, emails }: { base: string; emails: EmailMess
     return () => {
       cancelled = true;
     };
-  }, [base, newest]);
+  }, [base, newest, loadFiles]);
   return (
     <section className="email-history">
       <h3>Outgoing email history</h3>

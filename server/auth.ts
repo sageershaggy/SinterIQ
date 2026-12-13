@@ -16,6 +16,7 @@ import {
 import { audit, hash, now, type DB, type Secrets } from './database';
 import type { Send } from './email';
 import { credentialsSchema, HttpError, requiredText } from './validation';
+import { roles } from '../shared/roles';
 import type { AccountStatus, User } from '../shared/types';
 
 declare global {
@@ -549,7 +550,7 @@ export function installAuth(
       .object({
         name: requiredText(120),
         email: z.string().max(320),
-        role: z.enum(['admin', 'researcher']).default('researcher'),
+        role: z.enum(roles).default('researcher'),
         project_ids: z.array(z.number().int().positive()).max(200).default([]),
       })
       .strict()
@@ -635,9 +636,7 @@ export function installAuth(
     res.json({ link });
   });
   app.post('/api/users', adminOnly, async (req, res) => {
-    const input = credentialsSchema
-      .extend({ role: z.enum(['admin', 'researcher']) })
-      .parse(req.body);
+    const input = credentialsSchema.extend({ role: z.enum(roles) }).parse(req.body);
     const encoded = await passwordHash(input.password);
     if (
       db
@@ -685,7 +684,7 @@ export function installAuth(
     const input = z
       .object({
         active: z.boolean().optional(),
-        role: z.enum(['admin', 'researcher']).optional(),
+        role: z.enum(roles).optional(),
         email: z.string().max(320).optional(),
         name: requiredText(120).optional(),
       })
@@ -731,7 +730,8 @@ export function installAuth(
       )
         throw new HttpError(409, 'An account with that email address already exists.');
       const revoking = input.active === false && Boolean(account.active);
-      const demoting = input.role === 'researcher' && account.role === 'admin';
+      const demoting =
+        input.role !== undefined && input.role !== 'admin' && account.role === 'admin';
       if (revoking || demoting) lastAdminGuard(db, id);
       if (id === req.user.id && input.active === false)
         throw new HttpError(400, 'You cannot deactivate your own account.');
@@ -754,17 +754,21 @@ export function installAuth(
           'account.role_changed',
           `${account.name}: ${account.role} -> ${input.role}`,
         );
-        if (account.role === 'admin' && input.role === 'researcher' && input.active !== false) {
-          const nonMemberProjects = (
-            db
-              .prepare(
-                `SELECT DISTINCT project_id FROM leads
-                  WHERE assigned_to=?
-                    AND project_id NOT IN (SELECT project_id FROM project_members WHERE account_id=?)`,
-              )
-              .all(id, id) as Array<{ project_id: number }>
-          ).map((row) => row.project_id);
-          released += releaseAssignments(db, account, nonMemberProjects, req.user.name);
+        if (input.active !== false) {
+          if (input.role === 'sales') {
+            released += releaseAssignments(db, account, null, req.user.name);
+          } else if (account.role === 'admin' && input.role !== 'admin') {
+            const nonMemberProjects = (
+              db
+                .prepare(
+                  `SELECT DISTINCT project_id FROM leads
+                    WHERE assigned_to=?
+                      AND project_id NOT IN (SELECT project_id FROM project_members WHERE account_id=?)`,
+                )
+                .all(id, id) as Array<{ project_id: number }>
+            ).map((row) => row.project_id);
+            released += releaseAssignments(db, account, nonMemberProjects, req.user.name);
+          }
         }
       }
       const oldEmail = account.email ? normalizeEmail(account.email) : null;
