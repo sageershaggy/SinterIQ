@@ -1,0 +1,513 @@
+import { useEffect, useId, useState } from 'react';
+import { ArrowUpRight, FileText, RefreshCw, X } from 'lucide-react';
+import {
+  DNA_NOT_FOUND,
+  type DnaEvidence,
+  type DnaMissingProfile,
+  type DnaSourceKind,
+  type DnaSourceSummary,
+  type LeadDnaResponse,
+} from '../shared/dna';
+import type { Lead, User } from '../shared/types';
+import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
+import { api, json, safeHref } from './api';
+import { Alert, Spinner } from './ui';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const SOURCE_KIND_LABELS: Record<DnaSourceKind, string> = {
+  website: 'Website',
+  capture: 'Captured page',
+  list: 'Lead list',
+  search: 'Web search',
+  signal: 'Signal',
+  call_note: 'Call note',
+  reply: 'Email reply',
+  note: 'Note',
+};
+
+/** Mirrors server/dna.ts canRunDna: only Managers and the owning BDA may run Company DNA. */
+export function canRunDna(
+  user: Pick<User, 'id' | 'role'>,
+  lead: Pick<Lead, 'assigned_to'>,
+): boolean {
+  if (user.role === 'admin') return true;
+  if (user.role === 'researcher') return lead.assigned_to !== null && lead.assigned_to === user.id;
+  return false;
+}
+
+export function sourceKindLabel(kind: DnaSourceKind): string {
+  return SOURCE_KIND_LABELS[kind] ?? 'Source';
+}
+
+/** Deterministic UTC short date like "13 Dec". */
+export function formatDnaDate(iso: string): string {
+  const trimmed = iso.trim();
+  if (!trimmed) return '';
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return trimmed;
+  return `${parsed.getUTCDate()} ${MONTHS[parsed.getUTCMonth()]}`;
+}
+
+/** Deterministic UTC date with year like "13 Dec 2026". */
+export function formatDnaFullDate(iso: string): string {
+  const trimmed = iso.trim();
+  if (!trimmed) return '';
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return trimmed;
+  return `${parsed.getUTCDate()} ${MONTHS[parsed.getUTCMonth()]} ${parsed.getUTCFullYear()}`;
+}
+
+/** Formats the top strip summary: "Based on 9 pages and 4 notes · checked 13 Dec". */
+export function formatSourcesStrip(
+  counts: LeadDnaResponse['source_counts'],
+  checkedAt: string,
+): string {
+  const pagesText = `${counts.pages} ${counts.pages === 1 ? 'page' : 'pages'}`;
+  const notesText = `${counts.notes} ${counts.notes === 1 ? 'note' : 'notes'}`;
+  const when = formatDnaDate(checkedAt);
+  return when
+    ? `Based on ${pagesText} and ${notesText} · checked ${when}`
+    : `Based on ${pagesText} and ${notesText}`;
+}
+
+/** Formats an evidence chip label: "<page title or kind> · <date>". */
+export function evidenceChipLabel(ev: DnaEvidence): string {
+  const title = ev.title.trim() || sourceKindLabel(ev.kind);
+  const when = formatDnaDate(ev.date);
+  return when ? `${title} · ${when}` : title;
+}
+
+function formatLinkLabel(safeUrl: string): string {
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.replace(/^www\./, '');
+    const path = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    const full = host + path;
+    return full.length > 64 ? full.slice(0, 61) + '…' : full;
+  } catch {
+    return safeUrl;
+  }
+}
+
+function MissingProfiles({ missing }: { missing: DnaMissingProfile[] }) {
+  if (!missing.length) return null;
+  return (
+    <section className="dna-missing-list" aria-label="Missing company profiles">
+      {missing.map((item, index) => {
+        const href = safeHref(item.url);
+        return (
+          <div className="dna-missing-card" key={`${item.site}:${item.url}:${index}`}>
+            <div className="dna-missing-body">
+              <strong>{item.label} not added yet</strong>
+              <p>
+                Open it, then use Save to company DNA in the IMT extension. Then run the check
+                again.
+              </p>
+            </div>
+            {href && (
+              <a
+                className="button secondary small dna-missing-link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open {item.label} page
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+export function DnaSourcesDrawer({
+  sources,
+  loading = false,
+  error = '',
+  onClose,
+}: {
+  sources: DnaSourceSummary[] | null;
+  loading?: boolean;
+  error?: string;
+  onClose?: () => void;
+}) {
+  const titleId = useId();
+  return (
+    <div
+      className="dna-drawer-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <aside
+        className="dna-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <header className="dna-drawer-head">
+          <div className="dna-drawer-title">
+            <FileText size={17} aria-hidden="true" />
+            <h2 id={titleId}>Company DNA sources</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close sources"
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <div className="dna-drawer-body">
+          {error && <Alert>{error}</Alert>}
+          {loading ? (
+            <Spinner text="Loading sources…" />
+          ) : !sources || sources.length === 0 ? (
+            <p className="muted dna-drawer-empty">No sources saved yet.</p>
+          ) : (
+            <ul className="dna-drawer-list">
+              {sources.map((source) => {
+                const href = safeHref(source.url);
+                const title = source.title.trim() || sourceKindLabel(source.kind);
+                return (
+                  <li className="dna-drawer-item" key={source.id}>
+                    <div className="dna-drawer-item-top">
+                      <span className="dna-source-kind">{sourceKindLabel(source.kind)}</span>
+                      <time className="dna-source-date" dateTime={source.fetched_at}>
+                        {formatDnaFullDate(source.fetched_at)}
+                      </time>
+                    </div>
+                    <strong className="dna-source-title">{title}</strong>
+                    {href && (
+                      <a
+                        className="dna-source-url"
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {formatLinkLabel(href)}
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+export interface CompanyDnaViewProps {
+  data: LeadDnaResponse;
+  canRun: boolean;
+  running?: boolean;
+  readOnly?: boolean;
+  readOnlyTip?: string;
+  error?: string;
+  onRun?: () => void;
+  onOpenSources?: () => void;
+  drawerOpen?: boolean;
+  sources?: DnaSourceSummary[] | null;
+  sourcesLoading?: boolean;
+  sourcesError?: string;
+  onCloseSources?: () => void;
+}
+
+/**
+ * Pure presentation of the Company DNA tab.
+ * All text is rendered as React text (never HTML) and every external URL is checked with safeHref.
+ */
+export function CompanyDnaView({
+  data,
+  canRun,
+  running = false,
+  readOnly = false,
+  readOnlyTip = VIEW_AS_READ_ONLY_TIP,
+  error = '',
+  onRun,
+  onOpenSources,
+  drawerOpen = false,
+  sources = null,
+  sourcesLoading = false,
+  sourcesError = '',
+  onCloseSources,
+}: CompanyDnaViewProps) {
+  const { run, missing, source_counts } = data;
+
+  if (!run) {
+    return (
+      <div className="company-dna">
+        <section className="dna-gate" aria-label="Company DNA check">
+          <div className="dna-gate-head">
+            <h3>Check this company before contacting it.</h3>
+          </div>
+          <p className="dna-gate-copy">
+            The DNA check reads their website and everything we have saved about them, and answers
+            the DNA questions with quotes.
+          </p>
+          {error && <Alert>{error}</Alert>}
+          {canRun && (
+            <div className="dna-gate-actions">
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly || running}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={onRun}
+              >
+                {running ? (
+                  <Spinner text="Reading the website and saved pages…" />
+                ) : (
+                  'Run the DNA check'
+                )}
+              </button>
+            </div>
+          )}
+        </section>
+        {canRun && <MissingProfiles missing={missing} />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="company-dna">
+      <div className="dna-sources-strip">
+        <div className="dna-sources-summary">
+          <span>{formatSourcesStrip(source_counts, run.created_at)}</span>
+          <button type="button" className="text-button dna-see-sources" onClick={onOpenSources}>
+            See sources
+          </button>
+        </div>
+        {canRun && (
+          <button
+            type="button"
+            className="button secondary small dna-run-again"
+            disabled={readOnly || running}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={onRun}
+          >
+            {running ? (
+              <Spinner text="Reading the website and saved pages…" />
+            ) : (
+              <>
+                <RefreshCw size={14} aria-hidden="true" />
+                Run again
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
+      {error && <Alert>{error}</Alert>}
+
+      {canRun && <MissingProfiles missing={missing} />}
+
+      <div className="dna-cards">
+        {run.answers.map((item) => (
+          <article
+            className="dna-card"
+            key={item.question_id}
+            data-question-key={item.question_key}
+          >
+            <h3 className="dna-card-title">{item.question}</h3>
+            {item.found ? (
+              <p className="dna-card-answer">{item.answer}</p>
+            ) : (
+              <p className="dna-card-answer is-missing">{DNA_NOT_FOUND}</p>
+            )}
+            {item.found && item.evidence.length > 0 && (
+              <div className="dna-evidence-list" aria-label="Sources">
+                {item.evidence.map((ev, index) => {
+                  const href = safeHref(ev.url);
+                  return (
+                    <details className="dna-evidence-item" key={`${ev.source_id}-${index}`}>
+                      <summary className="dna-evidence-chip">
+                        <span>{evidenceChipLabel(ev)}</span>
+                      </summary>
+                      <div className="dna-evidence-detail">
+                        <blockquote className="dna-evidence-quote">{ev.quote}</blockquote>
+                        {href && (
+                          <a
+                            className="dna-evidence-link"
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {formatLinkLabel(href)}
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+
+      {drawerOpen && (
+        <DnaSourcesDrawer
+          sources={sources}
+          loading={sourcesLoading}
+          error={sourcesError}
+          onClose={onCloseSources}
+        />
+      )}
+    </div>
+  );
+}
+
+export function CompanyDna({
+  base,
+  lead,
+  user,
+  readOnly = false,
+  readOnlyTip = VIEW_AS_READ_ONLY_TIP,
+  refreshKey = 0,
+  onChanged,
+  notify,
+}: {
+  base: string;
+  lead: Pick<Lead, 'id' | 'name' | 'assigned_to'>;
+  user: User;
+  readOnly?: boolean;
+  readOnlyTip?: string;
+  refreshKey?: number;
+  onChanged?: () => void;
+  notify?: (text: string) => void;
+}) {
+  const canRun = canRunDna(user, lead);
+  const [data, setData] = useState<LeadDnaResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sources, setSources] = useState<DnaSourceSummary[] | null>(null);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesError, setSourcesError] = useState('');
+
+  useEffect(() => {
+    setDrawerOpen(false);
+    setSources(null);
+    setSourcesError('');
+  }, [base]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    api<LeadDnaResponse>(base + '/dna')
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [base, refreshKey]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  async function loadSources() {
+    setSourcesLoading(true);
+    setSourcesError('');
+    try {
+      const res = await api<{ sources: DnaSourceSummary[] }>(base + '/dna/sources');
+      setSources(res.sources);
+    } catch (e) {
+      setSourcesError((e as Error).message);
+    } finally {
+      setSourcesLoading(false);
+    }
+  }
+
+  function handleOpenSources() {
+    setDrawerOpen(true);
+    void loadSources();
+  }
+
+  async function handleRun() {
+    if (readOnly || !canRun || running) return;
+    setRunning(true);
+    setError('');
+    try {
+      const res = await api<Partial<LeadDnaResponse>>(base + '/dna', {
+        method: 'POST',
+        body: json({}),
+      });
+      if (res.run !== undefined && res.missing && res.source_counts) {
+        setData({
+          run: res.run,
+          missing: res.missing,
+          source_counts: res.source_counts,
+        });
+      } else {
+        const fresh = await api<LeadDnaResponse>(base + '/dna');
+        setData(fresh);
+      }
+      setSources(null);
+      if (drawerOpen) void loadSources();
+      notify?.('Company DNA updated for ' + lead.name + '.');
+      onChanged?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  if (loading && !data) {
+    return (
+      <div className="company-dna">
+        <Spinner text="Loading company DNA…" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="company-dna">
+        <Alert>{error || 'Could not load company DNA.'}</Alert>
+      </div>
+    );
+  }
+
+  return (
+    <CompanyDnaView
+      data={data}
+      canRun={canRun}
+      running={running}
+      readOnly={readOnly}
+      readOnlyTip={readOnlyTip}
+      error={error}
+      onRun={() => void handleRun()}
+      onOpenSources={handleOpenSources}
+      drawerOpen={drawerOpen}
+      sources={sources}
+      sourcesLoading={sourcesLoading}
+      sourcesError={sourcesError}
+      onCloseSources={() => setDrawerOpen(false)}
+    />
+  );
+}
