@@ -212,6 +212,9 @@ Call booked, Proposal, Won, Lost and Later.
 - **Configurable, not hard-coded.** Stages, the threshold, targets, brands and the cadence are
   settings, so a second company can use IMT unchanged.
 - **Plain wording** in the UI, as in the mock-up.
+- **Every phase ends with guide books** (its last task): a user guide per role for the team and a
+  test guide for the testing team, run on the sandbox. A phase is finished only when its guide
+  books are done and walked through once on the sandbox.
 
 ---
 
@@ -259,6 +262,7 @@ people, using today's single mailbox.
 | 1.12 | "View as" for the Manager (read-only, logged) |
 | 1.13 | Company DNA: store every source (site HTML, our own data, extension captures), answer the DNA questions with AI, Manager-editable questions |
 | 1.14 | The DNA view on the company page, with "LinkedIn not added yet" |
+| 1.15 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-1/task-15-guide-book.md`) |
 
 **Gate:**
 - Three people run five real companies through all seven steps in production.
@@ -277,6 +281,7 @@ people, using today's single mailbox.
 | 2.6 | First-email guards: plain text, no links, under 80 words, no unfilled placeholders |
 | 2.7 | A daily target per BDA, with progress on Today |
 | 2.8 | Inbox for owners, with "Interested → Give to Sales" and the age of each reply |
+| 2.9 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-2/task-09-guide-book.md`) |
 
 **Gate:**
 - About 100 new contacts a day are reachable.
@@ -292,6 +297,7 @@ people, using today's single mailbox.
 | 3.4 | The company page tabs: Outreach, Qualification, Activity, around the DNA tab from 1.14 |
 | 3.5 | Scheduled DNA refresh and "What changed" |
 | 3.6 | The weekly scorecard, by lane, brand and channel |
+| 3.7 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-3/task-07-guide-book.md`) |
 
 **Gate:** an email reply rate of 4% or more (strategy, week 6).
 
@@ -304,6 +310,7 @@ people, using today's single mailbox.
 | 4.3 | Audit sent: the stage, the video link and the 10-a-week cap |
 | 4.4 | WhatsApp opt-in record and click-to-chat |
 | 4.5 | AI cost per image, video and script |
+| 4.6 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-4/task-06-guide-book.md`) |
 
 **Gate:** the advisor's check on WhatsApp and calling rules (QC flag 3) before any scale-up.
 
@@ -314,6 +321,7 @@ people, using today's single mailbox.
 | 5.1 | Suggested rules from qualified, won, lost and not-a-fit companies |
 | 5.2 | Approve rules in batches, and requalify older results |
 | 5.3 | Revenue added and lost in the scorecard |
+| 5.4 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-5/task-04-guide-book.md`) |
 
 ### Phase 6: IMT for other companies (weeks 12 to 18)
 
@@ -324,6 +332,7 @@ people, using today's single mailbox.
 | 6.3 | One install per customer: a deploy script and per-install keys and limits |
 | 6.4 | Platform administration (create, suspend, export) |
 | 6.5 | Data export and delete, suppression per customer |
+| 6.6 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-6/task-06-guide-book.md`) |
 
 **Gate:** Innovista reaches 2 to 3 interested companies a day with IMT.
 

@@ -16,6 +16,7 @@ Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phas
   `agy --dangerously-skip-permissions --output-format text --model gemini-4-neon-xhigh -p 'Read the task brief in .imt-brief.md and carry it out.' *> agy.log`
   (use `gemini-4-neon-high` for UI/simple tasks). Copy the "Working rules" section from an existing brief.
 - **Review before merge (never skip):** read REPORT.md; `git diff --stat`; read security-relevant code (roles, gate, migrations, public routes, Sales access); check that edited old tests were not weakened; confirm `npm run lint`, `npm test`, `npm run build` pass. Then merge into the phase branch with `git merge --no-ff`, resolve conflicts by keeping both sides' features, run the full suite again, commit.
+- **Every phase ends with a guide-book task** (1.15, 2.9, 3.7, 4.6, 5.4, 6.6): `docs/guides/phase-N/user-guide.md` (per role) and `test-guide.md` (sandbox test cases), written after the phase is deployed to the sandbox. A phase is not finished without them.
 - **Never:** push phase branches, merge to `main`, or deploy production without the user. Never add a FOREIGN KEY to `call_logs`, `funnel_enrollments`, `signals`, `signal_queries` (rebuilt by drop+rename). Count people by account id, never display name.
 - **Machine load:** run at most **3 agy builds at once**, and run tests with `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts` (the full parallel suite on many worktrees pins the CPU; Windows Defender scanning the worktrees adds to it).
 - **Test baseline:** 473 tests before v2; occasional PDF-timeout flakes when several suites run at once. Re-run a single failing file before believing it.
@@ -50,6 +51,7 @@ Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phas
 | 1.13 Company DNA | building | p1-t13 | based on an OLD commit (7ba92ee): expect conflicts; after merge, wire `collectSources`+`runDna` into "Check the company" (1.6) |
 | 1.12 View as | to do (next free slot) | — | 1.10 is merged |
 | 1.14 DNA view | to do | — | after 1.13 |
+| 1.15 Guide books (Phase 1) | to do | — | last: after Phase 1 is on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
