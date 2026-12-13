@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { audit, hash, type DB, type Secrets } from './database';
 import { recordFieldChanges } from './field-history';
 import { findDuplicate, insertLead } from './lead-import';
+import { recordIntake } from './intake';
 import { advanceStage } from './stages';
 import { emailAddress, phoneNumber } from './validation';
 import { notifyLead } from './workspace';
@@ -921,27 +922,39 @@ export function installCampaignForm(
           outcome = 'DUPLICATE';
         }
 
-        db.prepare(
-          `INSERT INTO campaign_submissions (
+        const subInfo = db
+          .prepare(
+            `INSERT INTO campaign_submissions (
             project_id, campaign_id, campaign_revision, lead_id, outcome,
             company, contact_name, contact_email, contact_phone, ask,
             consent_text, consent_at, erased_at, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-        ).run(
-          fresh.project_id,
-          fresh.id,
-          fresh.revision,
-          leadId!,
-          outcome!,
-          data.company,
-          data.name,
-          data.email,
-          data.phone,
-          data.ask,
-          fresh.consent_text,
-          stamp,
-          stamp,
-        );
+          )
+          .run(
+            fresh.project_id,
+            fresh.id,
+            fresh.revision,
+            leadId!,
+            outcome!,
+            data.company,
+            data.name,
+            data.email,
+            data.phone,
+            data.ask,
+            fresh.consent_text,
+            stamp,
+            stamp,
+          );
+        recordIntake(db, {
+          projectId: fresh.project_id,
+          leadId: leadId!,
+          how: 'CAMPAIGN_FORM',
+          detail: data.ask,
+          campaignId: fresh.id,
+          submissionId: Number(subInfo.lastInsertRowid),
+          actorId: null,
+          at: stamp,
+        });
 
         maybeNotifySubmission(fresh, leadId!, eligibleAssigneeId);
         audit(db, fresh.project_id, 'Campaign form', 'campaign.submission', `${fresh.name}: ${outcome!}`);

@@ -90,6 +90,8 @@ import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, installCheckDecision } from './check-decision';
+import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
+import type { IntakeHow, LeadIntakeSummary } from '../shared/intake';
 import {
   advanceStage,
   currentStage,
@@ -275,6 +277,7 @@ function serializeLeadBase(
   activeBrands?: Brand[],
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
+  latestIntake?: LeadIntakeSummary | null,
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -296,6 +299,8 @@ function serializeLeadBase(
     service_fit,
     brand_id,
     brand_fixed_at,
+    came_to_us_at: row.came_to_us_at ?? null,
+    ...(latestIntake !== undefined ? { latest_intake: latestIntake } : {}),
     campaign_id: row.campaign_id ?? null,
     lane: row.lane ?? null,
     channel: row.channel ?? null,
@@ -327,8 +332,16 @@ function serializeLead(
   activeBrands?: Brand[],
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
+  latestIntake?: LeadIntakeSummary | null,
 ): Lead {
-  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold, brandContext);
+  const base = serializeLeadBase(
+    row,
+    project,
+    activeBrands,
+    qualifyThreshold,
+    brandContext,
+    latestIntake,
+  );
   return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
@@ -724,6 +737,7 @@ export function createApp(options: {
   });
   installHandoff(app, db, getProject);
   installCheckDecision(app, { db, getProject, getLead });
+  installIntakeRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
@@ -1621,6 +1635,11 @@ export function createApp(options: {
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(...params) as { count: number };
+    const { came_to_us } = db
+      .prepare(
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+      )
+      .get(...params) as { came_to_us: number };
     // A page past the end (a filter narrowed the list, or a lead was deleted) shows the last one.
     const pages = Math.max(1, Math.ceil(count / input.page_size));
     const page = Math.min(input.page, pages);
@@ -1641,11 +1660,24 @@ export function createApp(options: {
     const activeBrands = listActiveBrands(db);
     const qualifyThreshold = getQualifyThreshold(db);
     const brandContexts = brandContextsForLeads(db, project, rows);
+    const latestIntakes = latestIntakeByLead(
+      db,
+      project.id,
+      rows.map((row) => row.id),
+    );
     res.json({
       leads: rows.map((row) =>
-        serializeLead(row, project, activeBrands, qualifyThreshold, brandContexts.get(row.id)),
+        serializeLead(
+          row,
+          project,
+          activeBrands,
+          qualifyThreshold,
+          brandContexts.get(row.id),
+          latestIntakes.get(row.id) ?? null,
+        ),
       ),
       total: count,
+      came_to_us,
       page,
       pages,
       page_size: input.page_size,
@@ -1678,6 +1710,11 @@ export function createApp(options: {
     email: 'Email',
     hand: 'By hand',
   } as const;
+  const inquiryHowMap: Record<'phone' | 'email' | 'hand', IntakeHow> = {
+    phone: 'PHONE',
+    email: 'EMAIL',
+    hand: 'TYPED',
+  };
   const createLeadSchema = leadSchema
     .extend({
       intake: z
@@ -1724,11 +1761,20 @@ export function createApp(options: {
         });
         if (result.duplicate) return { duplicate: result.duplicate };
         const id = result.id!;
-        if (intake && intake.ask) {
-          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
-          db.prepare(
-            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
-          ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+        if (intake) {
+          recordIntake(db, {
+            projectId: project.id,
+            leadId: id,
+            how: inquiryHowMap[intake.way],
+            detail: intake.ask,
+            actorId: req.user.id,
+          });
+          if (intake.ask) {
+            // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+            db.prepare(
+              'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+            ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+          }
         }
         if (assignTo !== undefined && assignTo !== null) {
           const stamp = now();
@@ -3057,6 +3103,11 @@ export function createApp(options: {
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(project.id) as { count: number };
+    const { came_to_us } = db
+      .prepare(
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+      )
+      .get(project.id) as { came_to_us: number };
     const rows = db
       .prepare(
         'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
@@ -3066,10 +3117,24 @@ export function createApp(options: {
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
-          ' ORDER BY julianday(l.created_at) DESC,l.id DESC LIMIT 500',
+          ' ORDER BY ' +
+          leadOrder('queue') +
+          ' LIMIT 500',
       )
       .all(project.id) as Lead[];
-    res.json({ leads: rows.map((row) => serializeLead(row, project)), count });
+    const latestIntakes = latestIntakeByLead(
+      db,
+      project.id,
+      rows.map((row) => row.id),
+    );
+    res.json({
+      leads: rows.map((row) =>
+        serializeLead(row, project, undefined, undefined, undefined, latestIntakes.get(row.id) ?? null),
+      ),
+      count,
+      total: count,
+      came_to_us,
+    });
   });
   app.put('/api/projects/:projectId/leads/:leadId/assignment', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -3380,6 +3445,10 @@ export function createApp(options: {
          SET contact_name='',contact_email='',contact_phone='',ask='',erased_at=COALESCE(erased_at,?)
          WHERE project_id=? AND lead_id=?`,
       ).run(stamp, project.id, lead.id);
+      db.prepare("UPDATE lead_intake SET detail='' WHERE project_id=? AND lead_id=?").run(
+        project.id,
+        lead.id,
+      );
       audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
     })();
     res.json(getLead(db, project, lead.id));

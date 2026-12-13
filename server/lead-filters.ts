@@ -404,6 +404,7 @@ export function facetWhere(
 
 const orders: Record<LeadSort, string> = {
   updated: 'l.updated_at DESC,l.id DESC',
+  queue: 'l.came_to_us_at IS NULL,l.came_to_us_at ASC,l.created_at ASC,l.id ASC',
   added_desc: 'julianday(l.created_at) DESC,l.id DESC',
   added_asc: 'julianday(l.created_at) ASC,l.id ASC',
   name_asc: 'l.name COLLATE NOCASE ASC,l.id ASC',

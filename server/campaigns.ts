@@ -624,6 +624,9 @@ export function installCampaigns(
                erased_at = COALESCE(erased_at, ?)
            WHERE id = ? AND project_id = ? AND campaign_id = ?`,
         ).run(stamp, submissionId, project.id, campaignId);
+        db.prepare(
+          `UPDATE lead_intake SET detail='' WHERE project_id=? AND submission_id=?`,
+        ).run(project.id, submissionId);
         audit(
           db,
           project.id,

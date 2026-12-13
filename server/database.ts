@@ -42,7 +42,7 @@ import { installSignalPullsSchema } from './signal-pulls-schema';
 import { installAlertsSchema } from './alerts-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
-import { installIntakeSchema } from './intake-schema';
+import { applyCameToUsBackfill, installIntakeSchema } from './intake-schema';
 import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
 import { installContactRhythmSchema } from './contact-rhythm';
 
@@ -212,12 +212,15 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAlertsSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
-  installIntakeSchema(db);
     installAccountSchema(db, dataDir);
     installCampaignSchema(db);
     installContactRhythmSchema(db);
+    installIntakeSchema(db);
     if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
       applyLaneChannelBackfill(db);
+    }
+    if ((db.prepare('SELECT COUNT(*) n FROM campaign_submissions').get() as { n: number }).n > 0) {
+      applyCameToUsBackfill(db);
     }
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);

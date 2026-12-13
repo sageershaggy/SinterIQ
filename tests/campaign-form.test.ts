@@ -776,11 +776,16 @@ test('11. Duplicate by name (Acme Ltd, ACME, acme, ltd.) creates no second lead 
     assert.equal(created.status, 201, created.text);
     const leadId = created.body.id as number;
 
-    const snapshot = () => ({
-      lead: fx.db.prepare('SELECT * FROM leads WHERE id=?').get(leadId),
-      runs: fx.db.prepare('SELECT * FROM qualification_runs WHERE lead_id=?').all(leadId),
-      events: fx.db.prepare('SELECT * FROM lead_status_events WHERE lead_id=?').all(leadId),
-    });
+    const snapshot = () => {
+      const { came_to_us_at: _mark, ...lead } = fx.db
+        .prepare('SELECT * FROM leads WHERE id=?')
+        .get(leadId) as Record<string, unknown>;
+      return {
+        lead,
+        runs: fx.db.prepare('SELECT * FROM qualification_runs WHERE lead_id=?').all(leadId),
+        events: fx.db.prepare('SELECT * FROM lead_status_events WHERE lead_id=?').all(leadId),
+      };
+    };
     const before = snapshot();
 
     for (const [idx, variant] of ['Acme Ltd', 'ACME', 'acme, ltd.'].entries()) {
@@ -819,7 +824,9 @@ test('12. Duplicate by contact email under a different company name leaves exist
     });
     assert.equal(created.status, 201);
     const leadId = created.body.id as number;
-    const before = fx.db.prepare('SELECT * FROM leads WHERE id=?').get(leadId);
+    const { came_to_us_at: _beforeMark, ...before } = fx.db
+      .prepare('SELECT * FROM leads WHERE id=?')
+      .get(leadId) as Record<string, unknown>;
 
     const res = await fx.postForm(fx.campaign.token, {
       company: 'Totally Different Subsidiary',
@@ -835,7 +842,11 @@ test('12. Duplicate by contact email under a different company name leaves exist
       ).n,
       1,
     );
-    assert.deepEqual(fx.db.prepare('SELECT * FROM leads WHERE id=?').get(leadId), before);
+    const { came_to_us_at: afterMark, ...after } = fx.db
+      .prepare('SELECT * FROM leads WHERE id=?')
+      .get(leadId) as Record<string, unknown>;
+    assert.deepEqual(after, before);
+    assert.ok(afterMark, 'duplicate on New company without a mark sets came_to_us_at');
     const sub = fx.db
       .prepare('SELECT lead_id, outcome FROM campaign_submissions WHERE campaign_id=?')
       .get(fx.campaign.id) as { lead_id: number; outcome: string };
