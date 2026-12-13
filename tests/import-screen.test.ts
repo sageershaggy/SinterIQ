@@ -235,8 +235,12 @@ test('preview reads and checks a file, flags project duplicates and writes nothi
       },
       before,
     );
-    // The starter project has no published training, so the screen is offered with the reason.
-    const unpublished = await f.upload('/projects/1/leads/import/preview', 'name\nSome Company\n');
+    // A project with no published training offers the screen with the reason.
+    const draftProject = (await f.post('/projects', { name: 'Draft Project' })).body as Project;
+    const unpublished = await f.upload(
+      `/projects/${draftProject.id}/leads/import/preview`,
+      'name\nSome Company\n',
+    );
     assert.equal(unpublished.status, 200);
     assert.equal(unpublished.body.screening.available, false);
     assert.match(unpublished.body.screening.reason, /Publish the current training/);
@@ -378,14 +382,15 @@ test('the screen refuses an oversized batch, an unpublished training and an unre
     });
     assert.equal(tooMany.status, 400);
     assert.match(tooMany.body.error, /at most 40 rows/);
-    // Project 1 is the starter project, whose training has not been published.
-    const unpublished = await f.post('/projects/1/leads/import/screen', {
+    // A project whose training has not been published refuses screening with 409.
+    const draftProject = (await f.post('/projects', { name: 'Draft Project' })).body as Project;
+    const unpublished = await f.post(`/projects/${draftProject.id}/leads/import/screen`, {
       rows: [lead({ name: 'Some Company' })],
     });
     assert.equal(unpublished.status, 409);
     assert.equal(calls.length, 0);
 
-    // A researcher assigned only to the starter project cannot reach the other one, by any route.
+    // A researcher assigned only to the draft project cannot reach the other one, by any route.
     const account = await f.post('/users', {
       name: 'Assigned Researcher',
       username: 'assigned-researcher',
@@ -394,7 +399,8 @@ test('the screen refuses an oversized batch, an unpublished training and an unre
     });
     assert.equal(account.status, 201);
     assert.equal(
-      (await f.put('/users/' + account.body.id + '/projects', { project_ids: [1] })).status,
+      (await f.put('/users/' + account.body.id + '/projects', { project_ids: [draftProject.id] }))
+        .status,
       200,
     );
     const researcher = request.agent(f.app);
@@ -695,9 +701,10 @@ test('the one-shot file import is unchanged', async () => {
   const f = fixture(screenModel([]));
   try {
     await f.setup();
+    const project = (await f.post('/projects', { name: 'Import Project' })).body as Project;
     const csv =
       'name,website,country\nAlpha GmbH,https://alpha.example,Germany\n,broken\nBravo Ltd,http://localhost,France\n';
-    const first = await f.upload('/projects/1/leads/import', csv);
+    const first = await f.upload(`/projects/${project.id}/leads/import`, csv);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.equal(first.body.total, 3);
     assert.equal(first.body.created, 2);
@@ -707,18 +714,22 @@ test('the one-shot file import is unchanged', async () => {
     assert.equal(first.body.problems[0].row, 3);
     assert.equal(first.body.warned, 1);
     assert.match(first.body.warnings[0].reason, /^Imported without a website/);
-    const again = await f.upload('/projects/1/leads/import', 'name,country\nAlpha GmbH,Austria\n', {
-      on_duplicate: 'update',
-    });
+    const again = await f.upload(
+      `/projects/${project.id}/leads/import`,
+      'name,country\nAlpha GmbH,Austria\n',
+      {
+        on_duplicate: 'update',
+      },
+    );
     assert.equal(again.body.updated, 1);
-    const skipped = await f.upload('/projects/1/leads/import', 'name\nAlpha GmbH\n');
+    const skipped = await f.upload(`/projects/${project.id}/leads/import`, 'name\nAlpha GmbH\n');
     assert.equal(skipped.body.skipped, 1);
     assert.deepEqual(skipped.body.duplicates, ['Alpha GmbH']);
     const event = f.db
       .prepare(
-        "SELECT detail FROM audit_events WHERE project_id=1 AND action='leads.imported' ORDER BY id",
+        "SELECT detail FROM audit_events WHERE project_id=? AND action='leads.imported' ORDER BY id",
       )
-      .get() as { detail: string };
+      .get(project.id) as { detail: string };
     assert.equal(
       event.detail,
       '2 created; 0 updated; 0 unchanged duplicates skipped; 1 imported without a usable website; 1 rows could not be read.',

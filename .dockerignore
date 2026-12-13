@@ -44,11 +44,8 @@ playwright-report
 .tmp_docx
 *.tmp.json
 
-# Docs. server/database.ts seeds the starter training library by reading
-# ../docs/sintertechnik-training.md on first run (unguarded readFileSync),
-# so that one file MUST stay in the image or a fresh DB crash-loops on boot.
+# Exclude documentation except the criteria templates and visual test fixture.
 docs/**
-!docs/sintertechnik-training.md
 # The criteria documents the Training library offers (server/criteria-templates.ts).
 !docs/qualification-criteria
 !docs/qualification-criteria/**

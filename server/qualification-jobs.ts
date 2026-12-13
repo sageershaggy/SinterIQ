@@ -243,6 +243,8 @@ export function createQualificationJobs(deps: {
   }
 
   function start(project: Project, user: User, input: z.infer<typeof startSchema>) {
+    if (project.archived_at)
+      throw new HttpError(409, 'This project is archived. Restore it first.');
     if (projectWideScopes.includes(input.scope) && user.role !== 'admin')
       throw new HttpError(
         403,
@@ -410,10 +412,16 @@ export function createQualificationJobs(deps: {
       );
     }
     const project = db
-      .prepare('SELECT active_version,revision,trained_revision FROM projects WHERE id=?')
+      .prepare('SELECT active_version,revision,trained_revision,archived_at FROM projects WHERE id=?')
       .get(job.project_id) as
-      | { active_version: number | null; revision: number; trained_revision: number | null }
+      | {
+          active_version: number | null;
+          revision: number;
+          trained_revision: number | null;
+          archived_at: string | null;
+        }
       | undefined;
+    if (project?.archived_at) return 'Project was archived.';
     if (
       !project ||
       project.active_version !== job.training_version ||

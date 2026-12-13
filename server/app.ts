@@ -234,6 +234,8 @@ const serializeProject = (row: Record<string, unknown>) => {
     ...rest,
     is_starter: Boolean(rest.is_starter),
     weak_site_opportunity: Boolean(rest.weak_site_opportunity),
+    archived_at: (rest.archived_at as string | null) ?? null,
+    archived_by: String(rest.archived_by ?? ''),
     rubric: JSON.parse(String(rubric_json)),
   } as unknown as Project;
 };
@@ -710,6 +712,23 @@ export function createApp(options: {
   });
   installAuth(app, db, production, { secrets, deliver, origin });
   app.use('/api/projects/:projectId', salesGuard);
+  // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
+  // Unassigned callers fall through so the route's getProject answers 404 without revealing state.
+  app.use('/api/projects/:projectId', (req, _res, next) => {
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+    // Use the same ID parser as the handlers protected by this guard.
+    const projectId = positiveId(req.params.projectId);
+    const rel = req.path.replace(/\/+$/, '');
+    if (method === 'POST' && /^\/(restore|archive)$/i.test(rel)) return next();
+    if (method === 'DELETE' && rel === '') return next();
+    const row = db.prepare('SELECT archived_at FROM projects WHERE id=?').get(projectId) as
+      | { archived_at: string | null }
+      | undefined;
+    if (!row || !canReach(db, req.user, projectId)) return next();
+    if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
+    next();
+  });
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -1224,15 +1243,17 @@ export function createApp(options: {
     try {
       const initialized = db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get();
       if (!initialized) throw new Error('Database is not initialized.');
-      res.json({ ok: true, application: 'Innovista Research AI', database: 'connected', build });
+      res.json({ ok: true, application: 'IMT', database: 'connected', build });
     } catch {
       res
         .status(503)
-        .json({ ok: false, application: 'Innovista Research AI', database: 'unavailable', build });
+        .json({ ok: false, application: 'IMT', database: 'unavailable', build });
     }
   });
   app.get('/api/projects', (req, res) => {
     const hours = readWorkingHours(db);
+    const includeArchived = req.user.role === 'admin' && req.query.include_archived === '1';
+    const archiveClause = includeArchived ? '' : ' WHERE p.archived_at IS NULL';
     res.json(
       (
         db
@@ -1241,6 +1262,7 @@ export function createApp(options: {
               (req.user.role === 'admin'
                 ? ''
                 : ' JOIN project_members m ON m.project_id=p.id AND m.account_id=?') +
+              archiveClause +
               ' ORDER BY p.id',
           )
           .all(...(req.user.role === 'admin' ? [] : [req.user.id])) as Record<string, unknown>[]
@@ -1340,6 +1362,36 @@ export function createApp(options: {
       'project.updated',
       'Project context changed; training requires publishing again.',
     );
+    res.json(getProject(db, project.id));
+  });
+  app.post('/api/projects/:projectId/archive', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+    if (project.archived_at) throw new HttpError(409, 'This project is already archived.');
+    db.transaction(() => {
+      const stamp = now();
+      db.prepare('UPDATE projects SET archived_at=?, archived_by=?, updated_at=? WHERE id=?').run(
+        stamp,
+        req.user.name,
+        stamp,
+        project.id,
+      );
+      audit(db, project.id, req.user.name, 'project.archived', project.name);
+    })();
+    res.json(getProject(db, project.id));
+  });
+  app.post('/api/projects/:projectId/restore', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+    if (!project.archived_at) throw new HttpError(409, 'This project is not archived.');
+    db.transaction(() => {
+      const stamp = now();
+      db.prepare("UPDATE projects SET archived_at=NULL, archived_by='', updated_at=? WHERE id=?").run(
+        stamp,
+        project.id,
+      );
+      audit(db, project.id, req.user.name, 'project.restored', project.name);
+    })();
     res.json(getProject(db, project.id));
   });
 
@@ -3778,7 +3830,7 @@ export function createApp(options: {
       const result = await decide({
         apiKey: api_key || 'fixture',
         model: decisionModel,
-        state: 'Innovista Research AI health check ping.',
+        state: 'IMT health check ping.',
         questions: healthDecisionQuestions(),
       });
       res.json({
@@ -3913,7 +3965,7 @@ export function createApp(options: {
       await single('email-test:' + project.id, () =>
         deliver(config, {
           to: config.from_email,
-          subject: 'Innovista Research AI — mailbox test',
+          subject: 'IMT — mailbox test',
           text: 'The mailbox for ' + project.name + ' is configured correctly.',
           html: '<p>This project mailbox is configured correctly.</p>',
           replyTo: config.reply_to || config.from_email,

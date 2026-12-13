@@ -35,9 +35,13 @@ export function ProjectSwitcher({
   const menuRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
-  const showSearch = projects.length > 5;
+  const activeProjects = useMemo(
+    () => projects.filter((item) => !item.archived_at),
+    [projects],
+  );
+  const showSearch = activeProjects.length > 5;
 
-  const filtered = useMemo(() => filterProjects(projects, query), [projects, query]);
+  const filtered = useMemo(() => filterProjects(activeProjects, query), [activeProjects, query]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -146,7 +150,11 @@ export function ProjectSwitcher({
     action();
   };
 
-  const triggerText = selected ? selected.name : projects.length > 0 ? 'Select project' : 'No projects';
+  const triggerText = selected
+    ? selected.name
+    : activeProjects.length > 0
+      ? 'Select project'
+      : 'No projects';
 
   const menu = open ? (
     <div
@@ -159,7 +167,7 @@ export function ProjectSwitcher({
     >
       <div className="project-switcher-header" role="none">
         <span>Projects</span>
-        <span className="project-switcher-total">{projects.length}</span>
+        <span className="project-switcher-total">{activeProjects.length}</span>
       </div>
 
       {showSearch && (
@@ -177,7 +185,7 @@ export function ProjectSwitcher({
       )}
 
       <div className="project-switcher-list" role="none">
-        {projects.length === 0 ? (
+        {activeProjects.length === 0 ? (
           <p className="project-switcher-empty" role="none">
             No projects in this workspace yet.
           </p>
@@ -232,7 +240,7 @@ export function ProjectSwitcher({
         >
           <FolderOpen size={15} aria-hidden="true" />
           <span>Projects</span>
-          <span className="project-switcher-action-count">{projects.length}</span>
+          <span className="project-switcher-action-count">{activeProjects.length}</span>
         </button>
         {admin && (
           <button

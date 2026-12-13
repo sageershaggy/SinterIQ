@@ -682,7 +682,7 @@ export function installMailboxes(
     await single('email-test:' + project.id + ':' + mailboxId, () =>
       deliver(config, {
         to: config.from_email,
-        subject: 'Innovista Research AI — mailbox test',
+        subject: 'IMT — mailbox test',
         text: 'The mailbox for ' + project.name + ' is configured correctly.',
         html: '<p>This project mailbox is configured correctly.</p>',
         replyTo: config.reply_to || config.from_email,

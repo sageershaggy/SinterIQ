@@ -232,7 +232,11 @@ test('1. migration: two projects (one configured, one blank) gains one mailbox, 
   const { db, secrets } = openDatabase(dir);
   try {
     const stamp = '2026-11-01T10:00:00.000Z';
-    const p1 = (db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
+    const p1 = Number(
+      db
+        .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+        .run('Configured Project', stamp, stamp).lastInsertRowid,
+    );
     const p2 = Number(
       db
         .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
@@ -327,7 +331,11 @@ test('2. migration stamps: email_messages, email_deliveries, incoming_messages a
   };
   try {
     const stamp = '2026-11-02T10:00:00.000Z';
-    const p1 = (db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
+    const p1 = Number(
+      db
+        .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+        .run('First Project', stamp, stamp).lastInsertRowid,
+    );
     const p2 = Number(
       db
         .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
@@ -456,7 +464,10 @@ test('3. a failing migration leaves no mailboxes_v1 key and boot throws', () => 
   const dir = tempDir('innovista-mb-mig3-');
   const first = openDatabase(dir);
   try {
-    const p1 = (first.db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
+    const stamp = new Date().toISOString();
+    const p1 = Number(first.db
+      .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+      .run('Migration rollback', stamp, stamp).lastInsertRowid);
     first.db.prepare("DELETE FROM meta WHERE key='mailboxes_v1'").run();
     first.db.prepare('DELETE FROM mailboxes').run();
     first.db

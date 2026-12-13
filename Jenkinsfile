@@ -139,7 +139,7 @@ pipeline {
             if [ -n "$LEGACY_PATH" ] && [ ! -f "$LEGACY_PATH" ]; then
               rm -f .env.deploy
               echo "FATAL: LEGACY_DB_HOST_PATH=$LEGACY_PATH is not an existing file on the host."
-              echo "Upload sintertechnik.db there first (docs/DEPLOYMENT.md step 2),"
+              echo "For legacy imports only, upload the old database first (docs/DEPLOYMENT.md step 2),"
               echo "or clear LEGACY_DB_HOST_PATH and drop that mount to start clean."
               exit 1
             fi

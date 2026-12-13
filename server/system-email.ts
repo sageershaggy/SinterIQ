@@ -157,7 +157,7 @@ export function installSystemEmail(
       secrets,
       deliver,
       address,
-      'Innovista Research — system email test',
+      'IMT — system email test',
       'The system email is configured correctly.',
       '<p>The system email is configured correctly.</p>',
     );

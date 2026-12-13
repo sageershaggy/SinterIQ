@@ -18,7 +18,7 @@ test('health checks the actual database and returns an unavailable status withou
     assert.equal(unavailable.status, 503);
     assert.deepEqual(unavailable.body, {
       ok: false,
-      application: 'Innovista Research AI',
+      application: 'IMT',
       database: 'unavailable',
       build: ready.body.build,
     });
@@ -96,7 +96,7 @@ test('projects, training sources and edited leads persist through closing and re
     assert.equal(restoredLead.status, 200);
     assert.equal(restoredLead.body.notes, 'Updated application research');
     assert.equal(restoredLead.body.revision, saved.body.revision);
-    assert.equal((await second.get('/api/projects')).body.length, 2);
+    assert.deepEqual((await second.get('/api/projects')).body.map((row: { id: number }) => row.id), [project.body.id]);
     assert.equal(instance.db.pragma('foreign_keys', { simple: true }), 1);
     assert.equal(instance.db.pragma('journal_mode', { simple: true }), 'wal');
     assert.equal(instance.db.pragma('busy_timeout', { simple: true }), 5000);
