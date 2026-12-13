@@ -318,7 +318,7 @@ export default function Campaigns({
                 {recentLeads.map((lead) => (
                   <a
                     key={lead.id}
-                    href={leadLink(project.id, lead.id, 'overview')}
+                    href={leadLink(project.id, lead.id, 'profile')}
                     className="campaigns-recent-row"
                   >
                     <div className="campaigns-recent-main">
@@ -480,7 +480,7 @@ function CampaignSubmissionsModal({
               <div key={sub.id} className="campaign-submission-item">
                 <div className="campaign-submission-top">
                   <div>
-                    <a href={leadLink(projectId, sub.lead_id, 'overview')}>
+                    <a href={leadLink(projectId, sub.lead_id, 'profile')}>
                       <strong>{sub.company}</strong>
                     </a>
                     <span className="campaigns-cell-sub">

@@ -190,7 +190,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                   <li key={item.lead_id}>
                     <a
                       className="conv-action-link"
-                      href={leadLink(project.id, item.lead_id, 'email')}
+                      href={leadLink(project.id, item.lead_id, 'outreach', false, 'email')}
                     >
                       <div className="conv-action-main">
                         <strong>{item.lead_name}</strong>
@@ -240,7 +240,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                   <li key={item.lead_id}>
                     <a
                       className="conv-action-link"
-                      href={leadLink(project.id, item.lead_id, 'calls')}
+                      href={leadLink(project.id, item.lead_id, 'outreach', false, 'calls')}
                     >
                       <div className="conv-action-main">
                         <strong>{item.lead_name}</strong>
@@ -290,7 +290,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                   <li key={item.lead_id}>
                     <a
                       className="conv-action-link"
-                      href={leadLink(project.id, item.lead_id, 'email')}
+                      href={leadLink(project.id, item.lead_id, 'outreach', false, 'email')}
                     >
                       <div className="conv-action-main">
                         <strong>{item.lead_name}</strong>
@@ -338,7 +338,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                   <li key={item.lead_id}>
                     <a
                       className="conv-action-link"
-                      href={leadLink(project.id, item.lead_id, 'overview')}
+                      href={leadLink(project.id, item.lead_id, 'profile')}
                     >
                       <div className="conv-action-main">
                         <strong>{item.lead_name}</strong>

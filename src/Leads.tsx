@@ -10,26 +10,14 @@ import {
   CircleCheck,
   CircleSlash,
   CircleStop,
-  ClipboardCheck,
-  Dna,
-  FileText,
-  Globe,
-  History,
   Plus,
   ScanLine,
   Search,
-  ShieldCheck,
   Sparkles,
   Zap,
-  Users,
-  Pencil,
   Trash2,
-  Phone,
   Mail,
-  MessageSquareWarning,
   UserPlus,
-  PhoneCall,
-  MessageSquare,
 } from 'lucide-react';
 import { nextStepBands } from '../shared/types';
 import type {
@@ -37,19 +25,13 @@ import type {
   Lead,
   Decision,
   Run,
-  CriterionResult,
-  Evidence,
-  NextStep,
-  LeadFeedback,
-  EmailMessage,
   User,
   ResearchOutcome,
   LeadStatusFilter,
 } from '../shared/types';
-import { api, date, json, label } from './api';
+import { api, json, label } from './api';
 import {
   Alert,
-  Badge,
   CameToUsChip,
   CameToUsRowMeta,
   Empty,
@@ -59,14 +41,8 @@ import {
 } from './ui';
 import type { WorkingHours } from '../shared/sales';
 import { ContactLockedInfo } from './CompanyFacts';
-import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
-import { EmailComposer } from './EmailComposer';
-import { EmailHistory } from './EmailHistory';
-import { CompanyWhatsApp } from './CompanyWhatsApp';
-import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
-import { IncomingReplies } from './IncomingReplies';
 import { QualificationJob } from './QualificationJob';
 import { ProjectScorecard } from './Scorecard';
 import {
@@ -75,25 +51,15 @@ import {
   useBrowserAnalyses,
   type BrowserAnalysisHandle,
 } from './analysisActivity';
-import { EnrollmentPicker, OutreachOutcomeForm } from './Funnels';
-import { CompanyOverview, missingDetails } from './CompanyOverview';
-import { CompanyDna } from './CompanyDna';
+import { EnrollmentPicker } from './Funnels';
+import { missingDetails } from './CompanyOverview';
 import './CompanyDna.css';
-import {
-  FitBands,
-  LeadHeader,
-  RunFindings,
-  SourceLinks,
-  fitBandsText,
-  ruleOutcomeLabel,
-} from './LeadInsight';
-import { leadLink, type LeadTab } from './navigation';
-import { LeadCalls } from './LeadCalls';
+import './CompanyProfile.css';
+import { LeadHeader, fitBandsText } from './LeadInsight';
+import { leadLink, type LeadSection, type LeadTab } from './navigation';
 import { LeadStatus } from './LeadStatus';
-import { BrandChip, BrandPanel } from './BrandPanel';
-import { ContactPlan } from './ContactPlan';
+import { BrandChip } from './BrandPanel';
 import { LaneChannelChips } from './LaneChannelChips';
-import { CheckCompany, ContactLockedCard } from './CheckCompany';
 import { FlowLine } from './FlowLine';
 import type { Brand } from '../shared/brands';
 import {
@@ -102,7 +68,11 @@ import {
   flowInputFromLead,
   type FlowAction,
 } from '../shared/flow';
-import { LeadComments } from './LeadComments';
+import { CompanyTabBar } from './CompanyTabsView';
+import { CompanyProfile } from './CompanyProfile';
+import { CompanyOutreach } from './CompanyOutreach';
+import { CompanyQualification } from './CompanyQualification';
+import { CompanyActivity } from './CompanyActivity';
 import { useViewAs } from './ViewAs';
 import {
   FitQualification,
@@ -123,7 +93,6 @@ import {
   GiveToSalesDialog,
   type HandoffOrigin,
 } from './GiveToSales';
-import { LeadSales } from './LeadSales';
 import { stageLabel, type Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
@@ -140,6 +109,8 @@ import {
   type LeadSummary,
 } from '../shared/lead-filters';
 
+export { NextStepBadge } from './CompanyQualification';
+
 export default function Leads({
   project,
   user,
@@ -149,6 +120,7 @@ export default function Leads({
   notify,
   detailId,
   detailTab,
+  detailSection,
   initialQuery = '',
 }: {
   project: Project;
@@ -159,6 +131,7 @@ export default function Leads({
   notify: (text: string) => void;
   detailId: number | null;
   detailTab: LeadTab;
+  detailSection?: LeadSection;
   initialQuery?: string;
 }) {
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
@@ -267,9 +240,9 @@ export default function Leads({
   const [busy, setBusy] = useState(''),
     mounted = useRef(true);
   const detail = detailId;
-  const setDetail = (id: number | null, tab: LeadTab = 'dna') => {
+  const setDetail = (id: number | null, tab: LeadTab = 'profile', section?: LeadSection) => {
     window.location.hash = id
-      ? leadLink(project.id, id, tab, queue)
+      ? leadLink(project.id, id, tab, queue, section)
       : `#projects/${project.id}/${queue ? 'review' : 'leads'}`;
   };
   const exportRef = useRef<HTMLDivElement>(null);
@@ -1336,7 +1309,7 @@ export default function Leads({
                               </button>
                               <button
                                 className="button small secondary"
-                                onClick={() => setDetail(lead.id, 'email')}
+                                onClick={() => setDetail(lead.id, 'outreach', 'email')}
                                 aria-label={'Create email for ' + lead.name}
                               >
                                 <Mail size={14} />
@@ -1576,7 +1549,8 @@ export default function Leads({
           brands={brands}
           leadId={detail}
           tab={detailTab}
-          onTab={(tab) => setDetail(detail, tab)}
+          section={detailSection}
+          onTab={(tab, section) => setDetail(detail, tab, section)}
           onClose={() => setDetail(null)}
           onChange={reload}
           onTraining={() => {
@@ -1738,6 +1712,7 @@ function LeadDetail({
   onTraining,
   notify,
   tab,
+  section,
   onTab: setTab,
 }: {
   project: Project;
@@ -1749,11 +1724,11 @@ function LeadDetail({
   onTraining: () => void;
   notify: (text: string) => void;
   tab: LeadTab;
-  onTab: (tab: LeadTab) => void;
+  section?: LeadSection;
+  onTab: (tab: LeadTab, section?: LeadSection) => void;
 }) {
   const isSales = user.role === 'sales';
-  const activeTab: LeadTab =
-    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'dna' : tab;
+  const activeTab: LeadTab = tab;
   const base = '/projects/' + project.id + '/leads/' + leadId;
   const [lead, setLead] = useState<Lead | null>(null),
     [error, setError] = useState(''),
@@ -1781,7 +1756,6 @@ function LeadDetail({
     // What follows a research pass: the qualification it feeds, or why that has to wait.
     [researchNext, setResearchNext] = useState<{ text: string; training?: boolean } | null>(null);
   const [composeReady, setComposeReady] = useState(false);
-  const emailPanelRef = useRef<HTMLDivElement | null>(null);
   const ready = project.active_version && project.revision === project.trained_revision;
   useEffect(() => {
     let cancelled = false;
@@ -1810,18 +1784,13 @@ function LeadDetail({
   }, [leadId, refresh, project.revision, project.active_version]);
 
   useEffect(() => {
-    if (tab !== 'email') {
+    if (tab !== 'outreach') {
       setComposeReady(false);
-      return;
     }
-    const timer = setTimeout(() => {
-      emailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [tab, composeReady]);
+  }, [tab]);
 
   useEffect(() => {
-    if (!scrollTarget || activeTab !== 'overview') return;
+    if (!scrollTarget || activeTab !== 'profile') return;
     const node = scrollTarget === 'check' ? checkPanelRef.current : brandPanelRef.current;
     const timer = setTimeout(() => {
       node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1832,7 +1801,7 @@ function LeadDetail({
 
   function openEmailComposer() {
     setComposeReady(true);
-    setTab('email');
+    setTab('outreach', 'email');
   }
   const { readOnly, readOnlyTip } = useViewAs();
   const guide = lead ? flowGuide(flowInputFromLead(lead, brands), user) : null;
@@ -1872,11 +1841,11 @@ function LeadDetail({
         void qualifyLead();
         return;
       case 'qualify_or_not':
-        setTab('overview');
+        setTab('profile');
         setScrollTarget('check');
         return;
       case 'choose_brand':
-        setTab('overview');
+        setTab('profile');
         setScrollTarget('brand');
         return;
       case 'send_first_email':
@@ -2162,7 +2131,7 @@ function LeadDetail({
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => setTab('reasoning')}
+                    onClick={() => setTab('qualification', 'reasoning')}
                   >
                     Review result
                     <ArrowRight size={15} />
@@ -2172,143 +2141,41 @@ function LeadDetail({
             )}
             {lead.legacy_json && <PreviousResearch lead={lead} projectName={project.name} />}
             <>
-              <div className="result-tabs" role="tablist" aria-label="Lead details">
-                {(
-                  [
-                    { id: 'dna', title: 'DNA', icon: Dna },
-                    { id: 'overview', title: 'Overview', icon: Globe },
-                    {
-                      id: 'email',
-                      title: isSales ? 'Replies' : 'Email & templates',
-                      icon: Mail,
-                    },
-                    ...(!isSales
-                      ? [{ id: 'campaigns' as const, title: 'Campaigns', icon: Users }]
-                      : []),
-                    { id: 'reasoning', title: 'Reasoning', icon: ScanLine },
-                    {
-                      id: 'evidence',
-                      title: 'Source evidence',
-                      icon: FileText,
-                    },
-                    {
-                      id: 'history',
-                      title: 'Analysis history',
-                      icon: History,
-                    },
-                    ...(!isSales
-                      ? [
-                          {
-                            id: 'feedback' as const,
-                            title: 'Training feedback',
-                            icon: MessageSquareWarning,
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'calls',
-                      title: 'Calls',
-                      icon: PhoneCall,
-                    },
-                    { id: 'comments', title: 'Comments', icon: MessageSquare },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    role="tab"
-                    aria-selected={activeTab === item.id}
-                    onClick={() => setTab(item.id)}
-                    className={activeTab === item.id ? 'active' : ''}
-                  >
-                    <item.icon size={16} />
-                    {item.title}
-                  </button>
-                ))}
-              </div>
-              {activeTab === 'dna' && (
-                <CompanyDna
-                  base={base}
-                  lead={lead}
-                  user={user}
-                  readOnly={readOnly}
-                  readOnlyTip={readOnlyTip}
-                  refreshKey={refresh}
-                  notify={notify}
-                  onChanged={() => {
-                    setRefresh((n) => n + 1);
-                    onChange();
-                  }}
-                />
-              )}
-              {activeTab === 'overview' && (
-                <>
-                  <div ref={checkPanelRef}>
-                    <CheckCompany
-                      projectId={project.id}
-                      base={base}
-                      lead={lead}
-                      user={user}
-                      ready={!!ready}
-                      onTraining={onTraining}
-                      notify={notify}
-                      onChanged={() => {
-                        setRefresh((n) => n + 1);
-                        onChange();
-                      }}
-                      onQualified={(updated) => {
-                        setLead((current) => (current ? { ...current, ...updated } : current));
-                        setRefresh((n) => n + 1);
-                        onChange();
-                        setTab('email');
-                      }}
-                    />
-                  </div>
-                  {(lead.handoff || lead.has_handoff) && (
-                    <LeadSales
-                      projectId={project.id}
-                      lead={lead}
-                      user={user}
-                      brands={brands}
-                      notify={notify}
-                      onChanged={() => {
-                        setRefresh((n) => n + 1);
-                        onChange();
-                      }}
-                      onOpenReply={(messageId) => {
-                        setFocusReplyId(messageId);
-                        setTab('email');
-                      }}
-                      onOpenCall={(callId) => {
-                        setFocusCallId(callId);
-                        setTab('calls');
-                      }}
-                    />
-                  )}
-                  <div ref={brandPanelRef}>
-                    <BrandPanel
-                      base={base}
-                      lead={lead}
-                      brands={brands}
-                      user={user}
-                      notify={notify}
-                      onSaved={(updated) => {
-                        setLead((current) => (current ? { ...current, ...updated } : current));
-                        onChange();
-                      }}
-                    />
-                  </div>
-                  <ContactPlan base={base} lead={lead} refresh={refresh} />
-                  <CompanyOverview
+              <CompanyTabBar activeTab={activeTab} onSelect={(next) => setTab(next)} />
+              <div
+                role="tabpanel"
+                id={'company-tabpanel-' + activeTab}
+                aria-labelledby={'company-tab-' + activeTab}
+              >
+                {activeTab === 'profile' && (
+                  <CompanyProfile
+                    project={project}
                     base={base}
                     lead={lead}
                     user={user}
+                    brands={brands}
+                    ready={!!ready}
+                    readOnly={readOnly}
+                    readOnlyTip={readOnlyTip}
+                    refreshKey={refresh}
+                    checkPanelRef={checkPanelRef}
+                    brandPanelRef={brandPanelRef}
+                    onTraining={onTraining}
                     onTab={setTab}
-                    notify={notify}
+                    onJumpCheck={() => {
+                      setTab('profile');
+                      setScrollTarget('check');
+                    }}
+                    onLeadPatch={(patch) =>
+                      setLead((current) => (current ? { ...current, ...patch } : current))
+                    }
                     onChanged={() => {
                       setRefresh((n) => n + 1);
                       onChange();
                     }}
-                    readOnly={isSales || readOnly}
+                    onFocusReply={setFocusReplyId}
+                    onFocusCall={setFocusCallId}
+                    notify={notify}
                     research={{
                       missing: missingDetails(lead),
                       outcome: research,
@@ -2319,485 +2186,93 @@ function LeadDetail({
                       onQualify: () => (ready ? void qualifyLead() : onTraining()),
                     }}
                   />
-                </>
-              )}
-              {activeTab === 'campaigns' && !isSales && (
-                <div className="company-campaigns">
-                  <div className="section-title">
-                    <div>
-                      <h3>Email campaigns</h3>
-                      <p className="muted">
-                        Choose a sequence and track the next follow-up for this company.
-                      </p>
-                    </div>
-                    <button
-                      className="button primary"
-                      disabled={
-                        readOnly ||
-                        isLeadLocked(lead) ||
-                        lead.stale ||
-                        lead.status !== 'QUALIFIED' ||
-                        !ready
-                      }
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => setEnrolling(true)}
-                    >
-                      <Plus size={16} />
-                      Add to campaign
-                    </button>
-                  </div>
-                  {isLeadLocked(lead) ? (
-                    <GateLock
-                      message={lockMessageFor(lead)}
-                      onOpenCheck={() => setTab('reasoning')}
-                    />
-                  ) : (
-                    (lead.stale || lead.status !== 'QUALIFIED' || !ready) && (
-                      <Alert>
-                        Campaign enrollment requires a qualified lead on the current published
-                        training. You can create an email draft at any time.
-                      </Alert>
-                    )
-                  )}
-                  {!lead.campaigns?.length && (
-                    <p className="muted">This company has no campaigns yet.</p>
-                  )}
-                  {lead.campaigns?.map((campaign) => (
-                    <article key={campaign.id} className="company-campaign-card">
-                      <div>
-                        <a href={`#projects/${project.id}/funnels`}>
-                          <strong>{campaign.funnel_name}</strong>
-                        </a>
-                        <small>
-                          {campaign.recipient} · {label(campaign.funnel_status)} campaign
-                        </small>
-                      </div>
-                      <Badge value={campaign.status.toLowerCase()}>{label(campaign.status)}</Badge>
-                      <p>
-                        {campaign.next_step} of {campaign.step_count} messages sent
-                      </p>
-                      <p>
-                        {campaign.status === 'QUEUED'
-                          ? campaign.funnel_status === 'ACTIVE'
-                            ? 'Next: ' + new Date(campaign.next_send_at).toLocaleString()
-                            : 'Waiting for campaign activation'
-                          : campaign.reason}
-                      </p>
-                    </article>
-                  ))}
-                </div>
-              )}
-              {activeTab === 'reasoning' && (
-                <CheckCompany
-                  projectId={project.id}
-                  base={base}
-                  lead={lead}
-                  user={user}
-                  ready={!!ready}
-                  onTraining={onTraining}
-                  notify={notify}
-                  onChanged={() => {
-                    setRefresh((n) => n + 1);
-                    onChange();
-                  }}
-                  onQualified={(updated) => {
-                    setLead((current) => (current ? { ...current, ...updated } : current));
-                    setRefresh((n) => n + 1);
-                    onChange();
-                    setTab('email');
-                  }}
-                />
-              )}
-              {activeTab === 'reasoning' && !run && (
-                <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
-                  {ready
-                    ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
-                    : 'Publish project training, then return to qualify this lead.'}
-                </Empty>
-              )}
-              {activeTab === 'reasoning' && run && (
-                <div className="result-content">
-                  <div className="result-metrics">
-                    <div>
-                      <small>AI DECISION</small>
-                      <Badge value={run.result.decision} />
-                    </div>
-                    <div title={fitBandsText}>
-                      <small>FIT SCORE</small>
-                      <strong>
-                        {run.result.score}
-                        <span>/100</span>
-                      </strong>
-                    </div>
-                    <div>
-                      <small>CONFIDENCE</small>
-                      <strong>
-                        {run.result.confidence}
-                        <span>%</span>
-                      </strong>
-                    </div>
-                    <div>
-                      <small>TRAINING</small>
-                      <strong>v{run.training_version}</strong>
-                    </div>
-                  </div>
-                  <FitBands
-                    inline
-                    score={run.id === lead.latest_run_id && !lead.stale ? run.result.score : null}
-                  />
-                  <section className="reasoning-summary">
-                    <span className="eyebrow">WHY THIS DECISION</span>
-                    <p>{run.result.summary}</p>
-                    <small>
-                      {run.created_by} · {date(run.created_at)} · {run.model}
-                    </small>
-                  </section>
-                  <RunFindings run={run} />
-                  {(lead.next_step !== 'NONE' || run.result.outreach?.call_script) && (
-                    <section className="outreach-box">
-                      <div className="outreach-heading">
-                        <NextStepBadge step={lead.next_step} />
-                        <small>
-                          Fit {run.result.score}/100 · {nextStepLabels[lead.next_step].hint}
-                        </small>
-                      </div>
-                      {lead.contact_name && (
-                        <p className="outreach-contact">
-                          <Users size={15} />
-                          <span>
-                            <strong>{lead.contact_name}</strong>
-                            {lead.contact_role && <small> · {lead.contact_role}</small>}
-                          </span>
-                          {!isSales && (
-                            <button
-                              className="text-button"
-                              disabled={readOnly}
-                              onClick={() => void eraseContact()}
-                              title={readOnly ? readOnlyTip : 'Delete this contact from the lead'}
-                            >
-                              Remove contact
-                            </button>
-                          )}
-                        </p>
-                      )}
-                      {run.result.outreach?.why_qualified && (
-                        <>
-                          <h3>Why this lead qualifies</h3>
-                          <p>{run.result.outreach.why_qualified}</p>
-                        </>
-                      )}
-                      {run.result.outreach?.call_script && (
-                        <>
-                          <h3>Call opener</h3>
-                          <blockquote className="call-script">
-                            {run.result.outreach.call_script}
-                          </blockquote>
-                          <small className="fine-print">
-                            Read this as a starting point and verify every claim against the
-                            evidence tab before contacting anyone.
-                          </small>
-                        </>
-                      )}
-                    </section>
-                  )}
-                  <h3>Qualification criteria</h3>
-                  <p className="rule-legend">
-                    Every approved rule is evaluated as Meets, Does not meet or Unable to verify.
-                    Unable to verify is used only after research could not settle it, and Meets
-                    needs a web source or your lead list.
-                  </p>
-                  <Criteria items={run.result.criteria} kind="criterion" evidence={run.evidence} />
-                  <h3>Exclusion checks</h3>
-                  {run.result.exclusions.length ? (
-                    <Criteria
-                      items={run.result.exclusions}
-                      kind="exclusion"
-                      evidence={run.evidence}
-                    />
-                  ) : (
-                    <p className="muted">No exclusion rules defined in this training version.</p>
-                  )}
-                  {run.result.gaps.length > 0 && (
-                    <section className="gaps-box">
-                      <h3>Evidence gaps</h3>
-                      <ul>
-                        {run.result.gaps.map((gap, i) => (
-                          <li key={i}>{gap}</li>
-                        ))}
-                      </ul>
-                    </section>
-                  )}
-                  {run.result.next_steps.length > 0 && (
-                    <>
-                      <h3>Next research steps</h3>
-                      <ul className="next-steps">
-                        {run.result.next_steps.map((step, i) => (
-                          <li key={i}>{step}</li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </div>
-              )}
-              {activeTab === 'evidence' && !run && (
-                <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
-                  {ready
-                    ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
-                    : 'Publish project training, then return to qualify this lead.'}
-                </Empty>
-              )}
-              {activeTab === 'evidence' && run && (
-                <div className="evidence-list">
-                  <p className="muted">
-                    These are the exact source excerpts supplied to this analysis. Source IDs
-                    connect them to the reasoning.
-                  </p>
-                  {run.evidence.map((item) => (
-                    <details key={item.id}>
-                      <summary>
-                        <span className="evidence-id">{item.id}</span>
-                        {item.title}
-                      </summary>
-                      <div className="evidence-content">
-                        {item.url && <ExternalLink url={item.url} />}
-                        <small>Captured {date(item.captured_at)}</small>
-                        <pre>{item.content}</pre>
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
-              {activeTab === 'history' && !run && (
-                <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
-                  {ready
-                    ? 'Run qualification to see the fit score, evidence, rule-by-rule assessment and research gaps.'
-                    : 'Publish project training, then return to qualify this lead.'}
-                </Empty>
-              )}
-              {activeTab === 'history' && run && (
-                <div className="history-list">
-                  <h3>Qualification runs</h3>
-                  {lead.runs?.map((item) => (
-                    <button
-                      className={'run-history ' + (item.id === runId ? 'selected' : '')}
-                      key={item.id}
-                      onClick={() => {
-                        setRunId(item.id);
-                        setTab('reasoning');
-                      }}
-                    >
-                      <span>
-                        <strong>
-                          Training v{item.training_version} · lead revision {item.lead_revision}
-                        </strong>
-                        <small>
-                          {date(item.created_at)} · {item.created_by} · {item.model}
-                        </small>
-                      </span>
-                      <Badge value={item.result.decision} />
-                      <ArrowRight size={16} />
-                    </button>
-                  ))}
-                  <h3>Human review record</h3>
-                  {lead.reviews?.length ? (
-                    lead.reviews.map((item) => (
-                      <div className="human-review-history" key={item.id}>
-                        <div>
-                          <Badge value={item.decision} />
-                          <small>
-                            {item.created_by} · {date(item.created_at)} · analysis #{item.run_id}
-                          </small>
-                        </div>
-                        <p>{item.notes}</p>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="muted">No human reviews yet.</p>
-                  )}
-                </div>
-              )}
-              {activeTab === 'email' && (
-                <div className="feedback-tab" ref={emailPanelRef}>
-                  <LeadAiCostLine base={base} refresh={refresh} />
-                  {!isSales && (
-                    <>
-                      {isLeadLocked(lead) ? (
-                        <ContactLockedCard
-                          lead={lead}
-                          onOpenCheck={() => setTab('reasoning')}
-                        />
-                      ) : (
-                        <EmailComposer
-                          base={base}
-                          lead={lead}
-                          brands={brands}
-                          startEditing={composeReady}
-                          onCampaign={() => setTab('campaigns')}
-                          onOpenCheck={() => setTab('reasoning')}
-                          onChangeBrand={
-                            !lead.brand_fixed_at &&
-                            (user.role === 'admin' ||
-                              (user.role === 'researcher' && lead.assigned_to === user.id))
-                              ? () => setTab('overview')
-                              : undefined
-                          }
-                          onSent={() => {
-                            setRefresh((n) => n + 1);
-                            onChange();
-                            notify('Email sent and logged against this lead.');
-                          }}
-                        />
-                      )}
-                      <OutreachOutcomeForm
-                        base={base}
-                        lead={lead}
-                        onSaved={() => {
-                          setRefresh((n) => n + 1);
-                          onChange();
-                          notify('Response recorded. Further sequence messages stopped.');
-                        }}
-                      />
-                    </>
-                  )}
-                  <IncomingReplies
+                )}
+                {activeTab === 'outreach' && (
+                  <CompanyOutreach
+                    project={project}
                     base={base}
-                    readOnly={isSales || readOnly}
-                    highlightMessageId={focusReplyId}
-                    onGiveToSales={
-                      canGive
-                        ? (message) =>
-                            setGivingToSales({
-                              origin: { kind: 'reply', id: message.id, text: message.body },
-                            })
-                        : undefined
+                    lead={lead}
+                    user={user}
+                    brands={brands}
+                    ready={!!ready}
+                    readOnly={readOnly}
+                    readOnlyTip={readOnlyTip}
+                    refresh={refresh}
+                    section={section}
+                    composeReady={composeReady}
+                    focusReplyId={focusReplyId}
+                    focusCallId={focusCallId}
+                    canGive={canGive}
+                    onTab={setTab}
+                    onJumpCheck={() => {
+                      setTab('profile');
+                      setScrollTarget('check');
+                    }}
+                    onJumpBrand={() => {
+                      setTab('profile');
+                      setScrollTarget('brand');
+                    }}
+                    onEnroll={() => setEnrolling(true)}
+                    onGiveToSales={setGivingToSales}
+                    onLeadPatch={(patch) =>
+                      setLead((current) => (current ? { ...current, ...patch } : current))
                     }
-                    onSent={() => {
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
+                    notify={notify}
+                  />
+                )}
+                {activeTab === 'qualification' && (
+                  <CompanyQualification
+                    project={project}
+                    base={base}
+                    lead={lead}
+                    user={user}
+                    ready={!!ready}
+                    readOnly={readOnly}
+                    readOnlyTip={readOnlyTip}
+                    section={section}
+                    run={run}
+                    runId={runId}
+                    decision={decision}
+                    reviewNotes={reviewNotes}
+                    busy={busy}
+                    onSelectRun={setRunId}
+                    onDecisionChange={setDecision}
+                    onReviewNotesChange={setReviewNotes}
+                    onReviewSubmit={review}
+                    onEraseContact={() => void eraseContact()}
+                    onQualify={() => (ready ? void qualifyLead() : onTraining())}
+                    onTraining={onTraining}
+                    onTab={setTab}
+                    onLeadPatch={(patch) =>
+                      setLead((current) => (current ? { ...current, ...patch } : current))
+                    }
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
+                    notify={notify}
+                  />
+                )}
+                {activeTab === 'activity' && (
+                  <CompanyActivity
+                    base={base}
+                    lead={lead}
+                    isSales={isSales}
+                    refreshKey={refresh}
+                    section={section}
+                    onTab={setTab}
+                    onCrmSaved={(crm) => {
+                      setLead((current) => current && { ...current, ...crm });
                       setRefresh((n) => n + 1);
                       onChange();
                     }}
                   />
-                  <CompanyWhatsApp
-                    base={base}
-                    lead={lead}
-                    user={user}
-                    refresh={refresh}
-                    notify={notify}
-                  />
-                  <EmailHistory
-                    base={base}
-                    emails={lead.emails || []}
-                    loadFiles={!isSales}
-                  />
-                </div>
-              )}
-              {activeTab === 'calls' && (
-                <LeadCalls
-                  projectId={project.id}
-                  lead={lead}
-                  calls={lead.calls || []}
-                  highlightCallId={focusCallId}
-                  onOpenCheck={() => setTab('reasoning')}
-                  onGiveToSales={
-                    canGive
-                      ? ({ callId, notes, stage }) =>
-                          setGivingToSales({
-                            origin: callId ? { kind: 'call', id: callId, text: notes } : null,
-                            fromStage: stage,
-                          })
-                      : undefined
-                  }
-                  onSaved={(row) => {
-                    if (row?.stage) {
-                      setLead((current) => (current ? { ...current, stage: row.stage } : current));
-                    }
-                    setRefresh((n) => n + 1);
-                    onChange();
-                    notify('Call status saved to the call history.');
-                  }}
-                />
-              )}
-              {activeTab === 'comments' && (
-                <LeadComments
-                  base={base}
-                  lead={lead}
-                  onSaved={(crm) => {
-              setLead((current) => current && { ...current, ...crm });
-              setRefresh((n) => n + 1);
-              onChange();
-            }}
-                />
-              )}
-              {activeTab === 'feedback' && !isSales && (
-                <FeedbackTab
-                  base={base}
-                  runId={runId}
-                  feedback={lead.feedback || []}
-                  onSaved={() => {
-                    setRefresh((n) => n + 1);
-                    onChange();
-                    notify(
-                      'Feedback saved to the training library. Publish a new training version to apply it.',
-                    );
-                  }}
-                />
-              )}
-              {runId !== lead.latest_run_id && (
-                <div className="inline-notice">
-                  <History size={17} />
-                  <span>You are viewing an earlier analysis.</span>
-                  <button className="text-button" onClick={() => setRunId(lead.latest_run_id)}>
-                    View latest
-                  </button>
-                </div>
-              )}
-              {!isSales &&
-                activeTab === 'reasoning' &&
-                run &&
-                runId === lead.latest_run_id &&
-                !lead.stale && (
-                <form className="human-review-form" onSubmit={review}>
-                  <div className="section-title">
-                    <h3>
-                      <ShieldCheck size={18} />
-                      Record your review
-                    </h3>
-                    <span className="muted">
-                      {lead.reviewed ? 'Add a follow-up decision' : 'Human judgment'}
-                    </span>
-                  </div>
-                  <label>
-                    Final decision
-                    <select
-                      value={decision}
-                      onChange={(e) => setDecision(e.target.value as Decision)}
-                    >
-                      <option value="QUALIFIED">Qualified</option>
-                      <option value="NOT_A_TARGET">Not a target</option>
-                      <option value="NEEDS_REVIEW">Needs more research</option>
-                    </select>
-                  </label>
-                  <label>
-                    Your reasoning
-                    <textarea
-                      rows={3}
-                      value={reviewNotes}
-                      onChange={(e) => setReviewNotes(e.target.value)}
-                      minLength={15}
-                      maxLength={6000}
-                      required
-                      placeholder="Explain the evidence you checked and why you agree or disagree…"
-                    />
-                  </label>
-                  <button
-                    className="button primary"
-                    disabled={readOnly || busy || reviewNotes.trim().length < 15}
-                    title={readOnly ? readOnlyTip : undefined}
-                  >
-                    <ClipboardCheck size={16} />
-                    Save review
-                  </button>
-                </form>
-              )}
+                )}
+              </div>
             </>
           </>
         )}
@@ -2849,177 +2324,6 @@ function LeadDetail({
     </section>
   );
 }
-function Criteria({
-  items,
-  kind,
-  evidence,
-}: {
-  items: CriterionResult[];
-  kind: 'criterion' | 'exclusion';
-  /** The run's evidence, so each cited id links to the page it came from. */
-  evidence: Evidence[];
-}) {
-  return (
-    <div className="criteria-list">
-      {items.map((item, index) => (
-        <div className="criterion" key={index}>
-          <div>
-            <span className="criterion-number">{String(index + 1).padStart(2, '0')}</span>
-            <strong>{item.criterion}</strong>
-            <Badge value={item.outcome}>{ruleOutcomeLabel(item.outcome, kind)}</Badge>
-          </div>
-          <p>{item.evidence}</p>
-          <SourceLinks ids={item.source_ids} evidence={evidence} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const nextStepLabels: Record<NextStep, { label: string; hint: string }> = {
-  CALL_READY: { label: 'Call ready', hint: 'Strong fit. Use the call script on the lead.' },
-  SEND_EMAIL: { label: 'Send an email', hint: 'Good fit. Open with an email before calling.' },
-  REVIEW_WITH_CLIENT: {
-    label: 'Review with client',
-    hint: 'Partial fit or open questions. Confirm before any outreach.',
-  },
-  NONE: { label: 'No outreach', hint: 'Not a target, or not qualified against current training.' },
-};
-export function NextStepBadge({ step }: { step: NextStep }) {
-  const meta = nextStepLabels[step];
-  const icon =
-    step === 'CALL_READY' ? <Phone size={12} /> : step === 'SEND_EMAIL' ? <Mail size={12} /> : null;
-  return (
-    <span className={'next-step next-step-' + step.toLowerCase()} title={meta.hint}>
-      {icon}
-      {meta.label}
-    </span>
-  );
-}
-/**
- * Lead-level correction. It never rewrites the stored analysis; it joins the project
- * training library so the next published version reflects the reviewer's judgment.
- */
-function FeedbackTab({
-  base,
-  runId,
-  feedback,
-  onSaved,
-}: {
-  base: string;
-  runId: number | null;
-  feedback: LeadFeedback[];
-  onSaved: () => void;
-}) {
-  const { readOnly, readOnlyTip } = useViewAs();
-  const [verdict, setVerdict] = useState<'CORRECT' | 'INCORRECT'>('INCORRECT');
-  const [expected, setExpected] = useState<Decision>('NOT_A_TARGET');
-  const [notes, setNotes] = useState('');
-  const [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  return (
-    <div className="feedback-tab">
-      <p className="muted">
-        Tell the project what this analysis got right or wrong. Corrections become part of the
-        training library and are applied when an administrator publishes the next training version.
-        The stored analysis and the lead&apos;s decision are never rewritten.
-      </p>
-      {error && <Alert>{error}</Alert>}
-      <form
-        className="form-stack"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError('');
-          try {
-            await api(base + '/feedback', {
-              method: 'POST',
-              body: json({
-                run_id: runId,
-                verdict,
-                expected_decision: verdict === 'INCORRECT' ? expected : null,
-                notes,
-              }),
-            });
-            setNotes('');
-            onSaved();
-          } catch (err) {
-            setError((err as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <label>
-          This qualification was
-          <select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)}>
-            <option value="INCORRECT">Wrong — the training needs to change</option>
-            <option value="CORRECT">Right — reinforce this reasoning</option>
-          </select>
-        </label>
-        {verdict === 'INCORRECT' && (
-          <label>
-            It should have been
-            <select value={expected} onChange={(e) => setExpected(e.target.value as Decision)}>
-              <option value="NOT_A_TARGET">Not a target</option>
-              <option value="QUALIFIED">Qualified</option>
-              <option value="NEEDS_REVIEW">Needs review</option>
-            </select>
-          </label>
-        )}
-        <label>
-          What the training should learn
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={4}
-            minLength={15}
-            maxLength={4000}
-            required
-            placeholder="Explain the rule or distinction that was missed, so future research applies it."
-          />
-          <small>At least 15 characters. Describe the rule, not just this one company.</small>
-        </label>
-        <div className="form-actions">
-          <button
-            className="button primary"
-            disabled={readOnly || busy}
-            title={readOnly ? readOnlyTip : undefined}
-          >
-            {busy ? <Spinner text="Saving…" /> : 'Add to training library'}
-          </button>
-        </div>
-      </form>
-      <h3>Feedback on this lead</h3>
-      {feedback.length ? (
-        feedback.map((item) => (
-          <div className="human-review-history" key={item.id}>
-            <div>
-              <Badge value={item.verdict === 'CORRECT' ? 'QUALIFIED' : 'NEEDS_REVIEW'}>
-                {item.verdict === 'CORRECT' ? 'Confirmed' : 'Corrected'}
-              </Badge>
-              <small>
-                {item.created_by} · {date(item.created_at)} ·{' '}
-                {item.applied_version
-                  ? 'applied in training v' + item.applied_version
-                  : 'awaiting the next published training version'}
-              </small>
-            </div>
-            {item.expected_decision && (
-              <p>
-                <strong>Should have been:</strong> {label(item.expected_decision)}
-              </p>
-            )}
-            <p>{item.notes}</p>
-          </div>
-        ))
-      ) : (
-        <p className="muted">No feedback recorded for this lead yet.</p>
-      )}
-    </div>
-  );
-}
-
 /** The Review queue's "Show" choice in the filter bar; the first is the page's default. */
 const queueViews = [
   { value: 'REVIEW_QUEUE', label: 'Review queue' },

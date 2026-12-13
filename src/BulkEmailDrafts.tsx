@@ -360,7 +360,13 @@ export function BulkEmailDrafts({
                         message={activeMessage}
                         onOpenCheck={() => {
                           onClose();
-                          window.location.hash = leadLink(projectId, active.lead_id, 'reasoning');
+                          window.location.hash = leadLink(
+                            projectId,
+                            active.lead_id,
+                            'qualification',
+                            false,
+                            'reasoning',
+                          );
                         }}
                       />
                     ) : (

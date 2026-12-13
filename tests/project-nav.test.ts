@@ -142,7 +142,7 @@ test('home start route: every role lands on Today after sign-in and #projects op
     view: 'today',
     projectId: null,
     leadId: null,
-    tab: 'dna',
+    tab: 'profile',
     query: '',
   });
   assert.equal(readRoute('#').view, 'today');

@@ -124,7 +124,13 @@ export function QuickDecisionCard({
             )}
           </button>
           {shown?.verdict === 'LIKELY_QUALIFIED' && (
-            <button type="button" className="button primary" disabled={busy} onClick={onQualify}>
+            <button
+              type="button"
+              className="button primary"
+              disabled={readOnly || busy}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={onQualify}
+            >
               <Sparkles size={15} />
               Run full AI qualification
             </button>
