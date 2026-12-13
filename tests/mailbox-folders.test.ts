@@ -542,7 +542,7 @@ test('a failing mailbox logs its discriminator and nothing else, and a settled c
       ])
         assert.ok(!printed.includes(secret), 'never logged: ' + secret);
       const stored = failing.db
-        .prepare('SELECT last_error FROM project_mailboxes WHERE project_id=?')
+        .prepare('SELECT imap_last_error AS last_error FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1')
         .get(other.project.id) as { last_error: string };
       assert.ok(stored.last_error.startsWith('Incoming connection failed.'));
       assert.ok(!stored.last_error.includes('ETIMEDOUT'));
@@ -553,7 +553,7 @@ test('a failing mailbox logs its discriminator and nothing else, and a settled c
     // mailbox's own last_error, so it must not add noise to the server log.
     logged.length = 0;
     f.db
-      .prepare('UPDATE project_mailboxes SET imap_enabled_by=? WHERE project_id=?')
+      .prepare('UPDATE mailboxes SET imap_enabled_by=? WHERE project_id=?')
       .run(9999, target.project.id);
     const conflict = await f.req('post', `/projects/${target.project.id}/mailbox/sync`);
     assert.equal(conflict.status, 409, conflict.text);

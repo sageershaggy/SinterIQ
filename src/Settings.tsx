@@ -21,6 +21,7 @@ import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { BrandSettings } from './BrandSettings';
+import { MailboxesSettings } from './MailboxesSettings';
 import { QualifySettings } from './QualifySettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { JevSettings } from './JevSettings';
@@ -505,21 +506,7 @@ export default function Settings({
               </div>
             </section>
           )}
-          {user.role === 'admin' && (
-            <section className="panel">
-              <div className="section-title">
-                <h2>
-                  <Mail size={20} />
-                  Project mailboxes
-                </h2>
-              </div>
-              <p className="muted">
-                Email is not configured here any more. Every project has its own mailbox, so its
-                sending account, incoming replies and message history stay inside that project. Open
-                a project and choose Mailbox to connect it.
-              </p>
-            </section>
-          )}
+          {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}

@@ -17,7 +17,13 @@ import {
 } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
 import { starterTemplates, templateCategories } from './email-templates';
-import { assertAddress, draftFor, getEmailConfig, renderEmail } from './email';
+import { assertAddress, draftFor, getProjectMailSettings, renderEmail } from './email';
+import { leadEffectiveBrandId, readBrandName } from './brands';
+import {
+  pickMailbox,
+  summaryMailboxForCaller,
+  tryPickMailboxForPreview,
+} from './mailbox-pick';
 import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
@@ -149,9 +155,7 @@ const draftAiPrompt = [
 export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
   const qual = currentQualificationContext(db, lead);
   const signal = latestAcceptedSignal(db, project.id, lead.id);
-  const mailbox = db
-    .prepare('SELECT booking_link,outreach_proof FROM project_mailboxes WHERE project_id=?')
-    .get(project.id) as { booking_link?: string; outreach_proof?: string } | undefined;
+  const mailbox = getProjectMailSettings(db, project.id);
   let rubric = project.rubric;
   if (project.active_version) {
     const row = db
@@ -281,7 +285,33 @@ export function installCompose(
     // A draft saved by the block editor opens in the rich-text editor as HTML.
     if (document && document.html === undefined && Array.isArray(document.blocks))
       document.html = blocksToHtml(document.blocks as Parameters<typeof blocksToHtml>[0]);
-    const config = getEmailConfig(db, secrets, project.id);
+    const projectMail = getProjectMailSettings(db, project.id);
+    const brandId = leadEffectiveBrandId(db, lead);
+    const brandName = readBrandName(db, brandId);
+    let offerMailbox: {
+      mailbox_id: number;
+      from_email: string;
+      from_name: string;
+      brand_name: string;
+    } | null = null;
+    try {
+      const picked = pickMailbox(db, secrets, {
+        projectId: project.id,
+        brandId,
+        accountId: req.user.id,
+        accountRole: req.user.role,
+        kind: 'outreach',
+        nowMs: Date.now(),
+      });
+      offerMailbox = {
+        mailbox_id: picked.mailbox_id,
+        from_email: picked.config.from_email,
+        from_name: picked.config.from_name,
+        brand_name: brandName,
+      };
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 409)) throw err;
+    }
     const bounce = lead.contact_email
       ? (db
           .prepare(
@@ -294,15 +324,12 @@ export function installCompose(
         bestService: qual.best_service,
         siteHealthIssue: qual.site_health_issue,
         signalQuote: signal?.quote || '',
-        bookingLink: config.booking_link,
+        bookingLink: projectMail.booking_link,
       }),
       to: lead.contact_email,
       saved,
-      mailbox: {
-        configured: config.configured,
-        from_email: config.from_email,
-        from_name: config.from_name,
-      },
+      mailbox: offerMailbox,
+      mailbox_brand: brandName,
       ...funnels.campaignOptions(project, lead),
       bounced: bounce || null,
       files: fileMeta(db, project.id, document?.attachment_ids || []),
@@ -326,27 +353,37 @@ export function installCompose(
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
-    const config = getEmailConfig(db, secrets, project.id);
-    if (!config.configured)
-      throw new HttpError(
-        409,
-        'This project has no mailbox yet. An administrator sets one up in the project Mailbox settings.',
-      );
     // One header-safe recipient per request. Bulk sending is a separate, throttled path.
     const to = assertAddress(input.to, 'The recipient address');
     let inReplyTo: string | undefined;
+    let pinnedMailboxId: number | undefined;
+    let mailKind: 'outreach' | 'reply' = 'outreach';
     if (input.reply_to_message_id) {
       const incoming = db
         .prepare(
-          'SELECT internet_message_id,from_email FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
+          'SELECT internet_message_id,from_email,mailbox_id FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
         )
         .get(project.id, lead.id, input.reply_to_message_id) as
-        { internet_message_id: string; from_email: string } | undefined;
+        | { internet_message_id: string; from_email: string; mailbox_id: number | null }
+        | undefined;
       if (!incoming) throw new HttpError(404, 'Reply message not found for this lead.');
       if (incoming.from_email.toLowerCase() !== to.toLowerCase())
         throw new HttpError(400, 'Send this reply to the original sender.');
       inReplyTo = messageIds(incoming.internet_message_id)[0];
+      mailKind = 'reply';
+      if (incoming.mailbox_id !== null) pinnedMailboxId = incoming.mailbox_id;
     }
+    const brandId = leadEffectiveBrandId(db, lead);
+    const picked = pickMailbox(db, secrets, {
+      projectId: project.id,
+      brandId,
+      accountId: req.user.id,
+      accountRole: req.user.role,
+      kind: mailKind,
+      pinnedMailboxId,
+      nowMs: Date.now(),
+    });
+    const config = picked.config;
     const sender = config.from_name || req.user.name;
     const context = mergeContext(db, lead, sender);
     // The subject carries merge fields too. A template subject is the most visible place
@@ -493,6 +530,8 @@ export function installCompose(
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
+      sentByAccountId: req.user.id,
+      kind: mailKind,
       config,
       to,
       subject,
@@ -527,7 +566,7 @@ export function installCompose(
       campaign_error = '';
     if (plan)
       try {
-        campaign = funnels.startCampaign(project, plan, req.user);
+        campaign = funnels.startCampaign(project, plan, req.user, picked.mailbox_id);
       } catch (error) {
         campaign_error =
           'The email was sent, but its follow-ups could not be scheduled: ' +
@@ -550,7 +589,14 @@ export function installCompose(
       })
       .strict()
       .parse(req.body);
-    const config = getEmailConfig(db, secrets, project.id);
+    const { config } = tryPickMailboxForPreview(db, secrets, {
+      projectId: project.id,
+      brandId: leadEffectiveBrandId(db, lead),
+      accountId: req.user.id,
+      accountRole: req.user.role,
+      kind: 'outreach',
+      nowMs: Date.now(),
+    });
     const context = mergeContext(db, lead, config.from_name || req.user.name);
     const subject = applyMerge(input.subject, context);
     const frame = {
@@ -714,7 +760,7 @@ export function installCompose(
     const input = batchDraftAiSchema.parse(req.body ?? {});
     const uniqueIds = [...new Set(input.lead_ids)];
     const aiConfig = getAiConfig(db, secrets);
-    const mailConfig = getEmailConfig(db, secrets, project.id);
+    const mailConfig = summaryMailboxForCaller(db, project.id, req.user.id, req.user.role);
 
     // Optional base template (project template "project:<id>" or built-in starter template id).
     let baseTemplate: { name: string; subject: string; html: string } | null = null;

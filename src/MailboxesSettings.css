@@ -1,0 +1,69 @@
+.mailboxes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mailboxes-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mailboxes-table th,
+.mailboxes-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mailboxes-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mailboxes-address-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mailboxes-address-cell strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.mailboxes-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mailboxes-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mailboxes-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.mailboxes-filter-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}

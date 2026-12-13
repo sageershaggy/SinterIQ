@@ -45,7 +45,13 @@ interface Offer {
   body: string;
   to: string;
   saved: { revision: number; document: EmailDraftDocument | null; updated_at: string | null };
-  mailbox: { configured: boolean; from_email: string; from_name: string };
+  mailbox: {
+    mailbox_id: number;
+    from_email: string;
+    from_name: string;
+    brand_name: string;
+  } | null;
+  mailbox_brand?: string;
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
@@ -505,11 +511,20 @@ export function EmailComposer({
       <Spinner text="Opening the email…" />
     );
   if (!offer) return null;
-  const from = offer.mailbox.from_email
-    ? (offer.mailbox.from_name ? offer.mailbox.from_name + ' <' : '<') +
-      offer.mailbox.from_email +
-      '>'
-    : 'No sender yet — this project’s mailbox is not set up';
+  const brandLabel =
+    offer.mailbox?.brand_name ||
+    offer.mailbox_brand ||
+    brands?.find((b) => b.id === (lead.brand_id ?? lead.brand?.in_use))?.name ||
+    'this brand';
+  const from = offer.mailbox
+    ? 'Sending as ' +
+      (offer.mailbox.from_name
+        ? offer.mailbox.from_name + ' <' + offer.mailbox.from_email + '>'
+        : '<' + offer.mailbox.from_email + '>') +
+      ' (' +
+      offer.mailbox.brand_name +
+      ')'
+    : 'No mailbox for ' + brandLabel + ' is ready. Ask a Manager.';
 
   if (stage === 'sent' && sent)
     return (
@@ -660,11 +675,8 @@ export function EmailComposer({
           </button>
         </div>
       </div>
-      {!offer.mailbox.configured && (
-        <Alert>
-          Your draft is saved. An administrator must connect this project’s mailbox before it can be
-          sent.
-        </Alert>
+      {!offer.mailbox && (
+        <Alert>No mailbox for {brandLabel} is ready. Ask a Manager.</Alert>
       )}
       {bouncedHere && (
         <Alert>
@@ -1043,7 +1055,7 @@ export function EmailComposer({
             previewPending ||
             !preview ||
             missing.length > 0 ||
-            !offer.mailbox.configured ||
+            !offer.mailbox ||
             !doc.subject.trim() ||
             !doc.to.trim() ||
             Boolean(bouncedHere) ||

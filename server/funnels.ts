@@ -8,7 +8,13 @@ import { assertStageOpen, stageOpen } from './gate';
 import { advanceStage, currentStage } from './stages';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
-import { getEmailConfig, renderEmail, type SmtpConfig } from './email';
+import { getProjectMailSettings, renderEmail, type SmtpConfig } from './email';
+import { leadEffectiveBrandId } from './brands';
+import {
+  hasUsableCopyMailbox,
+  pickMailbox,
+  tryPickMailboxForPreview,
+} from './mailbox-pick';
 import {
   applyMerge,
   blocksSchema,
@@ -240,6 +246,7 @@ interface Job {
   next_step: number;
   next_send_at: number;
   schedule_json: string;
+  mailbox_id: number | null;
   variant?: FunnelVariant;
 }
 const selectFunnel = `SELECT f.*,
@@ -993,7 +1000,12 @@ export function createFunnels(options: {
     return { funnel, lead, recipient, schedule: [null, ...times] as Array<number | null> };
   }
   /** Enrolls the lead with its first message already sent and its follow-ups scheduled. */
-  function startCampaign(project: Project, plan: ReturnType<typeof planCampaign>, user: User) {
+  function startCampaign(
+    project: Project,
+    plan: ReturnType<typeof planCampaign>,
+    user: User,
+    mailboxId: number | null = null,
+  ) {
     const next = plan.schedule[1] ?? Date.now();
     const done = plan.funnel.steps.length <= 1;
     db.transaction(() => {
@@ -1001,8 +1013,8 @@ export function createFunnels(options: {
       db.prepare(
         `INSERT INTO funnel_enrollments
         (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,
-         status,next_step,next_send_at,schedule_json,variant,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`,
+         status,next_step,next_send_at,schedule_json,mailbox_id,variant,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)`,
       ).run(
         project.id,
         plan.funnel.id,
@@ -1015,6 +1027,7 @@ export function createFunnels(options: {
         done ? 'COMPLETED' : 'QUEUED',
         next,
         JSON.stringify(plan.schedule),
+        mailboxId,
         variant,
         now(),
         now(),
@@ -1083,11 +1096,18 @@ export function createFunnels(options: {
     funnel: Funnel,
     leadId: number,
     contactId: number,
-    config: SmtpConfig,
     user: User,
   ) {
     return db.transaction(() => {
       const { lead, person, recipient } = contactCanJoin(project, leadId, funnel, contactId);
+      const { config } = tryPickMailboxForPreview(db, secrets, {
+        projectId: project.id,
+        brandId: leadEffectiveBrandId(db, lead),
+        accountId: user.id,
+        accountRole: user.role,
+        kind: 'outreach',
+        nowMs: Date.now(),
+      });
       funnel.steps.forEach((step, index) => {
         const built = compose(step, person, config, config.from_name || user.name, 'check');
         if (stepRecipient(built, recipient) !== recipient)
@@ -1188,10 +1208,8 @@ export function createFunnels(options: {
         }
       }
 
-      const mailbox = db
-        .prepare('SELECT booking_link FROM project_mailboxes WHERE project_id=?')
-        .get(p.id) as { booking_link?: string } | undefined;
-      const hasBookingLink = Boolean((mailbox?.booking_link || '').trim());
+      const mailbox = getProjectMailSettings(db, p.id);
+      const hasBookingLink = Boolean((mailbox.booking_link || '').trim());
 
       const allowedMergeFields = [
         'company',
@@ -1337,12 +1355,9 @@ export function createFunnels(options: {
               total: 0,
             },
           })),
-        delivery_ready: (() => {
-          const config = getEmailConfig(db, secrets, p.id);
-          return Boolean(
-            publicOrigin.startsWith('https://') && config.configured && config.copy_to,
-          );
-        })(),
+        delivery_ready: Boolean(
+          publicOrigin.startsWith('https://') && hasUsableCopyMailbox(db, p.id),
+        ),
       });
     });
     app.post(base, adminOnly, (req, res) => {
@@ -1422,8 +1437,7 @@ export function createFunnels(options: {
       if (input.revision !== f.revision)
         throw new HttpError(409, 'The funnel changed. Refresh before saving.');
       if (input.status === 'ACTIVE') {
-        const config = getEmailConfig(db, secrets, p.id);
-        if (!publicOrigin.startsWith('https://') || !config.configured || !config.copy_to)
+        if (!publicOrigin.startsWith('https://') || !hasUsableCopyMailbox(db, p.id))
           throw new HttpError(
             409,
             'Configure a public HTTPS app origin, this project mailbox and a copy address before starting.',
@@ -1489,16 +1503,23 @@ export function createFunnels(options: {
           'Add one person at a time.',
         )
         .parse(req.body);
-      const config = getEmailConfig(db, secrets, p.id);
       if (input.contact_id !== undefined)
         return void res
           .status(201)
-          .json(enrollContact(p, f, input.lead_ids[0], input.contact_id, config, req.user));
+          .json(enrollContact(p, f, input.lead_ids[0], input.contact_id, req.user));
       let skipped = 0;
       const enrolled = db.transaction(() => {
         let count = 0;
         for (const leadId of new Set(input.lead_ids)) {
           const lead = eligible(p, leadId);
+          const { config } = tryPickMailboxForPreview(db, secrets, {
+            projectId: p.id,
+            brandId: leadEffectiveBrandId(db, lead),
+            accountId: req.user.id,
+            accountRole: req.user.role,
+            kind: 'outreach',
+            nowMs: Date.now(),
+          });
           // The primary contact joins a campaign once per lead; a researched contact already
           // enrolled at the same address counts as that too.
           if (
@@ -1604,8 +1625,15 @@ export function createFunnels(options: {
         .strict()
         .parse(req.body);
       if (!f.steps[input.step]) throw new HttpError(400, 'Message not found.');
-      const lead = eligible(p, input.lead_id),
-        config = getEmailConfig(db, secrets, p.id);
+      const lead = eligible(p, input.lead_id);
+      const { config } = tryPickMailboxForPreview(db, secrets, {
+        projectId: p.id,
+        brandId: leadEffectiveBrandId(db, lead),
+        accountId: req.user.id,
+        accountRole: req.user.role,
+        kind: 'outreach',
+        nowMs: Date.now(),
+      });
       const step = stepForVariant(f.steps[input.step], input.variant);
       const built = compose(step, lead, config, config.from_name || req.user.name, 'preview');
       res.json({
@@ -1663,8 +1691,9 @@ export function createFunnels(options: {
             `SELECT DISTINCT e.project_id FROM funnel_enrollments e
             JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
-            AND NOT EXISTS (SELECT 1 FROM project_mailboxes m
-              WHERE m.project_id=e.project_id AND m.imap_enabled=1 AND m.last_error<>'')`,
+            AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
+              AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''
+              AND NOT (m.imap_enabled=1 AND m.imap_last_error<>''))`,
           )
           .all(time) as Array<{ project_id: number }>;
         const ready = due
@@ -1737,13 +1766,22 @@ export function createFunnels(options: {
                 'CONTACT_CHANGED',
                 'This person’s email address changed after they joined, so the sequence stopped. Add them again to use the new address.',
               );
-            return { f, lead: addressedTo(lead, contact) };
+            return { account, f, lead: addressedTo(lead, contact) };
           }
           if (recipientKey(lead.contact_email) !== job.recipient) throw changed();
-          return { f, lead };
+          return { account, f, lead };
         };
-        const { f, lead } = verify();
-        const config = getEmailConfig(db, secrets, job.project_id);
+        const { account, f, lead } = verify();
+        const picked = pickMailbox(db, secrets, {
+          projectId: job.project_id,
+          brandId: leadEffectiveBrandId(db, lead),
+          accountId: account.id,
+          accountRole: account.role,
+          kind: 'outreach',
+          pinnedMailboxId: job.mailbox_id ?? undefined,
+          nowMs: time,
+        });
+        const config = picked.config;
         if (!publicOrigin.startsWith('https://') || !config.copy_to)
           throw new HttpError(409, 'Public origin or copy address is missing.');
         const rawStep = f.steps[job.next_step];
@@ -1787,6 +1825,8 @@ export function createFunnels(options: {
             projectId: job.project_id,
             leadId: job.lead_id,
             actor: job.created_by,
+            sentByAccountId: job.account_id,
+            kind: 'outreach',
             config,
             to: sendTo,
             subject: built.subject,
@@ -1814,7 +1854,7 @@ export function createFunnels(options: {
         // A time the author picked for this follow-up wins over the funnel's own delay.
         const chosen = parseSchedule(job.schedule_json)[next];
         db.prepare(
-          `UPDATE funnel_enrollments SET next_step=?,status=?,next_send_at=?,updated_at=?
+          `UPDATE funnel_enrollments SET next_step=?,status=?,next_send_at=?,mailbox_id=COALESCE(mailbox_id,?),updated_at=?
           WHERE id=? AND project_id=? AND status='SENDING'`,
         ).run(
           next,
@@ -1826,6 +1866,7 @@ export function createFunnels(options: {
               f.steps[next]?.send_time,
               { skipWeekends: f.skip_weekends, country: lead.country },
             ),
+          picked.mailbox_id,
           now(),
           job.id,
           job.project_id,
