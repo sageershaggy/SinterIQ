@@ -43,7 +43,9 @@ export default function Calls({
   notify: (text: string) => void;
 }) {
   const datesId = useId();
-  const [assignee, setAssignee] = useState(user.role === 'admin' ? 'all' : 'me');
+  const [assignee, setAssignee] = useState(
+    user.role === 'admin' || user.role === 'sales' ? 'all' : 'me',
+  );
   const [queue, setQueue] = useState<CallQueue | null>(null),
     [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
     [assigningId, setAssigningId] = useState<number | null>(null),
@@ -79,6 +81,10 @@ export default function Calls({
   }, [project.id, assignee, refresh]);
 
   useEffect(() => {
+    if (user.role === 'sales') {
+      setWarmLeads([]);
+      return;
+    }
     let cancelled = false;
     setWarmLeads([]);
     api<{ leads: WarmEmailLead[] }>('/projects/' + project.id + '/calls/warm-leads')
@@ -91,7 +97,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, refresh]);
+  }, [project.id, refresh, user.role]);
 
   async function assignWarmLead(lead: WarmEmailLead) {
     setAssigningId(lead.lead_id);

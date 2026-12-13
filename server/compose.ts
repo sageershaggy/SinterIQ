@@ -500,6 +500,11 @@ export function installCompose(
           .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
           .get(req.user.id) as User | undefined;
         if (!account) throw new HttpError(409, 'Your account is no longer active.');
+        if (account.role === 'sales')
+          throw new HttpError(
+            409,
+            'The person who started this sequence can no longer send outreach.',
+          );
         getProject(db, project.id, account);
         const current = getLead(db, project, lead.id);
         if (current.revision !== lead.revision)

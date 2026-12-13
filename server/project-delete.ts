@@ -1,10 +1,8 @@
-import Database from 'better-sqlite3';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, type DB } from './database';
+import { snapshotDatabase } from './snapshot';
 import { HttpError, positiveId } from './validation';
 import type { Project, User } from '../shared/types';
 import type { ProjectDeletionResult, ProjectDeletionSummary } from '../shared/project-deletion';
@@ -190,27 +188,12 @@ export function installProjectDeletion(
 
   /** A consistent copy of the whole database, read back before anything is deleted. */
   function snapshot(project: Project) {
-    const directory = path.join(dataDir, 'backups');
-    const stamp = new Date()
-      .toISOString()
-      .replace(/[-:]/g, '')
-      .replace(/\.(\d+)Z$/, '$1Z');
-    const name = 'before-delete-project-' + project.id + '-' + stamp + '.db';
-    const target = path.join(directory, name);
     try {
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      db.prepare('VACUUM INTO ?').run(target);
-      fs.chmodSync(target, 0o600);
-      const copy = new Database(target, { readonly: true, fileMustExist: true });
-      try {
-        const check = copy.pragma('quick_check', { simple: true });
-        const kept = copy.prepare('SELECT 1 FROM projects WHERE id=?').get(project.id);
-        if (check !== 'ok' || !kept) throw new Error('SnapshotUnreadable');
-      } finally {
-        copy.close();
-      }
+      return snapshotDatabase(db, dataDir, 'before-delete-project-' + project.id, (copy) => {
+        if (!copy.prepare('SELECT 1 FROM projects WHERE id=?').get(project.id))
+          throw new Error('SnapshotUnreadable');
+      });
     } catch (error) {
-      fs.rmSync(target, { force: true });
       console.error(
         '[projects] Safety snapshot failed:',
         (error as { code?: string })?.code || (error as Error)?.message || 'UnknownError',
@@ -220,7 +203,6 @@ export function installProjectDeletion(
         'A safety snapshot of the database could not be written, so nothing was deleted. Check the free space in the data directory and retry.',
       );
     }
-    return 'backups/' + name;
   }
 
   function remove(project: Project, actor: string, snapshotPath: string) {

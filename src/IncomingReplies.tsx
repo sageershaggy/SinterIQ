@@ -178,7 +178,15 @@ export function ReplyForm({
   );
 }
 
-export function IncomingReplies({ base, onSent }: { base: string; onSent: () => void }) {
+export function IncomingReplies({
+  base,
+  onSent,
+  readOnly = false,
+}: {
+  base: string;
+  onSent: () => void;
+  readOnly?: boolean;
+}) {
   const [messages, setMessages] = useState<IncomingMessage[]>([]),
     [error, setError] = useState('');
   const [loading, setLoading] = useState(true),
@@ -262,25 +270,27 @@ export function IncomingReplies({ base, onSent }: { base: string; onSent: () => 
             ) : (
               <span className="muted">Not classified yet.</span>
             )}
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={analyzingId === message.id}
-              onClick={() => void classify(message.id)}
-            >
-              {analyzingId === message.id ? (
-                <Spinner text="Classifying…" />
-              ) : (
-                <>
-                  <Sparkles size={13} />
-                  {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
-                </>
-              )}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={analyzingId === message.id}
+                onClick={() => void classify(message.id)}
+              >
+                {analyzingId === message.id ? (
+                  <Spinner text="Classifying…" />
+                ) : (
+                  <>
+                    <Sparkles size={13} />
+                    {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
+                  </>
+                )}
+              </button>
+            )}
           </div>
           <p className="preserve-text">{message.body}</p>
           {message.notice && <p className="muted">{message.notice}</p>}
-          <ReplyForm base={base} message={message} onSent={onSent} />
+          {!readOnly && <ReplyForm base={base} message={message} onSent={onSent} />}
         </details>
       ))}
       {more && (

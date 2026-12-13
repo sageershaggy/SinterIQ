@@ -1,3 +1,5 @@
+import type { Role } from './roles';
+
 export type View =
   | 'projects'
   | 'overview'
@@ -19,6 +21,7 @@ export interface NavChildItem {
   id: ProjectChildView;
   label: string;
   adminOnly?: boolean;
+  roles?: readonly Role[];
   badge?: 'review' | 'signals-new';
 }
 
@@ -34,8 +37,8 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Prospecting',
     items: [
       { id: 'leads', label: 'Lead research' },
-      { id: 'review', label: 'Review queue', badge: 'review' },
-      { id: 'signals', label: 'Signals', badge: 'signals-new' },
+      { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
+      { id: 'signals', label: 'Signals', badge: 'signals-new', roles: ['admin', 'researcher'] },
     ],
   },
   {
@@ -43,16 +46,16 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Outreach',
     items: [
       { id: 'calls', label: 'Calls' },
-      { id: 'funnels', label: 'Email funnels' },
-      { id: 'mailbox', label: 'Mailbox', adminOnly: true },
+      { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
+      { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     ],
   },
   {
     id: 'knowledge',
     label: 'Knowledge',
     items: [
-      { id: 'training', label: 'Training library' },
-      { id: 'activity', label: 'Research history' },
+      { id: 'training', label: 'Training library', roles: ['admin', 'researcher'] },
+      { id: 'activity', label: 'Research history', roles: ['admin', 'researcher'] },
     ],
   },
 ];
@@ -63,11 +66,20 @@ export const defaultNavGroupState: Record<NavGroupId, boolean> = {
   knowledge: true,
 };
 
-export function visibleNavGroups(role: 'admin' | 'researcher'): NavGroup[] {
-  return projectNavGroups.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => !item.adminOnly || role === 'admin'),
-  }));
+export function visibleNavGroups(role: Role): NavGroup[] {
+  return projectNavGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) => (!item.adminOnly || role === 'admin') && (!item.roles || item.roles.includes(role)),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+export function isProjectViewVisible(view: View, role: Role): boolean {
+  if (view === 'projects' || view === 'settings' || view === 'overview') return true;
+  return visibleNavGroups(role).some((group) => group.items.some((item) => item.id === view));
 }
 
 export function groupForView(view: View): NavGroupId | null {
@@ -126,10 +138,11 @@ const projectScopedViews = new Set<View>([
 export function switchProjectHash(
   nextProjectId: number,
   currentView: View,
-  role: 'admin' | 'researcher',
+  role: Role,
 ): string {
-  if (!projectScopedViews.has(currentView)) return `projects/${nextProjectId}/overview`;
-  if (currentView === 'mailbox' && role !== 'admin') return `projects/${nextProjectId}/overview`;
+  const fallback = role === 'sales' ? 'leads' : 'overview';
+  if (!projectScopedViews.has(currentView)) return `projects/${nextProjectId}/${fallback}`;
+  if (!isProjectViewVisible(currentView, role)) return `projects/${nextProjectId}/${fallback}`;
   return `projects/${nextProjectId}/${currentView}`;
 }
 

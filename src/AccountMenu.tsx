@@ -6,6 +6,7 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
 } from 'lucide-react';
+import { roleLabels } from '../shared/roles';
 import type { User } from '../shared/types';
 import './AccountMenu.css';
 
@@ -41,7 +42,7 @@ export function AccountMenu({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const role = user.role === 'admin' ? 'Administrator' : 'Researcher';
+  const role = roleLabels[user.role];
   useEffect(() => {
     if (!open) return;
     const items = () => [

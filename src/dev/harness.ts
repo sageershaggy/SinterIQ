@@ -11,6 +11,7 @@
  * Development only — see harness.html. Nothing here is imported by the production entry.
  */
 import { harnessAssignees, leadFacets, leadsPage } from './lead-fixtures';
+import { roles, type Role } from '../../shared/roles';
 import { callStage } from '../../shared/calls';
 import type { CallOutcome } from '../../shared/types';
 import { shellRoutes } from './shell-fixtures';
@@ -706,8 +707,17 @@ const library = flags.has('many-projects')
       },
     ]
   : [project];
+const requestedRole = new URLSearchParams(location.search).get('role');
+const harnessRole: Role = roles.includes(requestedRole as Role)
+  ? (requestedRole as Role)
+  : 'admin';
 const signedInAs = {
-  user: { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' },
+  user:
+    harnessRole === 'sales'
+      ? { id: 5, username: 'omar', name: 'Omar Al Hashimi', role: 'sales' as const }
+      : harnessRole === 'researcher'
+        ? { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher' as const }
+        : { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' as const },
   csrf_token: 'harness',
   setup_required: false,
 };

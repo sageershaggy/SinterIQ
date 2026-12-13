@@ -426,6 +426,7 @@ export function createQualificationJobs(deps: {
       .prepare('SELECT id,username,name,role,active FROM accounts WHERE id=?')
       .get(job.created_by_id) as (User & { active: number }) | undefined;
     if (!starter?.active) return job.created_by + ' can no longer sign in.';
+    if (starter.role === 'sales') return job.created_by + ' can no longer run qualifications.';
     try {
       deps.getProject(db, job.project_id, starter);
     } catch {
@@ -725,7 +726,9 @@ export function createQualificationJobs(deps: {
       outcomes: outcomes(job.id),
       failures,
       can_stop:
-        job.status === 'RUNNING' && (viewer.role === 'admin' || viewer.id === job.created_by_id),
+        job.status === 'RUNNING' &&
+        viewer.role !== 'sales' &&
+        (viewer.role === 'admin' || viewer.id === job.created_by_id),
     };
   }
   function state(project: Project, viewer: User): QualificationJobState {

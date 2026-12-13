@@ -1680,6 +1680,11 @@ export function createFunnels(options: {
             .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
             .get(job.account_id) as User | undefined;
           if (!account) throw new HttpError(409, 'The enrolling account is inactive.');
+          if (account.role === 'sales')
+            throw new HttpError(
+              409,
+              'The person who started this sequence can no longer send outreach.',
+            );
           const p = getProject(db, job.project_id, account);
           const f = getFunnel(p.id, job.funnel_id);
           const current = db

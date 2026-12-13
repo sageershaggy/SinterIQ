@@ -39,6 +39,7 @@ export function LeadStatus({
   lead,
   onSaved,
   onDecided,
+  canDecide = true,
 }: {
   /** The lead's API path, /projects/:id/leads/:id. */
   base: string;
@@ -48,6 +49,8 @@ export function LeadStatus({
   onSaved: (crm: LeadCrm) => void;
   /** The qualification was set by hand; the lead needs re-reading. */
   onDecided?: (decision: HandDecision) => void;
+  /** Sales cannot change qualification status (POST /leads/decision). */
+  canDecide?: boolean;
 }) {
   const id = useId();
   const status = lead.pipeline_status || defaultPipelineStatus;
@@ -129,14 +132,16 @@ export function LeadStatus({
               </option>
             ))}
           </optgroup>
-          <optgroup label="Set the qualification">
-            {handDecisions.map((item) => (
-              <option key={item.value} value={item.value} disabled={lead.status === item.value}>
-                {item.label}
-                {lead.status === item.value ? ' (already)' : ''}
-              </option>
-            ))}
-          </optgroup>
+          {canDecide && (
+            <optgroup label="Set the qualification">
+              {handDecisions.map((item) => (
+                <option key={item.value} value={item.value} disabled={lead.status === item.value}>
+                  {item.label}
+                  {lead.status === item.value ? ' (already)' : ''}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <button
           type="button"

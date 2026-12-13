@@ -1,3 +1,5 @@
+import type { Role } from './roles';
+
 export type Decision = 'QUALIFIED' | 'NOT_A_TARGET' | 'NEEDS_REVIEW';
 /**
  * A lead's qualification as the record holds it. Decision is what an AI run may return and
@@ -33,7 +35,7 @@ export interface User {
   id: number;
   username: string;
   name: string;
-  role: 'admin' | 'researcher';
+  role: Role;
 }
 export type AccountStatus = 'invited' | 'active' | 'revoked' | 'removed';
 export interface Account extends User {
