@@ -584,7 +584,7 @@ test('4. Duplicate of an existing criterion is listed in skipped and added once'
   }
 });
 
-test('5. Roles: researcher & sales 403 on approve, impact, rubric PUT and publish; admin 200; outsider researcher 404', async () => {
+test('5. Roles: BDA can edit and publish but cannot approve or read impact, Sales denied; admin 200; outsider researcher 404', async () => {
   const f = await createFixture();
   try {
     const p = await f.getProject();
@@ -594,7 +594,7 @@ test('5. Roles: researcher & sales 403 on approve, impact, rubric PUT and publis
       rule_text: 'The company works in the biotech industry.',
     });
 
-    // Assigned researcher -> 403 on approve, impact, rubric PUT, publish.
+    // Assigned researcher cannot approve batches or read impact.
     assert.equal(
       (
         await f.bda.call('post', `/projects/${p.id}/training/suggestions/approve`, {
@@ -605,24 +605,6 @@ test('5. Roles: researcher & sales 403 on approve, impact, rubric PUT and publis
       403,
     );
     assert.equal((await f.bda.call('get', `/projects/${p.id}/training/impact`)).status, 403);
-    assert.equal(
-      (
-        await f.bda.call('put', `/projects/${p.id}/training/rubric`, {
-          revision: p.revision,
-          rubric: p.rubric,
-        })
-      ).status,
-      403,
-    );
-    assert.equal(
-      (
-        await f.bda.call('post', `/projects/${p.id}/training/publish`, {
-          revision: p.revision,
-        })
-      ).status,
-      403,
-    );
-
     // Sales -> 403 on approve, impact, rubric PUT, publish.
     assert.equal(
       (
@@ -728,6 +710,19 @@ test('5. Roles: researcher & sales 403 on approve, impact, rubric PUT and publis
       revision: appRes.body.project.revision,
     });
     assert.equal(pubRes.status, 200, pubRes.text);
+
+    const live = await f.getProject();
+    const draft = await f.bda.call('put', '/projects/' + p.id + '/training/rubric', {
+      revision: live.revision,
+      rubric: { ...live.rubric, criteria: [...live.rubric.criteria, 'Provides cloud services.'] },
+    });
+    assert.equal(draft.status, 200, draft.text);
+    assert.equal(draft.body.revision, live.revision + 1);
+    const published = await f.bda.call('post', '/projects/' + p.id + '/training/publish', {
+      revision: draft.body.revision,
+    });
+    assert.equal(published.status, 200, published.text);
+    assert.equal(published.body.active_version, live.active_version! + 1);
   } finally {
     cleanup(f.dir, f.db);
   }

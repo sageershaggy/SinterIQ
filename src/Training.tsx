@@ -107,7 +107,8 @@ export default function Training({
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const isManager = user.role === 'admin';
-  const canEditRules = isManager && !readOnly;
+  const canPublish = isManager || user.role === 'researcher';
+  const canEditRules = canPublish && !readOnly;
   const nextVersion = (project.active_version || 0) + 1;
   const base = '/projects/' + project.id;
   const [sources, setSources] = useState<Source[]>([]),
@@ -299,6 +300,7 @@ export default function Training({
 
   async function openPublishDialog() {
     setPublishOpen(true);
+    if (!isManager) return;
     setImpactLoading(true);
     setImpact(null);
     setImpactError('');
@@ -390,9 +392,9 @@ export default function Training({
               ? 'Published · v' + project.active_version
               : 'Draft · revision ' + project.revision}
           </Badge>
-          {isManager && (
+          {canPublish && (
             <>
-              {ready && !dirty && (
+              {isManager && ready && !dirty && (
                 <span className="muted training-draft-hint">
                   Approve a suggestion to draft version {nextVersion}
                 </span>
@@ -881,13 +883,13 @@ export default function Training({
             </label>
             <div className="rubric-footer">
               <span className="fine-print">
-                {!isManager
-                  ? 'Only a Manager can edit and publish training rules.'
+                {!canPublish
+                  ? 'Managers and BDAs can edit and publish training rules.'
                   : dirty
                     ? 'You have unsaved draft changes.'
                     : 'Draft saved.'}
               </span>
-              {isManager && (
+              {canPublish && (
                 <button
                   className="button secondary"
                   disabled={readOnly || !!busy || !dirty}
@@ -912,9 +914,9 @@ export default function Training({
                 <strong>Training v{project.active_version} is live</strong>
                 <p>
                   Every qualification runs against this version.
-                  {isManager
+                  {canPublish
                     ? ' Edit the rules and save to prepare the next one.'
-                    : ' Only a Manager can edit and publish training rules.'}
+                    : ' Managers and BDAs can edit and publish training rules.'}
                 </p>
                 {/* Leads judged on an earlier version, and the job that brings them onto this one. */}
                 <QualificationJob
@@ -931,8 +933,8 @@ export default function Training({
               <div>
                 <strong>{ready ? 'Unsaved changes' : 'Approve this training version'}</strong>
                 <p>
-                  {!isManager
-                    ? 'Only a Manager can edit and publish training rules.'
+                  {!canPublish
+                    ? 'Managers and BDAs can edit and publish training rules.'
                     : ready
                       ? 'Save your changes to start a new version, then review and publish it.'
                       : dirty
@@ -941,7 +943,7 @@ export default function Training({
                           'Confirm that the sources and rules reflect how this project should qualify leads.'}
                 </p>
               </div>
-              {isManager && !ready && openQuestions > 0 && (
+              {canPublish && !ready && openQuestions > 0 && (
                 <button
                   className="button secondary"
                   type="button"
@@ -959,7 +961,7 @@ export default function Training({
                   )}
                 </button>
               )}
-              {isManager && (
+              {canPublish && (
                 <button
                   type="button"
                   className="button primary"
@@ -1122,7 +1124,9 @@ export default function Training({
           onClose={() => busy !== 'publish' && setPublishOpen(false)}
         >
           <div className="form-stack">
-            {impactLoading ? (
+            {!isManager ? (
+              <p>Publish these rules for future checks? Existing results will need requalification.</p>
+            ) : impactLoading ? (
               <Spinner text="Checking impact…" />
             ) : impactError ? (
               <Alert>{impactError}</Alert>

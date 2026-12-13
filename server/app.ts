@@ -1544,7 +1544,6 @@ export function createApp(options: {
   });
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
     assertRevision(project.revision, req.body.revision);
     const rubric = rubricSchema.parse(req.body.rubric);
     db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
@@ -1611,7 +1610,6 @@ export function createApp(options: {
   });
   app.post('/api/projects/:projectId/training/publish', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
     assertRevision(project.revision, req.body.revision);
     const snapshot = trainingSnapshot(db, project);
     rubricSchema.parse(snapshot.rubric);
