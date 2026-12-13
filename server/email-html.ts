@@ -18,6 +18,9 @@ import {
   type MergeContext,
 } from './email-blocks';
 import type { OutgoingFile } from './outreach';
+import { unfilledPlaceholdersInNodes } from '../shared/first-email-guards';
+
+export { unfilledPlaceholdersInNodes };
 
 /**
  * Renders an email written in the rich-text editor. The body is parsed through the shared
@@ -176,41 +179,6 @@ export function renderHtmlEmail(
     inline: [...inline.values()],
     nodes,
   };
-}
-
-const blockTags = new Set<EmailTag>(['p', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote']);
-
-/** Checks parsed text nodes and image descriptions only, never raw HTML markup. */
-export function unfilledPlaceholdersInNodes(nodes: EmailNode[]): string[] {
-  const chunks: string[] = [];
-  const inlineText = (list: EmailNode[]): string =>
-    list
-      .map((node) => {
-        if (node.type === 'text') return node.text.replace(/\u00a0/g, ' ');
-        if (node.tag === 'br') return '\n';
-        if (node.tag === 'img') return node.alt ? '\n' + node.alt + '\n' : '\n';
-        return inlineText(node.children);
-      })
-      .join('');
-  const walk = (list: EmailNode[]) => {
-    let inlineBuf: EmailNode[] = [];
-    const flush = () => {
-      if (!inlineBuf.length) return;
-      chunks.push(inlineText(inlineBuf));
-      inlineBuf = [];
-    };
-    for (const node of list) {
-      if (node.type === 'element' && blockTags.has(node.tag)) {
-        flush();
-        walk(node.children);
-      } else {
-        inlineBuf.push(node);
-      }
-    }
-    flush();
-  };
-  walk(nodes);
-  return unfilledPlaceholders(chunks.join('\n'));
 }
 
 /** Pre-send advice for a rich-text email; unresolved merge fields also block delivery. */

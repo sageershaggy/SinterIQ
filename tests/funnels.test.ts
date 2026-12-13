@@ -1231,8 +1231,9 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
     assert.match(silent.text, /Write the message, or design it with blocks/);
 
     const designed = await f.funnel([
+      steps[0],
       {
-        delay_days: 0,
+        delay_days: 1,
         subject: 'Bearings for {{company}}',
         body: '',
         blocks: [
@@ -1255,7 +1256,7 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
     const preview = await f.req(
       'post',
       `/projects/${f.project.id}/funnels/${designed.id}/preview`,
-      { lead_id: lead.id, step: 0 },
+      { lead_id: lead.id, step: 1 },
     );
     assert.equal(preview.status, 200, preview.text);
     assert.match(preview.body.html, /<table/);
@@ -1268,7 +1269,10 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
 
     assert.equal((await f.status(designed, 'ACTIVE')).status, 200);
     assert.equal((await f.enroll(designed, lead)).status, 201);
-    await f.worker.tick(Date.now() + 10);
+    const t0 = Date.now() + 10;
+    await f.worker.tick(t0);
+    const [afterStep0] = await f.queue(designed);
+    await f.worker.tick(afterStep0.next_send_at + 60_000);
     const sent = f.messages.at(-1)!;
     assert.match(String(sent.html), /<table/);
     assert.doesNotMatch(String(sent.html), /\{\{/);
@@ -1277,8 +1281,9 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
 
     // A designed step is held to the same merge-field rule as a written one.
     const unresolved = await f.funnel([
+      steps[0],
       {
-        delay_days: 0,
+        delay_days: 1,
         subject: 'A note for {{company}}',
         body: '',
         blocks: [{ type: 'text', text: 'Hello {{contact_first_name}},', align: 'left' }],
@@ -1445,25 +1450,28 @@ test('funnel counts follow each sequence once through sent, opened, replied, fol
       sent.map((message) => message.to),
       ['opener@pumps.example', 'replier@pumps.example', 'quiet@pumps.example'],
     );
+    // Step 0 is the first email and carries no open pixel.
+    assert.equal(openToken(sent[0].html), undefined);
+    const replied = await f.req('post', `${f.base}/leads/${replier.id}/outreach-events`, {
+      outcome: 'REPLIED',
+      notes: 'They asked for a call next week.',
+    });
+    assert.equal(replied.status, 201, replied.text);
+    // The opener's follow-up is due first and carries the open pixel.
+    const due = (await f.queue(funnel)).find((row) => row.lead_id === opener.id)!.next_send_at;
+    await f.worker.tick(Math.max(due, start + 4 * 60_000));
+    assert.equal(sent.length, 4);
+    assert.equal(sent[3].to, 'opener@pumps.example');
+    assert.equal(sent[3].subject, 'Following up');
     // Opened twice is still one sequence opened.
-    const token = openToken(sent[0].html)!;
+    const token = openToken(sent[3].html)!;
+    assert.ok(token);
     for (let i = 0; i < 2; i++) {
       const image = await request(f.app)
         .get('/e/o/' + token + '.gif')
         .set('Host', f.host);
       assert.equal(image.status, 200);
     }
-    const replied = await f.req('post', `${f.base}/leads/${replier.id}/outreach-events`, {
-      outcome: 'REPLIED',
-      notes: 'They asked for a call next week.',
-    });
-    assert.equal(replied.status, 201, replied.text);
-    // The opener's follow-up is due first.
-    const due = (await f.queue(funnel)).find((row) => row.lead_id === opener.id)!.next_send_at;
-    await f.worker.tick(Math.max(due, start + 4 * 60_000));
-    assert.equal(sent.length, 4);
-    assert.equal(sent[3].to, 'opener@pumps.example');
-    assert.equal(sent[3].subject, 'Following up');
     // In the funnel, nothing sent yet.
     const late = await f.lead('late@pumps.example');
     assert.equal((await f.enroll(funnel, late)).status, 201);
@@ -1570,17 +1578,28 @@ test('the open image answers every request alike, needs no session and counts on
     const funnel = await f.funnel();
     await f.enroll(funnel, lead);
     await f.status(funnel, 'ACTIVE');
-    await f.worker.tick(Date.now() + 100);
+    const start = Date.now() + 100;
+    await f.worker.tick(start);
     const other = await f.prepare('Valve Research');
     await f.mailbox('owner@example.com', other);
     const buyer = await f.lead('buyer@valves.example', other);
     const otherFunnel = await f.funnel(steps, other);
     await f.enroll(otherFunnel, buyer);
     await f.status(otherFunnel, 'ACTIVE');
-    await f.worker.tick(Date.now() + 200);
+    await f.worker.tick(start + 100);
     assert.equal(f.messages.length, 2);
-    const token = openToken(f.messages[0].html)!;
-    const otherToken = openToken(f.messages[1].html)!;
+    // First emails carry no open pixel; follow-up steps do.
+    assert.equal(openToken(f.messages[0].html), undefined);
+    assert.equal(openToken(f.messages[1].html), undefined);
+    const followUpDue = Math.max(
+      (await f.queue(funnel))[0].next_send_at,
+      (await f.queue(otherFunnel))[0].next_send_at,
+    );
+    await f.worker.tick(followUpDue + 60_000);
+    await f.worker.tick(followUpDue + 120_000);
+    assert.equal(f.messages.length, 4);
+    const token = openToken(f.messages.find((m) => m.to === lead.contact_email && m.subject === 'Following up')!.html)!;
+    const otherToken = openToken(f.messages.find((m) => m.to === 'buyer@valves.example' && m.subject === 'Following up')!.html)!;
     assert.ok(token && otherToken && token !== otherToken);
     // Only the token's hash is kept, and nothing about whoever loads the image.
     const columns = (
@@ -1672,7 +1691,10 @@ test('the open image is rate-limited per address and still answers the same way'
     await f.enroll(funnel, lead);
     await f.status(funnel, 'ACTIVE');
     await f.worker.tick(Date.now() + 100);
-    const token = openToken(f.messages[0].html)!;
+    assert.equal(openToken(f.messages[0].html), undefined);
+    const due = (await f.queue(funnel))[0].next_send_at;
+    await f.worker.tick(due + 60_000);
+    const token = openToken(f.messages[1].html)!;
     for (let i = 0; i < 125; i++) {
       const answer = await request(f.app)
         .get('/e/o/' + token + '.gif')
@@ -1714,8 +1736,22 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     const start = Date.now() + 100;
     await f.worker.tick(start);
     await f.worker.tick(start + 60_000);
-    const toA = f.messages.find((message) => message.to === 'a@pumps.example')!;
-    const toB = f.messages.find((message) => message.to === 'b@pumps.example')!;
+    const firstA = f.messages.find((message) => message.to === 'a@pumps.example')!;
+    const firstB = f.messages.find((message) => message.to === 'b@pumps.example')!;
+    // First emails never carry the open pixel, even when track_opens is on.
+    assert.doesNotMatch(String(firstA.html), /\/e\/o\//);
+    assert.doesNotMatch(String(firstB.html), /\/e\/o\//);
+    const tokens = () =>
+      (f.db.prepare('SELECT COUNT(*) n FROM funnel_message_opens').get() as { n: number }).n;
+    assert.equal(tokens(), 0);
+    // Follow-up step 1 carries the pixel when track_opens is on, and omits it when off.
+    const dueA = (await f.queue(counted))[0].next_send_at;
+    const dueB = (await f.queue(uncounted))[0].next_send_at;
+    const step1Time = Math.max(dueA, dueB) + 60_000;
+    await f.worker.tick(step1Time);
+    await f.worker.tick(step1Time + 60_000);
+    const toA = f.messages.filter((message) => message.to === 'a@pumps.example')[1]!;
+    const toB = f.messages.filter((message) => message.to === 'b@pumps.example')[1]!;
     const html = String(toA.html);
     assert.equal(html.match(/\/e\/o\//g)?.length, 1);
     assert.match(
@@ -1725,8 +1761,6 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     assert.ok(html.indexOf('/e/o/') < html.lastIndexOf('</body>'));
     assert.doesNotMatch(String(toA.text), /\/e\/o\/|<img/);
     assert.doesNotMatch(String(toB.html), /\/e\/o\//);
-    const tokens = () =>
-      (f.db.prepare('SELECT COUNT(*) n FROM funnel_message_opens').get() as { n: number }).n;
     assert.equal(tokens(), 1);
     // The switch works on a running funnel and changes only the messages still to come.
     const latest = await listed(f, uncounted);
@@ -1742,10 +1776,10 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     });
     assert.equal(nothing.status, 400);
     const due = (await f.queue(uncounted))[0].next_send_at;
-    await f.worker.tick(due);
     await f.worker.tick(due + 60_000);
-    const followUp = f.messages.filter((message) => message.to === 'b@pumps.example')[1];
-    assert.equal(followUp.subject, 'Following up');
+    await f.worker.tick(due + 120_000);
+    const followUp = f.messages.filter((message) => message.to === 'b@pumps.example')[2]!;
+    assert.equal(followUp.subject, 'Final introduction');
     assert.match(String(followUp.html), /\/e\/o\/[a-f0-9]{64}\.gif/);
     assert.doesNotMatch(String(followUp.text), /\/e\/o\//);
     // Individual mail never carries the image.

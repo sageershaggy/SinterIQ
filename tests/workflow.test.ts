@@ -2613,6 +2613,13 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, /Block 1 \(button\) needs a complete/);
     assert.ok(!/\d+\.url/.test(refused.body.error));
+    // First email is plain text; send a short opener so the second email exercises block-designed HTML.
+    const opener = await f.post(leadBase + '/email', {
+      to: 'dana@mailable.com',
+      subject: '{{company}} — quick introduction',
+      body: 'Hello Dana, wanted to introduce our team before sending more details.',
+    });
+    assert.equal(opener.status, 201, JSON.stringify(opener.body));
     // A good send: merge fields resolve in the subject as well as the body.
     const ok = await f.post(leadBase + '/email', {
       to: 'dana@mailable.com',
@@ -2625,8 +2632,8 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
       ],
     });
     assert.equal(ok.status, 201, JSON.stringify(ok.body));
-    assert.equal(sent.length, 1);
-    const message = sent[0];
+    assert.equal(sent.length, 2);
+    const message = sent[1];
     // The subject is the most visible place an unresolved field would surface.
     assert.equal(message.subject, 'Mailable Pumps Ltd — a question about bearings');
     assert.ok(!message.subject.includes('{{'));

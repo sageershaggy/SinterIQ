@@ -329,13 +329,25 @@ test('Track 4 A/B funnels: validation, HTML sanitization, admin-only, merge-fiel
     assert.equal(byTo.get('three@gamma3.example')?.subject, 'Variant A for Gamma Three GmbH');
     assert.equal(byTo.get('four@delta4.example')?.subject, 'Variant B for Delta Four GmbH');
 
-    // 8. Simulate opens & replies:
+    // 8. Step 0 (first email) carries no open pixel; deliver step 1 follow-ups so open tracking applies.
+    assert.equal(byTo.get('one@alpha1.example')!.html!.match(/\/e\/o\//), null);
+    const afterStep0 = (await admin.req('get', `${base}/${funnel.id}/enrollments`)).body
+      .enrollments as Enrollment[];
+    let tFollow = Math.max(...afterStep0.map((e) => e.next_send_at)) + 2 * 60_000;
+    for (let i = 0; i < 4; i++) {
+      await instance.funnels.tick(tFollow);
+      tFollow += 2 * 60_000;
+    }
+    assert.equal(sentMessages.length, 8);
+    const followByTo = new Map(sentMessages.slice(4).map((m) => [m.to, m]));
+
+    // Simulate opens & replies:
     // Variant A (l1, l3): 1 open (l1), 0 replies -> open_rate 0.5, reply_rate 0
     // Variant B (l2, l4): 2 opens (l2, l4), 1 reply (l2) -> open_rate 1.0, reply_rate 0.5
-    const l1Open = byTo.get('one@alpha1.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
-    const l2Open = byTo.get('two@beta2.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
-    const l4Open = byTo.get('four@delta4.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
-    assert.ok(l1Open && l2Open && l4Open, 'Expected open pixel URLs in sent HTML');
+    const l1Open = followByTo.get('one@alpha1.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
+    const l2Open = followByTo.get('two@beta2.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
+    const l4Open = followByTo.get('four@delta4.example')!.html!.match(/\/e\/o\/([a-f0-9]+)\.gif/);
+    assert.ok(l1Open && l2Open && l4Open, 'Expected open pixel URLs in follow-up HTML');
 
     for (const token of [l1Open[1], l2Open[1], l4Open[1]]) {
       const gif = await request(instance.app).get(`/e/o/${token}.gif`).set('Host', host);

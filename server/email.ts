@@ -492,6 +492,7 @@ export function draftFor(
     siteHealthIssue?: string;
     signalQuote?: string;
     bookingLink?: string;
+    first?: boolean;
   },
 ) {
   const greeting = lead.contact_name ? 'Hello ' + lead.contact_name.split(' ')[0] : 'Hello';
@@ -499,7 +500,7 @@ export function draftFor(
   const signalQuote = extra?.signalQuote?.trim() || '';
   const siteHealthIssue = extra?.siteHealthIssue?.trim() || '';
   const bestService = extra?.bestService?.trim() || '';
-  const bookingLink = extra?.bookingLink?.trim() || '';
+  const bookingLink = extra?.first ? '' : extra?.bookingLink?.trim() || '';
 
   const paragraphs: string[] = [];
   if (signalQuote) {

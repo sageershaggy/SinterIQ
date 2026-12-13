@@ -69,9 +69,21 @@ import {
   type FunnelStatusFilter,
   type FunnelType,
 } from '../shared/funnel-filters';
-import { blocksToHtml, htmlToText, mergeFieldsIn, textToHtml } from '../shared/email-html';
+import {
+  blocksToHtml,
+  htmlToText,
+  mergeFieldsIn,
+  parseEmailHtml,
+  textToHtml,
+} from '../shared/email-html';
+import {
+  countImagesInNodes,
+  countWords,
+  firstEmailProblems,
+} from '../shared/first-email-guards';
 import { api, json, label, date } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
+import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
 import { Alert, Badge, Empty, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
@@ -1631,6 +1643,49 @@ function FunnelEditor({
               </fieldset>
             );
           }
+          const step1Guard =
+            i === 0
+              ? (() => {
+                  const plain = htmlToText(step.html);
+                  const nodes = parseEmailHtml(step.html, { projectId });
+                  return {
+                    wordCount: countWords(plain),
+                    problems: firstEmailProblems(
+                      {
+                        subject: step.subject,
+                        text: plain,
+                        html: step.html,
+                        attachments: step.attachments.length,
+                        inline_images: countImagesInNodes(nodes),
+                        designed: false,
+                      },
+                      { allowMergeTags: true },
+                    ),
+                  };
+                })()
+              : null;
+          const step1BGuard =
+            i === 0 && step.ab_enabled && (step.subject_b.trim() || step.html_b.trim())
+              ? (() => {
+                  const htmlB = step.html_b.trim() ? step.html_b : step.html;
+                  const plainB = htmlToText(htmlB);
+                  const nodesB = parseEmailHtml(htmlB, { projectId });
+                  return {
+                    wordCount: countWords(plainB),
+                    problems: firstEmailProblems(
+                      {
+                        subject: step.subject_b.trim() || step.subject,
+                        text: plainB,
+                        html: htmlB,
+                        attachments: step.attachments.length,
+                        inline_images: countImagesInNodes(nodesB),
+                        designed: false,
+                      },
+                      { allowMergeTags: true },
+                    ),
+                  };
+                })()
+              : null;
           return (
             <fieldset className="form-fieldset" key={i}>
               <legend>
@@ -1758,6 +1813,13 @@ function FunnelEditor({
                 mergeFields={mergeFields}
                 onError={setError}
               />
+              {step1Guard && (
+                <FirstEmailChecklist
+                  firstEmail={true}
+                  wordCount={step1Guard.wordCount}
+                  problems={step1Guard.problems}
+                />
+              )}
               <div className="funnel-ab-section">
                 <label className="funnel-ab-toggle">
                   <input
@@ -1792,6 +1854,13 @@ function FunnelEditor({
                       mergeFields={mergeFields}
                       onError={setError}
                     />
+                    {step1BGuard && (
+                      <FirstEmailChecklist
+                        firstEmail={true}
+                        wordCount={step1BGuard.wordCount}
+                        problems={step1BGuard.problems}
+                      />
+                    )}
                   </div>
                 )}
               </div>

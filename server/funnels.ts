@@ -27,6 +27,11 @@ import {
   validateBlocks,
 } from './email-blocks';
 import { renderHtmlEmail, unfilledPlaceholdersInNodes, type ImageLoader } from './email-html';
+import {
+  countImagesInNodes,
+  firstEmailProblems,
+  isFirstEmail,
+} from './first-email-guards';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import {
   assertCanContact,
@@ -44,6 +49,7 @@ import {
   mergeFieldsIn,
   parseEmailHtml,
   sanitizeEmailHtml,
+  serializeEmailHtml,
   textToHtml,
 } from '../shared/email-html';
 import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens';
@@ -363,13 +369,13 @@ const generateFunnelPrompt = [
   'Return strict JSON: {"name": string, "audience": string, "notes": string, "steps": [{"delay_days": integer, "send_time": "HH:mm", "subject": string, "html": string, "subject_b"?: string, "html_b"?: string}]}.',
   'Rules:',
   '- Return the exact number of steps requested in step_count (step 1 has delay_days 0; follow-ups have delay_days >= 1, e.g. 3 and 7).',
-  '- Step 1 must be under 110 words, direct, peer-to-peer, and end with a low-friction question.',
+  '- Step 1 must be under 80 words, plain, no link, direct, peer-to-peer, and end with a low-friction question. For step 1 use only p and br tags, no links, no images, and no {{booking_link}} or {{website}} URLs.',
   '- Follow-up steps must be shorter (< 90 words), add a distinct angle, and close cleanly on the final touch.',
   '- Only use merge fields from the supplied allowed_merge_fields list (written like {{company}}). Never invent new merge fields or use any token absent from allowed_merge_fields.',
-  '- Write {{booking_link}} and {{website}} as plain text inside <p> tags (never inside an <a href="..."> attribute).',
+  '- Write {{booking_link}} and {{website}} as plain text inside <p> tags on follow-up steps only (never on step 1, and never inside an <a href="..."> attribute).',
   '- If greeting_style is "team", greet the company team (e.g. "Hello {{company}} team,") and never use {{contact_first_name}} or {{contact_name}}.',
   '- If include_ab_test is true, provide a meaningfully different subject_b and html_b on step 1 (e.g. curiosity question vs concrete observation).',
-  '- Use only these HTML tags: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
+  '- Use only p and br tags on step 1; on follow-up steps you may use: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
   '- Never invent metrics, case studies, prices, guarantees, or claims not supported by the supplied project context.',
   '- Do not add an unsubscribe footer; the mailer adds that automatically. You may end with a short sign-off using {{sender_name}}.',
   '- "notes" is one or two sentences explaining the sequence strategy and A/B test angle.',
@@ -697,7 +703,46 @@ export function createFunnels(options: {
     });
     assertStepFiles(projectId, stored);
     assertNoStepPlaceholders(projectId, stored);
+    assertFirstStepGuards(projectId, stored);
     return stored;
+  }
+  /** Checks step 1 (when it is an email, plus Variant B if set) as a first-email template. */
+  function assertFirstStepGuards(projectId: number, steps: FunnelStep[]) {
+    const first = steps[0];
+    if (!first || isCallStep(first)) return;
+    const checkVariant = (step: FunnelStep) => {
+      const designed = Boolean(step.blocks?.length && !step.html);
+      const html = step.html ?? null;
+      const nodes = html ? parseEmailHtml(html, { projectId }) : [];
+      const text = html
+        ? emailText(nodes)
+        : step.blocks?.length
+          ? step.blocks
+              .map((b) =>
+                b.type === 'heading' || b.type === 'text' || b.type === 'quote'
+                  ? b.text
+                  : b.type === 'button'
+                    ? b.label + ': ' + b.url
+                    : '',
+              )
+              .filter(Boolean)
+              .join('\n\n')
+          : step.body || '';
+      const err = firstEmailProblems(
+        {
+          subject: step.subject || '',
+          text,
+          html,
+          attachments: step.attachment_ids?.length || 0,
+          inline_images: countImagesInNodes(nodes),
+          designed,
+        },
+        { allowMergeTags: true },
+      ).find((problem) => problem.severity === 'error');
+      if (err) throw new HttpError(400, 'Message 1 — ' + err.message);
+    };
+    checkVariant(first);
+    if (stepHasVariantB(first)) checkVariant(stepForVariant(first, 'B'));
   }
   /** Refuses unfilled placeholder shapes in step templates before merge; {{field}} is allowed. */
   function assertNoStepPlaceholders(projectId: number, steps: FunnelStep[]) {
@@ -826,6 +871,10 @@ export function createFunnels(options: {
         subject: subject.merged,
         body: rendered.text,
         html: rendered.html,
+        bodyHtml: serializeEmailHtml(rendered.nodes),
+        inlineCount: Math.max(rendered.inline.length, countImagesInNodes(rendered.nodes)),
+        attachmentCount: (step.attachment_ids || []).length,
+        designed: false,
         files: [...rendered.inline, ...attachments(rendered.inline.map((file) => file.fileId))],
       };
     }
@@ -858,6 +907,10 @@ export function createFunnels(options: {
         subject: subject.merged,
         body: rendered.text,
         html: rendered.html,
+        bodyHtml: null as string | null,
+        inlineCount: 0,
+        attachmentCount: (step.attachment_ids || []).length,
+        designed: true,
         files: attachments([]),
       };
     }
@@ -878,6 +931,10 @@ export function createFunnels(options: {
       subject: subject.merged,
       body: body.merged,
       html: '',
+      bodyHtml: null as string | null,
+      inlineCount: 0,
+      attachmentCount: (step.attachment_ids || []).length,
+      designed: false,
       files: attachments([]),
     };
   }
@@ -1520,6 +1577,7 @@ export function createFunnels(options: {
           );
         funnelSchema.parse({ name: f.name, audience: f.audience, steps: f.steps });
         assertNoStepPlaceholders(p.id, f.steps);
+        assertFirstStepGuards(p.id, f.steps);
       }
       const trackOpens = input.track_opens ?? f.track_opens;
       db.prepare(
@@ -2022,6 +2080,18 @@ export function createFunnels(options: {
         // a different merged address, so re-check suppression and the three-email limit on
         // the address that will actually leave the mailbox (before outreach reserves a slot).
         assertCanContact(db, sendTo);
+        const firstEmail = isFirstEmail(db, job.project_id, job.lead_id);
+        if (firstEmail) {
+          const guardError = firstEmailProblems({
+            subject: built.subject,
+            text: built.body,
+            html: built.bodyHtml,
+            attachments: built.attachmentCount,
+            inline_images: built.inlineCount,
+            designed: built.designed,
+          }).find((problem) => problem.severity === 'error');
+          if (guardError) throw new HttpError(400, guardError.message);
+        }
         const html =
           built.html ||
           renderEmail({
@@ -2033,9 +2103,10 @@ export function createFunnels(options: {
             includeFooter: false,
           });
         const deliveryKey = 'funnel:' + job.id + ':' + job.next_step;
-        // With "Count opens" on, this one message gets its own image address.
+        // With "Count opens" on, follow-up messages get their own image address.
+        // A first email carries no hidden open-tracking image.
         const open =
-          f.track_opens && html
+          !firstEmail && f.track_opens && html
             ? issueOpenToken(db, publicOrigin, {
                 projectId: job.project_id,
                 leadId: job.lead_id,

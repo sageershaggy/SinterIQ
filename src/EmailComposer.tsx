@@ -32,6 +32,8 @@ import { Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
 import { CampaignPicker } from './CampaignPicker';
+import { FirstEmailChecklist } from './FirstEmailChecklist';
+import type { FirstEmailProblem } from '../shared/first-email-guards';
 import {
   attachmentAccept,
   emailFileLimits,
@@ -164,6 +166,9 @@ export function EmailComposer({
   const [preview, setPreview] = useState(''),
     [warnings, setWarnings] = useState<string[]>([]),
     [missing, setMissing] = useState<string[]>([]),
+    [firstEmail, setFirstEmail] = useState<boolean | null>(null),
+    [wordCount, setWordCount] = useState(0),
+    [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
     [previewPending, setPreviewPending] = useState(false);
   const [device, setDevice] = useState<Device>('desktop');
   const [uploading, setUploading] = useState(false);
@@ -328,24 +333,38 @@ export function EmailComposer({
     return () => clearTimeout(timer);
   }, [documentJson, stage, conflict, offer]);
 
+  const attachmentKey = attachments.map((file) => file.id).join(',');
   // The preview is rendered by the server, so what is shown is what will be delivered.
   useEffect(() => {
     if (stage !== 'edit') return;
     let cancelled = false;
     setPreviewPending(true);
+    const attachmentIds = attachmentKey ? attachmentKey.split(',').map(Number) : [];
     const timer = setTimeout(() => {
-      api<{ html: string; warnings: string[]; missing_merge_fields: string[] }>(
-        base + '/email/preview',
-        {
-          method: 'POST',
-          body: json({ subject: doc.subject, preview_text: doc.preview_text, html: doc.html }),
-        },
-      )
+      api<{
+        html: string;
+        warnings: string[];
+        missing_merge_fields: string[];
+        first_email: boolean;
+        word_count: number;
+        guard_problems: FirstEmailProblem[];
+      }>(base + '/email/preview', {
+        method: 'POST',
+        body: json({
+          subject: doc.subject,
+          preview_text: doc.preview_text,
+          html: doc.html,
+          attachment_ids: attachmentIds,
+        }),
+      })
         .then((result) => {
           if (cancelled) return;
           setPreview(result.html);
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
+          setFirstEmail(Boolean(result.first_email));
+          setWordCount(result.word_count ?? 0);
+          setGuardProblems(result.guard_problems || []);
         })
         .catch((e) => {
           if (!cancelled) setError((e as Error).message);
@@ -358,7 +377,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.subject, doc.preview_text, doc.html, stage, base]);
+  }, [doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -778,6 +797,14 @@ export function EmailComposer({
             mergeFields={mergeFields}
             onError={setError}
           />
+          {firstEmail !== null && (
+            <FirstEmailChecklist
+              firstEmail={firstEmail}
+              wordCount={wordCount}
+              problems={guardProblems}
+              missingMergeFields={missing}
+            />
+          )}
           <div className="compose-attachments">
             <button
               type="button"
@@ -1081,6 +1108,7 @@ export function EmailComposer({
             previewPending ||
             !preview ||
             missing.length > 0 ||
+            guardProblems.some((problem) => problem.severity === 'error') ||
             !offer.mailbox ||
             !doc.subject.trim() ||
             !doc.to.trim() ||
