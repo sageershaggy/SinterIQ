@@ -26,6 +26,7 @@ const views: View[] = [
   'activity',
   'settings',
   // A mailbox belongs to a project, so it is only ever reachable under one.
+  'inbox',
   'mailbox',
   'calls',
   'sales',

@@ -20,6 +20,10 @@ import {
   EMAIL_TARGET_MIN,
   RAMP_CAP_MAX,
   RAMP_CAP_MIN,
+  REPLY_TARGET_MAX,
+  REPLY_TARGET_MIN,
+  REPLY_WARN_MAX,
+  REPLY_WARN_MIN,
   WARMUP_DAYS_MAX,
   WARMUP_DAYS_MIN,
   effectiveCap,
@@ -50,6 +54,10 @@ export {
   EMAIL_TARGET_MIN,
   RAMP_CAP_MAX,
   RAMP_CAP_MIN,
+  REPLY_TARGET_MAX,
+  REPLY_TARGET_MIN,
+  REPLY_WARN_MAX,
+  REPLY_WARN_MIN,
   WARMUP_DAYS_MAX,
   WARMUP_DAYS_MIN,
   effectiveCap,
@@ -204,6 +212,24 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     }
   }
 
+  const reply_target_minutes =
+    typeof stored.reply_target_minutes === 'number' &&
+    Number.isInteger(stored.reply_target_minutes) &&
+    stored.reply_target_minutes >= REPLY_TARGET_MIN &&
+    stored.reply_target_minutes <= REPLY_TARGET_MAX
+      ? stored.reply_target_minutes
+      : DEFAULT_SENDING_POLICY.reply_target_minutes;
+
+  const defaultWarn = Math.min(DEFAULT_SENDING_POLICY.reply_warn_minutes, reply_target_minutes);
+  const reply_warn_minutes =
+    typeof stored.reply_warn_minutes === 'number' &&
+    Number.isInteger(stored.reply_warn_minutes) &&
+    stored.reply_warn_minutes >= REPLY_WARN_MIN &&
+    stored.reply_warn_minutes <= REPLY_WARN_MAX &&
+    stored.reply_warn_minutes <= reply_target_minutes
+      ? stored.reply_warn_minutes
+      : defaultWarn;
+
   return {
     revision,
     timezone,
@@ -215,6 +241,8 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     bounce_window_days,
     email_target,
     email_range,
+    reply_target_minutes,
+    reply_warn_minutes,
   };
 }
 
@@ -311,6 +339,8 @@ const updateSendingPolicySchema = z
       .optional(),
     email_target: z.number().int().min(EMAIL_TARGET_MIN).max(EMAIL_TARGET_MAX).optional(),
     email_range: emailRangeSchema.optional(),
+    reply_target_minutes: z.number().int().min(REPLY_TARGET_MIN).max(REPLY_TARGET_MAX).optional(),
+    reply_warn_minutes: z.number().int().min(REPLY_WARN_MIN).max(REPLY_WARN_MAX).optional(),
   })
   .strict();
 
@@ -359,6 +389,15 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
       if (nextRange.min > nextRange.max || nextTarget < nextRange.min || nextTarget > nextRange.max) {
         throw new HttpError(400, 'Daily email target must be within the target range.');
       }
+      const nextReplyTarget = input.reply_target_minutes ?? current.reply_target_minutes;
+      const nextReplyWarn =
+        input.reply_warn_minutes ??
+        (input.reply_target_minutes !== undefined
+          ? Math.min(current.reply_warn_minutes, nextReplyTarget)
+          : current.reply_warn_minutes);
+      if (nextReplyWarn > nextReplyTarget) {
+        throw new HttpError(400, 'Reply warning time cannot exceed the reply target.');
+      }
       const next: SendingPolicy = {
         revision: current.revision + 1,
         timezone: nextTimezone ?? current.timezone,
@@ -372,6 +411,8 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
         email_target: nextTarget,
         email_range: nextRange,
+        reply_target_minutes: nextReplyTarget,
+        reply_warn_minutes: nextReplyWarn,
       };
       db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
         SENDING_POLICY_KEY,

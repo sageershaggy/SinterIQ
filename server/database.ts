@@ -45,6 +45,7 @@ import { installApolloIndexSchema } from './apollo-index';
 import { applyCameToUsBackfill, installIntakeSchema } from './intake-schema';
 import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
 import { installContactRhythmSchema } from './contact-rhythm';
+import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -199,6 +200,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installServiceFitSchema(db);
   installBrandSchema(db);
   installMailboxesSchema(db);
+  installInboxSchema(db);
   installListDataSchema(db);
   installDedupeSchema(db);
   installResearchSearchSchema(db);
@@ -231,6 +233,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     adoptWorkspaceMailbox(db);
     migrateToMailboxes(db, dataDir);
     backfillBounceMailboxes(db);
+    backfillIncomingHandled(db);
     return { db, secrets };
   } catch (error) {
     if (db.open) db.close();

@@ -409,6 +409,38 @@ export function createOutreach(
         ).run(mailboxBrandId, options.leadId, options.projectId);
       }
       advanceStage(db, { projectId: options.projectId, leadId: options.leadId, to: 'CONTACTED' });
+      if (mailKind === 'reply') {
+        const handledAt = new Date(sendNowMs).toISOString();
+        let maxIncomingId: number | null = null;
+        if (options.inReplyTo) {
+          const matched = db
+            .prepare(
+              `SELECT id FROM incoming_messages
+               WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=?
+                 AND (internet_message_id=? OR instr(internet_message_id, ?)>0)
+               ORDER BY id DESC LIMIT 1`,
+            )
+            .get(
+              options.projectId,
+              options.leadId,
+              recipient,
+              options.inReplyTo,
+              options.inReplyTo,
+            ) as { id: number } | undefined;
+          if (matched) maxIncomingId = matched.id;
+        }
+        if (maxIncomingId !== null) {
+          db.prepare(
+            `UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
+             WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=? AND id<=?`,
+          ).run(handledAt, options.projectId, options.leadId, recipient, maxIncomingId);
+        } else {
+          db.prepare(
+            `UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
+             WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=?`,
+          ).run(handledAt, options.projectId, options.leadId, recipient);
+        }
+      }
       audit(
         db,
         options.projectId,

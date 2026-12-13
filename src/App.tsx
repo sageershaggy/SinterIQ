@@ -17,6 +17,7 @@ import {
   X,
   Menu,
   GitBranch,
+  Inbox as InboxIcon,
   Mail,
   Megaphone,
   PhoneCall,
@@ -57,6 +58,7 @@ const Leads = lazy(() => import('./Leads'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
+const Inbox = lazy(() => import('./Inbox'));
 const Calls = lazy(() => import('./Calls'));
 const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
@@ -138,6 +140,7 @@ const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   calls: PhoneCall,
   sales: Briefcase,
   funnels: GitBranch,
+  inbox: InboxIcon,
   mailbox: Mail,
   training: BookOpen,
   activity: History,
@@ -315,6 +318,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     funnels: 'Email funnels',
     activity: 'Research history',
     settings: 'Workspace settings',
+    inbox: 'Inbox',
     mailbox: 'Project mailbox',
     calls: 'Calls',
     sales: 'Sales leads',
@@ -779,6 +783,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     </button>
                   </Alert>
                 )}
+              {activeProject && view === 'inbox' && isProjectViewVisible('inbox', user.role) && (
+                <Inbox
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  onChange={reload}
+                  notify={setNotice}
+                />
+              )}
               {activeProject &&
                 view === 'mailbox' &&
                 (user.role === 'admin' ? (

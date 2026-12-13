@@ -22,6 +22,10 @@ export const EMAIL_TARGET_MIN = 10;
 export const EMAIL_TARGET_MAX = 200;
 export const EMAIL_RANGE_MIN = 1;
 export const EMAIL_RANGE_MAX = 250;
+export const REPLY_TARGET_MIN = 15;
+export const REPLY_TARGET_MAX = 2880;
+export const REPLY_WARN_MIN = 1;
+export const REPLY_WARN_MAX = 2880;
 
 export interface EmailTargetRange {
   min: number;
@@ -44,6 +48,8 @@ export interface SendingPolicy {
   bounce_window_days: number;
   email_target: number;
   email_range: EmailTargetRange;
+  reply_target_minutes: number;
+  reply_warn_minutes: number;
 }
 
 export interface MailboxWarmup {
@@ -68,6 +74,8 @@ export const DEFAULT_SENDING_POLICY: SendingPolicy = {
   bounce_window_days: 7,
   email_target: 55,
   email_range: { min: 50, max: 60 },
+  reply_target_minutes: 120,
+  reply_warn_minutes: 90,
 };
 
 const defaultParsedTz: ParsedTimeZone = { kind: 'iana', zone: 'Asia/Dubai', raw: 'Asia/Dubai' };

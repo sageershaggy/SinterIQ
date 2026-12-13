@@ -11,6 +11,7 @@ export type View =
   | 'funnels'
   | 'activity'
   | 'settings'
+  | 'inbox'
   | 'mailbox'
   | 'calls'
   | 'sales';
@@ -51,6 +52,7 @@ export const projectNavGroups: readonly NavGroup[] = [
       { id: 'calls', label: 'Calls' },
       { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
       { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
+      { id: 'inbox', label: 'Inbox', roles: ['admin', 'researcher'] },
       { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     ],
   },
@@ -136,6 +138,7 @@ const projectScopedViews = new Set<View>([
   'calls',
   'sales',
   'funnels',
+  'inbox',
   'mailbox',
   'training',
   'activity',
