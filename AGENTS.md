@@ -105,6 +105,7 @@ This is a project-based lead generation, qualification and outreach workspace (r
 - WhatsApp is reached only by a link the person's own device opens, only after a recorded opt-in (who, when, source and the words used), only while the Manager has switched it on, and never before the company is qualified. Consent rows are append-only; an opt-out is also kept as a phone-only suppression that survives lead and project deletion. The server never sends WhatsApp.
 
 - The weekly scorecard (server/scorecard.ts) counts first sent emails, replies excluding out-of-office messages, hand-offs, post-migration stage moves, finished Sales calls and bounces from their events, independently of the cumulative funnel. Each week runs Monday to Monday in the stated time zone and includes archived companies. Project members including Sales see aggregates only. Only a Manager changes targets.
+- Revenue (server/revenue.ts) is computed from deals and the stage history, per currency, never stored or converted, and is not visible to the BDA role.
 
 ## Data and migration
 

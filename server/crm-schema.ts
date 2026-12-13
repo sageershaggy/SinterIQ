@@ -34,6 +34,8 @@ export function installCrmSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS lead_status_events_lead
       ON lead_status_events(project_id, lead_id, id DESC);
+    CREATE INDEX IF NOT EXISTS lead_status_events_to
+      ON lead_status_events(project_id, to_status, created_at);
     CREATE TABLE IF NOT EXISTS lead_comments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -86,6 +88,8 @@ export function installStageSchema(db: DB, dataDir?: string) {
         ALTER TABLE lead_status_events_new RENAME TO lead_status_events;
         CREATE INDEX IF NOT EXISTS lead_status_events_lead
           ON lead_status_events(project_id, lead_id, id DESC);
+        CREATE INDEX IF NOT EXISTS lead_status_events_to
+          ON lead_status_events(project_id, to_status, created_at);
       `);
       const after = (
         db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
