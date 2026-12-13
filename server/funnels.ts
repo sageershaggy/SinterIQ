@@ -1787,6 +1787,7 @@ export function createFunnels(options: {
             projectId: job.project_id,
             leadId: job.lead_id,
             actor: job.created_by,
+            actorId: job.account_id,
             config,
             to: sendTo,
             subject: built.subject,

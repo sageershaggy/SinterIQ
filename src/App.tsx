@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpen,
   Briefcase,
+  CalendarDays,
   Check,
   ChevronDown,
   FolderOpen,
@@ -50,6 +51,7 @@ import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
+const Today = lazy(() => import('./Today'));
 const Leads = lazy(() => import('./Leads'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
@@ -253,12 +255,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     writeStoredProjectId(user.id, null);
     onLogout().catch((e) => setError(e.message));
   }
-  /** Opening a project selects it and jumps to its Overview. */
+  /** Opening a project selects it and jumps to Today. */
   function open(p: Project) {
     setSelected(p.id);
     writeStoredProjectId(user.id, p.id);
-    window.location.hash = `projects/${p.id}/overview`;
-    setView('overview');
+    window.location.hash = `projects/${p.id}/today`;
+    setView('today');
     setMenu(false);
   }
   /** Switching projects from the top-right switcher keeps the active view and clears leadId. */
@@ -301,6 +303,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   const onProjectView = view !== 'projects' && view !== 'settings';
   const headings: Record<View, string> = {
     projects: 'Your workspace',
+    today: 'Today',
     overview: 'Project overview',
     training: 'Training library',
     leads: 'Lead research',
@@ -344,6 +347,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   {project.name}
                 </strong>
               </div>
+              <button
+                type="button"
+                className={'nav-item ' + (onProjectView && view === 'today' ? 'active' : '')}
+                aria-current={onProjectView && view === 'today' ? 'page' : undefined}
+                onClick={() => navigate('today')}
+              >
+                <CalendarDays size={17} aria-hidden="true" />
+                Today
+              </button>
               <button
                 type="button"
                 className={'nav-item ' + (onProjectView && view === 'overview' ? 'active' : '')}
@@ -604,6 +616,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   )}
                 </>
               )}
+              {activeProject && view === 'today' && (
+                <Today
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  onChange={reload}
+                  notify={setNotice}
+                />
+              )}
               {activeProject && view === 'overview' && (
                 <>
                   <div className="page-heading">
@@ -787,6 +808,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   key={activeProject.id}
                   project={activeProject}
                   user={user}
+                  query={route.query}
                   onChange={reload}
                   notify={setNotice}
                 />
@@ -837,6 +859,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 <Settings
                   user={user}
                   projects={projects}
+                  query={route.query}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
                   onWaitingCount={setWaitingCount}

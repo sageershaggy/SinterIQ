@@ -55,12 +55,14 @@ const statusBadge: Record<Account['status'], { value: string; label: string }> =
 export default function Settings({
   user,
   projects,
+  query = '',
   notify,
   onCreateProject,
   onWaitingCount,
 }: {
   user: User;
   projects: Project[];
+  query?: string;
   notify: (message: string) => void;
   onCreateProject: () => void;
   onWaitingCount?: (count: number) => void;
@@ -482,7 +484,7 @@ export default function Settings({
           </div>
         </section>
       )}
-      {user.role === 'admin' && <TeamActivity projects={projects} />}
+      {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (

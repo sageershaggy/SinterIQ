@@ -886,6 +886,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ['/sales', 200],
       [`/leads/${lead1.id}/sales`, 200],
       ['/assignees', 200],
+      ['/today', 200],
     ];
 
     for (const [suffix, expected] of simpleReads) {
@@ -1040,6 +1041,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'PUT /leads/:leadId/sales/deal',
       'POST /leads/:leadId/sales/later',
       'GET /assignees',
+      'GET /today',
     ]);
 
     type StackLayer = {

@@ -152,4 +152,7 @@ function widenCallLog(db: DB) {
   }>;
   if (!columns.some((column) => column.name === 'next_action_at'))
     db.exec('ALTER TABLE call_logs ADD COLUMN next_action_at TEXT');
+  // Plain INTEGER (no FK) because call_logs is rebuilt by DROP+RENAME in widenCallLog.
+  if (!columns.some((column) => column.name === 'created_by_id'))
+    db.exec('ALTER TABLE call_logs ADD COLUMN created_by_id INTEGER');
 }
