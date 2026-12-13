@@ -250,7 +250,9 @@ export default function Mailbox({
       ? leadLink(
           selected.project_id,
           selected.lead_id,
-          selected.kind === 'queue' ? 'campaigns' : 'email',
+          'outreach',
+          false,
+          selected.kind === 'queue' ? 'sequences' : 'email',
         )
       : '';
 

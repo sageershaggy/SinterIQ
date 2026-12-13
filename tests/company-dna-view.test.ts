@@ -385,28 +385,28 @@ test('8. Sources drawer renders kind, title, safe http(s) URL with rel="noopener
   assert.ok(!html.includes('javascript:evil'));
 });
 
-test('9. Old #.../overview links still open the company on overview while DNA is the default tab', () => {
-  assert.equal(leadTabs[0], 'dna');
+test('9. Old #.../overview and #.../dna links resolve to profile while profile is the default tab', () => {
+  assert.equal(leadTabs[0], 'profile');
 
   const oldLink = readRoute('#projects/5/leads/42/overview');
   assert.equal(oldLink.view, 'leads');
   assert.equal(oldLink.projectId, 5);
   assert.equal(oldLink.leadId, 42);
-  assert.equal(oldLink.tab, 'overview');
+  assert.equal(oldLink.tab, 'profile');
 
   const noTab = readRoute('#projects/5/leads/42');
   assert.equal(noTab.view, 'leads');
   assert.equal(noTab.projectId, 5);
   assert.equal(noTab.leadId, 42);
-  assert.equal(noTab.tab, 'dna');
+  assert.equal(noTab.tab, 'profile');
 
   const explicitDna = readRoute('#projects/5/leads/42/dna');
-  assert.equal(explicitDna.tab, 'dna');
+  assert.equal(explicitDna.tab, 'profile');
 
   const unknownTab = readRoute('#projects/5/leads/42/nonexistent');
-  assert.equal(unknownTab.tab, 'dna');
+  assert.equal(unknownTab.tab, 'profile');
 
-  assert.equal(leadLink(5, 42), '#projects/5/leads/42/dna');
-  assert.equal(leadLink(5, 42, 'overview'), '#projects/5/leads/42/overview');
-  assert.equal(leadLink(5, 42, 'dna', true), '#projects/5/review/42/dna');
+  assert.equal(leadLink(5, 42), '#projects/5/leads/42/profile');
+  assert.equal(leadLink(5, 42, 'outreach', false, 'email'), '#projects/5/leads/42/outreach/email');
+  assert.equal(leadLink(5, 42, 'profile', true), '#projects/5/review/42/profile');
 });

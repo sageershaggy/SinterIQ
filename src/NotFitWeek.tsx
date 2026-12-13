@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { NotAFitItem } from '../shared/qualify';
 import { api, date, json } from './api';
+import { leadLink } from './navigation';
 import { Alert, Spinner } from './ui';
 import './CheckCompany.css';
 
@@ -74,7 +75,7 @@ export function NotFitWeek({
               <div className="not-fit-week-info">
                 <a
                   className="not-fit-week-link"
-                  href={'#projects/' + projectId + '/leads/' + item.lead_id + '/overview'}
+                  href={leadLink(projectId, item.lead_id, 'profile')}
                 >
                   {item.name}
                 </a>

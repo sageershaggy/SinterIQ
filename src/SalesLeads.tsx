@@ -472,7 +472,7 @@ export default function SalesLeads({
                     )}
                     <a
                       className="sales-company-link"
-                      href={leadLink(project.id, row.lead_id, 'overview')}
+                      href={leadLink(project.id, row.lead_id, 'profile')}
                     >
                       {row.name}
                     </a>

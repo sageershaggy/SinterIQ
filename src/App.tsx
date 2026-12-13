@@ -1108,6 +1108,7 @@ export default function App({
                     user={effectiveUser}
                     detailId={route.leadId}
                     detailTab={route.tab}
+                    detailSection={route.section}
                     initialQuery={route.query}
                     queue={view === 'review'}
                     onChange={reload}
