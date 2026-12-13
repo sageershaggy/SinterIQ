@@ -2070,3 +2070,40 @@ test('funnels refuse unfilled placeholders on save and block delivery when one r
     f.dispose();
   }
 });
+
+test('a funnel send fixes the lead brand and refuses later brand changes with 409', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const brands = (await f.req('get', '/brands')).body as Array<{ id: number; name: string }>;
+    assert.ok(brands.length >= 2);
+    const funnel = await f.funnel([
+      {
+        delay_days: 0,
+        subject: 'Hello {{company}}',
+        body: 'Hello team at {{company}}, would a short call be useful?',
+      },
+    ]);
+    const lead = await f.lead('funnel-brand@pumps.example');
+    assert.equal((await f.enroll(funnel, lead)).status, 201);
+    assert.equal((await f.status(funnel, 'ACTIVE')).status, 200);
+
+    await f.worker.tick(Date.now() + 100);
+    assert.equal(f.messages.length, 1);
+
+    const detail = (await f.req('get', `${f.base}/leads/${lead.id}`)).body as Lead;
+    assert.equal(detail.brand_id, brands[0].id);
+    assert.ok(detail.brand_fixed_at, 'Expected brand_fixed_at to be set after funnel send');
+
+    const change = await f.req('put', `${f.base}/leads/${lead.id}/brand`, {
+      brand_id: brands[1].id,
+    });
+    assert.equal(change.status, 409, change.text);
+    assert.equal(
+      change.body.error,
+      'The brand is fixed after the first email, so replies stay in one thread.',
+    );
+  } finally {
+    f.dispose();
+  }
+});

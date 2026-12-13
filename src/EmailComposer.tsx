@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
+import type { Brand } from '../shared/brands';
+import { BrandChip } from './BrandPanel';
 import type {
   BounceNotice,
   CampaignOption,
@@ -112,12 +114,14 @@ const framed = (html: string) =>
 export function EmailComposer({
   base,
   lead,
+  brands,
   onSent,
   onCampaign,
   onOpenCheck,
 }: {
   base: string;
   lead: Lead;
+  brands?: Brand[];
   onSent: () => void;
   onCampaign: () => void;
   onOpenCheck?: () => void;
@@ -697,6 +701,7 @@ export function EmailComposer({
             <div className="compose-from">
               <span>From</span>
               <strong>{from}</strong>
+              {brands && brands.length > 0 && <BrandChip lead={lead} brands={brands} />}
             </div>
             <label>
               To

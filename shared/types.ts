@@ -273,6 +273,12 @@ export interface Lead {
   reviewed: boolean;
   /** The services the latest result rates GOOD or POSSIBLE; superseded with it when stale. */
   service_fit?: LeadServiceFit;
+  /** The chosen or fixed brand id (NULL until chosen or first email). */
+  brand_id?: number | null;
+  /** Set once at the first email attempt; once set, the company's brand cannot change. */
+  brand_fixed_at?: string | null;
+  /** Server-computed brand in use, suggestion and per-brand scores (shared/brands.ts). */
+  brand?: import('./brands').LeadBrandInfo;
   /**
    * The imported list's other columns (shared/lead-import.ts ListData), label → value. Written
    * only by an import, never by the lead form; empty when the list had none.

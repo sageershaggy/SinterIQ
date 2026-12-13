@@ -20,6 +20,7 @@ import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
 import { installQualificationJobSchema } from './qualification-job-schema';
 import { installServiceFitSchema } from './service-fit-schema';
+import { installBrandSchema } from './brand-schema';
 import { installListDataSchema } from './list-data-schema';
 import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
@@ -182,6 +183,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installFunnelTrackingSchema(db);
   installQualificationJobSchema(db);
   installServiceFitSchema(db);
+  installBrandSchema(db);
   installListDataSchema(db);
   installDedupeSchema(db);
   installResearchSearchSchema(db);

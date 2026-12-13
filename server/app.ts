@@ -34,6 +34,9 @@ import { crawlLimit, pagesRead, readSite } from './crawl';
 import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
+import { listActiveBrands } from './brand-schema';
+import { installBrands } from './brands';
+import { leadBrandInfo, type Brand } from '../shared/brands';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
 import {
@@ -243,7 +246,11 @@ function assertRevision(actual: number, expected: unknown) {
   if (positiveId(expected) !== actual)
     throw new HttpError(409, 'This record changed in another session. Refresh before saving.');
 }
-function serializeLeadBase(row: Lead, project: Project): Lead & { stage: Stage } {
+function serializeLeadBase(
+  row: Lead,
+  project: Project,
+  activeBrands?: Brand[],
+): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
     (row.training_version !== project.active_version ||
@@ -251,6 +258,9 @@ function serializeLeadBase(row: Lead, project: Project): Lead & { stage: Stage }
       project.revision !== project.trained_revision),
   );
   const stage: Stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
+  const service_fit = storedServiceFit(row.service_fit);
+  const brand_id = row.brand_id ?? null;
+  const brand_fixed_at = row.brand_fixed_at ?? null;
   return {
     ...row,
     stage,
@@ -258,7 +268,12 @@ function serializeLeadBase(row: Lead, project: Project): Lead & { stage: Stage }
     stale,
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
-    service_fit: storedServiceFit(row.service_fit),
+    service_fit,
+    brand_id,
+    brand_fixed_at,
+    ...(activeBrands
+      ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
+      : {}),
     list_data: storedListData(row.list_data),
     ...('quick_raw' in row
       ? {
@@ -268,8 +283,8 @@ function serializeLeadBase(row: Lead, project: Project): Lead & { stage: Stage }
       : {}),
   };
 }
-function serializeLead(row: Lead, project: Project): Lead {
-  const base = serializeLeadBase(row, project);
+function serializeLead(row: Lead, project: Project, activeBrands?: Brand[]): Lead {
+  const base = serializeLeadBase(row, project, activeBrands);
   return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
@@ -379,10 +394,10 @@ function getRawLead(db: DB, project: Project, id: number): Lead {
   return row;
 }
 function getInternalLead(db: DB, project: Project, id: number): Lead {
-  return serializeLeadBase(getRawLead(db, project, id), project);
+  return serializeLeadBase(getRawLead(db, project, id), project, listActiveBrands(db));
 }
 function getLead(db: DB, project: Project, id: number) {
-  return serializeLead(getRawLead(db, project, id), project);
+  return serializeLead(getRawLead(db, project, id), project, listActiveBrands(db));
 }
 
 export function createApp(options: {
@@ -853,6 +868,7 @@ export function createApp(options: {
     },
   );
   installResearchSettings(app, { db, secrets });
+  installBrands(app, { db, getProject, getLead });
   const quickDecisions = installQuickDecisions(app, {
     db,
     secrets,
@@ -1447,8 +1463,9 @@ export function createApp(options: {
           ' LIMIT ? OFFSET ?',
       )
       .all(...params, input.page_size, (page - 1) * input.page_size) as Lead[];
+    const activeBrands = listActiveBrands(db);
     res.json({
-      leads: rows.map((row) => serializeLead(row, project)),
+      leads: rows.map((row) => serializeLead(row, project, activeBrands)),
       total: count,
       page,
       pages,

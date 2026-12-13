@@ -74,6 +74,8 @@ import {
 import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
+import { BrandChip, BrandPanel } from './BrandPanel';
+import type { Brand } from '../shared/brands';
 import { LeadComments } from './LeadComments';
 import {
   FitQualification,
@@ -128,8 +130,20 @@ export default function Leads({
   const isAdmin = user.role === 'admin';
   const isSales = user.role === 'sales';
   const [leads, setLeads] = useState<Lead[]>([]),
+    [brands, setBrands] = useState<Brand[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1);
+  useEffect(() => {
+    let cancelled = false;
+    api<Brand[]>(isAdmin ? '/brands?archived=1' : '/brands')
+      .then((data) => {
+        if (!cancelled) setBrands(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
   // The page's view: the Review queue, or every lead (the count tiles and the queue's "Show").
   // Everything else the old status dropdown offered is a facet in the filter bar now.
   const [search, setSearch] = useState(''),
@@ -989,6 +1003,7 @@ export default function Leads({
                     <th title="Services the latest qualification rates a good (solid) or possible (outline) fit">
                       Service fit
                     </th>
+                    <th>Brand</th>
                     <SortHeader
                       column="score"
                       facets={facets}
@@ -1066,6 +1081,9 @@ export default function Leads({
                       </td>
                       <td>
                         <ServiceFitCell lead={lead} />
+                      </td>
+                      <td>
+                        <BrandChip lead={lead} brands={brands} />
                       </td>
                       <td>
                         <FitQualification lead={lead} />
@@ -1305,6 +1323,7 @@ export default function Leads({
           key={detail}
           project={project}
           user={user}
+          brands={brands}
           leadId={detail}
           tab={detailTab}
           onTab={(tab) => setDetail(detail, tab)}
@@ -1462,6 +1481,7 @@ function LeadForm({
 function LeadDetail({
   project,
   user,
+  brands,
   leadId,
   onClose,
   onChange,
@@ -1472,6 +1492,7 @@ function LeadDetail({
 }: {
   project: Project;
   user: User;
+  brands: Brand[];
   leadId: number;
   onClose: () => void;
   onChange: () => void;
@@ -1716,6 +1737,7 @@ function LeadDetail({
             }}
           />
         )}
+        {lead && <BrandChip lead={lead} brands={brands} />}
         {lead && !isSales && (
           <AssignForCalling
             projectId={project.id}
@@ -1815,23 +1837,36 @@ function LeadDetail({
                 ))}
               </div>
               {activeTab === 'overview' && (
-                <CompanyOverview
-                  base={base}
-                  lead={lead}
-                  onTab={setTab}
-                  notify={notify}
-                  onChanged={() => setRefresh((n) => n + 1)}
-                  readOnly={isSales}
-                  research={{
-                    missing: missingDetails(lead),
-                    outcome: research,
-                    running: researching,
-                    busy,
-                    ready: !!ready,
-                    onRun: () => void researchLead(),
-                    onQualify: () => (ready ? void qualifyLead() : onTraining()),
-                  }}
-                />
+                <>
+                  <BrandPanel
+                    base={base}
+                    lead={lead}
+                    brands={brands}
+                    user={user}
+                    notify={notify}
+                    onSaved={(updated) => {
+                      setLead((current) => (current ? { ...current, ...updated } : current));
+                      onChange();
+                    }}
+                  />
+                  <CompanyOverview
+                    base={base}
+                    lead={lead}
+                    onTab={setTab}
+                    notify={notify}
+                    onChanged={() => setRefresh((n) => n + 1)}
+                    readOnly={isSales}
+                    research={{
+                      missing: missingDetails(lead),
+                      outcome: research,
+                      running: researching,
+                      busy,
+                      ready: !!ready,
+                      onRun: () => void researchLead(),
+                      onQualify: () => (ready ? void qualifyLead() : onTraining()),
+                    }}
+                  />
+                </>
               )}
               {activeTab === 'campaigns' && !isSales && (
                 <div className="company-campaigns">
@@ -2106,6 +2141,7 @@ function LeadDetail({
                       <EmailComposer
                         base={base}
                         lead={lead}
+                        brands={brands}
                         startEditing={composeReady}
                         onCampaign={() => setTab('campaigns')}
                         onOpenCheck={() => setTab('reasoning')}

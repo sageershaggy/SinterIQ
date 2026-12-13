@@ -627,3 +627,36 @@ test('deletion is refused without the typed name, without CSRF, to researchers, 
     f.dispose();
   }
 });
+
+test('project delete removes leads referencing a brand while leaving workspace brands intact', async () => {
+  const f = await fixture();
+  try {
+    const brandsBefore = f.db
+      .prepare('SELECT id, name, services_json, colour, sort_order FROM brands ORDER BY id')
+      .all();
+    assert.ok(brandsBefore.length >= 2);
+    const defaultBrandId = (brandsBefore[0] as { id: number }).id;
+
+    const project = (await f.admin('post', '/projects', { name: 'Brand Delete Project' }))
+      .body as Project;
+    const lead = (
+      await f.admin('post', `/projects/${project.id}/leads`, { name: 'Branded Co' })
+    ).body as { id: number };
+    const chosen = await f.admin('put', `/projects/${project.id}/leads/${lead.id}/brand`, {
+      brand_id: defaultBrandId,
+    });
+    assert.equal(chosen.status, 200, chosen.text);
+
+    const del = await f.admin('delete', `/projects/${project.id}`, {
+      confirm_name: 'Brand Delete Project',
+    });
+    assert.equal(del.status, 200, del.text);
+
+    const brandsAfter = f.db
+      .prepare('SELECT id, name, services_json, colour, sort_order FROM brands ORDER BY id')
+      .all();
+    assert.deepEqual(brandsAfter, brandsBefore);
+  } finally {
+    f.dispose();
+  }
+});

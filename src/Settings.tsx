@@ -20,6 +20,7 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { BrandSettings } from './BrandSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
@@ -518,6 +519,7 @@ export default function Settings({
             </section>
           )}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
+          {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}
