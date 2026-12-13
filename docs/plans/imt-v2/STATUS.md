@@ -9,11 +9,11 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 - **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge lint, build and 686 tests passed. Local sandbox merge a6af4a2 under test before pushing.
 
-- **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.12 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
+- **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.13 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
 - **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
 - **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Verified Jenkins `imt-sandbox` build 5 and then build 6 live at https://imt.sb.zengineeringapp.com/api/health on 13 Dec, SHA `962e5f8`, database connected.
 - **In flight:**
-  - **1.13 DNA restarted** in `SinterIQ-p1-t13b` (branch `feat/imt-v2-p1-t13b`, from current phase-1). The old attempt (`SinterIQ-p1-t13`, old base) hung; its draft is copied into `.dna-draft/`. agy committed 084c4d4 and reported 702 tests passing. Review redirects and D14 before merging and merge into phase-1, then into phase-2. Delete the old `SinterIQ-p1-t13` worktree after.
+  - **1.13 merged into phase-1** at 3cd4d99. Reviewed 084c4d4 and fixed redirect handling and D14 in 5f8375e. 702 task tests passed. Post-merge verification running before phase-2 integration.
   - **5.2 batch approval** in `SinterIQ-p5-t02` (merges into phase-2). **D13 decided 13 Dec**. Managers and assigned BDAs can edit drafts and publish. Keep batch approval, impact and project-wide jobs Manager-only. Check both UI and routes against this decision because agy started with the earlier brief.
   - **3.6 scorecard** committed 4ec8c6b. 714 tests, lint and build passed. Wire the summary into Today on integration with phase-2.
 - **agy hang:** agy sometimes starts tests as a background job and then waits forever. Every brief must say: "Run every test command in the FOREGROUND and wait for it to finish. Never start tests as a background job." If a build's log stops moving for over an hour and its CPU stays flat, stop the agy process and finish or restart the task.
@@ -94,7 +94,7 @@ read `REPORT.md`, review, then merge:
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
 | 1.12a Manager switcher | merged into phase-1 | p1-t12a | 1112198 |
-| 1.13 Company DNA | in review | p1-t13b | Restarted on updated base. Review Check integration and Sales access. |
+| 1.13 Company DNA | merged into phase-1 | p1-t13b | 3cd4d99, pending integration into phase-2 |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | to do | — | after 1.13 |
 | 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
@@ -119,7 +119,7 @@ read `REPORT.md`, review, then merge:
 | 3.6 Weekly scorecard | reviewed, awaiting merge | p3-t06 | 714 tests passed including timing limit |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` after 1.12 + interim test guide (686 tests). **Phase 2 code complete**: `feat/imt-v2-phase-2` has Phase 1 up to 1.12 + 2.1–2.8 + 3.1–3.3 + 4.4 + 4.5 (843 tests before 4.4). Sandbox build 5 includes 5.1 and the above. Guide books 2.9 pending.
+Phase 1 merged head: `feat/imt-v2-phase-1` after 1.13 + interim test guide (702 task tests). **Phase 2 code complete**: `feat/imt-v2-phase-2` has Phase 1 up to 1.12 + 2.1–2.8 + 3.1–3.3 + 4.4 + 4.5 (843 tests before 4.4). Sandbox build 5 includes 5.1 and the above. Guide books 2.9 pending.
 
 ## Sandbox
 
