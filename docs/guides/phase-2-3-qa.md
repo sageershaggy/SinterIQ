@@ -47,6 +47,8 @@ Scheduled DNA refresh was disabled with a 25-company daily limit, two million mo
 
 ## Scheduled delivery, replies and DNA refresh
 
+[Run these three checks locally](../../scripts/qa/README.md) with Chrome, Playwright and the built app. On 14 December 2026 the repository runner reproduced the 31, 17 and 25 passing assertions on local sandbox commit `b7f2690`.
+
 **13 December 2026, local integration worktree `bcc4018`**. Three follow-up runs passed all 73 [recorded assertions](phase-2-3-evidence/worker-checks.csv), including repeated setup checks. No new product defect was reproduced. This run used the existing local build with real authenticated sessions, a separate database per scenario and a loopback HTTPS server with a temporary certificate.
 
 | Scenario | Passed | Result |
