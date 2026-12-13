@@ -1,7 +1,9 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 13 Dec 2026 (Claude paused here; handing over to Codex).
+Updated after every merge. Last update: 13 Dec 2026.
+
+> **Who is orchestrating now: Claude (resumed 13 Dec 2026).** Codex: do not start or merge tasks while this line says Claude. When Claude stops near its usage limit it changes this line to "Codex" and updates the handoff below.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
