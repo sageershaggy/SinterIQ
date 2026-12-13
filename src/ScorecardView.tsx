@@ -592,7 +592,7 @@ export function RevenueDealsDrawerView({
                         <td>
                           <a
                             className="revenue-deal-link"
-                            href={leadLink(projectId, deal.lead_id, 'overview')}
+                            href={leadLink(projectId, deal.lead_id, 'profile')}
                             onClick={onClose}
                           >
                             {deal.name}
