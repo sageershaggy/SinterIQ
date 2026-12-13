@@ -8,7 +8,10 @@ import App from './App';
 import { captureHash, type CapturedPost } from '../shared/extension-capture';
 import { claimCapture } from './extensionBridge';
 import { ExtensionCapture } from './ExtensionCapture';
+import { initTheme } from './theme';
 import './index.css';
+
+initTheme();
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };

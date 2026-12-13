@@ -14,15 +14,15 @@
   width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
+  border-radius: var(--r-control);
+  background: var(--panel);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 0.15s,
-    background 0.15s,
-    box-shadow 0.15s;
+    border-color 120ms var(--ease-out),
+    background 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out);
 }
 
 .assign-pick-card:hover:not(:disabled) {

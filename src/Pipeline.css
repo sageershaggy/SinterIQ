@@ -1,0 +1,217 @@
+.pipeline-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.pipeline-heading {
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.pipeline-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 10px;
+  padding: 2px 10px;
+  border-radius: var(--r-tag);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pipeline-owner-filter select {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #0f172a);
+  font-size: 13px;
+}
+
+.pipeline-stages-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pipeline-stages-head,
+.pipeline-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pipeline-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 8px;
+}
+
+.pipeline-stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--canvas, #f8fafc);
+  color: var(--ink, #0f172a);
+  text-align: left;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.pipeline-stage-card:hover {
+  background: var(--surface-subtle, #f1f5f9);
+  border-color: var(--line-strong, #cbd5e1);
+}
+
+.pipeline-stage-card.is-active {
+  background: var(--brand-soft, #f0fdfa);
+  border-color: var(--brand, #0f766e);
+  color: var(--brand, #0f766e);
+}
+
+.pipeline-stage-card.is-empty {
+  opacity: 0.72;
+}
+
+.pipeline-stage-count {
+  font-family: var(--font-display);
+  font-size: var(--fs-22);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-stage-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary, #334155);
+}
+
+.pipeline-stage-card.is-active .pipeline-stage-label {
+  color: var(--brand, #0f766e);
+  font-weight: 600;
+}
+
+.pipeline-list-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pipeline-list-state {
+  padding: 20px 0;
+}
+
+.pipeline-company-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pipeline-company-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--line, #e2e8f0);
+}
+
+.pipeline-company-row:first-child {
+  border-top: 0;
+}
+
+.pipeline-company-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pipeline-company-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pipeline-company-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, #0f172a);
+  overflow-wrap: anywhere;
+}
+
+.pipeline-company-name:hover {
+  color: var(--brand, #0f766e);
+  text-decoration: underline;
+}
+
+.pipeline-stage-pill,
+.pipeline-score-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--r-tag);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pipeline-stage-pill {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+.pipeline-score-pill {
+  background: var(--action-soft);
+  border: 1px solid transparent;
+  color: var(--action);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-company-meta {
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .pipeline-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pipeline-company-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

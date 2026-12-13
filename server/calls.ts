@@ -5,6 +5,12 @@ import { assertStageOpen, stageOpen } from './gate';
 import { advanceStage, stageSql } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, calendarDay, positiveId, text } from './validation';
+import {
+  UTC_TIME_ZONE,
+  dayStartIsoInTimeZone,
+  parseTimeZone,
+} from '../shared/lead-filters';
+import { calendarDayInWorkingHours, type WorkingHours } from '../shared/sales';
 import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';
 import {
   callOutcomeLabels,
@@ -27,6 +33,64 @@ type GetProject = (db: DB, id: number, user: User) => Project;
  */
 export const latestCallSql =
   '(SELECT MAX(x.id) FROM call_logs x WHERE x.lead_id=l.id AND x.project_id=l.project_id)';
+
+/** Read-only count of calls due today (or overdue) for the project sidebar badge. */
+export function countCallsDueToday(
+  db: DB,
+  projectId: number,
+  user: User,
+  hours: WorkingHours,
+  clock: () => number = Date.now,
+): number {
+  const nowMs = clock();
+  const today = calendarDayInWorkingHours(nowMs, hours);
+  if (user.role === 'sales') {
+    const tz = parseTimeZone(hours.time_zone) ?? UTC_TIME_ZONE;
+    const [y, m, d] = today.split('-').map(Number);
+    const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM sales_calls sc
+         JOIN leads l ON l.id = sc.lead_id AND l.project_id = sc.project_id
+         WHERE sc.project_id = ?
+           AND l.archived_at IS NULL
+           AND sc.status = 'SCHEDULED'
+           AND sc.caller_id = ?
+           AND julianday(sc.scheduled_at) < julianday(?)`,
+      )
+      .get(projectId, user.id, dayEndIso) as { n: number };
+    return row.n;
+  }
+  if (user.role === 'admin') {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM leads l
+         JOIN call_logs c ON c.id = ${latestCallSql}
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to IS NOT NULL
+           AND c.next_action_at IS NOT NULL
+           AND c.next_action_at <= ?`,
+      )
+      .get(projectId, today) as { n: number };
+    return row.n;
+  }
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n
+       FROM leads l
+       JOIN call_logs c ON c.id = ${latestCallSql}
+       WHERE l.project_id = ?
+         AND l.archived_at IS NULL
+         AND l.assigned_to = ?
+         AND c.next_action_at IS NOT NULL
+         AND c.next_action_at <= ?`,
+    )
+    .get(projectId, user.id, today) as { n: number };
+  return row.n;
+}
 
 /** Decisive call outcomes that automatically stop active queued/blocked email sequences. */
 const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([

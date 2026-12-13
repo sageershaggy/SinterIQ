@@ -7,6 +7,15 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **1.17 merged into phase-1** at 355ac71. Navigation passed 930 after merge. Styling passed 934 before merge. Chrome verified self-hosted fonts and mobile layout for Manager, BDA and Sales. Recheck before sandbox.
+
+- **Sandbox build 8** verified via health at 43d2637 with connected database. Includes 1.13, 1.14, 5.2 and 3.6. All 930 tests passed before push. 1.16 is local.
+- **Parallel tasks** 1.17, 3.4, 3.5 server logic and 5.3 in separate worktrees. Integrate 3.5 after 3.4. User decision for 3.5 on 13 Dec: refresh off until enabled. Start at 25 daily and 2 million tokens monthly, 22:00 to 06:00 Dubai. Suggest requalification to the owner and wait for an authorised click. No automatic requalification.
+
+- **1.16 merged into phase-1** at 54870bd. 930 passed on task branch. Rechecking after merge. Sandbox 43d2637 passed 930 and was pushed separately without 1.16.
+
+- **Reviewed set merged into local sandbox** at 43d2637. Phase 2 guides 921 passed. Combined Phase 1 930 passed. Sandbox verification before push.
+
 - **Phase 2 merged back into Phase 1** at ea646ad. Combined base for 1.16 with Campaigns and Inbox. 1.14 passed 711 tests after merge. Full combined verification running.
 
 - **2.9 guides merged into phase-2** at e9edcea. 38 of 38 acceptance items mapped, all 921 tests passed after the test clock fix. Sandbox sign-off remains pending.
@@ -20,7 +29,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 - **Phase 1** 1.13 merged at 3cd4d99 after redirect, D14 and concurrency fixes. 702 tests passed before and after merge. 1.14 in progress in SinterIQ-p1-t14.
 - **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
 - **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
-- **Next** 1.14 ? 1.16 alone ? 1.17 ? sandbox ? 1.15. Then 3.4, 3.5 and 5.3. Never build the Brand DNA add-on without approval. 4.1 waits for D15.
+- **Next** Sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
 - **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D12, D15?D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
@@ -97,11 +106,11 @@ read `REPORT.md`, review, then merge:
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
 | 1.12a Manager switcher | merged into phase-1 | p1-t12a | 1112198 |
-| 1.13 Company DNA | merged into phase-1 | p1-t13b | 3cd4d99, pending integration into phase-2 |
+| 1.13 Company DNA | merged into both phases | p1-t13b | 3cd4d99 and d37eed2 |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
-| 1.14 DNA view | to do | — | after 1.13 |
-| 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
-| 1.17 Mock-up visual style | to do | — | after 1.16 |
+| 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
+| 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
+| 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
 | 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
@@ -118,7 +127,7 @@ read `REPORT.md`, review, then merge:
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |
-| 2.9 Guide books | in review | p2-t09 | build 7 |
+| 2.9 Guide books | merged into phase-2 | p2-t09 | e9edcea, build 7, walkthrough pending |
 | 5.2 Batch approval | merged into phase-2 | p5-t02 | cb8c310 implements updated D13. 905 passed on integration |
 | 3.6 Weekly scorecard | merged into phase-2 | p3-t06 | 714 tests passed including timing limit |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |

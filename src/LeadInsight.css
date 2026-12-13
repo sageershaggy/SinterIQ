@@ -5,10 +5,12 @@
    (a container query), so it holds whether the sidebar is open, collapsed or gone. */
 .lead-header {
   container: lead-header / inline-size;
-  margin-bottom: 14px;
-  background: white;
+  margin-bottom: 16px;
+  background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
 }
 .lead-header-inner {
   display: grid;
@@ -149,13 +151,13 @@
   display: inline-flex;
   align-items: center;
   height: 40px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 600;
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
 }
@@ -165,12 +167,66 @@
   min-width: 20px;
   height: 18px;
   padding: 0 6px;
-  border-radius: 999px;
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: 10px;
-  font-weight: 700;
+  border-radius: var(--r-tag);
+  background: var(--action-soft);
+  color: var(--action);
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1;
+}
+
+/* Company stage progress bar matching the v2 mock-up's stepper */
+.lead-stage-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+.lead-stage-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 6px 10px;
+  margin: 0;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lead-stage-step.is-done {
+  background: var(--deep);
+  color: var(--deep-ink);
+  border-color: var(--deep);
+}
+.lead-stage-step.is-current {
+  background: var(--action);
+  color: var(--action-ink);
+  border-color: var(--action);
+  font-weight: 600;
+}
+.lead-stage-step.is-current-lost {
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+  border-color: var(--bad-ink);
+  font-weight: 600;
+}
+.lead-stage-step.is-current-later {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-color: var(--warn-ink);
+  font-weight: 600;
 }
 
 /* The fit score panel. Classes are lead-fit-*: the lead list's score cell owns .fit-score. */
@@ -181,9 +237,8 @@
   gap: 8px;
   min-width: 0;
   padding: 26px 24px;
-  border-left: 1px solid var(--line);
-  border-radius: 0 13px 13px 0;
-  background: var(--canvas);
+  border-left: 1px solid var(--line-soft);
+  background: var(--panel-2);
 }
 .lead-fit .lead-fit-label {
   margin: 0;
@@ -195,10 +250,11 @@
   white-space: nowrap;
 }
 .lead-fit-value strong {
-  font-size: 52px;
+  font-family: var(--font-display);
+  font-size: 48px;
   line-height: 1;
-  font-weight: 650;
-  letter-spacing: -1.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
@@ -220,7 +276,7 @@
   color: var(--brand);
 }
 .lead-fit.is-stale .lead-fit-band {
-  color: #8a6a24;
+  color: var(--warn-ink);
 }
 .lead-fit-badges {
   display: flex;
@@ -422,12 +478,12 @@
   gap: 6px 12px;
   margin-top: 8px;
   padding: 8px 11px;
-  border: 1px solid #f0e6c8;
-  border-radius: 7px;
-  background: #fffcf3;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--r-tag);
+  background: var(--warn-bg);
   font-size: 12px;
   line-height: 1.5;
-  color: #6b5320;
+  color: var(--warn-ink);
 }
 .company-card .fact-conflict > p {
   display: flex;
@@ -441,10 +497,10 @@
 }
 .fact-conflict > p > svg {
   flex-shrink: 0;
-  color: #8a6a24;
+  color: var(--warn-ink);
 }
 .fact-conflict strong {
-  color: #4f3d16;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 .fact-conflict details {
@@ -453,15 +509,15 @@
 .fact-conflict summary {
   cursor: pointer;
   font-weight: 600;
-  color: #74561a;
+  color: var(--warn-ink);
 }
 .fact-conflict blockquote {
   margin: 6px 0 0;
   padding: 6px 10px;
-  border-left: 3px solid #ecdcae;
-  background: #fff;
+  border-left: 3px solid var(--warning-border);
+  background: var(--panel);
   font-style: italic;
-  color: var(--ink-secondary);
+  color: var(--ink-2);
 }
 .fact-conflict > .button {
   flex: 0 0 auto;
@@ -483,9 +539,9 @@
 .company-list-data {
   margin: 14px 0 12px;
   padding: 12px 14px;
-  border-left: 3px solid #ecdcae;
-  background: #fdfaf0;
-  border-radius: 0 8px 8px 0;
+  border-left: 3px solid var(--warning-border);
+  background: var(--warn-bg);
+  border-radius: 0 var(--r-control) var(--r-control) 0;
   font-size: 12px;
 }
 .company-list-data > strong {
@@ -693,7 +749,7 @@
 }
 .contacts-erase-all {
   margin-top: 10px;
-  color: #8d4a41;
+  color: var(--bad-ink);
 }
 @media (max-width: 700px) {
   .contact-row,

@@ -1,32 +1,51 @@
-/* Top-right active project switcher dropdown. */
+/* Active project switcher (sidebar trigger + portaled dropdown menu). */
 .project-switcher {
   position: relative;
+}
+
+.project-switcher.is-sidebar {
+  width: 100%;
+  margin-bottom: 8px;
 }
 
 .project-switcher-trigger {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 40px;
   max-width: 240px;
-  padding: 5px 11px 5px 10px;
-  background: var(--surface, #ffffff);
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: 9px;
-  color: var(--ink, #0f172a);
-  font-size: 12.5px;
-  font-weight: 550;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  box-shadow: var(--shadow-panel);
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
+    background 120ms var(--ease-out),
+    border-color 120ms var(--ease-out);
+}
+
+.project-switcher-trigger.is-sidebar {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  min-height: 42px;
+  padding: 8px 10px;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  text-align: left;
+}
+
+.project-switcher-trigger.is-sidebar .project-switcher-name {
+  flex: 1;
 }
 
 .project-switcher-trigger:hover,
 .project-switcher-trigger.is-open {
-  background: var(--canvas, #f8fafc);
-  border-color: var(--line-strong, #cbd5e1);
+  background: var(--panel-2);
+  border-color: var(--line);
 }
 
 .project-switcher-trigger:focus-visible {
@@ -65,18 +84,16 @@
 }
 
 .project-switcher-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  z-index: 125;
-  width: min(310px, calc(100vw - 28px));
+  position: fixed;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  width: min(296px, calc(100vw - 24px));
   padding: 6px;
-  background: var(--surface, #ffffff);
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: 12px;
-  box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.1),
-    0 2px 6px rgba(15, 23, 42, 0.05);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-float);
 }
 
 .project-switcher-header {
@@ -141,6 +158,8 @@
 }
 
 .project-switcher-list {
+  flex: 1;
+  min-height: 0;
   max-height: 272px;
   overflow-y: auto;
   display: flex;
@@ -211,17 +230,17 @@
 
 .project-switcher-counts {
   padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--surface-subtle, #f1f5f9);
-  color: #475569;
+  border-radius: var(--r-tag);
+  background: var(--panel-2);
+  color: var(--ink-2);
   font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .project-switcher-item.is-selected .project-switcher-counts {
-  background: var(--accent, #ccfbf1);
-  color: var(--brand, #0f766e);
+  background: var(--action-soft);
+  color: var(--action);
 }
 
 .project-switcher-check {
@@ -284,15 +303,15 @@
 .project-switcher-action-count {
   margin-left: auto;
   padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface-subtle, #f1f5f9);
-  color: #475569;
+  border-radius: var(--r-tag);
+  background: var(--panel-2);
+  color: var(--ink-2);
   font-size: 11px;
   font-weight: 600;
 }
 
 @media (max-width: 900px) {
-  .project-switcher-trigger {
+  .project-switcher-trigger:not(.is-sidebar) {
     max-width: 150px;
     padding: 5px 8px;
     gap: 6px;
