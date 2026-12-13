@@ -23,6 +23,7 @@ const views: View[] = [
   'leads',
   'campaigns',
   'signals',
+  'pipeline',
   'review',
   'funnels',
   'activity',
@@ -42,14 +43,17 @@ export function readRoute(hash = window.location.hash): {
 } {
   const [pathPart, query = ''] = hash.replace(/^#\/?/, '').split('?');
   const parts = pathPart.split('/');
-  if (parts[0] !== 'projects' || !/^[1-9]\d*$/.test(parts[1] || ''))
+  if (parts[0] !== 'projects' || !/^[1-9]\d*$/.test(parts[1] || '')) {
+    const view: View =
+      parts[0] === 'settings' ? 'settings' : parts[0] === 'projects' ? 'projects' : 'today';
     return {
-      view: parts[0] === 'settings' ? 'settings' : 'projects',
+      view,
       projectId: null,
       leadId: null,
       tab: 'dna',
       query,
     };
+  }
   const view = views.includes(parts[2] as View) ? (parts[2] as View) : 'today';
   return {
     view,

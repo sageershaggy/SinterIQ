@@ -20,13 +20,17 @@ import type { WorkingHours } from '../shared/sales';
 import type { Stage } from '../shared/stages';
 import { label, safeHref } from './api';
 
-export function Brand() {
+export function Brand({ compact = false }: { compact?: boolean } = {}) {
   return (
-    <div className="brand">
-      <img src="/branding/innovista.svg" width="38" height="38" alt="" />
+    <div className={'brand' + (compact ? ' is-compact' : '')}>
+      <span className="brand-mark" aria-hidden="true">
+        <span className="brand-bar" />
+        <span className="brand-bar" />
+        <span className="brand-bar" />
+      </span>
       <div>
-        <strong>innovista</strong>
-        <small>RESEARCH AI</small>
+        <strong>IMT</strong>
+        {!compact && <small>INNOVISTA MARKETING TOOL</small>}
       </div>
     </div>
   );

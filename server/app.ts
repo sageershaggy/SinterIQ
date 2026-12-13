@@ -16,7 +16,7 @@ import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
-import { installInbox } from './inbox';
+import { countInboxWaiting, installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
 import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
@@ -84,7 +84,7 @@ import {
   isOpenRouterBase,
   DEFAULT_JEV_MODEL,
 } from './decisions';
-import { installCalls, recordCall } from './calls';
+import { countCallsDueToday, installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
 import {
   installRuleSuggestions,
@@ -113,7 +113,7 @@ import {
   retrainingChangedForLead,
   stageSql,
 } from './stages';
-import { countSalesNew, installSales } from './sales';
+import { countSalesNew, installSales, readWorkingHours } from './sales';
 import { redactContact, stageOpen } from './gate';
 import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
 import {
@@ -1226,7 +1226,8 @@ export function createApp(options: {
         .json({ ok: false, application: 'Innovista Research AI', database: 'unavailable', build });
     }
   });
-  app.get('/api/projects', (req, res) =>
+  app.get('/api/projects', (req, res) => {
+    const hours = readWorkingHours(db);
     res.json(
       (
         db
@@ -1240,10 +1241,15 @@ export function createApp(options: {
           .all(...(req.user.role === 'admin' ? [] : [req.user.id])) as Record<string, unknown>[]
       ).map((row) => {
         const project = serializeProject(row);
-        return { ...project, sales_new_count: countSalesNew(db, project.id, options.clock) };
+        return {
+          ...project,
+          sales_new_count: countSalesNew(db, project.id, options.clock),
+          inbox_waiting_count: countInboxWaiting(db, project.id, req.user),
+          calls_due_count: countCallsDueToday(db, project.id, req.user, hours, options.clock),
+        };
       }),
-    ),
-  );
+    );
+  });
   app.post('/api/projects', adminOnly, (req, res) => {
     const input = projectSchema.parse(req.body);
     if (input.website) checkedUrl(input.website);
