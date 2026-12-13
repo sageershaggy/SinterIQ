@@ -79,7 +79,15 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
-import { advanceStage, currentStage, markNotAFit, markQualified, stageSql } from './stages';
+import { getQualifyThreshold, installCheckDecision } from './check-decision';
+import {
+  advanceStage,
+  currentStage,
+  markNotAFit,
+  markQualified,
+  qualifiesForStage,
+  stageSql,
+} from './stages';
 import { redactContact, stageOpen } from './gate';
 import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
 import {
@@ -252,6 +260,7 @@ function serializeLeadBase(
   row: Lead,
   project: Project,
   activeBrands?: Brand[],
+  qualifyThreshold?: number,
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -276,6 +285,7 @@ function serializeLeadBase(
     ...(activeBrands
       ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
       : {}),
+    ...(qualifyThreshold !== undefined ? { qualify_threshold: qualifyThreshold } : {}),
     list_data: storedListData(row.list_data),
     ...('has_handoff' in row
       ? { has_handoff: Boolean((row as { has_handoff?: unknown }).has_handoff) }
@@ -288,8 +298,13 @@ function serializeLeadBase(
       : {}),
   };
 }
-function serializeLead(row: Lead, project: Project, activeBrands?: Brand[]): Lead {
-  const base = serializeLeadBase(row, project, activeBrands);
+function serializeLead(
+  row: Lead,
+  project: Project,
+  activeBrands?: Brand[],
+  qualifyThreshold?: number,
+): Lead {
+  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold);
   return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
@@ -399,10 +414,20 @@ function getRawLead(db: DB, project: Project, id: number): Lead {
   return row;
 }
 function getInternalLead(db: DB, project: Project, id: number): Lead {
-  return serializeLeadBase(getRawLead(db, project, id), project, listActiveBrands(db));
+  return serializeLeadBase(
+    getRawLead(db, project, id),
+    project,
+    listActiveBrands(db),
+    getQualifyThreshold(db),
+  );
 }
 function getLead(db: DB, project: Project, id: number) {
-  return serializeLead(getRawLead(db, project, id), project, listActiveBrands(db));
+  return serializeLead(
+    getRawLead(db, project, id),
+    project,
+    listActiveBrands(db),
+    getQualifyThreshold(db),
+  );
 }
 
 export function createApp(options: {
@@ -605,6 +630,7 @@ export function createApp(options: {
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   installHandoff(app, db, getProject);
+  installCheckDecision(app, { db, getProject, getLead });
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -1470,8 +1496,9 @@ export function createApp(options: {
       )
       .all(...params, input.page_size, (page - 1) * input.page_size) as Lead[];
     const activeBrands = listActiveBrands(db);
+    const qualifyThreshold = getQualifyThreshold(db);
     res.json({
-      leads: rows.map((row) => serializeLead(row, project, activeBrands)),
+      leads: rows.map((row) => serializeLead(row, project, activeBrands, qualifyThreshold)),
       total: count,
       page,
       pages,
@@ -2927,10 +2954,16 @@ export function createApp(options: {
       .strict()
       .parse(req.body);
     const ids = [...new Set(input.ids)];
-    const moved = db.transaction(() => {
+    const result = db.transaction(() => {
+      const freshProject = db
+        .prepare('SELECT active_version,revision,trained_revision FROM projects WHERE id=?')
+        .get(project.id) as
+        | { active_version: number | null; revision: number; trained_revision: number | null }
+        | undefined;
+      if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,status,reviewed FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
+          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
@@ -2939,6 +2972,10 @@ export function createApp(options: {
         name: string;
         status: string;
         reviewed: number;
+        latest_run_id: number | null;
+        training_version: number | null;
+        qualified_revision: number | null;
+        revision: number;
       }>;
       if (!rows.length) throw new HttpError(404, 'No matching leads in this project.');
       const stamp = now();
@@ -2946,26 +2983,50 @@ export function createApp(options: {
         'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
       );
       const changing: Array<{ id: number; name: string; status: string }> = [];
+      let skipped = ids.length - rows.length;
       for (const row of rows) {
         const stage = currentStage(db, project.id, row.id);
         if (input.decision === 'QUALIFIED') {
-          const needsStage =
-            stage === 'NEW' || stage === 'ASSIGNED' || settledStages.includes(stage);
-          if (row.status === 'QUALIFIED' && row.reviewed && !needsStage) continue;
-          update.run('QUALIFIED', stamp, row.id, project.id);
-          markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
-          changing.push(row);
+          const stale = Boolean(
+            row.latest_run_id &&
+              (freshProject.active_version === null ||
+                row.training_version !== freshProject.active_version ||
+                row.qualified_revision !== row.revision ||
+                freshProject.revision !== freshProject.trained_revision),
+          );
+          if (stage === 'NEW' || stage === 'ASSIGNED') {
+            if (!qualifiesForStage({ latest_run_id: row.latest_run_id, stale, stage })) {
+              skipped++;
+              continue;
+            }
+            update.run('QUALIFIED', stamp, row.id, project.id);
+            markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
+            changing.push(row);
+          } else if (settledStages.includes(stage)) {
+            skipped++;
+            continue;
+          } else {
+            if (row.status === 'QUALIFIED' && row.reviewed) {
+              skipped++;
+              continue;
+            }
+            update.run('QUALIFIED', stamp, row.id, project.id);
+            markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
+            changing.push(row);
+          }
         } else {
-          const needsStage = stage === 'NEW' || stage === 'ASSIGNED' || stage === 'QUALIFIED';
-          if (row.status === 'DISQUALIFIED' && !needsStage) continue;
-          if (row.status !== 'DISQUALIFIED') {
+          if (stage !== 'NEW' && stage !== 'ASSIGNED' && stage !== 'QUALIFIED') {
+            skipped++;
+            continue;
+          }
+          if (row.status !== 'DISQUALIFIED' || !row.reviewed) {
             update.run('DISQUALIFIED', stamp, row.id, project.id);
           }
           markNotAFit(db, { projectId: project.id, leadId: row.id, user: req.user, reason: '' });
           changing.push(row);
         }
       }
-      if (!changing.length) return 0;
+      if (!changing.length) return { moved: 0, skipped };
       audit(
         db,
         project.id,
@@ -2983,9 +3044,9 @@ export function createApp(options: {
       const said = input.decision === 'QUALIFIED' ? 'Qualified' : 'Disqualified';
       for (const row of changing)
         notifyLead(db, project.id, row.id, 'qualification', said + ': ' + row.name);
-      return changing.length;
+      return { moved: changing.length, skipped };
     })();
-    res.json({ moved });
+    res.json(result);
   });
   /** Team members who may hold an assignment in this project, with open check load. */
   app.get('/api/projects/:projectId/assignees', (req, res) => {

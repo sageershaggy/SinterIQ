@@ -217,12 +217,28 @@ export function moveStage(
   },
 ): { from: Stage; to: Stage } {
   const { projectId, leadId, to, from, user } = options;
-  const lead = db
-    .prepare('SELECT id,name,status,assigned_to FROM leads WHERE id=? AND project_id=?')
-    .get(leadId, projectId) as
-    | { id: number; name: string; status: string; assigned_to: number | null }
+  const project = db
+    .prepare('SELECT active_version,revision,trained_revision FROM projects WHERE id=?')
+    .get(projectId) as
+    | { active_version: number | null; revision: number; trained_revision: number | null }
     | undefined;
-  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  const lead = db
+    .prepare(
+      'SELECT id,name,status,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
+    )
+    .get(leadId, projectId) as
+    | {
+        id: number;
+        name: string;
+        status: string;
+        assigned_to: number | null;
+        latest_run_id: number | null;
+        training_version: number | null;
+        qualified_revision: number | null;
+        revision: number;
+      }
+    | undefined;
+  if (!project || !lead) throw new HttpError(404, 'Lead not found in this project.');
 
   const current = currentStage(db, projectId, leadId);
   // Rule 1: stale `from`.
@@ -266,9 +282,29 @@ export function moveStage(
         throw new HttpError(409, 'Check and qualify this company first.');
       }
     }
-    // Rule 4: moving to QUALIFIED requires leads.status === 'QUALIFIED'.
-    if (to === 'QUALIFIED' && lead.status !== 'QUALIFIED') {
-      throw new HttpError(409, 'Run the check first.');
+    // Rule 4: moving to QUALIFIED from a locked stage requires qualifiesForStage (current check
+    // and stage NEW or ASSIGNED, not NOT_A_FIT) as well as leads.status === 'QUALIFIED'.
+    if (to === 'QUALIFIED') {
+      if (lockedStages.includes(current)) {
+        if (current === 'NOT_A_FIT') {
+          throw new HttpError(409, 'This company was marked not a fit.');
+        }
+        const stale = Boolean(
+          lead.latest_run_id &&
+            (project.active_version === null ||
+              lead.training_version !== project.active_version ||
+              lead.qualified_revision !== lead.revision ||
+              project.revision !== project.trained_revision),
+        );
+        if (
+          lead.status !== 'QUALIFIED' ||
+          !qualifiesForStage({ latest_run_id: lead.latest_run_id, stale, stage: current })
+        ) {
+          throw new HttpError(409, 'Run the check first.');
+        }
+      } else if (lead.status !== 'QUALIFIED') {
+        throw new HttpError(409, 'Run the check first.');
+      }
     }
     // Rule 5: moving to ASSIGNED requires an owner.
     if (to === 'ASSIGNED' && lead.assigned_to === null) {

@@ -1123,7 +1123,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
 
     const moved = await f.post(base + '/decision', { ids: [dropped], decision: 'DISQUALIFIED' });
     assert.equal(moved.status, 200, JSON.stringify(moved.body));
-    assert.equal(moved.body.moved, 1);
+    assert.deepEqual(moved.body, { moved: 1, skipped: 0 });
     const after = (await f.agent.get('/api' + base + '/' + dropped)).body as Lead;
     assert.equal(after.status, 'DISQUALIFIED');
     assert.equal(after.reviewed, true);
@@ -1141,17 +1141,19 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     assert.deepEqual(await names('status=DISQUALIFIED'), ['Dropped Pumps']);
     assert.equal((await f.agent.get('/api/projects/' + project.id)).body.project.review_count, 1);
 
-    // Moving a lead where it already is changes nothing and is not an error.
+    // Moving a lead where it already is changes nothing and is counted in skipped.
     const again = await f.post(base + '/decision', { ids: [dropped], decision: 'DISQUALIFIED' });
     assert.equal(again.status, 200);
-    assert.equal(again.body.moved, 0);
+    assert.deepEqual(again.body, { moved: 0, skipped: 1 });
 
-    // Qualifying by hand requires a current check run (nobody skips the check).
+    // Qualifying by hand requires a current check run: an unchecked lead is skipped with status unchanged.
     const unchecked = await f.post(base + '/decision', {
       ids: [kept],
       decision: 'QUALIFIED',
     });
-    assert.equal(unchecked.status, 409, JSON.stringify(unchecked.body));
+    assert.equal(unchecked.status, 200, JSON.stringify(unchecked.body));
+    assert.deepEqual(unchecked.body, { moved: 0, skipped: 1 });
+    assert.equal(((await f.agent.get('/api' + base + '/' + kept)).body as Lead).status, 'UNREVIEWED');
     // Give `kept` a current check run, then qualify it by hand.
     const runId = Number(
       f.db
@@ -1168,7 +1170,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
       decision: 'QUALIFIED',
     });
     assert.equal(up.status, 200, JSON.stringify(up.body));
-    assert.equal(up.body.moved, 1);
+    assert.deepEqual(up.body, { moved: 1, skipped: 0 });
     assert.deepEqual(await names('status=QUALIFIED'), ['Kept Pumps']);
     const exported = await f.agent.get('/api' + base + '/export?status=QUALIFIED');
     assert.equal(exported.status, 200);

@@ -74,6 +74,7 @@ import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip, BrandPanel } from './BrandPanel';
+import { CheckCompany, ContactLockedCard } from './CheckCompany';
 import type { Brand } from '../shared/brands';
 import { LeadComments } from './LeadComments';
 import {
@@ -232,7 +233,7 @@ export default function Leads({
   const addRef = useRef<HTMLDivElement>(null);
   const [exportOpen, setExportOpen] = useState(false),
     [addOpen, setAddOpen] = useState(false),
-    [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED'>(''),
+    [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED' | 'QUALIFY_MANY'>(''),
     [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
     [assigning, setAssigning] = useState<number[] | null>(null),
     [givingLead, setGivingLead] = useState<Lead | null>(null),
@@ -366,7 +367,7 @@ export default function Leads({
     setMoving(decision);
     setError('');
     try {
-      const { moved } = await api<{ moved: number }>(base + '/leads/decision', {
+      const { moved } = await api<{ moved: number; skipped: number }>(base + '/leads/decision', {
         method: 'POST',
         body: json({ ids, decision }),
       });
@@ -377,8 +378,31 @@ export default function Leads({
       notify(
         moved
           ? moved + ' lead' + (moved === 1 ? '' : 's') + ' moved to ' + said + '.'
-          : 'Nothing to move: every selected lead is already ' + said + '.',
+          : 'Nothing to move: every selected lead was skipped or is already ' + said + '.',
       );
+    } catch (e) {
+      if (mounted.current) setError((e as Error).message);
+    } finally {
+      if (mounted.current) setMoving('');
+    }
+  }
+  async function qualifyMany() {
+    const ids = selected;
+    if (!ids.length) return;
+    setMoving('QUALIFY_MANY');
+    setError('');
+    try {
+      const { qualified } = await api<{ qualified: number; skipped: number }>(
+        base + '/leads/qualify-many',
+        {
+          method: 'POST',
+          body: json({ ids }),
+        },
+      );
+      if (!mounted.current) return;
+      setSelected([]);
+      reload();
+      notify('Qualified ' + qualified + ' of ' + ids.length);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
     } finally {
@@ -988,6 +1012,21 @@ export default function Leads({
                 nothing is re-qualified. Disqualified is their own rejection, kept apart from
                 the analysis's Not a target.
               */}
+              <button
+                className="button secondary"
+                disabled={!!busy || moving !== ''}
+                title="Qualify selected assigned companies that passed the check at or above the qualifying score."
+                onClick={() => void qualifyMany()}
+              >
+                {moving === 'QUALIFY_MANY' ? (
+                  <Spinner text="Qualifying…" />
+                ) : (
+                  <>
+                    <CircleCheck size={15} />
+                    Qualify
+                  </>
+                )}
+              </button>
               <button
                 className="button secondary"
                 disabled={!!busy || moving !== ''}
@@ -1962,6 +2001,25 @@ function LeadDetail({
               </div>
               {activeTab === 'overview' && (
                 <>
+                  <CheckCompany
+                    projectId={project.id}
+                    base={base}
+                    lead={lead}
+                    user={user}
+                    ready={!!ready}
+                    onTraining={onTraining}
+                    notify={notify}
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
+                    onQualified={(updated) => {
+                      setLead((current) => (current ? { ...current, ...updated } : current));
+                      setRefresh((n) => n + 1);
+                      onChange();
+                      setTab('email');
+                    }}
+                  />
                   {lead.handoff && (
                     <WithSalesPanel
                       handoff={lead.handoff}
@@ -2063,6 +2121,27 @@ function LeadDetail({
                     </article>
                   ))}
                 </div>
+              )}
+              {activeTab === 'reasoning' && (
+                <CheckCompany
+                  projectId={project.id}
+                  base={base}
+                  lead={lead}
+                  user={user}
+                  ready={!!ready}
+                  onTraining={onTraining}
+                  notify={notify}
+                  onChanged={() => {
+                    setRefresh((n) => n + 1);
+                    onChange();
+                  }}
+                  onQualified={(updated) => {
+                    setLead((current) => (current ? { ...current, ...updated } : current));
+                    setRefresh((n) => n + 1);
+                    onChange();
+                    setTab('email');
+                  }}
+                />
               )}
               {activeTab === 'reasoning' && !run && (
                 <Empty icon={<ScanLine size={28} />} title="Ready for a closer look">
@@ -2275,19 +2354,26 @@ function LeadDetail({
                 <div className="feedback-tab" ref={emailPanelRef}>
                   {!isSales && (
                     <>
-                      <EmailComposer
-                        base={base}
-                        lead={lead}
-                        brands={brands}
-                        startEditing={composeReady}
-                        onCampaign={() => setTab('campaigns')}
-                        onOpenCheck={() => setTab('reasoning')}
-                        onSent={() => {
-                          setRefresh((n) => n + 1);
-                          onChange();
-                          notify('Email sent and logged against this lead.');
-                        }}
-                      />
+                      {isLeadLocked(lead) ? (
+                        <ContactLockedCard
+                          lead={lead}
+                          onOpenCheck={() => setTab('reasoning')}
+                        />
+                      ) : (
+                        <EmailComposer
+                          base={base}
+                          lead={lead}
+                          brands={brands}
+                          startEditing={composeReady}
+                          onCampaign={() => setTab('campaigns')}
+                          onOpenCheck={() => setTab('reasoning')}
+                          onSent={() => {
+                            setRefresh((n) => n + 1);
+                            onChange();
+                            notify('Email sent and logged against this lead.');
+                          }}
+                        />
+                      )}
                       <OutreachOutcomeForm
                         base={base}
                         lead={lead}

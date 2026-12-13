@@ -396,8 +396,33 @@ test('the manual lead status records who moved it, when, and from what, and refu
     assert.equal(fresh.pipeline_status, 'NEW');
     assert.deepEqual(fresh.pipeline_changes, []);
 
-    // Mark qualified so manual moves past the check gate are permitted.
-    f.db.prepare("UPDATE leads SET status='QUALIFIED' WHERE id=?").run(item.id);
+    // Seed a current check run so manual move to QUALIFIED passes qualifiesForStage.
+    f.db
+      .prepare(
+        'INSERT INTO training_versions (project_id,version,revision,snapshot_json,created_at,created_by) VALUES (?,?,?,?,?,?)',
+      )
+      .run(f.main.id, 1, 1, '{}', '2026-09-01T00:00:00.000Z', 'Calling Admin');
+    const run = Number(
+      f.db
+        .prepare(
+          `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by)
+           VALUES (?,?,1,1,?,'[]','fixture','fixture',?,'Calling Admin')`,
+        )
+        .run(
+          f.main.id,
+          item.id,
+          JSON.stringify({ decision: 'QUALIFIED', score: 80, summary: 'Fits.' }),
+          '2026-09-01T00:00:00.000Z',
+        ).lastInsertRowid,
+    );
+    f.db
+      .prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?')
+      .run(f.main.id);
+    f.db
+      .prepare(
+        "UPDATE leads SET status='QUALIFIED',latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?",
+      )
+      .run(run, item.id);
     const qualified = await send(f.admin, 'put', url, { from: 'NEW', status: 'QUALIFIED' });
     assert.equal(qualified.status, 200, qualified.text);
     const contacted = await send(f.admin, 'put', url, { from: 'QUALIFIED', status: 'CONTACTED' });

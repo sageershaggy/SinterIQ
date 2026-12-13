@@ -1533,7 +1533,7 @@ test('18. manual move from locked stage (ASSIGNED -> CONTACTED) answers 409 "Che
   }
 });
 
-test('19. manual move to QUALIFIED refuses UNREVIEWED with 409 "Run the check first." and allows QUALIFIED with 200', async () => {
+test('19. manual move to QUALIFIED requires qualifiesForStage (current check & NEW/ASSIGNED), not only leads.status=QUALIFIED', async () => {
   const f = await createFixture({ generate: makeQualifyAi('QUALIFIED') });
   try {
     const project = await f.createPublishedProject('Check Required');
@@ -1541,15 +1541,41 @@ test('19. manual move to QUALIFIED refuses UNREVIEWED with 409 "Run the check fi
     const lead = await f.addLead(project.id, 'Unchecked Co');
     const url = `/projects/${project.id}/leads/${lead.id}/pipeline-status`;
 
+    // 1. UNREVIEWED, no run -> 409 "Run the check first."
     const refused = await bda.call('put', url, { from: 'NEW', status: 'QUALIFIED' });
     assert.equal(refused.status, 409, refused.text);
     assert.equal(refused.body.error, 'Run the check first.');
 
+    // 2. leads.status='QUALIFIED' with NO run -> still 409 "Run the check first." (Rule 4 tightened).
+    f.db.prepare("UPDATE leads SET status='QUALIFIED' WHERE id=?").run(lead.id);
+    const noRun = await bda.call('put', url, { from: 'NEW', status: 'QUALIFIED' });
+    assert.equal(noRun.status, 409, noRun.text);
+    assert.equal(noRun.body.error, 'Run the check first.');
+    f.db.prepare("UPDATE leads SET status='UNREVIEWED' WHERE id=?").run(lead.id);
+
+    // 3. Run check, then bump revision so the check is stale -> 409 "Run the check first."
+    assert.equal((await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {})).status, 200);
+    f.db.prepare('UPDATE leads SET revision=revision+1 WHERE id=?').run(lead.id);
+    const staleRes = await bda.call('put', url, { from: 'NEW', status: 'QUALIFIED' });
+    assert.equal(staleRes.status, 409, staleRes.text);
+    assert.equal(staleRes.body.error, 'Run the check first.');
+
+    // 4. Re-run check so it is current, then NEW -> QUALIFIED succeeds (200).
     assert.equal((await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {})).status, 200);
     const allowed = await bda.call('put', url, { from: 'NEW', status: 'QUALIFIED' });
     assert.equal(allowed.status, 200, allowed.text);
     assert.equal((allowed.body as LeadCrm).stage, 'QUALIFIED');
     assert.equal((allowed.body as LeadCrm).pipeline_status, 'QUALIFIED');
+
+    // 5. NOT_A_FIT with current run and status='QUALIFIED' -> 409 (qualifiesForStage is false for NOT_A_FIT).
+    const lNaf = await f.addLead(project.id, 'NAF Stage Guard Co');
+    assert.equal((await bda.call('post', `/projects/${project.id}/leads/${lNaf.id}/qualify`, {})).status, 200);
+    f.seedStage(project.id, lNaf.id, 'NOT_A_FIT');
+    const fromNaf = await bda.call('put', `/projects/${project.id}/leads/${lNaf.id}/pipeline-status`, {
+      from: 'NOT_A_FIT',
+      status: 'QUALIFIED',
+    });
+    assert.equal(fromNaf.status, 409, fromNaf.text);
   } finally {
     f.dispose();
   }
