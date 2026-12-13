@@ -1,11 +1,10 @@
 # IMT Phase 1 Team Guide
 
-**Sandbox URL:** https://imt.sb.zengineeringapp.com
-Sandbox build **10** (`3c5a236`) covers 1.1?1.14, 1.16 and 1.17. All three test roles signed in on 13 December 2026.
-**Live walkthrough status:** **Pending** — full sandbox walkthrough awaits an AI provider key, published project training, and a TEST/sink SMTP mailbox.
-**Roles:** **Manager**, **BDA**, and **Sales**.
+[Open IMT Sandbox](https://imt.sb.zengineeringapp.com). After signing in, choose **Testing guides** in the account menu. Find **View as** at the top right as Manager. The company tabs are **Profile**, **Outreach**, **Qualification** and **Activity**. Company DNA is under **Profile**. Older screenshots in the team guide show build 10 (`3c5a236`).
 
-> **Safety note:** Never share passwords or API keys in chat or documents. Never send real outreach emails to test addresses (`example.com`, `example.org`, `example.net`). Every screenshot and example in this guide comes from the sandbox using test data only.
+**13 December 2026, Sandbox build 15** (`df3cda2`). Manager, BDA and Sales exercised all seven steps in a separate QA project. Both live AI checks left contacts locked. The BDA unlocked one company by qualifying it. One fictional company reached Sales through a simulated call, then a booked call, an offer and a lost deal. Editing the second company invalidated its earlier check. No email or real call went out. First-send brand locking and human sign-off are still pending.
+
+The [full QA report](qa-report.md) is in the repository only. For live checks, use a test project with a provider key and published training. Use only fictional data and a test mailbox that captures all mail without external delivery. Never send email or place real calls to the CSV contacts. Keep credentials and personal information out of notes and screenshots.
 
 ---
 
@@ -25,7 +24,7 @@ Phase 1 brings the seven-step process online end to end for all three roles — 
 10. **Today per role (1.10):** Every role opens IMT on **Today**, with role-specific counts, queues, the **Interested companies today** hero band, and — for the Manager — **Business development today** and **Sales today** tables linked to **Team activity**.
 11. **Company page header — "Step n of 7" and one next action (1.11):** Every company page shows a status banner (`Step 2 of 7: Assign` through `Step 7 of 7: Call and offer`, or `Finished`) and one primary button for your role's next action (or a status chip naming who has it).
 12. **Manager "View as" (1.12):** At the **top right** of the top bar, Managers have **View as** (`Manager | BDA | Sales`) to inspect IMT exactly as a BDA or Sales person sees it — strictly read-only and recorded in the audit log.
-13. **Company DNA and the DNA tab (1.13–1.14):** Checking a company stores its website pages (HTML and clean text) and internal notes with dates, then answers the DNA questions using quoted, verified evidence from stored sources only (or `Not found in what we have`). Company pages open on the **DNA** tab first, with a **See sources** drawer and a **LinkedIn not added yet** nudge when a profile link has no Chrome extension capture yet. Managers edit **DNA questions** in **Settings**.
+13. **Company DNA and the company tabs (1.13–1.14 & build 15 Phase 3 tabs):** Checking a company stores its website pages (HTML and clean text) and internal notes with dates, then answers the DNA questions using quoted, verified evidence from stored sources only (or `Not found in what we have`). On build 15, company pages use the four Phase 3 tabs — **Profile** (opens first and holds Company DNA, **See sources**, and the **LinkedIn not added yet** nudge; legacy `/dna` and `/overview` links land here), **Outreach**, **Qualification**, and **Activity**. Managers edit **DNA questions** in **Settings**.
 14. **New IMT app shell, per-role navigation, and visual style (1.16–1.17):** **Today** is home, **Projects** is the project library, the project picker sits in the left sidebar above each role's exact menu, older pages sit neatly under **More**, and the interface uses the Mineral & saffron palette, self-hosted **Schibsted Grotesk** and **IBM Plex Sans** fonts, and **Light / Dark / System** theme switching in the account menu.
 
 ---
@@ -43,8 +42,9 @@ Phase 1 brings the seven-step process online end to end for all three roles — 
   - **Manager:** **Overview** · **Review queue** *(badge)* · **Mailbox** · **Research log**
   - **BDA:** **Overview** · **Review queue** *(badge)* · **Research log**
   - **Sales:** **Overview** · **Campaigns**
-- **Bottom left of sidebar:** **Search or jump to…** (`Ctrl K` / `⌘ K`) and your account card (opens **Light / Dark / System** theme selector, **Settings**, and **Sign out**).
-- **Top bar (top right):** Analysis indicator (Manager and BDA), Notifications, **View as** switch (**Manager only**), and the Account menu.
+- **Bottom left of sidebar:** **Search or jump to…** (`Ctrl K` / `⌘ K`) and your account card (opens **Light / Dark / System** theme selector, **Testing guides** (`/api/guides`, authenticated users only), **Settings**, and **Sign out**).
+- **Top bar (top right):** Analysis indicator (Manager and BDA), Notifications, **View as** switch (**Manager only**, `Manager | BDA | Sales`), and the Account menu.
+- **Company page tabs (build 15):** **Profile** (default tab — Company DNA and sources; legacy `/dna` and `/overview` land here) · **Outreach** (Email, Sequences, Calls) · **Qualification** (Check & Qualify, reasoning, evidence, history, feedback) · **Activity** (comments and stage history).
 
 ---
 
@@ -148,12 +148,12 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
   - **Interested: give to Sales** (your `Replied` / `Audit sent` companies not handed off yet)
   - **Check these companies** (your `Assigned` companies, oldest first)
   - **Ready for first email** (your `Qualified` companies waiting for Step 5)
-- **Company page:**
+- **Company page (four tabs on build 15: Profile, Outreach, Qualification, Activity):**
   - **Header banner:** `Step n of 7: …` with one primary button matching your next action (or a status chip if another BDA or Sales has it).
-  - **DNA tab (opens first):** One card per active DNA question with quoted evidence chips, **See sources**, and a **LinkedIn not added yet** nudge if a profile link has not been captured yet.
-  - **Check & Qualify card:** Gate before checking, then **Do we contact `<company>`?** with criteria and `Score of <threshold> or more`.
+  - **Profile tab (opens first, holds Company DNA):** One card per active DNA question with quoted evidence chips, **See sources**, and a **LinkedIn not added yet** nudge if a profile link has not been captured yet.
+  - **Qualification tab (Check & Qualify card):** Gate before checking, then **Do we contact `<company>`?** with criteria and `Score of <threshold> or more`.
   - **Brand panel:** Suggested brand with match score and **Use this brand** until the first email locks it.
-  - **Contact card & Outreach:** Email and phone stay locked (`Email and phone open when the company is qualified`) until you mark the company **Qualified**.
+  - **Contact card & Outreach tab:** Email and phone stay locked (`Email and phone open when the company is qualified`) until you mark the company **Qualified**.
 
 ### Daily routine
 
@@ -174,9 +174,9 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 #### 2. Check the company and read its DNA
 
 1. Open one of your **Assigned** companies. The banner reads `Step 3 of 7: Check` and the primary button is **Check the company**.
-2. Click **Check the company** (or click **Run the DNA check** on the **DNA** tab).
+2. Click **Check the company** (or click **Run the DNA check** on the **Profile** / DNA section).
    - IMT collects the company's website pages (stored with dates) and internal notes, answers each DNA question with verified quotes, and scores the company against the project's published training (reusing the stored pages without fetching them twice).
-3. On the **DNA** tab:
+3. On the **Profile** tab (Company DNA):
    - Read the top summary (`Based on <n> pages and <m> notes · checked <date>`) and click **See sources** to inspect every stored source.
    - Read each question card. Click any source chip (`<page title> · <date>`) to read the exact quote and open the page link. Questions with no verified quote show `Not found in what we have`.
    - If **LinkedIn not added yet** appears, click **Open LinkedIn page**, save the company page using **Save to company DNA** in the IMT Chrome extension, and click **Run again**.
@@ -229,7 +229,7 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 
 1. Open **Today** (or **Sales leads → New**). Watch the waiting chip (`Waiting 1h 30m` turns warning style at 75% of the target and `Over 2 working hours` when overdue).
 2. Click **Take** on a waiting lead you can call promptly.
-3. Work **Calls today** (calls already booked for today): read the company's **DNA** tab and **With Sales** note before calling, then record **Call result**.
+3. Work **Calls today** (calls already booked for today): read the company's **Profile** tab and **With Sales** note before calling, then record **Call result**.
 4. Work **Calls to schedule**: click **Schedule call** and pick a slot inside working hours.
 5. Check **Offers waiting** (`Offer waiting` tab) and mark **Won**, **Lost**, or **Later** as prospects decide.
 
@@ -245,7 +245,7 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 #### 2. Read DNA, With Sales, and contact details before calling
 
 1. Click any company name to open its page.
-2. The page opens on **DNA** so you can read **Who are they?**, **How do they sell?**, **What is weak?**, **What changed recently?**, and **What should we offer?** with quoted sources.
+2. The page opens on **Profile** (holding Company DNA) so you can read **Who are they?**, **How do they sell?**, **What is weak?**, **What changed recently?**, and **What should we offer?** with quoted sources.
 3. Check the **With Sales** / **Sales** panel for **What they want** and who gave it to you, plus the contact's phone and email (open because the company is past Qualified).
 
 #### 3. Schedule or move a call

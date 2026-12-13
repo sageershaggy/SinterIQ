@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { createCompanyImage } from './company-image';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { getAiConfig, type Generate } from './ai';
@@ -212,6 +213,7 @@ export const funnelSchema = z
             body: text(10000).optional(),
             blocks: blocksSchema.optional(),
             html: z.string().max(maxEmailHtml).optional(),
+            attach_company_image: z.boolean().optional(),
             attachment_ids: z.array(z.number().int().positive()).max(10).optional(),
             subject_b: z
               .string()
@@ -231,6 +233,7 @@ export const funnelSchema = z
                 step.html !== undefined ||
                 step.blocks !== undefined ||
                 step.to !== undefined ||
+                step.attach_company_image ||
                 step.attachment_ids !== undefined ||
                 step.subject_b !== undefined ||
                 step.body_b !== undefined ||
@@ -656,6 +659,11 @@ export function createFunnels(options: {
   function assertStepFiles(projectId: number, steps: FunnelStep[]) {
     steps.forEach((step, index) => {
       if (isCallStep(step)) return;
+      if (step.attach_company_image && (!index || step.body_b || step.html_b ||
+          !step.html || step.html.split('{{company_image}}').length!==2 ||
+          !/>\s*{{company_image}}\s*</.test(step.html))) {
+        throw new HttpError(400,'Place {{company_image}} on a separate line in a follow-up email with one body.');
+      }
       const inline = step.html ? fileIds(parseEmailHtml(step.html, { projectId }), projectId) : [];
       const inlineB = step.html_b
         ? fileIds(parseEmailHtml(step.html_b, { projectId }), projectId)
@@ -839,7 +847,9 @@ export function createFunnels(options: {
         : [];
     if (step.html) {
       const noImages: ImageLoader = () => new Map();
-      const rendered = renderHtmlEmail(step.html, {
+      const source=step.attach_company_image && mode!=='send'
+        ? step.html.replace('{{company_image}}','Company image') : step.html;
+      const rendered = renderHtmlEmail(source, {
         projectId: lead.project_id,
         context,
         fromName: sender,
@@ -2071,7 +2081,15 @@ export function createFunnels(options: {
         const rawStep = f.steps[job.next_step];
         if (!rawStep) throw new HttpError(409, 'The sequence is complete.');
         const step = stepForVariant(rawStep, job.variant === 'B' ? 'B' : 'A');
-        const built = compose(step, lead, config, config.from_name);
+        let sendStep=step;
+        if(step.attach_company_image){
+          const {image}=await createCompanyImage(db,getProject(db,job.project_id,account),lead,account);
+          verify();
+          if(!step.html?.includes('{{company_image}}')) throw new HttpError(409,'The image placeholder is missing.');
+          sendStep={...step,html:step.html.replace('{{company_image}}',`<img src="${image.url}" alt="${image.facts.headline}" width="560">`)};
+        }
+        const built = compose(sendStep, lead, config, config.from_name);
+        if(step.attach_company_image && !built.inlineCount) throw new HttpError(409,'The company image could not be attached.');
         const sendTo = stepRecipient(built, job.recipient);
         // A contact's sequence mails that person and nobody else (checked at enrollment too).
         if (job.contact_id !== null && sendTo !== job.recipient)

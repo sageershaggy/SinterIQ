@@ -1,3 +1,4 @@
+import { AuditSettings } from './Audits';
 import { useEffect, useState } from 'react';
 import {
   Archive,
@@ -31,6 +32,7 @@ import { DnaRefreshSettings } from './DnaRefreshSettings';
 import './DnaRefreshSettings.css';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
+import { VideoSettings } from './CompanyVideo';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { ScorecardTargetsSettings } from './Scorecard';
 import { JevSettings } from './JevSettings';
@@ -611,8 +613,10 @@ export default function Settings({
               readOnlyTip={readOnlyTip}
             />
           )}
+          {user.role === 'admin' && <AuditSettings />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
+          {user.role === 'admin' && <VideoSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
           {user.role === 'admin' && <ScorecardTargetsSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}

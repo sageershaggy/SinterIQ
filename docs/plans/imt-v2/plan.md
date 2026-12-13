@@ -63,7 +63,8 @@ Phase 1. The rest block a later phase.
 | D8 | 50 to 60 emails a day: per person or for the team? | Per person. That needs 2 to 3 warmed mailboxes per BDA. | Phase 2 |
 | D9 | Which mailboxes send for each brand? | About 3 per BDA per brand in use. Domains bought and warm-up started this week. | Phase 2 |
 | D10 | Which databases do we upload, and may we email them? | List each database with its licence. Email only those whose licence allows it (PDPL, UK and EU). | First upload in Phase 1 (decision only) |
-| D11 | Who sends the audit, and does "Audit sent" stay? | Sales sends it, after Give to Sales and before the call. The stage stays optional. This is the one email Sales may send: a video reply to a company at Replied or later (tasks 4.2 and 4.3). | Phase 4 |
+| D11 | Who sends the audit? | Decided 13 Dec. After hand-off at Replied or later Sales may send only a video reply and may log an audit manually. The optional stage stays. A video sent at Replied uses one of 10 workspace slots each Monday to Sunday in Asia/Dubai. Eligible at score 80+ or after a reply. Use 90 seconds and Loom, YouTube, Vimeo, Wistia or Google Drive. | Phase 4 |
+| D15 | Day 4 company image | Decided 13 Dec. Only our branding plus the company's name and verified facts. No prospect branding or assets. The separate Brand DNA proposal remains on hold. | Phase 4 |
 | **D14** | **May a BDA save a person's LinkedIn profile to the DNA, or company pages only?** | Company pages only for now (a person's profile is personal data under PDPL, UK and EU rules). | Phase 1 |
 | D13 | Who may publish training rules? | Decided 13 Dec. Managers and BDAs with project access can edit drafts and publish. Sales cannot do either. | Phase 5 |
 | D12 | Who can create online campaigns? | Manager only. Anyone can see them and their leads. | Phase 3 |

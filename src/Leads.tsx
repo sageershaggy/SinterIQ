@@ -1,3 +1,4 @@
+import { CompanyAudit } from './Audits';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownToLine,
@@ -2100,6 +2101,7 @@ function LeadDetail({
         )}
       </LeadHeader>
       {guide && <FlowLine guide={guide} />}
+      {lead && !lead.archived_at && <CompanyAudit key={base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
         {researchNext && (

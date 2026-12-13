@@ -2,8 +2,9 @@
 
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
 **Build in scope:** Sandbox build 7 (`a6af4a2`) — Phase 2 tasks **2.1 through 2.8** (snapshot before Company DNA 1.13, Batch approval 5.2, and Weekly scorecard 3.6).
-**Walkthrough status:** **Pending** — live reviewer walkthrough on the sandbox has not been executed yet.
-**Sandbox prerequisites pending:** An **AI provider key** and a **published training rubric** on **Sandbox test project** are still pending on the sandbox (needed for live Step 3 AI checks and fresh check-based brand scores), plus a **TEST/sink SMTP mailbox** for live send tests.
+**Local Chrome checks on 13 December 2026** passed 41 observations on disposable data. See the [Phase 2 and 3 QA report](../phase-2-3-qa.md) in the repository for scope, screenshots and remaining checks. Sandbox reviewer sign-off is pending.
+
+Confirm an AI key and published training on the intended test project before a live check. Use only a mailbox that captures every message without delivering it externally for send tests.
 
 > **Do not send real mail from live mailboxes:** All companies in `test-companies.csv` use `example.com` and `example.org` domains and `555` phone numbers. Never send to them through a real production SMTP mailbox. Use only a TEST/sink SMTP server for send tests, or run the automated test suite where SMTP, IMAP, DNS, and AI are mocked. Never write real passwords, API keys, or real prospect data into bug reports or notes.
 

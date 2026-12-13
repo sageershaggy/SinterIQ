@@ -31,6 +31,7 @@ import { api, date, json, label } from './api';
 import { Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
+import { CompanyImage } from './CompanyImage';
 import { CampaignPicker } from './CampaignPicker';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import type { FirstEmailProblem } from '../shared/first-email-guards';
@@ -43,6 +44,90 @@ import {
 } from './emailFiles';
 import { useViewAs } from './ViewAs';
 import './EmailComposer.css';
+import { emailText, parseEmailHtml } from '../shared/email-html';
+import type { VideoPrefill } from '../shared/video';
+
+/** A one-off video never loads a private draft, a sequence, or the general Sales composer. */
+export function VideoEmailComposer({
+  base,
+  initial,
+  isSales,
+  onClose,
+  onSent,
+}: {
+  base: string;
+  initial: VideoPrefill;
+  isSales: boolean;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const { readOnly } = useViewAs();
+  const [message, setMessage] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const projectId = Number(base.split('/leads/')[0].split('/').pop());
+  async function send() {
+    if (busy || readOnly) return;
+    setBusy(true);
+    try {
+      await api(base + '/email', { method: 'POST', body: json(message) });
+      onSent();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="Send the video"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      wide
+    >
+      <div className="video-fields">
+        <label>
+          To
+          <input value={message.to} readOnly />
+        </label>
+        <label>
+          Subject
+          <input
+            value={message.subject}
+            readOnly={isSales || busy}
+            onChange={(e) => setMessage({ ...message, subject: e.target.value })}
+          />
+        </label>
+        {isSales ? (
+          <p className="video-preview">{emailText(parseEmailHtml(message.html, { projectId }))}</p>
+        ) : (
+          <RichEmailEditor
+            value={message.html}
+            projectId={projectId}
+            mergeFields={[]}
+            onChange={(html) => setMessage((m) => ({ ...m, html }))}
+            onError={setError}
+          />
+        )}
+        {error && <Alert>{error}</Alert>}
+        <div className="video-actions">
+          <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => void send()}
+            disabled={busy || readOnly}
+          >
+            {busy ? 'Sending…' : 'Send the video'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 interface Offer {
   subject: string;
@@ -169,6 +254,7 @@ export function EmailComposer({
     [warnings, setWarnings] = useState<string[]>([]),
     [missing, setMissing] = useState<string[]>([]),
     [firstEmail, setFirstEmail] = useState<boolean | null>(null),
+    [imageRecipient, setImageRecipient] = useState(''),
     [wordCount, setWordCount] = useState(0),
     [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
     [previewPending, setPreviewPending] = useState(false);
@@ -346,11 +432,13 @@ export function EmailComposer({
         warnings: string[];
         missing_merge_fields: string[];
         first_email: boolean;
+        recipient_has_sent: boolean;
         word_count: number;
         guard_problems: FirstEmailProblem[];
       }>(base + '/email/preview', {
         method: 'POST',
         body: json({
+          to: doc.to,
           subject: doc.subject,
           preview_text: doc.preview_text,
           html: doc.html,
@@ -363,11 +451,15 @@ export function EmailComposer({
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
           setFirstEmail(Boolean(result.first_email));
+          setImageRecipient(result.recipient_has_sent ? doc.to : '');
           setWordCount(result.word_count ?? 0);
           setGuardProblems(result.guard_problems || []);
         })
         .catch((e) => {
-          if (!cancelled) setError((e as Error).message);
+          if (!cancelled) {
+            setImageRecipient('');
+            setError((e as Error).message);
+          }
         })
         .finally(() => {
           if (!cancelled) setPreviewPending(false);
@@ -377,7 +469,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
+  }, [doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -810,6 +902,17 @@ export function EmailComposer({
               missingMergeFields={missing}
             />
           )}
+          <CompanyImage
+            key={base}
+            base={base}
+            projectId={projectId}
+            html={doc.html}
+            disabled={readOnly || sending || conflict}
+            canInsert={firstEmail === false && !!doc.to && imageRecipient === doc.to}
+            onInsert={(markup) =>
+              setDoc((current) => ({ ...current, html: current.html + markup }))
+            }
+          />
           <div className="compose-attachments">
             <button
               type="button"

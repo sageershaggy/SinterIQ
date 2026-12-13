@@ -25,6 +25,7 @@ export interface FunnelStep {
   /** A message written in the rich-text editor, in the allowlisted email dialect. */
   html?: string;
   /** Uploaded files sent with this message. */
+  attach_company_image?: boolean;
   attachment_ids?: number[];
   /** Optional A/B test Variant B subject override. */
   subject_b?: string;

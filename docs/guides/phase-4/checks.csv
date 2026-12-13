@@ -1,0 +1,58 @@
+Run,Check,Result
+image-browser,manager-qa session,Pass
+image-browser,bda-qa session,Pass
+image-browser,sales-qa session,Pass
+image-browser,Image dimensions,Pass
+image-browser,First email blocks insertion,Pass
+image-browser,Only verified text in preview,Pass
+image-browser,Sales cannot create images,Pass
+image-browser,First message with image refused,Pass
+image-browser,No premature delivery,Pass
+image-browser,Insertion after an accepted message,Pass
+image-browser,Follow-up delivered into local capture only,Pass
+image-browser,Exactly two captured messages,Pass
+image-browser,No duplicate renders,Pass
+image-browser,No uncaught browser errors,Pass
+video-browser,manager-qa session,Pass
+video-browser,bda-qa session,Pass
+video-browser,sales-qa session,Pass
+video-browser,Manager saved allowlist,Pass
+video-browser,BDA sees quoted DNA draft,Pass
+video-browser,BDA edit stored,Pass
+video-browser,BDA blocked unlisted host,Pass
+video-browser,Rich composer prepared one video link,Pass
+video-browser,Cancelling never sends,Pass
+video-browser,Sales cannot send before handoff,Pass
+video-browser,Sales can review only a fixed video reply,Pass
+video-browser,Sales sends one video to fake mailbox,Pass
+video-browser,Sales video fits 390px viewport,Pass
+video-browser,No uncaught browser errors,Pass
+audit-browser,manager-qa session,Pass
+audit-browser,bda-qa session,Pass
+audit-browser,sales-qa session,Pass
+audit-browser,Manager sets cap 1 stage true,Pass
+audit-browser,No manual audit before reply,Pass
+audit-browser,sales records audit,Pass
+audit-browser,sales has no void control,Pass
+audit-browser,admin sees weekly usage,Pass
+audit-browser,researcher sees weekly usage,Pass
+audit-browser,sales sees weekly usage,Pass
+audit-browser,Manager void frees slot without reversing stage,Pass
+audit-browser,researcher records audit,Pass
+audit-browser,researcher has no void control,Pass
+audit-browser,Manager sets cap 2 stage false,Pass
+audit-browser,Hidden pipeline stage,Pass
+audit-browser,No uncaught browser errors,Pass
+video-integrated,manager-qa session,Pass
+video-integrated,bda-qa session,Pass
+video-integrated,sales-qa session,Pass
+video-integrated,researcher sees scoped companies with 10 used,Pass
+video-integrated,sales sees scoped companies with 10 used,Pass
+video-integrated,admin sees scoped companies with 10 used,Pass
+video-integrated,11th audit by video blocked,Pass
+video-integrated,11th manual audit blocked,Pass
+video-integrated,No attempted delivery with full team week,Pass
+video-integrated,One released slot accepts one Sales video reply,Pass
+video-integrated,Exactly 10 audits after replacement video,Pass
+video-integrated,"After acceptance, one video email and Audit sent stage",Pass
+video-integrated,No uncaught browser errors,Pass

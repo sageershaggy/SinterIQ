@@ -317,6 +317,9 @@ export function moveStage(
     }
   }
 
+  if (to === 'AUDIT_SENT')
+    throw new HttpError(409, 'Use Record audit sent so the weekly limit can be checked.');
+
   // Rule 8: record append-only person move and audit without the reason text.
   const cleanReason = (options.reason ?? '').trim().slice(0, 200);
   db.prepare(

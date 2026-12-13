@@ -227,7 +227,24 @@ function buildStatements(db: DB, by: ScorecardBy) {
      GROUP BY k`,
   );
 
-  // 6. Stage lines (AUDIT_SENT, CALL_BOOKED, PROPOSAL, WON) after stages_live_since.
+  // Count delivered audits even when stages are hidden or the company was already
+  // beyond Replied. Preserve historical stage-only records until a ledger entry exists.
+  const audits = db.prepare(
+    `SELECT ${dim} AS k, COUNT(DISTINCT l.id) AS n
+     FROM (
+       SELECT project_id,lead_id FROM lead_audits WHERE project_id=:p AND status='SENT'
+         AND voided_at IS NULL AND sent_at>=:from AND sent_at<:to
+       UNION ALL
+       SELECT e.project_id,e.lead_id FROM lead_status_events e
+       WHERE e.project_id=:p AND e.to_status='AUDIT_SENT' AND e.cause<>'migration'
+         AND e.created_at>=:from AND e.created_at<:to AND e.created_at>=:stages_live_since
+         AND NOT EXISTS (SELECT 1 FROM lead_audits a WHERE a.project_id=e.project_id AND a.lead_id=e.lead_id)
+     ) d JOIN leads l ON l.id=d.lead_id AND l.project_id=d.project_id
+     ${brandJoin}
+     GROUP BY k`,
+  );
+
+  // 6. Stage lines ( CALL_BOOKED, PROPOSAL, WON) after stages_live_since.
   const stage = db.prepare(
     `SELECT ${dim} AS k, COUNT(DISTINCT e.lead_id) AS n
      FROM lead_status_events e
@@ -263,7 +280,7 @@ function buildStatements(db: DB, by: ScorecardBy) {
      GROUP BY k`,
   );
 
-  return { contacts, emails, emailed, replied, positive, stage, callsHeld, bounced };
+  return { contacts, emails, emailed, replied, positive, audits, stage, callsHeld, bounced };
 }
 
 type ScoreStatements = ReturnType<typeof buildStatements>;
@@ -334,7 +351,7 @@ function runWeekQueries(
   apply(stmts.emailed.all(base) as BucketRow[], 'emailed');
   apply(stmts.replied.all(base) as BucketRow[], 'replied');
   apply(stmts.positive.all(base) as BucketRow[], 'positive');
-  apply(stmts.stage.all({ ...stageBase, stage: 'AUDIT_SENT' }) as BucketRow[], 'audits');
+  apply(stmts.audits.all(stageBase) as BucketRow[], 'audits');
   apply(stmts.stage.all({ ...stageBase, stage: 'CALL_BOOKED' }) as BucketRow[], 'calls_booked');
   apply(stmts.stage.all({ ...stageBase, stage: 'PROPOSAL' }) as BucketRow[], 'proposals');
   apply(stmts.stage.all({ ...stageBase, stage: 'WON' }) as BucketRow[], 'wins');

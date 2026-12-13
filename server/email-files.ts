@@ -248,7 +248,7 @@ export function installEmailFiles(
     const filename = cleanFilename(req.file.originalname);
     const type = detectFileType(filename, req.file.buffer, kind === 'image');
     const { count } = db
-      .prepare('SELECT COUNT(*) count FROM email_files WHERE project_id=?')
+      .prepare('SELECT COUNT(*) count FROM email_files WHERE project_id=? AND generated=0')
       .get(project.id) as { count: number };
     if (count >= fileLimits.perProject)
       throw new HttpError(

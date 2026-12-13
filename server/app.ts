@@ -2,12 +2,14 @@ import express, { type ErrorRequestHandler } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
+import {createCompanyImage,imageHistory,imageFacts} from './company-image';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
+import { createVideoAudit, installAudits } from './audit-routes';
 import { installAuth, adminOnly } from './auth';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -560,7 +562,10 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const clock = options.clock ?? Date.now;
-  const outreach = createOutreach(db, deliver, origin, clock);
+  const outreach = createOutreach(db, deliver, origin, clock, (projectId,leadId)=>{
+    const project=getProject(db,projectId);
+    return JSON.stringify(imageFacts(db,project,getLead(db,project,leadId)));
+  });
   const funnels = createFunnels({
     db,
     secrets,
@@ -733,7 +738,26 @@ export function createApp(options: {
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
+  installAudits(app, db, canReach);
   installWorkspace(app, db, getProject);
+  const imageRoute='/api/projects/:projectId/leads/:leadId/image';
+  app.get(imageRoute,(req,res)=>{
+    const project=getProject(db,positiveId(req.params.projectId),req.user);
+    const lead=getLead(db,project,positiveId(req.params.leadId));
+    const {current,history}=imageHistory(db,project.id,lead.id);
+    let stale=true;
+    if(current && current.revision===lead.revision) {
+      try { stale=JSON.stringify(current.facts)!==JSON.stringify(imageFacts(db,project,lead)); }
+      catch(error){if(!(error instanceof HttpError && error.status===409)) throw error;}
+    }
+    res.json({current:current?{...current,stale}:null,history});
+  });
+  app.post(imageRoute,rateLimit({windowMs:900000,limit:30,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
+    const project=getProject(db,positiveId(req.params.projectId),req.user);
+    const lead=getLead(db,project,positiveId(req.params.leadId));
+    const {created,image}=await createCompanyImage(db,project,lead,req.user);
+    res.status(created?201:200).json(image);
+  });
   installLeadFilters(app, {
     db,
     getProject,
@@ -986,7 +1010,7 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock });
+  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
   installArchive(app, { db, getProject });
   installProjectDeletion(app, {
     db,
@@ -3597,6 +3621,9 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM lead_audits WHERE lead_id=? AND project_id=?').run(lead.id,project.id);
+        db.prepare('DELETE FROM lead_videos WHERE lead_id=? AND project_id=?').run(lead.id, project.id);
+        db.prepare('DELETE FROM company_images WHERE project_id=? AND lead_id=?').run(project.id,lead.id);
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,

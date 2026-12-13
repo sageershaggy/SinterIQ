@@ -1,0 +1,106 @@
+Phase,Observation,Check,Result,HTTP status or value
+2,1,Manager session,Pass,201
+2,2,BDA session,Pass,200
+2,3,Sales session,Pass,200
+2,4,Manager saves mailbox in Chrome,Pass,201
+2,5,Manager response omits password,Pass,
+2,6,Owned mailbox assigned to BDA and brand,Pass,
+2,7,Warm-up limits 30 to 10,Pass,10
+2,8,Mock DNS check,Pass,200
+2,9,"SPF, DKIM and DMARC all pass on fixtures",Pass,
+2,10,Mock mailbox test,Pass,200
+2,11,Only mocked mailbox test to sender,Pass,
+2,12,Add shared mailbox with other brand,Pass,201
+2,13,Two distinct brand mailboxes,Pass,
+2,14,Manager pause persists,Pass,
+2,15,Manager resume clears pause,Pass,
+2,16,BDA cannot list mailboxes,Pass,403
+2,17,BDA cannot test mailbox,Pass,403
+2,18,BDA cannot pause,Pass,403
+2,19,BDA cannot edit sending settings,Pass,403
+2,20,Sales cannot list mailboxes,Pass,403
+2,21,Sales cannot test mailbox,Pass,403
+2,22,Sales cannot pause,Pass,403
+2,23,Sales cannot edit sending settings,Pass,403
+2,24,Daily target persists for BDA,Pass,
+2,25,Stale policy refused,Pass,409
+2,26,Cap above 50 refused,Pass,400
+2,27,Manager inactive inbox renders,Pass,
+2,28,BDA inactive inbox renders,Pass,
+2,29,Sales inbox denied,Pass,403
+2,30,No fifth step control,Pass,
+2,31,New four-step draft saves in Chrome,Pass,201
+2,32,Draft with three emails and one call task,Pass,
+2,33,HTTP local origin cannot activate,Pass,409
+2,34,Tracking switch saves without activating,Pass,
+2,35,Stale sequence edit refused,Pass,409
+2,36,BDA cannot activate,Pass,403
+2,37,BDA can view funnels,Pass,200
+2,38,BDA cannot create funnel,Pass,403
+2,39,Sales cannot list funnels,Pass,403
+2,40,No additional mail generated,Pass,
+2,41,No uncaught browser errors,Pass,0
+3,1,Manager session,Pass,201
+3,2,BDA session,Pass,200
+3,3,Sales session,Pass,200
+3,4,Manager creates draft in Chrome,Pass,201
+3,5,Draft form hidden,Pass,
+3,6,BDA reads campaigns,Pass,200
+3,7,BDA list omits token,Pass,
+3,8,BDA cannot read private link,Pass,403
+3,9,BDA cannot start,Pass,403
+3,10,BDA cannot rotate,Pass,403
+3,11,BDA cannot read personal submissions,Pass,403
+3,12,Sales reads campaigns,Pass,200
+3,13,Sales list omits token,Pass,
+3,14,Sales cannot read private link,Pass,403
+3,15,Sales cannot start,Pass,403
+3,16,Sales cannot rotate,Pass,403
+3,17,Sales cannot read personal submissions,Pass,403
+3,18,Manager confirms Start,Pass,
+3,19,Manager records earlier found company,Pass,201
+3,20,Public form 1 served without login,Pass,
+3,21,Submission 1 neutral success page,Pass,
+3,22,Public form 2 served without login,Pass,
+3,23,Submission 2 neutral success page,Pass,
+3,24,Manager sees one new and one duplicate,Pass,
+3,25,Manager reads weekly scorecard,Pass,200
+3,26,Manager revenue visibility,Pass,
+3,27,BDA sees one new and one duplicate,Pass,
+3,28,BDA reads weekly scorecard,Pass,200
+3,29,BDA revenue visibility,Pass,
+3,30,Sales sees one new and one duplicate,Pass,
+3,31,Sales reads weekly scorecard,Pass,200
+3,32,Sales revenue visibility,Pass,
+3,33,"Two submissions, one lead",Pass,
+3,34,"Inbound marked, company new and notes clean",Pass,
+3,35,Inbound precedes older found record,Pass,
+3,36,Contact gated after submission,Pass,
+3,37,Manager tab Profile,Pass,
+3,38,Manager tab Outreach,Pass,
+3,39,Manager tab Qualification,Pass,
+3,40,Manager tab Activity,Pass,
+3,41,BDA tab Profile,Pass,
+3,42,BDA tab Outreach,Pass,
+3,43,BDA tab Qualification,Pass,
+3,44,BDA tab Activity,Pass,
+3,45,Sales tab Profile,Pass,
+3,46,Sales tab Outreach,Pass,
+3,47,Sales tab Qualification,Pass,
+3,48,Sales tab Activity,Pass,
+3,49,Submission visible to Manager,Pass,
+3,50,Manager erases submission,Pass,200
+3,51,Erasure clears contact fields and keeps consent,Pass,
+3,52,Rotating link invalidates original,Pass,
+3,53,Pause hides form,Pass,
+3,54,"Refresh disabled, limits and overnight window",Pass,
+3,55,Invalid refresh cap refused,Pass,400
+3,56,Zero refresh cap saves without enabling jobs,Pass,
+3,57,Manager updates scorecard target,Pass,200
+3,58,BDA cannot view refresh settings,Pass,403
+3,59,BDA cannot change scorecard target,Pass,403
+3,60,BDA sees saved contacts target,Pass,
+3,61,Sales cannot view refresh settings,Pass,403
+3,62,Sales cannot change scorecard target,Pass,403
+3,63,Sales sees saved contacts target,Pass,
+3,64,No uncaught browser errors,Pass,0
