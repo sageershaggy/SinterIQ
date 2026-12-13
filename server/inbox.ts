@@ -25,6 +25,23 @@ const DELIVERY_REPORT_RE = /delivery failure report/i;
 const WAITING_SQL =
   "i.handled_at IS NULL AND i.reply_category<>'OUT_OF_OFFICE' AND i.notice NOT LIKE '%Delivery failure report%'";
 
+/** Read-only count of waiting replies for the project sidebar badge. Sales always receives 0. */
+export function countInboxWaiting(db: DB, projectId: number, user: User): number {
+  if (user.role === 'sales') return 0;
+  const isAdmin = user.role === 'admin' ? 1 : 0;
+  const me = user.id;
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n
+       FROM incoming_messages i
+       JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+       WHERE i.project_id=? AND (?=1 OR l.assigned_to=?)
+         AND ${WAITING_SQL}`,
+    )
+    .get(projectId, isAdmin, me) as { n: number };
+  return row.n;
+}
+
 const categorySchema = z
   .object({
     reply_category: z.enum(replyCategories),

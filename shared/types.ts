@@ -118,6 +118,8 @@ export interface Project {
   qualified_count: number;
   review_count: number;
   sales_new_count?: number;
+  inbox_waiting_count?: number;
+  calls_due_count?: number;
   source_count: number;
   member_count: number;
   pending_feedback_count: number;

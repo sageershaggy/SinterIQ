@@ -3,21 +3,25 @@ import {
   ArrowRight,
   BookOpen,
   Briefcase,
+  Building2,
   CalendarDays,
   Check,
   ChevronDown,
+  Columns3,
   FolderOpen,
   History,
   LayoutGrid,
+  MoreHorizontal,
   Plus,
   ScanLine,
+  Search,
+  Send,
   Radio,
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
   X,
   Menu,
-  GitBranch,
   Inbox as InboxIcon,
   Mail,
   Megaphone,
@@ -29,13 +33,17 @@ import { shortBuild, type BuildInfo } from '../shared/build';
 import {
   defaultNavGroupState,
   ensureGroupExpanded,
+  firstProjectView,
   isProjectViewVisible,
+  pageTitleFor,
+  pageTitles,
   resolveSelectedProjectId,
   selectedProjectStorageKey,
+  startRouteFor,
   switchProjectHash,
   visibleNavGroups,
+  type NavChildItem,
   type NavGroupId,
-  type ProjectChildView,
 } from '../shared/project-nav';
 import { api, date, json, setApiViewAs, type Session } from './api';
 import {
@@ -49,6 +57,7 @@ import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } fr
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
+import { CommandPalette } from './CommandPalette';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
@@ -59,11 +68,12 @@ import { NotFitWeek } from './NotFitWeek';
 import { BusinessDevelopmentToday, DailyEmailProgressCell } from './DailyProgress';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
-import { readRoute, type View } from './navigation';
+import { leadLink, readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
 const Today = lazy(() => import('./Today'));
 const Leads = lazy(() => import('./Leads'));
+const Pipeline = lazy(() => import('./Pipeline'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
@@ -88,7 +98,7 @@ function loadBuild() {
   return buildRequest;
 }
 
-const navGroupsStorageKey = 'innovista_nav_groups';
+const navGroupsStorageKey = 'imt_nav_groups_v2';
 
 function readStoredProjectId(userId: number): number | null {
   try {
@@ -110,27 +120,22 @@ function writeStoredProjectId(userId: number, projectId: number | null) {
   }
 }
 
-function readNavGroupState(initialView: View): Record<NavGroupId, boolean> {
+function readNavGroupState(initialView: View, role: User['role']): Record<NavGroupId, boolean> {
   let state: Record<NavGroupId, boolean> = { ...defaultNavGroupState };
   try {
     const raw = window.localStorage.getItem(navGroupsStorageKey);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Record<NavGroupId, unknown>>;
       state = {
-        prospecting:
-          typeof parsed.prospecting === 'boolean'
-            ? parsed.prospecting
-            : defaultNavGroupState.prospecting,
-        outreach:
-          typeof parsed.outreach === 'boolean' ? parsed.outreach : defaultNavGroupState.outreach,
-        knowledge:
-          typeof parsed.knowledge === 'boolean' ? parsed.knowledge : defaultNavGroupState.knowledge,
+        workspace: true,
+        project: true,
+        more: typeof parsed.more === 'boolean' ? parsed.more : defaultNavGroupState.more,
       };
     }
   } catch {
-    // Fall back to all groups open.
+    // Fall back to default state.
   }
-  return ensureGroupExpanded(state, initialView);
+  return ensureGroupExpanded(state, initialView, role);
 }
 
 function writeNavGroupState(state: Record<NavGroupId, boolean>) {
@@ -141,17 +146,22 @@ function writeNavGroupState(state: Record<NavGroupId, boolean>) {
   }
 }
 
-const navIcons: Record<ProjectChildView, typeof ScanLine> = {
-  leads: ScanLine,
+const navIcons: Record<View, typeof ScanLine> = {
+  today: CalendarDays,
+  projects: FolderOpen,
+  settings: SettingsIcon,
+  leads: Building2,
   campaigns: Megaphone,
-  review: ShieldCheck,
   signals: Radio,
+  pipeline: Columns3,
+  funnels: Send,
+  inbox: InboxIcon,
   calls: PhoneCall,
   sales: Briefcase,
-  funnels: GitBranch,
-  inbox: InboxIcon,
-  mailbox: Mail,
   training: BookOpen,
+  overview: LayoutGrid,
+  review: ShieldCheck,
+  mailbox: Mail,
   activity: History,
 };
 
@@ -181,8 +191,9 @@ export default function App({
       () => route.projectId ?? readStoredProjectId(user.id),
     ),
     [navGroups, setNavGroups] = useState<Record<NavGroupId, boolean>>(() =>
-      readNavGroupState(route.view),
+      readNavGroupState(route.view, (user.role === 'admin' && initialViewAs ? initialViewAs.role : user.role)),
     );
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [newProject, setNewProject] = useState(false),
     [editProject, setEditProject] = useState(false),
     [menu, setMenu] = useState(false),
@@ -207,7 +218,12 @@ export default function App({
   const project = visibleProjects.find((p) => p.id === selected);
   const routeProject =
     route.projectId !== null ? visibleProjects.find((p) => p.id === route.projectId) : undefined;
-  const activeProject = view === 'projects' || view === 'settings' ? project : routeProject;
+  const activeProject =
+    view === 'projects' || view === 'settings'
+      ? project
+      : view === 'today'
+        ? (routeProject ?? project)
+        : routeProject;
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
     ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
@@ -218,6 +234,19 @@ export default function App({
     setApiViewAs(Boolean(viewAs));
   }, [viewAs]);
   useEffect(() => {
+    document.title = pageTitleFor(view);
+  }, [view]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+  useEffect(() => {
     void loadBuild().then(setBuild);
   }, []);
   useEffect(() => {
@@ -226,7 +255,7 @@ export default function App({
       setRoute(next);
       setView(next.view);
       setNavGroups((prev) => {
-        const updated = ensureGroupExpanded(prev, next.view);
+        const updated = ensureGroupExpanded(prev, next.view, effectiveUser.role);
         if (updated !== prev) writeNavGroupState(updated);
         return updated;
       });
@@ -235,17 +264,26 @@ export default function App({
     sync();
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
-  }, []);
+  }, [effectiveUser.role]);
   useEffect(() => {
     if (loading) return;
     const fallback =
       selected !== null && selected !== route.projectId
         ? selected
         : readStoredProjectId(user.id);
-    const resolved = resolveSelectedProjectId(route.projectId, fallback, visibleProjects);
+    const matched = resolveSelectedProjectId(route.projectId, fallback, visibleProjects);
+    const resolved = matched ?? visibleProjects[0]?.id ?? null;
     if (resolved !== selected) setSelected(resolved);
     if (!viewAs) writeStoredProjectId(user.id, resolved);
-  }, [loading, visibleProjects, route.projectId, selected, user.id, viewAs]);
+    if (view === 'today' && route.projectId === null && resolved !== null) {
+      const start = startRouteFor(effectiveUser.role, resolved, visibleProjects);
+      if (start.projectId !== null) {
+        const nextHash = '#' + start.hash;
+        window.location.replace(nextHash);
+        setRoute(readRoute(nextHash));
+      }
+    }
+  }, [loading, visibleProjects, route.projectId, selected, user.id, viewAs, view, effectiveUser.role]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, selected, route.leadId]);
@@ -368,6 +406,7 @@ export default function App({
   }
   function handleLogout() {
     writeStoredProjectId(user.id, null);
+    window.location.hash = '';
     onLogout().catch((e) => setError(e.message));
   }
   /** Opening a project selects it and jumps to Today. */
@@ -378,7 +417,7 @@ export default function App({
     setView('today');
     setMenu(false);
   }
-  /** Switching projects from the top-right switcher keeps the active view and clears leadId. */
+  /** Switching projects from the sidebar picker keeps the active view (if permitted) and clears leadId. */
   function switchProject(p: Project) {
     const hash = switchProjectHash(p.id, view, effectiveUser.role);
     setSelected(p.id);
@@ -401,12 +440,18 @@ export default function App({
       setMenu(false);
       return;
     }
-    const targetId = selected;
+    const targetId = selected ?? visibleProjects[0]?.id ?? null;
+    if (next === 'today' && !targetId) {
+      window.location.hash = 'today';
+      setView('today');
+      setMenu(false);
+      return;
+    }
     if (!targetId) return;
     window.location.hash = `projects/${targetId}/${next}`;
     setView(next);
     setNavGroups((prev) => {
-      const updated = ensureGroupExpanded(prev, next);
+      const updated = ensureGroupExpanded(prev, next, effectiveUser.role);
       if (updated !== prev) writeNavGroupState(updated);
       return updated;
     });
@@ -415,24 +460,58 @@ export default function App({
   const ready = activeProject && activeProject.revision === activeProject.trained_revision;
   const sidebarProjectReady = project && project.revision === project.trained_revision;
   const groups = visibleNavGroups(effectiveUser.role);
+  const workspaceGroup = groups.find((g) => g.id === 'workspace');
+  const projectGroup = groups.find((g) => g.id === 'project');
+  const moreGroup = groups.find((g) => g.id === 'more');
   const onProjectView = view !== 'projects' && view !== 'settings';
-  const headings: Record<View, string> = {
-    projects: 'Your workspace',
-    today: 'Today',
-    overview: 'Project overview',
-    training: 'Training library',
-    leads: 'Lead research',
-    campaigns: 'Campaigns',
-    signals: 'Signals',
-    review: 'Review queue',
-    funnels: 'Email funnels',
-    activity: 'Research history',
-    settings: 'Workspace settings',
-    inbox: 'Inbox',
-    mailbox: 'Project mailbox',
-    calls: 'Calls',
-    sales: 'Sales leads',
-  };
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
+  const headings: Record<View, string> = pageTitles;
+
+  function renderNavBadge(item: NavChildItem) {
+    if (item.id === 'settings' && effectiveUser.role === 'admin' && waitingCount > 0) {
+      return (
+        <span className="nav-count" title="Waiting for a project">
+          {waitingCount}
+        </span>
+      );
+    }
+    if (!project) return null;
+    if (item.badge === 'inbox-waiting' && (project.inbox_waiting_count ?? 0) > 0) {
+      return (
+        <span className="nav-count" aria-label={`${project.inbox_waiting_count} waiting`}>
+          {project.inbox_waiting_count}
+        </span>
+      );
+    }
+    if (item.badge === 'calls-due' && (project.calls_due_count ?? 0) > 0) {
+      return (
+        <span className="nav-count" aria-label={`${project.calls_due_count} due today`}>
+          {project.calls_due_count}
+        </span>
+      );
+    }
+    if (item.badge === 'sales-new' && (project.sales_new_count ?? 0) > 0) {
+      return (
+        <span className="nav-count" aria-label={`${project.sales_new_count} new`}>
+          {project.sales_new_count}
+        </span>
+      );
+    }
+    if (item.badge === 'review' && project.review_count > 0) {
+      return <span className="nav-count">{project.review_count}</span>;
+    }
+    if (item.id === 'training' && !sidebarProjectReady) {
+      return (
+        <span
+          className="nav-status-dot is-warn"
+          title="Training needs review"
+          aria-label="Training needs review"
+        />
+      );
+    }
+    return null;
+  }
   if (user.role !== 'admin' && !loading && projects.length === 0) {
     return (
       <NoProject
@@ -467,179 +546,166 @@ export default function App({
         />
       )}
       <aside className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
-        <Brand />
+        <button
+          type="button"
+          className="sidebar-brand-btn"
+          data-readonly-allow="1"
+          aria-label="IMT home"
+          onClick={() => navigate('today')}
+        >
+          <Brand compact />
+        </button>
+
         <div className="sidebar-scroll">
+          {workspaceGroup && (
+            <nav className="sidebar-workspace-nav" aria-label="Workspace">
+              {workspaceGroup.items.map((item) => {
+                const Icon = navIcons[item.id];
+                const isActive = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-readonly-allow="1"
+                    className={'nav-item ' + (isActive ? 'active' : '')}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => navigate(item.id)}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    <span>{item.label}</span>
+                    {renderNavBadge(item)}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          <div className="sidebar-divider" role="separator" />
+
+          <ProjectSwitcher
+            variant="sidebar"
+            projects={visibleProjects}
+            selected={project ?? null}
+            admin={effectiveUser.role === 'admin' && !readOnly}
+            onSelect={switchProject}
+            onAllProjects={() => navigate('projects')}
+            onCreateProject={() => {
+              setMenu(false);
+              setNewProject(true);
+            }}
+          />
+
           {project ? (
             <nav className="sidebar-project-nav" aria-label={project.name}>
-              <div className="sidebar-project-context">
-                <span className="sidebar-project-eyebrow">PROJECT</span>
-                <strong className="sidebar-project-title" title={project.name}>
-                  {project.name}
-                </strong>
-              </div>
-              <button
-                type="button"
-                className={'nav-item ' + (onProjectView && view === 'today' ? 'active' : '')}
-                aria-current={onProjectView && view === 'today' ? 'page' : undefined}
-                onClick={() => navigate('today')}
-              >
-                <CalendarDays size={17} aria-hidden="true" />
-                Today
-              </button>
-              <button
-                type="button"
-                className={'nav-item ' + (onProjectView && view === 'overview' ? 'active' : '')}
-                aria-current={onProjectView && view === 'overview' ? 'page' : undefined}
-                onClick={() => navigate('overview')}
-              >
-                <LayoutGrid size={17} aria-hidden="true" />
-                Overview
-              </button>
-              {groups.map((group) => {
-                const isOpen = navGroups[group.id];
-                const hasActiveChild =
-                  onProjectView && group.items.some((item) => item.id === view);
-                const collapsedReviewCount =
-                  !isOpen && group.id === 'prospecting' && effectiveUser.role !== 'sales'
-                    ? project.review_count
-                    : !isOpen && group.id === 'outreach' && effectiveUser.role !== 'researcher'
-                      ? (project.sales_new_count ?? 0)
-                      : 0;
-                const collapsedTrainingAlert =
-                  !isOpen && group.id === 'knowledge' && !sidebarProjectReady;
-                const panelId = `nav-group-${group.id}`;
+              {projectGroup?.items.map((item) => {
+                const Icon = navIcons[item.id];
+                const isActive = onProjectView && view === item.id;
                 return (
-                  <div
-                    key={group.id}
-                    className={'nav-group' + (hasActiveChild ? ' has-active' : '')}
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-readonly-allow="1"
+                    className={'nav-item ' + (isActive ? 'active' : '')}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => navigate(item.id)}
                   >
+                    <Icon size={17} aria-hidden="true" />
+                    <span>{item.label}</span>
+                    {renderNavBadge(item)}
+                  </button>
+                );
+              })}
+
+              {moreGroup && moreGroup.items.length > 0 && (() => {
+                const isMoreOpen = navGroups.more;
+                const hasActiveMore =
+                  onProjectView && moreGroup.items.some((item) => item.id === view);
+                return (
+                  <div className={'nav-more' + (hasActiveMore ? ' has-active' : '')}>
                     <button
                       type="button"
-                      className="nav-group-toggle"
-                      aria-expanded={isOpen}
-                      aria-controls={panelId}
-                      onClick={() => toggleNavGroup(group.id)}
+                      data-readonly-allow="1"
+                      className={'nav-item nav-more-toggle' + (!isMoreOpen && hasActiveMore ? ' active' : '')}
+                      aria-expanded={isMoreOpen}
+                      aria-controls="nav-group-more"
+                      onClick={() => toggleNavGroup('more')}
                     >
-                      <span>{group.label}</span>
-                      <span className="nav-group-indicators">
-                        {!isOpen && hasActiveChild && (
+                      <MoreHorizontal size={17} aria-hidden="true" />
+                      <span>{moreGroup.label}</span>
+                      <span className="nav-more-indicators">
+                        {!isMoreOpen && hasActiveMore && (
                           <span
                             className="nav-status-dot is-brand"
                             aria-label="Contains active page"
                           />
                         )}
-                        {collapsedReviewCount > 0 && (
-                          <span className="nav-count">{collapsedReviewCount}</span>
-                        )}
-                        {collapsedTrainingAlert && (
-                          <span
-                            className="nav-status-dot is-warn"
-                            title="Training needs review"
-                            aria-label="Training needs review"
-                          />
-                        )}
                         <ChevronDown
                           size={14}
-                          className={isOpen ? 'is-open' : ''}
+                          className={isMoreOpen ? 'is-open' : ''}
                           aria-hidden="true"
                         />
                       </span>
                     </button>
-                    <div id={panelId} className="nav-group-items" hidden={!isOpen}>
-                      {group.items.map((item) => {
+                    <div id="nav-group-more" className="nav-more-items" hidden={!isMoreOpen}>
+                      {moreGroup.items.map((item) => {
                         const Icon = navIcons[item.id];
                         const isActive = onProjectView && view === item.id;
                         return (
                           <button
                             key={item.id}
                             type="button"
+                            data-readonly-allow="1"
                             className={'nav-item ' + (isActive ? 'active' : '')}
                             aria-current={isActive ? 'page' : undefined}
                             onClick={() => navigate(item.id)}
                           >
                             <Icon size={17} aria-hidden="true" />
                             <span>{item.label}</span>
-                            {item.badge === 'signals-new' && <NewBadge feature="signals" />}
-                            {item.badge === 'review' && project.review_count > 0 && (
-                              <span className="nav-count">{project.review_count}</span>
-                            )}
-                            {item.badge === 'sales-new' && (project.sales_new_count ?? 0) > 0 && (
-                              <span className="nav-count">{project.sales_new_count}</span>
-                            )}
-                            {item.id === 'training' && !sidebarProjectReady && (
-                              <span
-                                className="nav-status-dot is-warn"
-                                title="Training needs review"
-                                aria-label="Training needs review"
-                              />
-                            )}
+                            {renderNavBadge(item)}
                           </button>
                         );
                       })}
                     </div>
                   </div>
                 );
-              })}
+              })()}
             </nav>
           ) : (
             !loading && (
               <div className="sidebar-empty-project">
-                {visibleProjects.length === 0 ? (
-                  <>
-                    <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
-                    {effectiveUser.role === 'admin' && (
-                      <button
-                        type="button"
-                        className="sidebar-empty-cta"
-                        onClick={() => {
-                          setMenu(false);
-                          setNewProject(true);
-                        }}
-                      >
-                        <Plus size={14} aria-hidden="true" />
-                        New project
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <p>Pick a project from the top-right switcher to open its tools.</p>
+                <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
+                {effectiveUser.role === 'admin' && !readOnly && (
+                  <button
+                    type="button"
+                    className="sidebar-empty-cta"
+                    onClick={() => {
+                      setMenu(false);
+                      setNewProject(true);
+                    }}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    New project
+                  </button>
                 )}
               </div>
             )
           )}
-
-          <div className="sidebar-divider" role="separator" />
-
-          <span className="nav-caption">WORKSPACE</span>
-          <nav className="sidebar-workspace-nav" aria-label="Workspace">
-            <button
-              type="button"
-              className={'nav-item ' + (view === 'projects' ? 'active' : '')}
-              aria-current={view === 'projects' ? 'page' : undefined}
-              onClick={() => navigate('projects')}
-            >
-              <FolderOpen size={17} aria-hidden="true" />
-              <span>All projects</span>
-              <span className="nav-count">{visibleProjects.length}</span>
-            </button>
-            <button
-              type="button"
-              className={'nav-item ' + (view === 'settings' ? 'active' : '')}
-              aria-current={view === 'settings' ? 'page' : undefined}
-              onClick={() => navigate('settings')}
-            >
-              <SettingsIcon size={17} aria-hidden="true" />
-              <span>Workspace settings</span>
-              {effectiveUser.role === 'admin' && waitingCount > 0 && (
-                <span className="nav-count" title="Waiting for a project">
-                  {waitingCount}
-                </span>
-              )}
-            </button>
-          </nav>
         </div>
 
         <div className="sidebar-account">
+          <button
+            type="button"
+            className="sidebar-search-btn"
+            data-readonly-allow="1"
+            onClick={() => {
+              setMenu(false);
+              setPaletteOpen(true);
+            }}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>Search or jump to…</span>
+            <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
           <AccountMenu
             variant="sidebar"
             user={effectiveUser}
@@ -659,30 +725,25 @@ export default function App({
           <div className="breadcrumb">
             <button
               className="icon-button mobile-menu"
+              data-readonly-allow="1"
               aria-label="Open navigation"
               onClick={() => setMenu(true)}
             >
               <Menu size={21} />
             </button>
-            <span>Workspace</span>
+            <span>IMT</span>
             <span className="crumb-slash">/</span>
             {activeProject && onProjectView && (
               <>
-                <button onClick={() => navigate('overview')}>{activeProject.name}</button>
+                <button data-readonly-allow="1" onClick={() => navigate('today')}>
+                  {activeProject.name}
+                </button>
                 <span className="crumb-slash">/</span>
               </>
             )}
             <strong>{headings[view]}</strong>
           </div>
           <div className="topbar-right">
-            <ProjectSwitcher
-              projects={visibleProjects}
-              selected={project ?? null}
-              admin={effectiveUser.role === 'admin'}
-              onSelect={switchProject}
-              onAllProjects={() => navigate('projects')}
-              onCreateProject={() => setNewProject(true)}
-            />
             {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <ViewAsSwitcher />
@@ -746,6 +807,26 @@ export default function App({
                     <ExtensionSettings title="Get the Chrome extension" />
                   )}
                 </>
+              )}
+              {view === 'today' && !activeProject && !route.projectId && (
+                <section className="panel">
+                  <Empty
+                    icon={<FolderOpen />}
+                    title={viewAs ? `${viewAs.name} has no assigned projects yet` : 'No projects yet'}
+                    action={
+                      effectiveUser.role === 'admin' && !readOnly ? (
+                        <button className="button primary" onClick={() => setNewProject(true)}>
+                          <Plus size={16} />
+                          New project
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    {viewAs
+                      ? 'Assign a project to this person in Settings to see their day.'
+                      : 'Create your first project to start seeing Today.'}
+                  </Empty>
+                </section>
               )}
               {activeProject && view === 'today' && (
                 <Today
@@ -920,16 +1001,28 @@ export default function App({
                 view !== 'mailbox' && (
                   <Alert>
                     This view is not available for your role.{' '}
-                    <button className="text-button" onClick={() => navigate('leads')}>
-                      Open Lead research
+                    <button
+                      className="text-button"
+                      onClick={() => navigate(firstProjectView(effectiveUser.role))}
+                    >
+                      Open {effectiveUser.role === 'sales' ? 'Sales leads' : 'Companies'}
                     </button>
                   </Alert>
                 )}
-              {activeProject && view === 'inbox' && isProjectViewVisible('inbox', user.role) && (
-                <Inbox
-                  key={activeProject.id}
+              {activeProject && view === 'pipeline' && (
+                <Pipeline
+                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
-                  user={user}
+                  user={effectiveUser}
+                  query={route.query}
+                  refresh={refresh}
+                />
+              )}
+              {activeProject && view === 'inbox' && isProjectViewVisible('inbox', effectiveUser.role) && (
+                <Inbox
+                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                  project={activeProject}
+                  user={effectiveUser}
                   onChange={reload}
                   notify={setNotice}
                 />
@@ -1056,6 +1149,19 @@ export default function App({
           </button>
         </div>
       )}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        role={effectiveUser.role}
+        projects={visibleProjects}
+        activeProject={activeProject ?? project ?? null}
+        onNavigate={navigate}
+        onSwitchProject={switchProject}
+        onOpenLead={(projectId, leadId) => {
+          window.location.hash = leadLink(projectId, leadId);
+          setMenu(false);
+        }}
+      />
       {deleting && effectiveUser.role === 'admin' && !readOnly && (
         <DeleteProjectDialog
           project={deleting}
