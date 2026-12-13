@@ -79,6 +79,7 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
+import { countSalesNew, installSales } from './sales';
 import { advanceStage, currentStage, markNotAFit, markQualified, stageSql } from './stages';
 import { redactContact, stageOpen } from './gate';
 import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
@@ -206,7 +207,7 @@ export function getProject(db: DB, id: number, user?: User) {
   const row = db.prepare(projectSelect + ' WHERE p.id=?').get(id) as
     Record<string, unknown> | undefined;
   if (!row || (user && !canReach(db, user, id))) throw new HttpError(404, 'Project not found.');
-  return serializeProject(row);
+  return { ...serializeProject(row), sales_new_count: countSalesNew(db, id) };
 }
 export function canReach(db: DB, user: User, projectId: number) {
   return (
@@ -439,6 +440,8 @@ export function createApp(options: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  /** Optional wall clock override used by the sales module so tests can fix "now". */
+  clock?: () => number;
 }) {
   const production = options.production || false;
   const build = readBuildInfo();
@@ -605,6 +608,7 @@ export function createApp(options: {
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   installHandoff(app, db, getProject);
+  installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -1035,7 +1039,10 @@ export function createApp(options: {
               ' ORDER BY p.id',
           )
           .all(...(req.user.role === 'admin' ? [] : [req.user.id])) as Record<string, unknown>[]
-      ).map(serializeProject),
+      ).map((row) => {
+        const project = serializeProject(row);
+        return { ...project, sales_new_count: countSalesNew(db, project.id, options.clock) };
+      }),
     ),
   );
   app.post('/api/projects', adminOnly, (req, res) => {

@@ -1,0 +1,37 @@
+/* Settings -> Working hours (Manager only). */
+
+.working-hours-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.working-hours-day {
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.working-hours-day[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.working-hours-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 560px) {
+  .working-hours-grid {
+    grid-template-columns: 1fr;
+  }
+}

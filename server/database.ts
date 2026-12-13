@@ -13,6 +13,7 @@ import { installResearchSearchSchema } from './research-search-schema';
 import { installQuickDecisionSchema } from './quick-decision-schema';
 import { installCrmSchema, installStageSchema } from './crm-schema';
 import { installHandoffSchema } from './handoff-schema';
+import { installSalesSchema } from './sales-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
@@ -179,6 +180,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installQuickDecisionSchema(db);
   installCrmSchema(db);
   installHandoffSchema(db);
+  installSalesSchema(db);
   installActivitySchema(db);
   installIntelSchema(db);
   installEmailSchema(db);

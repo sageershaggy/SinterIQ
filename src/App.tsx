@@ -2,6 +2,7 @@ import { useEffect, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Briefcase,
   Check,
   ChevronDown,
   FolderOpen,
@@ -53,6 +54,7 @@ const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
 const Calls = lazy(() => import('./Calls'));
+const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
 
@@ -128,6 +130,7 @@ const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   review: ShieldCheck,
   signals: Radio,
   calls: PhoneCall,
+  sales: Briefcase,
   funnels: GitBranch,
   mailbox: Mail,
   training: BookOpen,
@@ -307,6 +310,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     settings: 'Workspace settings',
     mailbox: 'Project mailbox',
     calls: 'Calls',
+    sales: 'Sales leads',
   };
   if (user.role !== 'admin' && !loading && projects.length === 0) {
     return (
@@ -355,7 +359,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 const collapsedReviewCount =
                   !isOpen && group.id === 'prospecting' && user.role !== 'sales'
                     ? project.review_count
-                    : 0;
+                    : !isOpen && group.id === 'outreach' && user.role !== 'researcher'
+                      ? (project.sales_new_count ?? 0)
+                      : 0;
                 const collapsedTrainingAlert =
                   !isOpen && group.id === 'knowledge' && !sidebarProjectReady;
                 const panelId = `nav-group-${group.id}`;
@@ -413,6 +419,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                             {item.badge === 'signals-new' && <NewBadge feature="signals" />}
                             {item.badge === 'review' && project.review_count > 0 && (
                               <span className="nav-count">{project.review_count}</span>
+                            )}
+                            {item.badge === 'sales-new' && (project.sales_new_count ?? 0) > 0 && (
+                              <span className="nav-count">{project.sales_new_count}</span>
                             )}
                             {item.id === 'training' && !sidebarProjectReady && (
                               <span
@@ -760,6 +769,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   key={activeProject.id}
                   project={activeProject}
                   user={user}
+                  notify={setNotice}
+                />
+              )}
+              {activeProject && view === 'sales' && isProjectViewVisible('sales', user.role) && (
+                <SalesLeads
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  onChange={reload}
                   notify={setNotice}
                 />
               )}
