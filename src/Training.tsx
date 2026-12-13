@@ -16,7 +16,14 @@ import {
   X,
   CircleHelp,
 } from 'lucide-react';
-import type { Project, Source, Rubric, ServiceCategory, TrainingSnapshot } from '../shared/types';
+import type {
+  Project,
+  Source,
+  Rubric,
+  ServiceCategory,
+  TrainingSnapshot,
+  User,
+} from '../shared/types';
 import type { SourceDuplicate, SourceUpload, TrainingGraph } from '../shared/research';
 import { api, date, json } from './api';
 import {
@@ -36,6 +43,7 @@ import {
 import { CriteriaTemplatePicker } from './CriteriaTemplates';
 import { QualificationJob } from './QualificationJob';
 import { useViewAs } from './ViewAs';
+import { SuggestedRules } from './SuggestedRules';
 
 interface Version {
   version: number;
@@ -82,11 +90,13 @@ const domain = (value: string) => {
 };
 export default function Training({
   project,
+  user,
   onChange,
   onEditProject,
   notify,
 }: {
   project: Project;
+  user: User;
   onChange: () => void;
   onEditProject: () => void;
   notify: (text: string) => void;
@@ -822,6 +832,7 @@ export default function Training({
           )}
         </section>
       </div>
+      <SuggestedRules projectId={project.id} user={user} notify={notify} />
       <section className="panel training-graph-panel" ref={graphRef} aria-labelledby="graph-title">
         <div className="section-title">
           <div>

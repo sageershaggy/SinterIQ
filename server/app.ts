@@ -86,6 +86,7 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
+import { installRuleSuggestions } from './rule-suggestions';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
@@ -746,6 +747,7 @@ export function createApp(options: {
   installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
+  installRuleSuggestions(app, { db, getProject });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
