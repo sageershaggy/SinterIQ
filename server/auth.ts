@@ -15,6 +15,7 @@ import {
 } from './account-links';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import type { Send } from './email';
+import { getSystemEmail } from './system-email';
 import { credentialsSchema, HttpError, requiredText } from './validation';
 import { roles, type Role } from '../shared/roles';
 import type { AccountStatus, User } from '../shared/types';
@@ -153,6 +154,16 @@ function accountStatus(row: {
   if (!row.password_set) return 'invited';
   return 'active';
 }
+
+function activeAdminCount(db: DB) {
+  const { n } = db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM accounts WHERE role='admin' AND active=1 AND removed_at IS NULL AND password_set=1",
+    )
+    .get() as { n: number };
+  return n;
+}
+
 /**
  * Refuses any change that would leave the workspace without an active, non-removed administrator.
  * Applies regardless of who is acting; self-demote, self-revoke and self-remove are also refused.
@@ -171,12 +182,7 @@ export function lastAdminGuard(db: DB, targetId: number) {
     !target.password_set
   )
     return;
-  const { n } = db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM accounts WHERE role='admin' AND active=1 AND removed_at IS NULL AND password_set=1",
-    )
-    .get() as { n: number };
-  if (n <= 1) throw new HttpError(400, 'Keep at least one active administrator.');
+  if (activeAdminCount(db) <= 1) throw new HttpError(400, 'Keep at least one active administrator.');
 }
 /**
  * A calling assignment never outlives the access it was granted under. Only an account that can
@@ -477,6 +483,15 @@ export function installAuth(
       // An address that is already someone's username is never given a second account.
       if (db.prepare('SELECT 1 FROM accounts WHERE username=?').get(email)) return null;
       if (!emailDomainAllowed(db, email)) return null;
+      // A first public account would block initial administrator setup. Check readiness
+      // only for new accounts so existing invitations and password resets keep working.
+      if (!activeAdminCount(db)) return null;
+      try {
+        if (!getSystemEmail(db, mail.secrets)) return null;
+      } catch {
+        // Unreadable credentials cannot deliver a link. Keep the public response uniform.
+        return null;
+      }
       const name = input.name.replace(/\p{Cc}+/gu, ' ').trim();
       db.prepare(
         `INSERT INTO accounts (username,name,email,password_hash,role,password_set,created_at)
