@@ -24,7 +24,7 @@ import { lockMessageFor } from './GateLock';
 
 /**
  * Profile tab: two-column company dossier.
- * Left: check panel, Company DNA (stored sources + quoted AI answers + 5 structured DNA cards),
+ * Left: Company DNA with quoted answers, check panel, five structured DNA cards,
  * missing details / research report, and company details with provenance and conflicts.
  * Right: Sales hand-off panel (when handed off), Brand panel, Contact plan, Intake panel,
  * and researched Contacts card.
@@ -45,6 +45,7 @@ export function CompanyProfile({
   onTraining,
   onTab,
   onJumpCheck,
+  onEditWebsite,
   onLeadPatch,
   onChanged,
   onFocusReply,
@@ -66,6 +67,7 @@ export function CompanyProfile({
   onTraining: () => void;
   onTab: (tab: LeadTab, section?: LeadSection) => void;
   onJumpCheck: () => void;
+  onEditWebsite?: () => void;
   onLeadPatch: (patch: Partial<Lead>) => void;
   onChanged: () => void;
   onFocusReply: (messageId: number) => void;
@@ -112,6 +114,20 @@ export function CompanyProfile({
       <div className="company-profile-main">
         {error && <Alert>{error}</Alert>}
 
+        <CompanyDna
+          key={base}
+          onEditWebsite={onEditWebsite}
+          onJumpCheck={onJumpCheck}
+          base={base}
+          lead={lead}
+          user={user}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
+          refreshKey={refreshKey}
+          notify={notify}
+          onChanged={onChanged}
+        />
+
         <div ref={checkPanelRef}>
           <CheckCompany
             projectId={project.id}
@@ -129,17 +145,6 @@ export function CompanyProfile({
             }}
           />
         </div>
-
-        <CompanyDna
-          base={base}
-          lead={lead}
-          user={user}
-          readOnly={readOnly}
-          readOnlyTip={readOnlyTip}
-          refreshKey={refreshKey}
-          notify={notify}
-          onChanged={onChanged}
-        />
 
         {dnaSummary ? (
           <CompanyProfileFacts

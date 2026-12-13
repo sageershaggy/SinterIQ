@@ -150,7 +150,8 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
   - **Ready for first email** (your `Qualified` companies waiting for Step 5)
 - **Company page (four tabs on build 15: Profile, Outreach, Qualification, Activity):**
   - **Header banner:** `Step n of 7: …` with one primary button matching your next action (or a status chip if another BDA or Sales has it).
-  - **Profile tab (opens first, holds Company DNA):** One card per active DNA question with quoted evidence chips, **See sources**, and a **LinkedIn not added yet** nudge if a profile link has not been captured yet.
+  - **Profile tab (opens first, holds Company DNA):** The top of Profile shows how many questions have evidence and which sources the last analysis used. **Go to qualification** jumps to the check panel. The sample CSV uses reserved example addresses. For a website test, use a separate lead with its own real site. To correct an address, choose **Edit website**, save the change and select **Run again**. The original analysis stays visible until the next run completes.
+  - **DNA answers** One card per active DNA question with quoted evidence chips, **See sources**, and a **LinkedIn not added yet** nudge if a profile link has not been captured yet.
   - **Qualification tab (Check & Qualify card):** Gate before checking, then **Do we contact `<company>`?** with criteria and `Score of <threshold> or more`.
   - **Brand panel:** Suggested brand with match score and **Use this brand** until the first email locks it.
   - **Contact card & Outreach tab:** Email and phone stay locked (`Email and phone open when the company is qualified`) until you mark the company **Qualified**.

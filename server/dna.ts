@@ -363,8 +363,8 @@ function hydrateRun(
     number,
     { id: number; kind: DnaSourceKind; url: string; title: string; fetched_at: string }
   >();
-  if (citedIds.size) {
-    const idList = [...citedIds];
+  const idList = [...new Set([...sourceIds, ...citedIds])];
+  if (idList.length) {
     const rows = db
       .prepare(
         `SELECT id, kind, url, title, fetched_at
@@ -422,6 +422,13 @@ function hydrateRun(
     created_by: runRow.created_by,
     created_at: runRow.created_at,
     source_count: sourceIds.length,
+    evidence_counts: sourceIds.reduce((counts, id) => {
+      const kind = sourceMeta.get(id)?.kind;
+      if (kind === 'website') counts.website++;
+      else if (kind === 'capture') counts.captures++;
+      else if (kind) counts.other++;
+      return counts;
+    }, { website: 0, captures: 0, other: 0 }),
     answers,
   };
 }

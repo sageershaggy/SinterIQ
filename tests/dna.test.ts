@@ -877,6 +877,7 @@ test('4. Companies added by upload, campaign form, and by hand each get a DNA ru
       .expect(200);
     assert.ok(res.body.run.id > 0);
     assert.equal(res.body.run.answers.length, 5);
+    assert.ok(res.body.run.evidence_counts.website > 0);
     assert.ok(res.body.run.answers.some((a: { found: boolean }) => a.found));
   }
 });
@@ -960,6 +961,8 @@ test('5. A company with no website gets a DNA run from its internal sources only
     .send({})
     .expect(200);
 
+  assert.equal(res.body.run.evidence_counts.website, 0);
+  assert.ok(res.body.run.evidence_counts.other > 0);
   assert.ok(res.body.run.id > 0);
   assert.ok(res.body.run.answers.some((a: { found: boolean }) => a.found));
 

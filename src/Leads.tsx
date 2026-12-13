@@ -2160,6 +2160,7 @@ function LeadDetail({
                     readOnly={readOnly}
                     readOnlyTip={readOnlyTip}
                     refreshKey={refresh}
+                    onEditWebsite={isSales || busy || researching ? undefined : () => setEditing(true)}
                     checkPanelRef={checkPanelRef}
                     brandPanelRef={brandPanelRef}
                     onTraining={onTraining}

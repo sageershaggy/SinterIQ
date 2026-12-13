@@ -410,3 +410,31 @@ test('9. Old #.../overview and #.../dna links resolve to profile while profile i
   assert.equal(leadLink(5, 42, 'outreach', false, 'email'), '#projects/5/leads/42/outreach/email');
   assert.equal(leadLink(5, 42, 'profile', true), '#projects/5/review/42/profile');
 });
+
+test('Company DNA distinguishes the analysis from later captures and offers editing only when allowed', () => {
+  const run = makeRun([
+    makeAnswer({ question_id: 1, question_key: 'who', question: 'Who are they?' }),
+    makeAnswer({ question_id: 2, question_key: 'how', question: 'How?', found: false, evidence: [] }),
+  ]);
+  run.evidence_counts = { website: 0, captures: 1, other: 2 };
+  const props = {
+    data: makeData({ run }),
+    website: 'https://gulfline-it.example.net/',
+    canRun: true,
+  };
+  const editable = renderDna({ ...props, onEditWebsite() {} });
+  assert.match(editable, /<h2>Company DNA/);
+  assert.match(editable, /1 of 2 questions answered/);
+  assert.match(editable, /0 website pages/);
+  assert.match(editable, /1 captured page/);
+  assert.match(editable, /reserved example domain/);
+  assert.match(editable, /Edit website/);
+  assert.doesNotMatch(renderDna(props), /Edit website/);
+  assert.doesNotMatch(renderDna({ ...props, readOnly: true, onEditWebsite() {} }), /Edit website/);
+  assert.match(renderDna({ ...props, website: 'https://example.net.vendor.test' }), /Check the website address/);
+  assert.match(renderDna({ ...props, website: 'https://linkedin.com/company/vendor' }), /Profile sites/);
+  run.evidence_counts.website = 2;
+  const corrected = renderDna({ ...props, website: 'https://vendor.test' });
+  assert.match(corrected, /2 website pages/);
+  assert.doesNotMatch(corrected, /dna-website-notice/);
+});

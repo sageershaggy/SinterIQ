@@ -44,6 +44,18 @@ function transports() {
       };
     },
     generate: async (_config, _system, input, opts) => {
+      if (Array.isArray(input.questions) && typeof input.sources === 'string') {
+        const match = /<source id="(\d+)"[^>]*>([\s\S]*?)<\/source>/.exec(input.sources);
+        const quote = match?.[2].trim().slice(0, 70) || '';
+        return {
+          answers: input.questions.map(({ key }, index) => ({
+            key,
+            found: index === 0 && !!quote,
+            answer: index ? '' : quote,
+            evidence: index || !quote ? [] : [{ source_id: Number(match[1]), quote }],
+          })),
+        };
+      }
       web.calls++;
       opts?.onUsage?.({ input_tokens: 350, output_tokens: 90 });
       return {

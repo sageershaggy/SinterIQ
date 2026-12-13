@@ -2,6 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { ArrowUpRight, FileText, RefreshCw, X } from 'lucide-react';
 import {
   DNA_NOT_FOUND,
+  isDnaExampleWebsite,
+  profileSiteInfo,
   type DnaEvidence,
   type DnaMissingProfile,
   type DnaSourceKind,
@@ -142,12 +144,7 @@ export function DnaSourcesDrawer({
         if (event.target === event.currentTarget) onClose?.();
       }}
     >
-      <aside
-        className="dna-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
+      <aside className="dna-drawer" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="dna-drawer-head">
           <div className="dna-drawer-title">
             <FileText size={17} aria-hidden="true" />
@@ -206,6 +203,9 @@ export function DnaSourcesDrawer({
 
 export interface CompanyDnaViewProps {
   data: LeadDnaResponse;
+  website?: string;
+  onEditWebsite?: () => void;
+  onJumpCheck?: () => void;
   canRun: boolean;
   running?: boolean;
   readOnly?: boolean;
@@ -226,6 +226,9 @@ export interface CompanyDnaViewProps {
  */
 export function CompanyDnaView({
   data,
+  website,
+  onEditWebsite,
+  onJumpCheck,
   canRun,
   running = false,
   readOnly = false,
@@ -241,9 +244,57 @@ export function CompanyDnaView({
 }: CompanyDnaViewProps) {
   const { run, missing, source_counts } = data;
 
+  const counts = run?.evidence_counts;
+  const example = !!website && isDnaExampleWebsite(website);
+  const profile = !!website && profileSiteInfo(website);
+  const noWebsiteEvidence = run && (counts?.website ?? source_counts.pages) === 0;
+  const guidance = example
+    ? 'This test address uses a reserved example domain. To include website evidence, enter the company’s real website and run the DNA check.'
+    : profile
+      ? 'Profile sites are never crawled. Use the company’s own website or save a company page with the extension.'
+      : website === ''
+        ? 'No website is saved. The DNA check will try to find one. You can also enter the company’s website.'
+        : noWebsiteEvidence
+          ? 'Check the website address and run again. If the site restricts access, save a public company page with the extension.'
+          : '';
+  const overview = (
+    <header className="dna-overview">
+      <div className="dna-overview-title">
+        <h2>Company DNA</h2>
+        {onJumpCheck && (
+          <button type="button" className="text-button" onClick={onJumpCheck}>
+            Go to qualification
+          </button>
+        )}
+      </div>
+      {run && (
+        <strong>
+          {run.answers.filter((a) => a.found).length} of {run.answers.length} questions answered
+        </strong>
+      )}
+      {guidance && (
+        <div className="dna-website-notice">
+          {noWebsiteEvidence && <strong>No website pages were used in this analysis. </strong>}
+          {guidance}
+          {onEditWebsite && !readOnly && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={running}
+              onClick={onEditWebsite}
+            >
+              {website ? 'Edit website' : 'Add website'}
+            </button>
+          )}
+        </div>
+      )}
+    </header>
+  );
+
   if (!run) {
     return (
       <div className="company-dna">
+        {overview}
         <section className="dna-gate" aria-label="Company DNA check">
           <div className="dna-gate-head">
             <h3>Check this company before contacting it.</h3>
@@ -278,9 +329,25 @@ export function CompanyDnaView({
 
   return (
     <div className="company-dna">
+      {overview}
       <div className="dna-sources-strip">
         <div className="dna-sources-summary">
-          <span>{formatSourcesStrip(source_counts, run.created_at)}</span>
+          <span>
+            {counts
+              ? [
+                  `${counts.website} website ${counts.website === 1 ? 'page' : 'pages'}`,
+                  counts.captures
+                    ? `${counts.captures} captured ${counts.captures === 1 ? 'page' : 'pages'}`
+                    : '',
+                  counts.other
+                    ? `${counts.other} other ${counts.other === 1 ? 'source' : 'sources'}`
+                    : '',
+                  'Checked ' + formatDnaFullDate(run.created_at),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : formatSourcesStrip(source_counts, run.created_at)}
+          </span>
           <button type="button" className="text-button dna-see-sources" onClick={onOpenSources}>
             See sources
           </button>
@@ -369,6 +436,8 @@ export function CompanyDnaView({
 export function CompanyDna({
   base,
   lead,
+  onEditWebsite,
+  onJumpCheck,
   user,
   readOnly = false,
   readOnlyTip = VIEW_AS_READ_ONLY_TIP,
@@ -377,7 +446,9 @@ export function CompanyDna({
   notify,
 }: {
   base: string;
-  lead: Pick<Lead, 'id' | 'name' | 'assigned_to'>;
+  lead: Pick<Lead, 'id' | 'name' | 'assigned_to' | 'website'>;
+  onEditWebsite?: () => void;
+  onJumpCheck?: () => void;
   user: User;
   readOnly?: boolean;
   readOnlyTip?: string;
@@ -468,7 +539,11 @@ export function CompanyDna({
       }
       setSources(null);
       if (drawerOpen) void loadSources();
-      notify?.('Company DNA updated for ' + lead.name + '.');
+      notify?.(
+        res.run?.evidence_counts?.website === 0
+          ? 'DNA updated without website pages. Review the sources before qualifying.'
+          : 'Company DNA updated for ' + lead.name + '.',
+      );
       onChanged?.();
     } catch (e) {
       setError((e as Error).message);
@@ -496,6 +571,9 @@ export function CompanyDna({
   return (
     <CompanyDnaView
       data={data}
+      website={lead.website}
+      onEditWebsite={onEditWebsite}
+      onJumpCheck={onJumpCheck}
       canRun={canRun}
       running={running}
       readOnly={readOnly}

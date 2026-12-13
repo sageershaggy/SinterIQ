@@ -368,3 +368,37 @@
 .dna-source-url:hover {
   text-decoration: underline;
 }
+
+.dna-overview {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dna-overview-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.dna-overview-title h2 {
+  font-size: 21px;
+  margin: 0;
+}
+
+.dna-website-notice {
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.dna-website-notice .text-button {
+  display: block;
+  margin-top: 6px;
+  font-weight: 600;
+}

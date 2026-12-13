@@ -14,6 +14,7 @@ import {
   DNA_MAX_ACTIVE_QUESTIONS,
   DNA_MAX_HTML_BYTES,
   DNA_MAX_SOURCE_TEXT,
+  isDnaExampleWebsite,
   isPersonProfileUrl,
   profileSiteInfo,
   type DnaMissingProfile,
@@ -472,7 +473,9 @@ export async function collectSources(
   const rawWebsite = lead.website.trim();
 
   if (rawWebsite) {
-    if (isProfileSiteUrl(rawWebsite)) {
+    if (isDnaExampleWebsite(rawWebsite)) {
+      notes.push('Example website skipped. Use the company website for website evidence.');
+    } else if (isProfileSiteUrl(rawWebsite)) {
       notes.push('Profile site URL on record was not fetched.');
     } else {
       let validStart: URL | null = null;

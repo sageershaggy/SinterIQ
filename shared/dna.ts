@@ -78,6 +78,8 @@ export interface DnaRunView {
   created_by: string;
   created_at: string;
   source_count: number;
+  /** Snapshot used by this analysis, independent of later captures and refreshes. */
+  evidence_counts?: { website: number; captures: number; other: number };
   answers: DnaAnswerView[];
 }
 
@@ -167,5 +169,15 @@ export function isPersonProfileUrl(rawUrl: string): boolean {
     return false;
   } catch {
     return true;
+  }
+}
+
+/** The sample import files use subdomains of reserved example domains. */
+export function isDnaExampleWebsite(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/\.$/, '');
+    return /(^|\.)example\.(com|net|org)$/.test(host);
+  } catch {
+    return false;
   }
 }
