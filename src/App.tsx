@@ -35,7 +35,14 @@ import {
   type NavGroupId,
   type ProjectChildView,
 } from '../shared/project-nav';
-import { api, date, json } from './api';
+import { api, date, json, setApiViewAs, type Session } from './api';
+import {
+  VIEW_AS_READ_ONLY_TIP,
+  viewAsEndToast,
+  viewAsStartToast,
+  type ViewAsTarget,
+} from '../shared/view-as';
+import { ViewAsBar, ViewAsContext, ViewAsFooter } from './ViewAs';
 import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
@@ -140,11 +147,26 @@ const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   activity: History,
 };
 
-export default function App({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
+export { ViewAsContext } from './ViewAs';
+
+export default function App({
+  user,
+  initialViewAs = null,
+  onLogout,
+}: {
+  user: User;
+  initialViewAs?: ViewAsTarget | null;
+  onLogout: () => Promise<void>;
+}) {
   const [build, setBuild] = useState<BuildInfo>();
   const [projects, setProjects] = useState<Project[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState('');
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [viewAs, setViewAs] = useState<ViewAsTarget | null>(
+    user.role === 'admin' ? initialViewAs : null,
+  );
+  const [switchingViewAs, setSwitchingViewAs] = useState(false);
   const [route, setRoute] = useState(readRoute);
   const [view, setView] = useState<View>(route.view),
     [selected, setSelected] = useState<number | null>(
@@ -160,9 +182,23 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   const [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState(''),
     [waitingCount, setWaitingCount] = useState(0);
-  const project = projects.find((p) => p.id === selected);
+
+  const readOnly = Boolean(viewAs);
+  const viewedAccount = viewAs ? accounts.find((a) => a.id === viewAs.id) : undefined;
+  const effectiveUser: User = viewAs
+    ? {
+        id: viewAs.id,
+        username: viewedAccount?.username ?? '',
+        name: viewAs.name,
+        role: viewAs.role,
+      }
+    : user;
+  const visibleProjects = viewAs
+    ? projects.filter((p) => viewAs.project_ids.includes(p.id))
+    : projects;
+  const project = visibleProjects.find((p) => p.id === selected);
   const routeProject =
-    route.projectId !== null ? projects.find((p) => p.id === route.projectId) : undefined;
+    route.projectId !== null ? visibleProjects.find((p) => p.id === route.projectId) : undefined;
   const activeProject = view === 'projects' || view === 'settings' ? project : routeProject;
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
@@ -170,6 +206,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
         .filter(Boolean)
         .join(' · ')
     : '';
+  useEffect(() => {
+    setApiViewAs(Boolean(viewAs));
+  }, [viewAs]);
   useEffect(() => {
     void loadBuild().then(setBuild);
   }, []);
@@ -195,10 +234,10 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       selected !== null && selected !== route.projectId
         ? selected
         : readStoredProjectId(user.id);
-    const resolved = resolveSelectedProjectId(route.projectId, fallback, projects);
+    const resolved = resolveSelectedProjectId(route.projectId, fallback, visibleProjects);
     if (resolved !== selected) setSelected(resolved);
-    writeStoredProjectId(user.id, resolved);
-  }, [loading, projects, route.projectId, selected, user.id]);
+    if (!viewAs) writeStoredProjectId(user.id, resolved);
+  }, [loading, visibleProjects, route.projectId, selected, user.id, viewAs]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, selected, route.leadId]);
@@ -218,6 +257,13 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
+      if (viewAs) {
+        api<Session>('/auth/me')
+          .then((s) => {
+            if (!cancelled) setViewAs(s.view_as ?? null);
+          })
+          .catch(() => undefined);
+      }
     };
     load();
     window.addEventListener('focus', load);
@@ -225,21 +271,24 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [refresh]);
+  }, [refresh, viewAs?.id]);
   useEffect(() => {
     if (user.role !== 'admin') {
+      setAccounts([]);
       setWaitingCount(0);
       return;
     }
     let cancelled = false;
     api<Account[]>('/users')
       .then((items) => {
-        if (!cancelled)
+        if (!cancelled) {
+          setAccounts(items);
           setWaitingCount(
             items.filter(
               (a) => a.role !== 'admin' && a.status === 'active' && a.project_ids.length === 0,
             ).length,
           );
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -251,6 +300,64 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     const timer = setTimeout(() => setNotice(''), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
+  async function startViewAs(accountId: number) {
+    if (user.role !== 'admin') return;
+    setSwitchingViewAs(true);
+    setError('');
+    try {
+      const res = await api<{ view_as: ViewAsTarget }>('/admin/view-as', {
+        method: 'POST',
+        body: json({ account_id: accountId }),
+      });
+      const next = res.view_as;
+      setApiViewAs(true);
+      setViewAs(next);
+      setNewProject(false);
+      setEditProject(false);
+      setDeleting(null);
+      setNotice(viewAsStartToast(next));
+      const allowedProjects = projects.filter((p) => next.project_ids.includes(p.id));
+      const stayingOnCompany =
+        route.leadId !== null &&
+        route.projectId !== null &&
+        next.project_ids.includes(route.projectId);
+      if (!stayingOnCompany) {
+        if (allowedProjects.length > 0) {
+          const targetId =
+            selected !== null && next.project_ids.includes(selected)
+              ? selected
+              : allowedProjects[0].id;
+          setSelected(targetId);
+          window.location.hash = `projects/${targetId}/today`;
+          setView('today');
+        } else {
+          setSelected(null);
+          window.location.hash = 'projects';
+          setView('projects');
+        }
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSwitchingViewAs(false);
+    }
+  }
+  async function endViewAs() {
+    if (user.role !== 'admin' || !viewAs) return;
+    setSwitchingViewAs(true);
+    setError('');
+    try {
+      await api<{ view_as: null }>('/admin/view-as', { method: 'DELETE' });
+      setApiViewAs(false);
+      setViewAs(null);
+      setNotice(viewAsEndToast(user));
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSwitchingViewAs(false);
+    }
+  }
   function handleLogout() {
     writeStoredProjectId(user.id, null);
     onLogout().catch((e) => setError(e.message));
@@ -258,16 +365,16 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   /** Opening a project selects it and jumps to Today. */
   function open(p: Project) {
     setSelected(p.id);
-    writeStoredProjectId(user.id, p.id);
+    if (!viewAs) writeStoredProjectId(user.id, p.id);
     window.location.hash = `projects/${p.id}/today`;
     setView('today');
     setMenu(false);
   }
   /** Switching projects from the top-right switcher keeps the active view and clears leadId. */
   function switchProject(p: Project) {
-    const hash = switchProjectHash(p.id, view, user.role);
+    const hash = switchProjectHash(p.id, view, effectiveUser.role);
     setSelected(p.id);
-    writeStoredProjectId(user.id, p.id);
+    if (!viewAs) writeStoredProjectId(user.id, p.id);
     window.location.hash = hash;
     setView(readRoute('#' + hash).view);
     setMenu(false);
@@ -299,7 +406,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   }
   const ready = activeProject && activeProject.revision === activeProject.trained_revision;
   const sidebarProjectReady = project && project.revision === project.trained_revision;
-  const groups = visibleNavGroups(user.role);
+  const groups = visibleNavGroups(effectiveUser.role);
   const onProjectView = view !== 'projects' && view !== 'settings';
   const headings: Record<View, string> = {
     projects: 'Your workspace',
@@ -328,7 +435,20 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     );
   }
   return (
-    <div className="app-shell">
+    <ViewAsContext.Provider
+      value={{
+        realUser: user,
+        viewAs,
+        readOnly,
+        effectiveUser,
+        readOnlyTip: VIEW_AS_READ_ONLY_TIP,
+        people: accounts,
+        switching: switchingViewAs,
+        startViewAs,
+        endViewAs,
+      }}
+    >
+      <div className="app-shell">
       {menu && (
         <button
           className="sidebar-scrim"
@@ -370,9 +490,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 const hasActiveChild =
                   onProjectView && group.items.some((item) => item.id === view);
                 const collapsedReviewCount =
-                  !isOpen && group.id === 'prospecting' && user.role !== 'sales'
+                  !isOpen && group.id === 'prospecting' && effectiveUser.role !== 'sales'
                     ? project.review_count
-                    : !isOpen && group.id === 'outreach' && user.role !== 'researcher'
+                    : !isOpen && group.id === 'outreach' && effectiveUser.role !== 'researcher'
                       ? (project.sales_new_count ?? 0)
                       : 0;
                 const collapsedTrainingAlert =
@@ -454,10 +574,10 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           ) : (
             !loading && (
               <div className="sidebar-empty-project">
-                {projects.length === 0 ? (
+                {visibleProjects.length === 0 ? (
                   <>
-                    <p>No projects yet.</p>
-                    {user.role === 'admin' && (
+                    <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
+                    {effectiveUser.role === 'admin' && (
                       <button
                         type="button"
                         className="sidebar-empty-cta"
@@ -490,7 +610,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             >
               <FolderOpen size={17} aria-hidden="true" />
               <span>All projects</span>
-              <span className="nav-count">{projects.length}</span>
+              <span className="nav-count">{visibleProjects.length}</span>
             </button>
             <button
               type="button"
@@ -500,7 +620,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
             >
               <SettingsIcon size={17} aria-hidden="true" />
               <span>Workspace settings</span>
-              {user.role === 'admin' && waitingCount > 0 && (
+              {effectiveUser.role === 'admin' && waitingCount > 0 && (
                 <span className="nav-count" title="Waiting for a project">
                   {waitingCount}
                 </span>
@@ -509,11 +629,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           </nav>
         </div>
 
-        {/* The account menu from the header, pinned to the foot of the sidebar as well. */}
+        {/* The View-as switch (Manager only) and account menu pinned to the foot of the sidebar. */}
         <div className="sidebar-account">
+          <ViewAsFooter />
           <AccountMenu
             variant="sidebar"
-            user={user}
+            user={effectiveUser}
             active={view === 'settings'}
             onSettings={() => navigate('settings')}
             onLogout={handleLogout}
@@ -547,17 +668,17 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           </div>
           <div className="topbar-right">
             <ProjectSwitcher
-              projects={projects}
+              projects={visibleProjects}
               selected={project ?? null}
-              admin={user.role === 'admin'}
+              admin={effectiveUser.role === 'admin'}
               onSelect={switchProject}
               onAllProjects={() => navigate('projects')}
               onCreateProject={() => setNewProject(true)}
             />
-            {user.role !== 'sales' && <AnalysisIndicator />}
+            {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <AccountMenu
-              user={user}
+              user={effectiveUser}
               active={view === 'settings'}
               onSettings={() => navigate('settings')}
               onLogout={handleLogout}
@@ -565,6 +686,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           </div>
         </header>
         <main className="main-content" id="main-content">
+          <ViewAsBar />
           {error && (
             <Alert>
               {error}{' '}
@@ -596,7 +718,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       </h1>
                       <p>A dedicated space for every business. A clear reason behind every lead.</p>
                     </div>
-                    {user.role === 'admin' && (
+                    {effectiveUser.role === 'admin' && (
                       <button className="button primary" onClick={() => setNewProject(true)}>
                         <Plus size={16} />
                         New project
@@ -605,22 +727,22 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   </div>
                   {/* No workspace totals here: each project card carries its own numbers. */}
                   <ProjectLibrary
-                    projects={projects}
-                    user={user}
+                    projects={visibleProjects}
+                    user={effectiveUser}
                     onOpen={open}
                     onCreate={() => setNewProject(true)}
                     onDelete={setDeleting}
                   />
-                  {user.role !== 'admin' && projects.length > 0 && (
+                  {effectiveUser.role !== 'admin' && visibleProjects.length > 0 && (
                     <ExtensionSettings title="Get the Chrome extension" />
                   )}
                 </>
               )}
               {activeProject && view === 'today' && (
                 <Today
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
-                  user={user}
+                  user={effectiveUser}
                   onChange={reload}
                   notify={setNotice}
                 />
@@ -642,7 +764,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       </p>
                     </div>
                     <div className="heading-actions">
-                      {user.role !== 'sales' && (
+                      {!readOnly && effectiveUser.role !== 'sales' && (
                         <button className="button secondary" onClick={() => setEditProject(true)}>
                           <SettingsIcon size={16} />
                           Project settings
@@ -651,10 +773,10 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       <button
                         className="button primary"
                         onClick={() =>
-                          navigate(user.role === 'sales' || ready ? 'leads' : 'training')
+                          navigate(effectiveUser.role === 'sales' || ready ? 'leads' : 'training')
                         }
                       >
-                        {user.role === 'sales'
+                        {effectiveUser.role === 'sales'
                           ? 'Lead research'
                           : ready
                             ? 'Research leads'
@@ -716,7 +838,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       icon={<BookOpen />}
                     />
                   </div>
-                  {user.role === 'admin' && (
+                  {effectiveUser.role === 'admin' && (
                     <>
                       <NoPersonYet
                         key={'npy-' + activeProject.id}
@@ -734,7 +856,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       />
                     </>
                   )}
-                  {user.role !== 'sales' && (
+                  {effectiveUser.role !== 'sales' && (
                     <>
                       <ProjectUsage
                         key={activeProject.id}
@@ -769,7 +891,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
               )}
               {activeProject &&
                 onProjectView &&
-                !isProjectViewVisible(view, user.role) &&
+                !isProjectViewVisible(view, effectiveUser.role) &&
                 view !== 'mailbox' && (
                   <Alert>
                     This view is not available for your role.{' '}
@@ -780,7 +902,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 )}
               {activeProject &&
                 view === 'mailbox' &&
-                (user.role === 'admin' ? (
+                (effectiveUser.role === 'admin' ? (
                   <Mailbox key={activeProject.id} project={activeProject} notify={setNotice} />
                 ) : (
                   <Alert>
@@ -788,56 +910,64 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     a company are available on that company’s page.
                   </Alert>
                 ))}
-              {activeProject && view === 'signals' && isProjectViewVisible('signals', user.role) && (
-                <Signals
-                  key={activeProject.id}
-                  project={activeProject}
-                  admin={user.role === 'admin'}
-                />
-              )}
+              {activeProject &&
+                view === 'signals' &&
+                isProjectViewVisible('signals', effectiveUser.role) && (
+                  <Signals
+                    key={activeProject.id}
+                    project={activeProject}
+                    admin={effectiveUser.role === 'admin'}
+                  />
+                )}
               {activeProject && view === 'calls' && (
                 <Calls
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
-                  user={user}
-                  notify={setNotice}
-                />
-              )}
-              {activeProject && view === 'sales' && isProjectViewVisible('sales', user.role) && (
-                <SalesLeads
-                  key={activeProject.id}
-                  project={activeProject}
-                  user={user}
-                  query={route.query}
-                  onChange={reload}
-                  notify={setNotice}
-                />
-              )}
-              {activeProject && view === 'funnels' && isProjectViewVisible('funnels', user.role) && (
-                <Funnels
-                  key={activeProject.id}
-                  project={activeProject}
-                  user={user}
-                  notify={setNotice}
-                  onSettings={() => navigate('mailbox')}
-                />
-              )}
-              {activeProject && view === 'training' && isProjectViewVisible('training', user.role) && (
-                <Training
-                  key={activeProject.id}
-                  project={activeProject}
-                  onChange={reload}
-                  onEditProject={() => setEditProject(true)}
+                  user={effectiveUser}
                   notify={setNotice}
                 />
               )}
               {activeProject &&
-                (view === 'leads' ||
-                  (view === 'review' && isProjectViewVisible('review', user.role))) && (
-                  <Leads
-                    key={activeProject.id + view}
+                view === 'sales' &&
+                isProjectViewVisible('sales', effectiveUser.role) && (
+                  <SalesLeads
+                    key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                     project={activeProject}
-                    user={user}
+                    user={effectiveUser}
+                    query={route.query}
+                    onChange={reload}
+                    notify={setNotice}
+                  />
+                )}
+              {activeProject &&
+                view === 'funnels' &&
+                isProjectViewVisible('funnels', effectiveUser.role) && (
+                  <Funnels
+                    key={activeProject.id}
+                    project={activeProject}
+                    user={effectiveUser}
+                    notify={setNotice}
+                    onSettings={() => navigate('mailbox')}
+                  />
+                )}
+              {activeProject &&
+                view === 'training' &&
+                isProjectViewVisible('training', effectiveUser.role) && (
+                  <Training
+                    key={activeProject.id}
+                    project={activeProject}
+                    onChange={reload}
+                    onEditProject={() => setEditProject(true)}
+                    notify={setNotice}
+                  />
+                )}
+              {activeProject &&
+                (view === 'leads' ||
+                  (view === 'review' && isProjectViewVisible('review', effectiveUser.role))) && (
+                  <Leads
+                    key={`${activeProject.id}-${view}-${viewAs?.id ?? 'self'}`}
+                    project={activeProject}
+                    user={effectiveUser}
                     detailId={route.leadId}
                     detailTab={route.tab}
                     initialQuery={route.query}
@@ -847,18 +977,21 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     notify={setNotice}
                   />
                 )}
-              {activeProject && view === 'activity' && isProjectViewVisible('activity', user.role) && (
-                <ResearchLog
-                  key={activeProject.id}
-                  project={activeProject}
-                  refresh={refresh}
-                  activity={<Activity projectId={activeProject.id} refresh={refresh} />}
-                />
-              )}
+              {activeProject &&
+                view === 'activity' &&
+                isProjectViewVisible('activity', effectiveUser.role) && (
+                  <ResearchLog
+                    key={activeProject.id}
+                    project={activeProject}
+                    refresh={refresh}
+                    activity={<Activity projectId={activeProject.id} refresh={refresh} />}
+                  />
+                )}
               {view === 'settings' && (
                 <Settings
-                  user={user}
-                  projects={projects}
+                  key={viewAs?.id ?? 'self'}
+                  user={effectiveUser}
+                  projects={visibleProjects}
                   query={route.query}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
@@ -878,7 +1011,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           </button>
         </div>
       )}
-      {deleting && user.role === 'admin' && (
+      {deleting && effectiveUser.role === 'admin' && !readOnly && (
         <DeleteProjectDialog
           project={deleting}
           onClose={() => setDeleting(null)}
@@ -897,14 +1030,17 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           }}
         />
       )}
-      {((newProject && user.role === 'admin') ||
-        (editProject && project && user.role !== 'sales')) &&
+      {((newProject && effectiveUser.role === 'admin') ||
+        (editProject && project && effectiveUser.role !== 'sales')) &&
+        !readOnly &&
         !deleting && (
         <ProjectForm
           project={editProject ? project : undefined}
-          canEditWebsiteOpportunity={user.role === 'admin'}
+          canEditWebsiteOpportunity={effectiveUser.role === 'admin'}
           onDelete={
-            editProject && project && user.role === 'admin' ? () => setDeleting(project) : undefined
+            editProject && project && effectiveUser.role === 'admin'
+              ? () => setDeleting(project)
+              : undefined
           }
           onClose={() => {
             setNewProject(false);
@@ -928,7 +1064,8 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
           }}
         />
       )}
-    </div>
+      </div>
+    </ViewAsContext.Provider>
   );
 }
 function ProjectUsage({ projectId, refresh }: { projectId: number; refresh: number }) {
@@ -1138,6 +1275,8 @@ const activityLabels: Record<string, string> = {
   'settings.email_updated': 'Mailbox settings changed',
   'settings.email_tested': 'Mailbox test sent',
   'mailbox.incoming_settings': 'Incoming mail settings changed',
+  'view_as.started': 'Started viewing as another person',
+  'view_as.ended': 'Stopped viewing as another person',
 };
 function activityLabel(action: string) {
   const words = action.replaceAll('.', ' ').replaceAll('_', ' ');

@@ -7,6 +7,7 @@ import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
 import { NotFitDialog } from './NotFitDialog';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './CheckCompany.css';
 
 interface DecisionPoint {
@@ -46,6 +47,7 @@ export function CheckCompany({
   onQualified: (updated: Lead) => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [checking, setChecking] = useState(false);
   const [taking, setTaking] = useState(false);
   const [deciding, setDeciding] = useState(false);
@@ -155,7 +157,8 @@ export function CheckCompany({
       <button
         type="button"
         className={'button ' + (scoreGood ? 'primary' : 'secondary')}
-        disabled={deciding}
+        disabled={readOnly || deciding}
+        title={readOnly ? readOnlyTip : undefined}
         onClick={() => void markQualifiedNow()}
       >
         {deciding ? <Spinner text="Saving…" /> : scoreGood ? 'Mark as qualified' : 'Qualify anyway'}
@@ -165,7 +168,8 @@ export function CheckCompany({
       <button
         type="button"
         className={'button ' + (scoreGood ? 'secondary' : 'primary')}
-        disabled={deciding}
+        disabled={readOnly || deciding}
+        title={readOnly ? readOnlyTip : undefined}
         onClick={() => setNotFitOpen(true)}
       >
         Not a fit
@@ -254,7 +258,8 @@ export function CheckCompany({
               <button
                 type="button"
                 className="button primary"
-                disabled={checking || taking}
+                disabled={readOnly || checking || taking}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setAssignOpen(true)}
               >
                 Assign
@@ -263,7 +268,8 @@ export function CheckCompany({
               <button
                 type="button"
                 className="button primary"
-                disabled={checking || taking}
+                disabled={readOnly || checking || taking}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => void takeCompany()}
               >
                 {taking ? <Spinner text="Taking…" /> : 'Take it'}
@@ -273,7 +279,8 @@ export function CheckCompany({
             <button
               type="button"
               className="button primary"
-              disabled={checking}
+              disabled={readOnly || checking}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => void runCheck()}
             >
               {checking ? (
@@ -287,7 +294,8 @@ export function CheckCompany({
             <button
               type="button"
               className="button secondary"
-              disabled={checking || taking}
+              disabled={readOnly || checking || taking}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => setNotFitOpen(true)}
             >
               Not a fit

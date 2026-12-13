@@ -26,6 +26,7 @@ import {
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { Alert, Empty, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 import './SalesLeads.css';
 
@@ -53,6 +54,7 @@ function rowToTarget(row: SalesLeadRow): SalesDialogTarget {
 function parseSalesQuery(
   query: string,
   role: User['role'],
+  viewAsId: number | null,
 ): { tab: SalesStep | null; who: string | null } {
   if (!query) return { tab: null, who: null };
   const params = new URLSearchParams(query.replace(/^\?/, ''));
@@ -60,9 +62,11 @@ function parseSalesQuery(
   const tab = (salesSteps as readonly string[]).includes(rawTab) ? (rawTab as SalesStep) : null;
   const rawWho = params.get('who') ?? '';
   let who: string | null = null;
-  if (rawWho === 'all' || rawWho === 'mine') {
-    who = rawWho;
-  } else if (role === 'admin' && /^[1-9]\d*$/.test(rawWho)) {
+  if (rawWho === 'all') {
+    who = 'all';
+  } else if (rawWho === 'mine') {
+    who = viewAsId !== null ? String(viewAsId) : 'mine';
+  } else if ((role === 'admin' || viewAsId !== null) && /^[1-9]\d*$/.test(rawWho)) {
     who = rawWho;
   }
   return { tab, who };
@@ -81,7 +85,9 @@ export default function SalesLeads({
   onChange: () => void;
   notify: (message: string) => void;
 }) {
-  const initialQuery = parseSalesQuery(query, user.role);
+  const { viewAs, readOnly, readOnlyTip } = useViewAs();
+  const mineWho = viewAs ? String(viewAs.id) : 'mine';
+  const initialQuery = parseSalesQuery(query, user.role, viewAs?.id ?? null);
   const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
   const [tab, setTab] = useState<SalesStep>(initialQuery.tab ?? 'new');
   const [data, setData] = useState<SalesLeadsData | null>(null);
@@ -93,10 +99,10 @@ export default function SalesLeads({
   const [dialog, setDialog] = useState<DialogState>(null);
 
   useEffect(() => {
-    const parsed = parseSalesQuery(query, user.role);
+    const parsed = parseSalesQuery(query, user.role, viewAs?.id ?? null);
     if (parsed.tab) setTab(parsed.tab);
     if (parsed.who) setWho(parsed.who);
-  }, [query, user.role]);
+  }, [query, user.role, viewAs?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -211,8 +217,12 @@ export default function SalesLeads({
   function renderRowActions(row: SalesLeadRow) {
     const ownedByOther =
       user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
-    const disabledReason = ownedByOther ? `${row.owner!.name} has this company.` : undefined;
-    const disabled = Boolean(busyKey) || ownedByOther;
+    const disabledReason = readOnly
+      ? readOnlyTip
+      : ownedByOther
+        ? `${row.owner!.name} has this company.`
+        : undefined;
+    const disabled = readOnly || Boolean(busyKey) || ownedByOther;
 
     switch (row.step) {
       case 'new':
@@ -227,26 +237,12 @@ export default function SalesLeads({
             >
               Schedule call
             </button>
-            {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
-          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
-            <span className="sales-who-pill" aria-pressed="true">
-              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
-            </span>
-            <button
-              type="button"
-              className="sales-who-pill"
-              aria-pressed={false}
-              onClick={() => setWho('all')}
-            >
-              All of Sales
-            </button>
-          </div>
-        )}
-        {user.role === 'sales' && (
+            {user.role === 'sales' && (
               <button
                 type="button"
                 className="button primary small"
                 disabled={disabled}
+                title={disabledReason}
                 onClick={() => void takeLead(row)}
               >
                 {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
@@ -399,8 +395,8 @@ export default function SalesLeads({
             <button
               type="button"
               className="sales-who-pill"
-              aria-pressed={who === 'mine'}
-              onClick={() => setWho('mine')}
+              aria-pressed={who === mineWho}
+              onClick={() => setWho(mineWho)}
             >
               Mine
             </button>
@@ -500,7 +496,8 @@ export default function SalesLeads({
                       className="sales-owner-select"
                       aria-label={'Sales owner for ' + row.name}
                       value={row.owner ? String(row.owner.id) : ''}
-                      disabled={Boolean(busyKey)}
+                      disabled={readOnly || Boolean(busyKey)}
+                      title={readOnly ? readOnlyTip : undefined}
                       onChange={(e) => {
                         const val = e.target.value ? Number(e.target.value) : null;
                         void changeOwner(row, val);

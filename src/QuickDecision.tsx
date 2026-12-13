@@ -9,6 +9,7 @@ import {
 } from '../shared/quick-decision';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './QuickDecision.css';
 
 const callLabels = {
@@ -68,6 +69,7 @@ export function QuickDecisionCard({
   onQualify: () => void;
   notify?: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [fresh, setDecision] = useState<QuickDecision | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
@@ -108,8 +110,8 @@ export function QuickDecisionCard({
           <button
             type="button"
             className={'button ' + (shown ? 'secondary' : 'primary')}
-            disabled={busy || !ready}
-            title={ready ? undefined : 'Publish the project training first.'}
+            disabled={readOnly || busy || !ready}
+            title={readOnly ? readOnlyTip : ready ? undefined : 'Publish the project training first.'}
             onClick={() => void decide()}
           >
             {busy ? (

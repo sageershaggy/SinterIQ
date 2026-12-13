@@ -42,6 +42,7 @@ import {
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './AssignDialog.css';
 import './BrandPanel.css';
 import './SalesLeads.css';
@@ -225,6 +226,7 @@ export default function Today({
   onChange: () => void;
   notify: (message: string) => void;
 }) {
+  const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const viewerTz = useMemo(() => browserTimeZone(), []);
   const [data, setData] = useState<TodayData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -258,7 +260,8 @@ export default function Today({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<TodayData>(`/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}`)
+    const personParam = viewAs ? `&person=${viewAs.id}` : '';
+    api<TodayData>(`/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`)
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -274,7 +277,7 @@ export default function Today({
     return () => {
       cancelled = true;
     };
-  }, [project.id, viewerTz.raw, localRefresh]);
+  }, [project.id, viewerTz.raw, localRefresh, viewAs?.id]);
 
   useEffect(() => {
     if (!addOpen) return;
@@ -434,6 +437,9 @@ export default function Today({
           project={project}
           data={data}
           tz={viewerTz.raw}
+          viewAsId={viewAs?.id ?? null}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
           loadingHandoffId={loadingHandoffId}
           onGiveToSales={(row) => void openGiveToSales(row)}
         />
@@ -442,6 +448,9 @@ export default function Today({
           project={project}
           user={user}
           data={data}
+          viewAsId={viewAs?.id ?? null}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
           busyKey={busyKey}
           onTake={(row) => void takeSalesLead(row)}
           onDialog={setSalesDialog}
@@ -785,23 +794,30 @@ function BdaView({
   project,
   data,
   tz,
+  viewAsId,
+  readOnly,
+  readOnlyTip,
   loadingHandoffId,
   onGiveToSales,
 }: {
   project: Project;
   data: BdaToday;
   tz: string;
+  viewAsId: number | null;
+  readOnly: boolean;
+  readOnlyTip: string;
   loadingHandoffId: number | null;
   onGiveToSales: (row: TodayTaskRow) => void;
 }) {
+  const meAssignee = viewAsId !== null ? String(viewAsId) : 'me';
   const waitingHref = leadsFilterLink(
     project.id,
-    { ...emptyFacets, assignee: ['me'], lead_status: ['ASSIGNED'] },
+    { ...emptyFacets, assignee: [meAssignee], lead_status: ['ASSIGNED'] },
     tz,
   );
   const readyHref = leadsFilterLink(
     project.id,
-    { ...emptyFacets, assignee: ['me'], lead_status: ['QUALIFIED'] },
+    { ...emptyFacets, assignee: [meAssignee], lead_status: ['QUALIFIED'] },
     tz,
   );
 
@@ -867,7 +883,8 @@ function BdaView({
                   <button
                     type="button"
                     className="button secondary small"
-                    disabled={loadingHandoffId === row.lead_id}
+                    disabled={readOnly || loadingHandoffId === row.lead_id}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => onGiveToSales(row)}
                   >
                     {loadingHandoffId === row.lead_id ? <Spinner text="Opening…" /> : 'Give to Sales'}
@@ -981,6 +998,9 @@ function SalesView({
   project,
   user,
   data,
+  viewAsId,
+  readOnly,
+  readOnlyTip,
   busyKey,
   onTake,
   onDialog,
@@ -988,10 +1008,14 @@ function SalesView({
   project: Project;
   user: User;
   data: SalesToday;
+  viewAsId: number | null;
+  readOnly: boolean;
+  readOnlyTip: string;
   busyKey: string;
   onTake: (row: SalesLeadRow) => void;
   onDialog: (dialog: SalesDialogState) => void;
 }) {
+  const mineWho = viewAsId !== null ? String(viewAsId) : 'mine';
   const renderSubline = (row: SalesLeadRow): string => {
     if (row.open_call && row.step === 'call') {
       const slot = formatSlotInZone(
@@ -1013,8 +1037,12 @@ function SalesView({
   const renderActions = (row: SalesLeadRow, mode: 'new' | 'call' | 'schedule' | 'offer') => {
     const ownedByOther =
       user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
-    const disabledReason = ownedByOther ? `${row.owner!.name} has this company.` : undefined;
-    const disabled = Boolean(busyKey) || ownedByOther;
+    const disabledReason = readOnly
+      ? readOnlyTip
+      : ownedByOther
+        ? `${row.owner!.name} has this company.`
+        : undefined;
+    const disabled = readOnly || Boolean(busyKey) || ownedByOther;
 
     if (mode === 'new') {
       return (
@@ -1033,6 +1061,7 @@ function SalesView({
               type="button"
               className="button primary small"
               disabled={disabled}
+              title={disabledReason}
               onClick={() => onTake(row)}
             >
               {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
@@ -1207,7 +1236,7 @@ function SalesView({
           label="Calls to schedule"
           value={data.to_schedule_count}
           sub="Pick a time"
-          href={`#projects/${project.id}/sales?tab=schedule&who=mine`}
+          href={`#projects/${project.id}/sales?tab=schedule&who=${mineWho}`}
         />
         <DayCell
           label="Calls due today"
@@ -1219,7 +1248,7 @@ function SalesView({
           label="Offers waiting"
           value={data.offers_waiting_count}
           sub="Mark won, lost or later"
-          href={`#projects/${project.id}/sales?tab=offer&who=mine`}
+          href={`#projects/${project.id}/sales?tab=offer&who=${mineWho}`}
         />
       </section>
 

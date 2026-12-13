@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   LogOut,
@@ -8,6 +9,7 @@ import {
 } from 'lucide-react';
 import { roleLabels } from '../shared/roles';
 import type { User } from '../shared/types';
+import { useViewAs } from './ViewAs';
 import './AccountMenu.css';
 
 export const initials = (name: string) =>
@@ -42,7 +44,19 @@ export function AccountMenu({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const { realUser, viewAs, people, switching, startViewAs, endViewAs } = useViewAs();
   const role = roleLabels[user.role];
+  const canViewAs = realUser.role === 'admin';
+  const bdaPeople = canViewAs
+    ? people
+        .filter((p) => p.role === 'researcher' && p.status === 'active')
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
+  const salesPeople = canViewAs
+    ? people
+        .filter((p) => p.role === 'sales' && p.status === 'active')
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
   useEffect(() => {
     if (!open) return;
     const items = () => [
@@ -135,23 +149,116 @@ export function AccountMenu({
             <div>
               <strong>{user.name}</strong>
               <small>
-                @{user.username} · {role}
+                {user.username ? `@${user.username} · ` : ''}
+                {role}
               </small>
             </div>
           </div>
           <p className="account-workspace" role="none">
             Research workspace · Team workspace
           </p>
+          {canViewAs && (
+            <div className="account-viewas-section" role="none">
+              <div className="account-menu-heading" role="none">
+                View as
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className={!viewAs ? 'is-current' : ''}
+                data-readonly-allow="1"
+                disabled={switching}
+                onClick={choose(() => {
+                  if (viewAs) void endViewAs();
+                })}
+              >
+                <span className="account-avatar small" aria-hidden="true">
+                  {initials(realUser.name)}
+                </span>
+                <span className="account-viewas-name">Me ({roleLabels[realUser.role]})</span>
+                {!viewAs && <Check size={14} className="account-viewas-check" aria-hidden="true" />}
+              </button>
+              {bdaPeople.length > 0 && (
+                <>
+                  <div className="account-menu-group" role="none">
+                    Business development
+                  </div>
+                  {bdaPeople.map((person) => {
+                    const current = viewAs?.id === person.id;
+                    return (
+                      <button
+                        key={person.id}
+                        type="button"
+                        role="menuitem"
+                        className={current ? 'is-current' : ''}
+                        data-readonly-allow="1"
+                        disabled={switching}
+                        onClick={choose(() => {
+                          if (!current) void startViewAs(person.id);
+                        })}
+                      >
+                        <span className="account-avatar small" aria-hidden="true">
+                          {initials(person.name)}
+                        </span>
+                        <span className="account-viewas-name">{person.name}</span>
+                        {current && (
+                          <Check size={14} className="account-viewas-check" aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {salesPeople.length > 0 && (
+                <>
+                  <div className="account-menu-group" role="none">
+                    Sales
+                  </div>
+                  {salesPeople.map((person) => {
+                    const current = viewAs?.id === person.id;
+                    return (
+                      <button
+                        key={person.id}
+                        type="button"
+                        role="menuitem"
+                        className={current ? 'is-current' : ''}
+                        data-readonly-allow="1"
+                        disabled={switching}
+                        onClick={choose(() => {
+                          if (!current) void startViewAs(person.id);
+                        })}
+                      >
+                        <span className="account-avatar small" aria-hidden="true">
+                          {initials(person.name)}
+                        </span>
+                        <span className="account-viewas-name">{person.name}</span>
+                        {current && (
+                          <Check size={14} className="account-viewas-check" aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              <div className="account-menu-sep" role="separator" />
+            </div>
+          )}
           <button
             role="menuitem"
             className={active ? 'is-current' : ''}
             aria-current={active ? 'page' : undefined}
+            data-readonly-allow="1"
             onClick={choose(onSettings)}
           >
             <SettingsIcon size={16} aria-hidden="true" />
             Workspace settings
           </button>
-          <button role="menuitem" className="account-signout" onClick={choose(onLogout)}>
+          <button
+            role="menuitem"
+            className="account-signout"
+            data-readonly-allow="1"
+            onClick={choose(onLogout)}
+          >
             <LogOut size={16} aria-hidden="true" />
             Sign out
           </button>
