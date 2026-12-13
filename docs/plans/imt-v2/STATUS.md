@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Phase 1 guides merged** at c0527aa. All 17 Phase 1 tasks merged. Reviewer walkthrough pending. 3.5 passed 980 and focused owner check, revenue passed 956 post-merge.
+
 - **Sandbox build 10** at 3c5a236. Both 1.17a suites passed 934. Health and all three sandbox accounts verified. View as is at top right for Manager only. 1.15 guides include five screenshots and pass 105/105 coverage. Live reviewer sign-off pending.
 - **In progress** 0.4, 1.15, 3.5 UI, 3.7, 5.4 and offline validation for 4.2 and 4.3. D11 and video defaults pending. 5.3 integrated with the new Profile link in b271e47. 3.5 is suggestion-only for requalification.
 - **Local CPU** Another Codex terminal is active. Keep test concurrency at 4, limit new full suites to one at a time, run our processes below normal priority on four of twelve processors while sharing this machine.
@@ -131,7 +133,7 @@ read `REPORT.md`, review, then merge:
 | 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
 | 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
 | 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
-| 1.15 Guide books (Phase 1) | in review | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
+| 1.15 Guide books (Phase 1) | merged, walkthrough pending | p1-t15 | 105 checks, 5 images, build 10 |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | in review | — | touches many files; do after Phase 1 merges |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
@@ -147,7 +149,7 @@ read `REPORT.md`, review, then merge:
 | 3.4 Company tabs | merged into phase-2 | p3-t04 | 940 passed before and after merge |
 | 3.5 Scheduled DNA refresh | in review | p3-t05 | integration with 3.4 passed 973 before UI |
 | 3.7 Guides | draft | p3-t07 | 42 acceptance items |
-| 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | combined retest in progress |
+| 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
 | 5.4 Guides | draft | p5-t04 | 13 acceptance items |
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
