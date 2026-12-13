@@ -68,6 +68,45 @@ export function installCampaignSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS leads_project_lane ON leads(project_id, lane);
     CREATE INDEX IF NOT EXISTS leads_project_channel ON leads(project_id, channel);
     CREATE INDEX IF NOT EXISTS leads_campaign ON leads(campaign_id) WHERE campaign_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS leads_project_contact_email
+      ON leads(project_id, lower(contact_email)) WHERE contact_email <> '';
+
+    CREATE TABLE IF NOT EXISTS campaign_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+      campaign_revision INTEGER NOT NULL,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      outcome TEXT NOT NULL CHECK(outcome IN ('CREATED','DUPLICATE')),
+      company TEXT NOT NULL,
+      contact_name TEXT NOT NULL DEFAULT '',
+      contact_email TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      ask TEXT NOT NULL DEFAULT '',
+      consent_text TEXT NOT NULL,
+      consent_at TEXT NOT NULL,
+      erased_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS campaign_submissions_campaign
+      ON campaign_submissions(project_id, campaign_id, id DESC);
+    CREATE INDEX IF NOT EXISTS campaign_submissions_day
+      ON campaign_submissions(campaign_id, created_at);
+    CREATE INDEX IF NOT EXISTS campaign_submissions_lead
+      ON campaign_submissions(project_id, lead_id);
+
+    CREATE TABLE IF NOT EXISTS campaign_form_stats (
+      campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      day TEXT NOT NULL,
+      created INTEGER NOT NULL DEFAULT 0,
+      duplicate INTEGER NOT NULL DEFAULT 0,
+      spam INTEGER NOT NULL DEFAULT 0,
+      invalid INTEGER NOT NULL DEFAULT 0,
+      refused INTEGER NOT NULL DEFAULT 0,
+      capped INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (campaign_id, day)
+    );
   `);
 }
 

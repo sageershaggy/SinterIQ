@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ExternalLink, Megaphone, Pencil, Plus, RefreshCw } from 'lucide-react';
 import type { Brand } from '../shared/brands';
 import {
   adChannels,
   campaignStatusLabels,
   type Campaign,
+  type CampaignFormStats,
   type CampaignRecentLead,
   type CampaignsResponse,
+  type CampaignSubmission,
   type ImtLists,
 } from '../shared/campaigns';
 import { stageLabel } from '../shared/stages';
 import type { Assignee, Project, User } from '../shared/types';
-import { api, json } from './api';
+import { api, date, json } from './api';
 import { leadLink } from './navigation';
 import { Alert, Empty, Modal, Spinner } from './ui';
 import './BrandPanel.css';
@@ -45,6 +47,8 @@ export default function Campaigns({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<'new' | Campaign | null>(null);
   const [confirmStart, setConfirmStart] = useState<Campaign | null>(null);
+  const [statsByCampaign, setStatsByCampaign] = useState<Record<number, CampaignFormStats>>({});
+  const [submissionsCampaign, setSubmissionsCampaign] = useState<Campaign | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,8 +59,23 @@ export default function Campaigns({
         api<ImtLists>('/settings/imt-lists'),
         isAdmin ? api<Assignee[]>(base + '/assignees') : Promise.resolve<Assignee[]>([]),
       ]);
+      const statEntries = await Promise.all(
+        campData.campaigns.map(async (c) => {
+          try {
+            const stats = await api<CampaignFormStats>(`${base}/campaigns/${c.id}/form-stats`);
+            return [c.id, stats] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const nextStats: Record<number, CampaignFormStats> = {};
+      for (const entry of statEntries) {
+        if (entry) nextStats[entry[0]] = entry[1];
+      }
       setCampaigns(campData.campaigns);
       setRecentLeads(campData.recent_leads);
+      setStatsByCampaign(nextStats);
       setBrands(brandData.filter((b) => !b.archived_at));
       setLists(listData);
       setAssignees(memberData.filter((m) => m.role !== 'sales'));
@@ -167,79 +186,120 @@ export default function Campaigns({
                     </tr>
                   </thead>
                   <tbody>
-                    {campaigns.map((campaign) => (
-                      <tr key={campaign.id}>
-                        <td>
-                          <strong>{campaign.name}</strong>
-                          <span className="campaigns-cell-sub">
-                            {campaign.channel} · {campaign.lane}
-                          </span>
-                        </td>
-                        <td>
-                          <span
-                            className="brand-chip"
-                            style={{ '--brand-colour': campaign.brand_colour } as CSSProperties}
-                          >
-                            <span className="brand-chip-dot" aria-hidden="true" />
-                            {campaign.brand_name}
-                          </span>
-                          <span className="campaigns-cell-sub">{campaign.service}</span>
-                        </td>
-                        <td className="campaigns-num">{campaign.leads}</td>
-                        <td className="campaigns-num">{campaign.qualified}</td>
-                        <td className="campaigns-num">{campaign.interested}</td>
-                        <td>
-                          <span
-                            className={
-                              'campaign-status-chip' +
-                              (campaign.status === 'LIVE'
-                                ? ' is-live'
-                                : campaign.status === 'PAUSED'
-                                  ? ' is-paused'
-                                  : '')
-                            }
-                          >
-                            {campaignStatusLabels[campaign.status]}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="campaigns-actions-cell">
-                            <div className="campaigns-actions">
-                              <button
-                                type="button"
-                                className="button secondary small"
-                                disabled={busyId === campaign.id}
-                                onClick={() => void openForm(campaign)}
+                    {campaigns.map((campaign) => {
+                      const stats = statsByCampaign[campaign.id];
+                      const totals = stats?.totals;
+                      const refusedTotal = (totals?.refused ?? 0) + (totals?.invalid ?? 0);
+                      return (
+                        <Fragment key={campaign.id}>
+                          <tr>
+                            <td>
+                              <strong>{campaign.name}</strong>
+                              <span className="campaigns-cell-sub">
+                                {campaign.channel} · {campaign.lane}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className="brand-chip"
+                                style={{ '--brand-colour': campaign.brand_colour } as CSSProperties}
                               >
-                                <ExternalLink size={14} />
-                                Open the form
-                              </button>
-                              <button
-                                type="button"
-                                className="button ghost small"
-                                disabled={busyId === campaign.id}
-                                onClick={() =>
-                                  campaign.status === 'LIVE'
-                                    ? void setStatus(campaign, 'PAUSED')
-                                    : setConfirmStart(campaign)
+                                <span className="brand-chip-dot" aria-hidden="true" />
+                                {campaign.brand_name}
+                              </span>
+                              <span className="campaigns-cell-sub">{campaign.service}</span>
+                            </td>
+                            <td className="campaigns-num">{campaign.leads}</td>
+                            <td className="campaigns-num">{campaign.qualified}</td>
+                            <td className="campaigns-num">{campaign.interested}</td>
+                            <td>
+                              <span
+                                className={
+                                  'campaign-status-chip' +
+                                  (campaign.status === 'LIVE'
+                                    ? ' is-live'
+                                    : campaign.status === 'PAUSED'
+                                      ? ' is-paused'
+                                      : '')
                                 }
                               >
-                                {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
-                              </button>
-                              <button
-                                type="button"
-                                className="icon-button"
-                                aria-label={'Edit ' + campaign.name}
-                                disabled={busyId === campaign.id}
-                                onClick={() => setDialogMode(campaign)}
-                              >
-                                <Pencil size={15} />
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
+                                {campaignStatusLabels[campaign.status]}
+                              </span>
+                            </td>
+                            {isAdmin && (
+                              <td className="campaigns-actions-cell">
+                                <div className="campaigns-actions">
+                                  <button
+                                    type="button"
+                                    className="button secondary small"
+                                    disabled={busyId === campaign.id}
+                                    onClick={() => void openForm(campaign)}
+                                  >
+                                    <ExternalLink size={14} />
+                                    Open the form
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button ghost small"
+                                    disabled={busyId === campaign.id}
+                                    onClick={() => setSubmissionsCampaign(campaign)}
+                                  >
+                                    Submissions
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button ghost small"
+                                    disabled={busyId === campaign.id}
+                                    onClick={() =>
+                                      campaign.status === 'LIVE'
+                                        ? void setStatus(campaign, 'PAUSED')
+                                        : setConfirmStart(campaign)
+                                    }
+                                  >
+                                    {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-button"
+                                    aria-label={'Edit ' + campaign.name}
+                                    disabled={busyId === campaign.id}
+                                    onClick={() => setDialogMode(campaign)}
+                                  >
+                                    <Pencil size={15} />
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                          {totals && (
+                            <tr className="campaign-activity-row">
+                              <td colSpan={isAdmin ? 7 : 6}>
+                                <div className="campaign-activity-strip">
+                                  <span className="campaign-activity-label">
+                                    Form activity (14 days)
+                                  </span>
+                                  <span>
+                                    Companies: <strong>{totals.created}</strong>
+                                  </span>
+                                  <span>
+                                    Repeats: <strong>{totals.duplicate}</strong>
+                                  </span>
+                                  <span>
+                                    Blocked as spam: <strong>{totals.spam}</strong>
+                                  </span>
+                                  <span>
+                                    Refused: <strong>{refusedTotal}</strong>
+                                  </span>
+                                  <span>
+                                    Closed for today: <strong>{totals.capped}</strong>
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -321,7 +381,138 @@ export default function Campaigns({
           </div>
         </Modal>
       )}
+
+      {submissionsCampaign && isAdmin && (
+        <CampaignSubmissionsModal
+          base={base}
+          projectId={project.id}
+          campaign={submissionsCampaign}
+          onClose={() => setSubmissionsCampaign(null)}
+          onErased={() => void load()}
+          notify={notify}
+        />
+      )}
     </div>
+  );
+}
+
+function CampaignSubmissionsModal({
+  base,
+  projectId,
+  campaign,
+  onClose,
+  onErased,
+  notify,
+}: {
+  base: string;
+  projectId: number;
+  campaign: Campaign;
+  onClose: () => void;
+  onErased: () => void;
+  notify: (text: string) => void;
+}) {
+  const [submissions, setSubmissions] = useState<CampaignSubmission[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [erasingId, setErasingId] = useState<number | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    api<{ submissions: CampaignSubmission[] }>(`${base}/campaigns/${campaign.id}/submissions`)
+      .then((res) => {
+        if (active) setSubmissions(res.submissions);
+      })
+      .catch((e) => {
+        if (active) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [base, campaign.id]);
+
+  async function erasePersonalData(submission: CampaignSubmission) {
+    setErasingId(submission.id);
+    setError('');
+    try {
+      const updated = await api<{ id: number; erased_at: string }>(
+        `${base}/campaigns/${campaign.id}/submissions/${submission.id}/personal-data`,
+        { method: 'DELETE' },
+      );
+      setSubmissions((current) =>
+        current.map((item) =>
+          item.id === submission.id
+            ? {
+                ...item,
+                contact_name: '',
+                contact_email: '',
+                contact_phone: '',
+                ask: '',
+                erased_at: updated.erased_at,
+              }
+            : item,
+        ),
+      );
+      notify('Personal details erased');
+      onErased();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setErasingId(null);
+    }
+  }
+
+  return (
+    <Modal title={`${campaign.name} — Submissions`} onClose={onClose} wide>
+      <div className="form-stack">
+        {error && <Alert>{error}</Alert>}
+        {loading ? (
+          <Spinner text="Loading submissions…" />
+        ) : submissions.length === 0 ? (
+          <p className="muted">No submissions yet.</p>
+        ) : (
+          <div className="campaign-submissions-list">
+            {submissions.map((sub) => (
+              <div key={sub.id} className="campaign-submission-item">
+                <div className="campaign-submission-top">
+                  <div>
+                    <a href={leadLink(projectId, sub.lead_id, 'overview')}>
+                      <strong>{sub.company}</strong>
+                    </a>
+                    <span className="campaigns-cell-sub">
+                      {sub.outcome === 'CREATED' ? 'New company' : 'Repeat'} · {date(sub.created_at)}
+                      {' · '}v{sub.campaign_revision}
+                    </span>
+                  </div>
+                  {sub.erased_at ? (
+                    <span className="campaign-status-chip">Personal details erased</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={erasingId === sub.id}
+                      onClick={() => void erasePersonalData(sub)}
+                    >
+                      {erasingId === sub.id ? 'Erasing…' : "Erase this person's details"}
+                    </button>
+                  )}
+                </div>
+                {!sub.erased_at && sub.ask && (
+                  <p className="campaign-submission-ask">“{sub.ask}”</p>
+                )}
+                <p className="campaign-submission-consent">
+                  Consent recorded {date(sub.consent_at)}: {sub.consent_text}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 

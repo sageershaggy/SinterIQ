@@ -41,6 +41,7 @@ import { installBrands } from './brands';
 import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
 import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
 import { installCampaigns } from './campaigns';
+import { installCampaignForm } from './campaign-form';
 import { readChannels, readLanes } from './workspace-lists';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
@@ -612,9 +613,16 @@ export function createApp(options: {
     }),
   );
   // Chosen import rows can be far above 1 MB; that route parses its own body after sign-in.
+  // Public campaign forms only accept 8 KB urlencoded POSTs and handle their own parsing.
   const parseJson = express.json({ limit: '1mb' });
-  app.use((req, res, next) => (importRowsPath.test(req.path) ? next() : parseJson(req, res, next)));
+  const publicCampaignPath = /^\/c(?:\/|$)/i;
+  app.use((req, res, next) =>
+    importRowsPath.test(req.path) || publicCampaignPath.test(req.path)
+      ? next()
+      : parseJson(req, res, next),
+  );
   installUnsubscribe(app, db);
+  installCampaignForm(app, { db, secrets, origin, clock: options.clock });
   installOpenTracking(app, db, {
     onHotOpen: (event) => {
       if (!db.open) return;
@@ -696,7 +704,15 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
-  installCampaigns(app, { db, secrets, getProject, getLead, assertAssignee, origin });
+  installCampaigns(app, {
+    db,
+    secrets,
+    getProject,
+    getLead,
+    assertAssignee,
+    origin,
+    clock: options.clock,
+  });
   installHandoff(app, db, getProject);
   installCheckDecision(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
@@ -3314,20 +3330,28 @@ export function createApp(options: {
     if (!deleted) throw new HttpError(404, 'No matching leads in this project.');
     res.json({ deleted });
   });
-  // Erasure for a contact captured from a public website.
+  // Erasure for a contact captured from a public website or campaign form.
   app.delete('/api/projects/:projectId/leads/:leadId/contact', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    db.prepare(
-      `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
-        updated_at=? WHERE id=? AND project_id=?`,
-    ).run(now(), lead.id, project.id);
-    // The stored citation usually contains the personal detail itself, so removing the
-    // contact removes its provenance rows too rather than leaving the quote behind.
-    db.prepare(
-      "DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field LIKE 'contact_%'",
-    ).run(project.id, lead.id);
-    audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
+    const stamp = now();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
+          updated_at=? WHERE id=? AND project_id=?`,
+      ).run(stamp, lead.id, project.id);
+      // The stored citation usually contains the personal detail itself, so removing the
+      // contact removes its provenance rows too rather than leaving the quote behind.
+      db.prepare(
+        "DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field LIKE 'contact_%'",
+      ).run(project.id, lead.id);
+      db.prepare(
+        `UPDATE campaign_submissions
+         SET contact_name='',contact_email='',contact_phone='',ask='',erased_at=COALESCE(erased_at,?)
+         WHERE project_id=? AND lead_id=?`,
+      ).run(stamp, project.id, lead.id);
+      audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
+    })();
     res.json(getLead(db, project, lead.id));
   });
   app.get('/api/projects/:projectId/activity', (req, res) => {

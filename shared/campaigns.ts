@@ -90,3 +90,49 @@ export interface CampaignsResponse {
   campaigns: Campaign[];
   recent_leads: CampaignRecentLead[];
 }
+
+export interface CampaignFormDayStats {
+  day: string;
+  created: number;
+  duplicate: number;
+  spam: number;
+  invalid: number;
+  refused: number;
+  capped: number;
+}
+
+export interface CampaignFormStatsTotals {
+  created: number;
+  duplicate: number;
+  spam: number;
+  invalid: number;
+  refused: number;
+  capped: number;
+}
+
+export interface CampaignFormStats {
+  campaign_id: number;
+  days: CampaignFormDayStats[];
+  totals: CampaignFormStatsTotals;
+}
+
+export interface CampaignSubmission {
+  id: number;
+  project_id: number;
+  campaign_id: number;
+  campaign_revision: number;
+  lead_id: number;
+  outcome: 'CREATED' | 'DUPLICATE';
+  company: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+  contact_locked?: boolean;
+  has_contact_email?: boolean;
+  has_contact_phone?: boolean;
+  ask: string;
+  consent_text: string;
+  consent_at: string;
+  erased_at: string | null;
+  created_at: string;
+}

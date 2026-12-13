@@ -18,8 +18,11 @@ import {
 import {
   isAdChannel,
   type Campaign,
+  type CampaignFormDayStats,
+  type CampaignFormStats,
   type CampaignRecentLead,
   type CampaignStatus,
+  type CampaignSubmission,
 } from '../shared/campaigns';
 import { defaultStage, normalizeStageParam } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
@@ -174,11 +177,14 @@ function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[
   const rows = db
     .prepare(
       `SELECT l.id, l.name, l.campaign_id, c.name AS campaign_name,
-              l.status, l.score, l.lane, l.channel, l.intake_detail, l.created_at,
+              l.status, l.score, l.lane, l.channel, l.intake_channel, l.intake_detail, l.created_at,
               (${stageSql}) AS stage,
               (SELECT cm.body FROM lead_comments cm
                WHERE cm.project_id = l.project_id AND cm.lead_id = l.id
-               ORDER BY cm.id ASC LIMIT 1) AS first_comment
+               ORDER BY cm.id ASC LIMIT 1) AS first_comment,
+              (SELECT cs.ask FROM campaign_submissions cs
+               WHERE cs.project_id = l.project_id AND cs.lead_id = l.id
+               ORDER BY cs.id DESC LIMIT 1) AS submission_ask
        FROM leads l
        JOIN campaigns c ON c.project_id = l.project_id AND c.id = l.campaign_id
        WHERE l.project_id = ? AND l.campaign_id IS NOT NULL AND l.archived_at IS NULL
@@ -196,7 +202,12 @@ function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[
     score: row.score === null || row.score === undefined ? null : Number(row.score),
     lane: row.lane === null || row.lane === undefined ? null : String(row.lane),
     channel: row.channel === null || row.channel === undefined ? null : String(row.channel),
-    ask: String(row.first_comment || row.intake_detail || ''),
+    ask: String(
+      row.submission_ask ||
+        row.first_comment ||
+        (row.intake_channel === 'campaign' ? '' : row.intake_detail) ||
+        '',
+    ),
     created_at: String(row.created_at),
   }));
 }
@@ -210,9 +221,11 @@ export function installCampaigns(
     getLead: (db: DB, project: Project, id: number) => Lead;
     assertAssignee: (project: Project, accountId: number) => { id: number; name: string };
     origin: string;
+    clock?: () => number;
   },
 ) {
   const { db, secrets, getProject, getLead, assertAssignee, origin } = deps;
+  const nowMs = () => (deps.clock ? deps.clock() : Date.now());
 
   function validateCampaignFields(project: Project, rawBody: unknown) {
     const input = campaignInputSchema.parse(rawBody);
@@ -470,7 +483,10 @@ export function installCampaigns(
         `SELECT l.*, a.name AS assigned_to_name, (${stageSql}) AS stage,
                 (SELECT cm.body FROM lead_comments cm
                  WHERE cm.project_id = l.project_id AND cm.lead_id = l.id
-                 ORDER BY cm.id ASC LIMIT 1) AS first_comment
+                 ORDER BY cm.id ASC LIMIT 1) AS first_comment,
+                (SELECT cs.ask FROM campaign_submissions cs
+                 WHERE cs.project_id = l.project_id AND cs.lead_id = l.id
+                 ORDER BY cs.id DESC LIMIT 1) AS submission_ask
          FROM leads l
          LEFT JOIN accounts a ON a.id = l.assigned_to
          WHERE l.project_id = ? AND l.campaign_id = ?
@@ -478,17 +494,22 @@ export function installCampaigns(
          LIMIT ? OFFSET ?`,
       )
       .all(project.id, campaignId, paging.page_size, (page - 1) * paging.page_size) as Array<
-      Lead & { first_comment?: string | null }
+      Lead & { first_comment?: string | null; submission_ask?: string | null }
     >;
 
-    const leads = rows.map(({ first_comment, ...row }) => {
+    const leads = rows.map(({ first_comment, submission_ask, ...row }) => {
       const stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
       const redacted = redactContact(row, stage);
       return {
         ...redacted,
         stage,
         campaign_name: camp.name,
-        ask: String(first_comment || row.intake_detail || ''),
+        ask: String(
+          submission_ask ||
+            first_comment ||
+            (row.intake_channel === 'campaign' ? '' : row.intake_detail) ||
+            '',
+        ),
       };
     });
 
@@ -500,6 +521,122 @@ export function installCampaigns(
       page_size: paging.page_size,
     });
   });
+
+  app.get('/api/projects/:projectId/campaigns/:id/form-stats', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const campaignId = positiveId(req.params.id);
+    const camp = db
+      .prepare('SELECT id FROM campaigns WHERE project_id=? AND id=?')
+      .get(project.id, campaignId) as { id: number } | undefined;
+    if (!camp) throw new HttpError(404, 'Campaign not found in this project.');
+
+    const cutoffMs = nowMs() - 13 * 24 * 60 * 60 * 1000;
+    const sinceDay = new Date(cutoffMs).toISOString().slice(0, 10);
+    const days = db
+      .prepare(
+        `SELECT day, created, duplicate, spam, invalid, refused, capped
+         FROM campaign_form_stats
+         WHERE project_id = ? AND campaign_id = ? AND day >= ?
+         ORDER BY day DESC`,
+      )
+      .all(project.id, campaignId, sinceDay) as CampaignFormDayStats[];
+
+    const totals = {
+      created: 0,
+      duplicate: 0,
+      spam: 0,
+      invalid: 0,
+      refused: 0,
+      capped: 0,
+    };
+    for (const row of days) {
+      totals.created += row.created;
+      totals.duplicate += row.duplicate;
+      totals.spam += row.spam;
+      totals.invalid += row.invalid;
+      totals.refused += row.refused;
+      totals.capped += row.capped;
+    }
+
+    const body: CampaignFormStats = {
+      campaign_id: campaignId,
+      days,
+      totals,
+    };
+    res.json(body);
+  });
+
+  app.get('/api/projects/:projectId/campaigns/:id/submissions', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const campaignId = positiveId(req.params.id);
+    const camp = db
+      .prepare('SELECT id FROM campaigns WHERE project_id=? AND id=?')
+      .get(project.id, campaignId) as { id: number } | undefined;
+    if (!camp) throw new HttpError(404, 'Campaign not found in this project.');
+
+    const rows = db
+      .prepare(
+        `SELECT s.id, s.project_id, s.campaign_id, s.campaign_revision, s.lead_id,
+                s.outcome, s.company, s.contact_name, s.contact_email, s.contact_phone,
+                s.ask, s.consent_text, s.consent_at, s.erased_at, s.created_at,
+                (${stageSql}) AS stage
+         FROM campaign_submissions s
+         JOIN leads l ON l.project_id = s.project_id AND l.id = s.lead_id
+         WHERE s.project_id = ? AND s.campaign_id = ?
+         ORDER BY s.id DESC
+         LIMIT 100`,
+      )
+      .all(project.id, campaignId) as Array<CampaignSubmission & { stage?: string }>;
+
+    const submissions: CampaignSubmission[] = rows.map(({ stage: rawStage, ...row }) => {
+      const stage = normalizeStageParam(rawStage ?? '') ?? defaultStage;
+      return redactContact(row, stage);
+    });
+    res.json({ submissions });
+  });
+
+  app.delete(
+    '/api/projects/:projectId/campaigns/:id/submissions/:submissionId/personal-data',
+    adminOnly,
+    (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const campaignId = positiveId(req.params.id);
+      const submissionId = positiveId(req.params.submissionId);
+      const camp = db
+        .prepare('SELECT id, name FROM campaigns WHERE project_id=? AND id=?')
+        .get(project.id, campaignId) as { id: number; name: string } | undefined;
+      if (!camp) throw new HttpError(404, 'Campaign not found in this project.');
+
+      const result = db.transaction(() => {
+        const sub = db
+          .prepare(
+            'SELECT id, erased_at FROM campaign_submissions WHERE id=? AND project_id=? AND campaign_id=?',
+          )
+          .get(submissionId, project.id, campaignId) as
+          | { id: number; erased_at: string | null }
+          | undefined;
+        if (!sub) throw new HttpError(404, 'Submission not found in this campaign.');
+
+        const stamp = sub.erased_at ?? now();
+        db.prepare(
+          `UPDATE campaign_submissions
+           SET contact_name='', contact_email='', contact_phone='', ask='',
+               erased_at = COALESCE(erased_at, ?)
+           WHERE id = ? AND project_id = ? AND campaign_id = ?`,
+        ).run(stamp, submissionId, project.id, campaignId);
+        audit(
+          db,
+          project.id,
+          req.user.name,
+          'campaign.submission_erased',
+          `${camp.name}: submission #${submissionId}`,
+        );
+        return { id: submissionId, erased_at: stamp };
+      })();
+
+      res.json(result);
+    },
+  );
 
   // Sales is blocked before this handler by salesGuard (not on salesAllowlist).
   app.put('/api/projects/:projectId/leads/:leadId/lane-channel', (req, res) => {

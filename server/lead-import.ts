@@ -480,8 +480,8 @@ export function insertLead(
     origin: 'import' | 'person';
     actor: string;
     actorId?: number;
-    via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry';
-    intake?: { channel: 'database' | 'inquiry'; detail: string };
+    via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | 'campaign';
+    intake?: { channel: 'database' | 'inquiry' | 'campaign'; detail: string };
     lane?: string | null;
     channel?: string | null;
   },

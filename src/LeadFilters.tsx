@@ -26,6 +26,7 @@ import {
   AI_SAID_QUALIFIED,
   ASSIGNED_TO_ANYONE,
   ASSIGNED_TO_ME,
+  CREATED_BY_CAMPAIGN,
   UNASSIGNED,
   activeFacetCount,
   callStatusHints,
@@ -163,7 +164,9 @@ function valueLabel(facet: ListFacet, value: string, options: LeadFacetOptions) 
         ? 'Me'
         : value === UNASSIGNED
           ? 'Before tracking'
-          : undefined) ||
+          : value === CREATED_BY_CAMPAIGN
+            ? 'Campaign form'
+            : undefined) ||
       options.creator.find((option) => option.value === value)?.label ||
       'Account #' + value
     );

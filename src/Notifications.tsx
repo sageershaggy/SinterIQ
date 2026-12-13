@@ -35,7 +35,9 @@ function href(item: NotificationItem) {
     ? 'training'
     : item.kind === 'leads_imported' || item.kind === 'qualification_job'
       ? 'leads'
-      : 'overview';
+      : item.kind === 'campaign_cap'
+        ? 'campaigns'
+        : 'overview';
   return `#projects/${item.project_id}/${view}`;
 }
 function icon(kind: string): ReactNode {

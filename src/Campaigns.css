@@ -204,3 +204,67 @@
   word-break: break-all;
   color: var(--ink);
 }
+
+.campaign-activity-row td {
+  padding-top: 6px;
+  padding-bottom: 10px;
+  background: var(--surface-subtle);
+}
+
+.campaign-activity-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-activity-strip strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.campaign-activity-label {
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.campaign-submissions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.campaign-submission-item {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.campaign-submission-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.campaign-submission-ask {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.campaign-submission-consent {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
