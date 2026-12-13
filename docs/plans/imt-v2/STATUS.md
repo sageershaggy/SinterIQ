@@ -7,6 +7,9 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Sandbox build 8** verified via health at 43d2637 with connected database. Includes 1.13, 1.14, 5.2 and 3.6. All 930 tests passed before push. 1.16 is local.
+- **Parallel tasks** 1.17, 3.4, 3.5 server logic and 5.3 in separate worktrees. Integrate 3.5 after 3.4. User decision for 3.5 on 13 Dec: refresh off until enabled. Start at 25 daily and 2 million tokens monthly, 22:00 to 06:00 Dubai. Suggest requalification to the owner and wait for an authorised click. No automatic requalification.
+
 - **1.16 merged into phase-1** at 54870bd. 930 passed on task branch. Rechecking after merge. Sandbox 43d2637 passed 930 and was pushed separately without 1.16.
 
 - **Reviewed set merged into local sandbox** at 43d2637. Phase 2 guides 921 passed. Combined Phase 1 930 passed. Sandbox verification before push.
