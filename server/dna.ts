@@ -17,6 +17,7 @@ import {
   missingProfilesForLead,
   scrubContactDetails,
   type CollectSourcesOptions,
+  type RobotsRequestFn,
 } from './dna-sources';
 import { HttpError, positiveId } from './validation';
 import {
@@ -835,6 +836,7 @@ export interface DnaRouteDeps {
   hasFakeAi?: boolean;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
+  robotsRequest?: RobotsRequestFn;
   findWebsite?: (project: Project, lead: Lead, actor: string, config: AiConfig) => Promise<void>;
   single: <T>(key: string, work: () => Promise<T>) => Promise<T>;
   limit: RequestHandler;
@@ -875,6 +877,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       const collectOpts: CollectSourcesOptions = {
         fetchWebsite: deps.fetchWebsite,
         fetchText: deps.fetchText,
+        robotsRequest: deps.robotsRequest,
         ...(deps.findWebsite
           ? {
               findWebsite: async (currentLead) => {
