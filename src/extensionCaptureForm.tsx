@@ -260,8 +260,9 @@ export function Capture({
         </select>
       </label>
 
+      {/* Each mode needs fresh inputs. Lead fields are controlled, post fields use defaultValue. */}
       {mode === 'signal' ? (
-        <form className="extension-capture-form" onSubmit={submitSignal}>
+        <form key={mode} className="extension-capture-form" onSubmit={submitSignal}>
           <p className="muted">
             Review the URL and text before saving a public buying-intent post to Signals.
           </p>
@@ -287,7 +288,7 @@ export function Capture({
           </div>
         </form>
       ) : mode === 'dna' ? (
-        <form className="extension-capture-form" onSubmit={submitDna}>
+        <form key={mode} className="extension-capture-form" onSubmit={submitDna}>
           <p className="muted">
             Save a company page (LinkedIn, Facebook, website) into that company’s DNA sources.
           </p>
@@ -371,6 +372,7 @@ export function Capture({
         </form>
       ) : mode === 'contact' ? (
         <form
+          key={mode}
           className="extension-capture-form"
           onSubmit={(e) => {
             e.preventDefault();
@@ -482,7 +484,7 @@ export function Capture({
           </div>
         </form>
       ) : (
-        <form className="extension-capture-form" onSubmit={submitLead}>
+        <form key={mode} className="extension-capture-form" onSubmit={submitLead}>
           <p className="muted">
             Add this company directly to Lead Research with automatic duplicate checking.
           </p>
