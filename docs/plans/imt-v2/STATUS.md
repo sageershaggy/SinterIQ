@@ -143,7 +143,7 @@ read `REPORT.md`, review, then merge:
 | 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
 | 1.15 Guide books (Phase 1) | merged, walkthrough pending | p1-t15 | 105 checks, 5 images, build 10 |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
-| 0.4 Rename to IMT, archive Sintertechnik | in review | — | touches many files; do after Phase 1 merges |
+| 0.4 Rename to IMT, archive Sintertechnik | merged into phase-2 | p0-t04 | Existing projects stay active until a Manager archives them. |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
 | 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
