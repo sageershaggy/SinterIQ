@@ -99,9 +99,10 @@ function Root() {
   return (
     <App
       user={session.user}
+      initialViewAs={session.view_as ?? null}
       onLogout={async () => {
         await api('/auth/logout', { method: 'POST' });
-        loaded({ user: null, csrf_token: '', setup_required: false });
+        loaded({ user: null, csrf_token: '', setup_required: false, view_as: null });
       }}
     />
   );

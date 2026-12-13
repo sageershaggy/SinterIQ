@@ -9,6 +9,7 @@ import type {
 import { api, json } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
 import { Alert, Modal, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './QualificationJob.css';
 
 /** How often a running job is read, and the most often the page around it is asked to refresh. */
@@ -57,6 +58,7 @@ export function QualificationJob({
   onProgress?: () => void;
   variant?: 'list' | 'training';
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id + '/qualification-jobs';
   const [state, setState] = useState<QualificationJobState | null>(null),
     [starting, setStarting] = useState<QualificationJobScope | null>(null),
@@ -156,6 +158,8 @@ export function QualificationJob({
     <button
       type="button"
       className="button secondary"
+      disabled={readOnly}
+      title={readOnly ? readOnlyTip : undefined}
       onClick={() => {
         setError('');
         setStarting(scope);
@@ -187,7 +191,8 @@ export function QualificationJob({
               <button
                 type="button"
                 className="button danger"
-                disabled={stopping || job.stopping}
+                disabled={readOnly || stopping || job.stopping}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => void stop()}
               >
                 <CircleStop size={15} />

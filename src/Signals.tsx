@@ -14,6 +14,7 @@ import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
 import { Alert, NewBadge, Spinner } from './ui';
 import { SignalSources } from './SignalSources';
+import { useViewAs } from './ViewAs';
 import './Signals.css';
 
 function formatUpworkBadges(meta: UpworkJobMetadata): string[] {
@@ -45,6 +46,7 @@ interface BulkActionResponse {
 }
 
 export default function Signals({ project, admin }: { project: Project; admin: boolean }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = `/projects/${project.id}/signals`;
   const [signals, setSignals] = useState<Signal[] | null>(null);
   const [members, setMembers] = useState<Array<{ id: number; name: string }>>([]);
@@ -270,7 +272,11 @@ export default function Signals({ project, admin }: { project: Project; admin: b
             <textarea name="text" rows={5} required maxLength={20000} />
           </label>
           <div>
-            <button className="button primary" disabled={busy}>
+            <button
+              className="button primary"
+              disabled={readOnly || busy}
+              title={readOnly ? readOnlyTip : undefined}
+            >
               Save post
             </button>
           </div>
@@ -349,7 +355,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                 <button
                   type="button"
                   className="button"
-                  disabled={busy}
+                  disabled={readOnly || busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => runBulk('accept')}
                 >
                   Accept selected
@@ -357,7 +364,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                 <button
                   type="button"
                   className="button primary"
-                  disabled={busy}
+                  disabled={readOnly || busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => runBulk('accept_and_qualify')}
                 >
                   Accept &amp; qualify selected
@@ -365,7 +373,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                 <button
                   type="button"
                   className="button"
-                  disabled={busy}
+                  disabled={readOnly || busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => runBulk('dismiss')}
                 >
                   Dismiss selected
@@ -493,7 +502,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                         <label>
                           Stage
                           <select
-                            disabled={busy}
+                            disabled={readOnly || busy}
+                            title={readOnly ? readOnlyTip : undefined}
                             value={signal.workflow_status ?? 'NEW'}
                             onChange={(e) =>
                               updateWorkflow(
@@ -513,7 +523,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                         <label>
                           Owner
                           <select
-                            disabled={busy}
+                            disabled={readOnly || busy}
+                            title={readOnly ? readOnlyTip : undefined}
                             value={signal.assigned_to ?? ''}
                             onChange={(e) =>
                               updateWorkflow(
@@ -534,7 +545,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                         <button
                           type="button"
                           className="button"
-                          disabled={busy}
+                          disabled={readOnly || busy}
+                          title={readOnly ? readOnlyTip : undefined}
                           onClick={() => draftProposal(signal)}
                         >
                           <Sparkles size={14} />
@@ -580,7 +592,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                           <button
                             type="button"
                             className="button primary"
-                            disabled={busy}
+                            disabled={readOnly || busy}
+                            title={readOnly ? readOnlyTip : undefined}
                             onClick={() =>
                               updateWorkflow(
                                 signal,
@@ -613,7 +626,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                       <button
                         type="button"
                         className="button"
-                        disabled={busy}
+                        disabled={readOnly || busy}
+                        title={readOnly ? readOnlyTip : undefined}
                         onClick={() => {
                           if (isEditingCompany) {
                             setEditingCompanyId(null);
@@ -632,14 +646,16 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                       <>
                         <button
                           className="button"
-                          disabled={busy}
+                          disabled={readOnly || busy}
+                          title={readOnly ? readOnlyTip : undefined}
                           onClick={() => accept(signal, false)}
                         >
                           Accept
                         </button>
                         <button
                           className="button primary"
-                          disabled={busy}
+                          disabled={readOnly || busy}
+                          title={readOnly ? readOnlyTip : undefined}
                           onClick={() => accept(signal, true)}
                         >
                           Accept and qualify
@@ -649,7 +665,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                     {signal.status === 'NEW' && !isUpwork && (
                       <button
                         className="button"
-                        disabled={busy}
+                        disabled={readOnly || busy}
+                        title={readOnly ? readOnlyTip : undefined}
                         onClick={() =>
                           void act(async () => {
                             await api(`${base}/${signal.id}/dismiss`, { method: 'POST' });

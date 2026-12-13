@@ -3,6 +3,7 @@ import { Pencil, UserPlus } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
+import { useViewAs } from './ViewAs';
 import './LeadFilters.css';
 import './AssignDialog.css';
 
@@ -22,13 +23,18 @@ export function AssignRowButton({
   disabled: boolean;
   onClick: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const who = lead.assigned_to_name;
-  const title = who ? 'Assigned to ' + who + '. Change the person' : 'Assign';
+  const title = readOnly
+    ? readOnlyTip
+    : who
+      ? 'Assigned to ' + who + '. Change the person'
+      : 'Assign';
   return (
     <button
       type="button"
       className={'icon-button row-assign' + (who ? ' is-assigned' : '')}
-      disabled={disabled}
+      disabled={disabled || readOnly}
       onClick={onClick}
       aria-label={who ? title : 'Assign ' + lead.name}
       title={title}
@@ -53,6 +59,7 @@ export function AssignForCalling({
   onSaved: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -66,8 +73,15 @@ export function AssignForCalling({
         <button
           type="button"
           className={'assign-chip' + (who ? ' is-assigned' : '')}
+          disabled={readOnly}
           onClick={() => setOpen(true)}
-          title={who ? 'Assigned to ' + who + '. Change the person' : 'Assign'}
+          title={
+            readOnly
+              ? readOnlyTip
+              : who
+                ? 'Assigned to ' + who + '. Change the person'
+                : 'Assign'
+          }
         >
           {who ? (
             <>
@@ -126,7 +140,8 @@ export function AssignForCalling({
       <button
         type="button"
         className="assign-chip"
-        disabled={busy}
+        disabled={readOnly || busy}
+        title={readOnly ? readOnlyTip : undefined}
         onClick={() => void updateOwn(user.id)}
       >
         <UserPlus size={13} aria-hidden="true" />
@@ -145,7 +160,8 @@ export function AssignForCalling({
         <button
           type="button"
           className="text-button"
-          disabled={busy}
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : undefined}
           onClick={() => void updateOwn(null)}
         >
           Give back

@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ChevronDown } from 'lucide-react';
 import type { Lead, Project } from '../shared/types';
 import { api, date, json } from './api';
 import { Alert, Modal, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './ArchiveControls.css';
 import './ArchiveMenu.css';
 
@@ -52,6 +53,7 @@ export function LeadArchiveButton({
   onChange: () => void;
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [open, setOpen] = useState(false),
     [reason, setReason] = useState<Reason>(
       lead.score !== null && lead.score < 50 ? 'SCORE_BELOW_50' : 'COMPANY_CLOSED',
@@ -79,8 +81,8 @@ export function LeadArchiveButton({
         <button
           type="button"
           className="button secondary archive-action"
-          disabled={busy}
-          title={error || 'Put this lead back in the lead lists'}
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : error || 'Put this lead back in the lead lists'}
           onClick={() => void call('/restore', {}, lead.name + ' restored to the lead list.')}
         >
           <ArchiveRestore size={15} />
@@ -94,6 +96,8 @@ export function LeadArchiveButton({
       <button
         type="button"
         className="button secondary archive-action"
+        disabled={readOnly}
+        title={readOnly ? readOnlyTip : undefined}
         onClick={() => {
           setError('');
           setOpen(true);
@@ -177,6 +181,7 @@ export function ArchiveTools({
   onChange: () => void;
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id;
   const [view, setView] = useState<'shelf' | 'bulk' | null>(null);
   const [menu, setMenu] = useState(false),
@@ -278,7 +283,13 @@ export function ArchiveTools({
         </button>
         {menu && (
           <div className="archive-menu-list" role="menu" aria-label="Archive">
-            <button type="button" role="menuitem" onClick={() => choose('bulk')}>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => choose('bulk')}
+            >
               <Archive size={15} aria-hidden="true" />
               Archive leads below 50…
             </button>
@@ -322,7 +333,8 @@ export function ArchiveTools({
                     <button
                       type="button"
                       className="button secondary small"
-                      disabled={busy}
+                      disabled={readOnly || busy}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={async () => {
                         setBusy(true);
                         try {

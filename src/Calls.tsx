@@ -7,6 +7,7 @@ import { leadLink } from './navigation';
 import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } from './GateLock';
 import { Alert, Empty, Modal, Spinner } from './ui';
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
+import { useViewAs } from './ViewAs';
 import './Calls.css';
 
 type Focus = 'ALL' | CallStage | 'DUE';
@@ -44,8 +45,10 @@ export default function Calls({
   notify: (text: string) => void;
 }) {
   const datesId = useId();
+  const { viewAs, readOnly, readOnlyTip } = useViewAs();
+  const meValue = viewAs ? String(viewAs.id) : 'me';
   const [assignee, setAssignee] = useState(
-    user.role === 'admin' || user.role === 'sales' ? 'all' : 'me',
+    user.role === 'admin' || user.role === 'sales' ? 'all' : meValue,
   );
   const [queue, setQueue] = useState<CallQueue | null>(null),
     [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
@@ -149,7 +152,7 @@ export default function Calls({
           .toLowerCase()
           .includes(needle)),
   );
-  const mine = assignee === 'me' || assignee === String(user.id);
+  const mine = assignee === meValue || assignee === String(user.id);
   return (
     <div className="calls-page">
       <div className="page-heading">
@@ -251,7 +254,8 @@ export default function Calls({
                   <button
                     type="button"
                     className="button secondary warm-lead-assign"
-                    disabled={assigningId === lead.lead_id}
+                    disabled={readOnly || assigningId === lead.lead_id}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => void assignWarmLead(lead)}
                   >
                     {assigningId === lead.lead_id ? (
@@ -325,7 +329,7 @@ export default function Calls({
           <label className="calls-person">
             Assigned to
             <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-              <option value="me">Me</option>
+              <option value={meValue}>Me</option>
               <option value="all">Everyone</option>
               {(queue?.people || [])
                 .filter((person) => person.id !== user.id)
@@ -443,6 +447,8 @@ export default function Calls({
                           <button
                             type="button"
                             className="text-button"
+                            disabled={readOnly}
+                            title={readOnly ? readOnlyTip : undefined}
                             onClick={() => setUpdating(row)}
                             aria-label={'Update call status for ' + row.name}
                           >

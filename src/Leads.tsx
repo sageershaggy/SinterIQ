@@ -84,6 +84,7 @@ import {
   type FlowAction,
 } from '../shared/flow';
 import { LeadComments } from './LeadComments';
+import { useViewAs } from './ViewAs';
 import {
   FitQualification,
   LeadCounts,
@@ -141,6 +142,7 @@ export default function Leads({
   detailTab: LeadTab;
   initialQuery?: string;
 }) {
+  const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id;
   const isAdmin = user.role === 'admin';
   const isSales = user.role === 'sales';
@@ -200,7 +202,9 @@ export default function Leads({
   const ownerTab =
     facets.assignee.length === 0
       ? 'all'
-      : facets.assignee.length === 1 && facets.assignee[0] === ASSIGNED_TO_ME
+      : facets.assignee.length === 1 &&
+          (facets.assignee[0] === ASSIGNED_TO_ME ||
+            (viewAs && facets.assignee[0] === String(viewAs.id)))
         ? 'mine'
         : facets.assignee.length === 1 && facets.assignee[0] === UNASSIGNED
           ? 'unassigned'
@@ -210,6 +214,13 @@ export default function Leads({
       ...facets,
       assignee: next === 'all' ? [] : next === 'mine' ? [ASSIGNED_TO_ME] : [UNASSIGNED],
     });
+  const serverFacets: LeadFacets = viewAs
+    ? {
+        ...facets,
+        assignee: facets.assignee.map((v) => (v === ASSIGNED_TO_ME ? String(viewAs.id) : v)),
+        creator: facets.creator.map((v) => (v === ASSIGNED_TO_ME ? String(viewAs.id) : v)),
+      }
+    : facets;
   /** A count tile shows the whole project, or one qualification state of it. */
   const showCount = (state: LeadFacets['qualification'][number] | null) => {
     setSearch('');
@@ -307,7 +318,7 @@ export default function Leads({
       page: String(page),
       page_size: '30',
     });
-    for (const [key, value] of facetParams(facets)) params.append(key, value);
+    for (const [key, value] of facetParams(serverFacets)) params.append(key, value);
     api<{ leads: Lead[]; total: number; page: number; pages: number; summary: LeadSummary }>(
       base + '/leads?' + params,
     )
@@ -331,7 +342,7 @@ export default function Leads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.active_version, project.revision, refresh, page, query, status, facets]);
+  }, [project.id, project.active_version, project.revision, refresh, page, query, status, facets, viewAs?.id]);
   async function qualifyOne(lead: Lead) {
     setBusy('lead-' + lead.id);
     setError('');
@@ -620,6 +631,8 @@ export default function Leads({
                 className="button primary"
                 aria-expanded={addOpen}
                 aria-haspopup="true"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setAddOpen((open) => !open)}
               >
                 <Plus size={17} />
@@ -791,7 +804,7 @@ export default function Leads({
                         new URLSearchParams([
                           ['status', status],
                           ['search', query],
-                          ...facetParams(facets),
+                          ...facetParams(serverFacets),
                         ])
                       }
                       onClick={() => setExportOpen(false)}
@@ -820,7 +833,7 @@ export default function Leads({
                           ['mode', 'contacts'],
                           ['status', status],
                           ['search', query],
-                          ...facetParams(facets),
+                          ...facetParams(serverFacets),
                         ])
                       }
                       onClick={() => setExportOpen(false)}
@@ -906,11 +919,13 @@ export default function Leads({
               </span>
               <button
                 className="button primary"
-                disabled={!!busy || (Boolean(ready) && batchRunning)}
+                disabled={readOnly || !!busy || (Boolean(ready) && batchRunning)}
                 title={
-                  !busy && ready && batchRunning
-                    ? 'A batch is still running in this project: see Analysis running at the top'
-                    : undefined
+                  readOnly
+                    ? readOnlyTip
+                    : !busy && ready && batchRunning
+                      ? 'A batch is still running in this project: see Analysis running at the top'
+                      : undefined
                 }
                 onClick={ready ? bulkQualify : onTraining}
               >
@@ -925,11 +940,13 @@ export default function Leads({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy || !ready}
+                disabled={readOnly || !!busy || !ready}
                 title={
-                  ready
-                    ? 'Jev judges each selected lead against every rule in about a second; it does not change the qualification'
-                    : 'Publish the project training first'
+                  readOnly
+                    ? readOnlyTip
+                    : ready
+                      ? 'Jev judges each selected lead against every rule in about a second; it does not change the qualification'
+                      : 'Publish the project training first'
                 }
                 onClick={() => void bulkQuickDecide()}
               >
@@ -939,7 +956,8 @@ export default function Leads({
               {busy.startsWith('Qualifying') && (
                 <button
                   className="button danger"
-                  disabled={stopping}
+                  disabled={readOnly || stopping}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => batch.current?.stop()}
                 >
                   <CircleStop size={15} />
@@ -949,7 +967,8 @@ export default function Leads({
               {isAdmin ? (
                 <button
                   className="button secondary"
-                  disabled={!!busy}
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => setAssigning(selected)}
                 >
                   <UserPlus size={15} />
@@ -958,7 +977,8 @@ export default function Leads({
               ) : (
                 <button
                   className="button secondary"
-                  disabled={!!busy}
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => void takeLeads(selected)}
                 >
                   <UserPlus size={15} />
@@ -967,8 +987,12 @@ export default function Leads({
               )}
               <button
                 className="button secondary"
-                disabled={!!busy || matchingApollo}
-                title="Cross-match selected leads against your workspace Local Apollo Contact Database ($0 API cost)"
+                disabled={readOnly || !!busy || matchingApollo}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : 'Cross-match selected leads against your workspace Local Apollo Contact Database ($0 API cost)'
+                }
                 onClick={async () => {
                   setMatchingApollo(true);
                   setError('');
@@ -998,8 +1022,12 @@ export default function Leads({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy}
-                title="Generate AI-personalized email drafts for the selected leads and review/send them in one queue"
+                disabled={readOnly || !!busy}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : 'Generate AI-personalized email drafts for the selected leads and review/send them in one queue'
+                }
                 onClick={() => setBatchDrafting(true)}
               >
                 <Sparkles size={15} />
@@ -1007,7 +1035,8 @@ export default function Leads({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy || !ready}
+                disabled={readOnly || !!busy || !ready}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setEnrolling(true)}
               >
                 <Mail size={15} />
@@ -1021,8 +1050,12 @@ export default function Leads({
               */}
               <button
                 className="button secondary"
-                disabled={!!busy || moving !== ''}
-                title="Qualify selected assigned companies that passed the check at or above the qualifying score."
+                disabled={readOnly || !!busy || moving !== ''}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : 'Qualify selected assigned companies that passed the check at or above the qualifying score.'
+                }
                 onClick={() => void qualifyMany()}
               >
                 {moving === 'QUALIFY_MANY' ? (
@@ -1036,8 +1069,12 @@ export default function Leads({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy || moving !== ''}
-                title="Mark the selected leads Qualified. Their scores and analyses stay as they are."
+                disabled={readOnly || !!busy || moving !== ''}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : 'Mark the selected leads Qualified. Their scores and analyses stay as they are.'
+                }
                 onClick={() => void move('QUALIFIED')}
               >
                 {moving === 'QUALIFIED' ? (
@@ -1051,8 +1088,12 @@ export default function Leads({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy || moving !== ''}
-                title="Mark the selected leads Disqualified: your own rejection, not the AI's."
+                disabled={readOnly || !!busy || moving !== ''}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : "Mark the selected leads Disqualified: your own rejection, not the AI's."
+                }
                 onClick={() => void move('DISQUALIFIED')}
               >
                 {moving === 'DISQUALIFIED' ? (
@@ -1066,7 +1107,8 @@ export default function Leads({
               </button>
               <button
                 className="button danger"
-                disabled={!!busy}
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setConfirmDelete(selected)}
               >
                 <Trash2 size={15} />
@@ -1086,7 +1128,12 @@ export default function Leads({
               icon={<ScanLine size={30} />}
               title={filtered ? 'No leads match this view' : 'Your next discovery starts here'}
               action={
-                <button className="button secondary" onClick={() => setCreate(true)}>
+                <button
+                  className="button secondary"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setCreate(true)}
+                >
                   <Plus size={16} />
                   Add a lead
                 </button>
@@ -1226,12 +1273,14 @@ export default function Leads({
                             <>
                               <button
                                 className="button small primary"
-                                disabled={!!busy}
+                                disabled={readOnly || !!busy}
                                 title={
-                                  ready
-                                    ? 'Research this lead with AI against training v' +
-                                      project.active_version
-                                    : 'Publish your training before qualifying leads'
+                                  readOnly
+                                    ? readOnlyTip
+                                    : ready
+                                      ? 'Research this lead with AI against training v' +
+                                        project.active_version
+                                      : 'Publish your training before qualifying leads'
                                 }
                                 onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
                               >
@@ -1260,7 +1309,8 @@ export default function Leads({
                                 <button
                                   type="button"
                                   className="button small primary"
-                                  disabled={!!busy}
+                                  disabled={readOnly || !!busy}
+                                  title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => setGivingLead(lead)}
                                 >
                                   <ArrowRight size={14} />
@@ -1271,7 +1321,8 @@ export default function Leads({
                                 <button
                                   type="button"
                                   className="button small secondary"
-                                  disabled={!!busy}
+                                  disabled={readOnly || !!busy}
+                                  title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => void takeLeads([lead.id], lead.name)}
                                   aria-label={'Take ' + lead.name}
                                 >
@@ -1281,7 +1332,7 @@ export default function Leads({
                               {isAdmin && (
                                 <AssignRowButton
                                   lead={lead}
-                                  disabled={!!busy}
+                                  disabled={readOnly || !!busy}
                                   onClick={() => setAssigning([lead.id])}
                                 />
                               )}
@@ -1298,10 +1349,10 @@ export default function Leads({
                           {!isSales && (
                             <button
                               className="icon-button danger"
-                              disabled={!!busy}
+                              disabled={readOnly || !!busy}
                               onClick={() => setConfirmDelete([lead.id])}
                               aria-label={'Delete ' + lead.name}
-                              title="Delete lead"
+                              title={readOnly ? readOnlyTip : 'Delete lead'}
                             >
                               <Trash2 size={17} />
                             </button>
@@ -1746,6 +1797,7 @@ function LeadDetail({
     setComposeReady(true);
     setTab('email');
   }
+  const { readOnly, readOnlyTip } = useViewAs();
   const guide = lead ? flowGuide(flowInputFromLead(lead, brands), user) : null;
   async function handleNextAction(action: FlowAction) {
     if (!lead) return;
@@ -1970,6 +2022,7 @@ function LeadDetail({
         next={guide}
         onNext={(action) => void handleNextAction(action)}
         nextBusy={nextBusy}
+        readOnly={readOnly}
         onEdit={isSales ? undefined : () => setEditing(true)}
         onResearch={isSales ? undefined : () => void researchLead()}
         onQualify={isSales ? undefined : ready ? () => void qualifyLead() : onTraining}
@@ -2158,7 +2211,7 @@ function LeadDetail({
                     onTab={setTab}
                     notify={notify}
                     onChanged={() => setRefresh((n) => n + 1)}
-                    readOnly={isSales}
+                    readOnly={isSales || readOnly}
                     research={{
                       missing: missingDetails(lead),
                       outcome: research,
@@ -2182,7 +2235,14 @@ function LeadDetail({
                     </div>
                     <button
                       className="button primary"
-                      disabled={isLeadLocked(lead) || lead.stale || lead.status !== 'QUALIFIED' || !ready}
+                      disabled={
+                        readOnly ||
+                        isLeadLocked(lead) ||
+                        lead.stale ||
+                        lead.status !== 'QUALIFIED' ||
+                        !ready
+                      }
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => setEnrolling(true)}
                     >
                       <Plus size={16} />
@@ -2314,8 +2374,9 @@ function LeadDetail({
                           {!isSales && (
                             <button
                               className="text-button"
+                              disabled={readOnly}
                               onClick={() => void eraseContact()}
-                              title="Delete this contact from the lead"
+                              title={readOnly ? readOnlyTip : 'Delete this contact from the lead'}
                             >
                               Remove contact
                             </button>
@@ -2495,7 +2556,7 @@ function LeadDetail({
                   )}
                   <IncomingReplies
                     base={base}
-                    readOnly={isSales}
+                    readOnly={isSales || readOnly}
                     highlightMessageId={focusReplyId}
                     onGiveToSales={
                       canGive
@@ -2617,7 +2678,8 @@ function LeadDetail({
                   </label>
                   <button
                     className="button primary"
-                    disabled={busy || reviewNotes.trim().length < 15}
+                    disabled={readOnly || busy || reviewNotes.trim().length < 15}
+                    title={readOnly ? readOnlyTip : undefined}
                   >
                     <ClipboardCheck size={16} />
                     Save review
@@ -2737,6 +2799,7 @@ function FeedbackTab({
   feedback: LeadFeedback[];
   onSaved: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [verdict, setVerdict] = useState<'CORRECT' | 'INCORRECT'>('INCORRECT');
   const [expected, setExpected] = useState<Decision>('NOT_A_TARGET');
   const [notes, setNotes] = useState('');
@@ -2806,7 +2869,11 @@ function FeedbackTab({
           <small>At least 15 characters. Describe the rule, not just this one company.</small>
         </label>
         <div className="form-actions">
-          <button className="button primary" disabled={busy}>
+          <button
+            className="button primary"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
+          >
             {busy ? <Spinner text="Saving…" /> : 'Add to training library'}
           </button>
         </div>

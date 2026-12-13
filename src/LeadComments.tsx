@@ -7,6 +7,7 @@ import { api, json } from './api';
 import type { LeadTab } from './navigation';
 import { Alert, Spinner } from './ui';
 import { StatusHistory } from './LeadStatus';
+import { useViewAs } from './ViewAs';
 import './LeadComments.css';
 
 /** Status changes and comments as entries for the lead's recent-activity timeline. */
@@ -66,6 +67,7 @@ export function LeadComments({
   lead: Lead;
   onSaved: (crm: LeadCrm) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const comments = lead.comments || [];
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false),
@@ -100,7 +102,11 @@ export function LeadComments({
           </label>
           {error && <Alert>{error}</Alert>}
           <div>
-            <button className="button primary" disabled={busy || !body.trim()}>
+            <button
+              className="button primary"
+              disabled={readOnly || busy || !body.trim()}
+              title={readOnly ? readOnlyTip : undefined}
+            >
               {busy ? <Spinner text="Saving…" /> : 'Add comment'}
             </button>
           </div>
@@ -135,6 +141,7 @@ function CommentItem({
   comment: LeadComment;
   onSaved: (crm: LeadCrm) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [editing, setEditing] = useState(false),
     [confirming, setConfirming] = useState(false),
     [draft, setDraft] = useState(comment.body),
@@ -184,7 +191,8 @@ function CommentItem({
                   type="button"
                   className="icon-button"
                   aria-label="Edit comment"
-                  title="Edit"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : 'Edit'}
                   onClick={() => {
                     setDraft(comment.body);
                     setEditing(true);
@@ -198,7 +206,8 @@ function CommentItem({
                   type="button"
                   className="icon-button"
                   aria-label="Delete comment"
-                  title="Delete"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : 'Delete'}
                   onClick={() => setConfirming(true)}
                 >
                   <Trash2 size={14} />

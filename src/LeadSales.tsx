@@ -22,6 +22,7 @@ import {
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './SalesLeads.css';
 import './LeadSales.css';
 
@@ -55,6 +56,7 @@ export function LeadSales({
   onOpenReply?: (messageId: number) => void;
   onOpenCall?: (callLogId: number) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [sales, setSales] = useState<LeadSalesData | null>(null);
   const [salesPeople, setSalesPeople] = useState<SalesPerson[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,7 +123,11 @@ export function LeadSales({
 
   const ownedByOther =
     user.role === 'sales' && sales.owner !== null && sales.owner.id !== user.id;
-  const disabledReason = ownedByOther ? `${sales.owner!.name} has this company.` : undefined;
+  const disabledReason = readOnly
+    ? readOnlyTip
+    : ownedByOther
+      ? `${sales.owner!.name} has this company.`
+      : undefined;
 
   async function takeLead() {
     setBusy(true);
@@ -171,7 +177,7 @@ export function LeadSales({
 
   function renderActions() {
     if (!canAct) return null;
-    const disabled = busy || ownedByOther;
+    const disabled = readOnly || busy || ownedByOther;
     switch (sales!.step) {
       case 'new':
         return (
@@ -190,6 +196,7 @@ export function LeadSales({
                 type="button"
                 className="button primary small"
                 disabled={disabled}
+                title={disabledReason}
                 onClick={() => void takeLead()}
               >
                 {busy ? <Spinner text="Taking…" /> : 'Take'}
@@ -351,7 +358,8 @@ export function LeadSales({
             className="sales-owner-select"
             aria-label="Sales owner"
             value={sales.owner ? String(sales.owner.id) : ''}
-            disabled={busy}
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
             onChange={(e) => {
               const val = e.target.value ? Number(e.target.value) : null;
               void changeOwner(val);
