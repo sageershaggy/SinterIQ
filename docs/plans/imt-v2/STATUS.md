@@ -6,6 +6,9 @@ Updated after every merge. Last update: 13 Dec 2026.
 > **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
+- **D11 and D15 decided 13 Dec.** The video reply exception is only for Sales after hand-off at Replied or later. Manual audit logging is approved. Use the 4.2 and 4.3 defaults including 10 per workspace per Dubai week. Day 4 images use our branding and the prospect's name and verified facts only. The separate Brand DNA add-on remains on hold.
+- **Build 15 verified** at df3cda2. The isolated Sandbox QA project used two paid company checks and a simulated call. No messages left the real mailbox. Keep it inactive. Use local capture-only fixtures for delivery tests.
+
 
 - **Docker verification test fix merged into sandbox** at cf5718e. The complete suite passed 1018 with and without the historic handbook. This release includes project archive controls, mobile guide layout and nine screenshots. Confirm the live build at /api/health and use docs/guides/README.md as the test index.
 
@@ -68,7 +71,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 - **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
 - **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
 - **Next** Sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
-- **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D12, D15?D18. Production credentials and Jenkins token revocation are user tasks.
+- **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D10, D12, D16?D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
