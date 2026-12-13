@@ -12,9 +12,11 @@ import {
   blocksSchema,
   mergeContext,
   renderBlocks,
+  unfilledPlaceholders,
+  unfilledPlaceholdersInBlocks,
   validateBlocks,
 } from './email-blocks';
-import { renderHtmlEmail, type ImageLoader } from './email-html';
+import { renderHtmlEmail, unfilledPlaceholdersInNodes, type ImageLoader } from './email-html';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import {
   assertCanContact,
@@ -567,7 +569,31 @@ export function createFunnels(options: {
       } as FunnelStep;
     });
     assertStepFiles(projectId, stored);
+    assertNoStepPlaceholders(projectId, stored);
     return stored;
+  }
+  /** Refuses unfilled placeholder shapes in step templates before merge; {{field}} is allowed. */
+  function assertNoStepPlaceholders(projectId: number, steps: FunnelStep[]) {
+    steps.forEach((step, index) => {
+      const found = new Set<string>();
+      const add = (items: string[]) => items.forEach((item) => found.add(item));
+      if (step.to) add(unfilledPlaceholders(step.to));
+      add(unfilledPlaceholders(step.subject));
+      if (step.html) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html, { projectId })));
+      else if (step.blocks?.length) add(unfilledPlaceholdersInBlocks(step.blocks));
+      else add(unfilledPlaceholders(step.body));
+      if (step.subject_b) add(unfilledPlaceholders(step.subject_b));
+      if (step.html_b) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html_b, { projectId })));
+      else if (step.body_b) add(unfilledPlaceholders(step.body_b));
+      if (found.size)
+        throw new HttpError(
+          400,
+          'Message ' +
+            (index + 1) +
+            ' — Replace the placeholder before sending: ' +
+            [...found].join(', '),
+        );
+    });
   }
   /** Resolves a step for Variant A or Variant B, falling back cleanly to Variant A where B is unset. */
   function stepForVariant(step: FunnelStep, variant: FunnelVariant): FunnelStep {
@@ -654,6 +680,19 @@ export function createFunnels(options: {
       refuse([
         ...new Set([...(to?.missing || []), ...subject.missing, ...rendered.missingMergeFields]),
       ]);
+      if (mode !== 'preview') {
+        const placeholders = [
+          ...new Set([
+            ...unfilledPlaceholders(subject.merged),
+            ...unfilledPlaceholdersInNodes(rendered.nodes),
+          ]),
+        ];
+        if (placeholders.length)
+          throw new HttpError(
+            400,
+            'Replace the placeholder before sending: ' + placeholders.join(', '),
+          );
+      }
       return {
         to: to?.merged,
         subject: subject.merged,
@@ -676,6 +715,16 @@ export function createFunnels(options: {
       refuse([
         ...new Set([...(to?.missing || []), ...subject.missing, ...rendered.missingMergeFields]),
       ]);
+      if (mode !== 'preview') {
+        const placeholders = [
+          ...new Set([...unfilledPlaceholders(subject.merged), ...rendered.placeholders]),
+        ];
+        if (placeholders.length)
+          throw new HttpError(
+            400,
+            'Replace the placeholder before sending: ' + placeholders.join(', '),
+          );
+      }
       return {
         to: to?.merged,
         subject: subject.merged,
@@ -686,6 +735,16 @@ export function createFunnels(options: {
     }
     const body = applyMerge(step.body, context);
     refuse([...new Set([...(to?.missing || []), ...subject.missing, ...body.missing])]);
+    if (mode !== 'preview') {
+      const placeholders = [
+        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+      ];
+      if (placeholders.length)
+        throw new HttpError(
+          400,
+          'Replace the placeholder before sending: ' + placeholders.join(', '),
+        );
+    }
     return {
       to: to?.merged,
       subject: subject.merged,
@@ -1352,6 +1411,7 @@ export function createFunnels(options: {
             'Configure a public HTTPS app origin, this project mailbox and a copy address before starting.',
           );
         funnelSchema.parse({ name: f.name, audience: f.audience, steps: f.steps });
+        assertNoStepPlaceholders(p.id, f.steps);
       }
       const trackOpens = input.track_opens ?? f.track_opens;
       db.prepare(

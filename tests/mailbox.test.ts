@@ -1609,3 +1609,31 @@ test('IMAP uses TLS and read-only access, imports a bounded recent window and pr
   assert.equal(reset.uid_validity, '2');
   assert.equal(ranges.at(-1), '181:200');
 });
+
+test('saving a mailbox signature without a postal address returns a warning, and with one does not', async () => {
+  const f = await fixture();
+  try {
+    const withoutAddress = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nInnovista Digital',
+    });
+    assert.equal(
+      withoutAddress.body.warning,
+      "Add the company's postal address to the signature. Every outreach email should carry it.",
+    );
+
+    const withAddress = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nOffice 12, Dubai Media City, Dubai',
+    });
+    assert.equal(withAddress.body.warning, undefined);
+
+    const withPoBox = await f.smtp(f.project.id, {
+      ...smtpSettings,
+      signature: 'Support Team\nP.O. Box 12345, Dubai',
+    });
+    assert.equal(withPoBox.body.warning, undefined);
+  } finally {
+    f.dispose();
+  }
+});

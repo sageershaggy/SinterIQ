@@ -245,6 +245,7 @@ export function MailboxSettings({
                 placeholder="Name, company, phone"
               />
             </label>
+            {stored?.warning && <Alert>{stored.warning}</Alert>}
             {mailbox.has_password && (
               <label className="checkbox-label">
                 <input

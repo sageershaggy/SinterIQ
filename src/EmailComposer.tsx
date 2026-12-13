@@ -136,7 +136,8 @@ export function EmailComposer({
   });
   const [attachments, setAttachments] = useState<EmailFile[]>([]);
   const [followups, setFollowups] = useState<Followup[]>([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''),
+    [sendError, setSendError] = useState('');
   const [saveState, setSaveState] = useState(''),
     [conflict, setConflict] = useState(false);
   const revision = useRef(0),
@@ -434,9 +435,14 @@ export function EmailComposer({
       : null;
   const blocked = campaign?.blocked || '';
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
+  useEffect(() => {
+    setSendError('');
+  }, [doc.subject, doc.preview_text, doc.html, doc.to]);
+
   async function send() {
     setSending(true);
     setError('');
+    setSendError('');
     try {
       const result = await api<SentResult>(base + '/email', {
         method: 'POST',
@@ -456,7 +462,7 @@ export function EmailComposer({
       setStage('sent');
       onSent();
     } catch (e) {
-      setError((e as Error).message);
+      setSendError((e as Error).message);
     } finally {
       setSending(false);
     }
@@ -832,7 +838,16 @@ export function EmailComposer({
               </strong>
               <ul>
                 {warnings.map((warning, i) => (
-                  <li key={i}>{warning}</li>
+                  <li
+                    key={i}
+                    className={
+                      warning.startsWith('Placeholder left in the message:')
+                        ? 'compose-guard-item'
+                        : undefined
+                    }
+                  >
+                    {warning}
+                  </li>
                 ))}
               </ul>
             </div>
@@ -903,6 +918,12 @@ export function EmailComposer({
           )}
           {followupProblem && <p className="compose-followup-problem">{followupProblem}</p>}
         </section>
+      )}
+      {sendError && (
+        <div className="compose-guard-block" role="alert">
+          <TriangleAlert size={14} aria-hidden="true" />
+          <span>{sendError}</span>
+        </div>
       )}
       <div className="compose-actions">
         <div className="compose-ai-draft-group">

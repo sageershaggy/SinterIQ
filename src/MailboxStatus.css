@@ -68,6 +68,10 @@
   color: #7a5c17;
   font-weight: 550;
 }
+.mailbox-status-text p.mailbox-status-warning {
+  color: #7a5c17;
+  font-weight: 550;
+}
 .mailbox-status-text small {
   display: block;
   margin-top: 4px;

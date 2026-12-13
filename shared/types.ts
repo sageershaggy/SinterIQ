@@ -440,6 +440,7 @@ export interface EmailSettings {
   outreach_proof?: string;
   configured: boolean;
   has_password: boolean;
+  warning?: string;
 }
 export type TemplateCategory = 'outreach' | 'follow_up' | 'meeting' | 'transactional';
 /** The closed set of blocks the editor may produce and the renderer vouches for. */

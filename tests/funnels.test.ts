@@ -1944,3 +1944,118 @@ test('the funnel list searches, filters and sorts by what the server counted', (
     3,
   );
 });
+
+test('funnels refuse unfilled placeholders on save and block delivery when one remains after merge', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+
+    // 7. Saving a funnel whose step body has [Insert name] -> 400 naming message 1.
+    const badSave = await f.req('post', `${f.base}/funnels`, {
+      name: 'Placeholder test',
+      audience: 'Pump manufacturers',
+      skip_weekends: false,
+      steps: [
+        {
+          delay_days: 0,
+          subject: 'Hello {{company}}',
+          body: 'Hi [Insert name], could our services help {{company}}?',
+        },
+      ],
+    });
+    assert.equal(badSave.status, 400, badSave.text);
+    assert.match(badSave.body.error, /Message 1/i);
+    assert.match(badSave.body.error, /\[Insert name\]/);
+
+    // 8. A step with {{first_name|there}} saves.
+    const goodSave = await f.req('post', `${f.base}/funnels`, {
+      name: 'Fallback merge test',
+      audience: 'Pump manufacturers',
+      skip_weekends: false,
+      steps: [
+        {
+          delay_days: 0,
+          subject: 'Hello {{company}}',
+          body: 'Hi {{first_name|there}}, could our services help {{company}}?',
+        },
+      ],
+    });
+    assert.equal(goodSave.status, 201, goodSave.text);
+
+    // Editing a funnel to add a placeholder -> 400 naming message 1.
+    const badEdit = await f.req('put', `${f.base}/funnels/${goodSave.body.id}`, {
+      revision: goodSave.body.revision,
+      name: 'Fallback merge test',
+      audience: 'Pump manufacturers',
+      skip_weekends: false,
+      steps: [
+        {
+          delay_days: 0,
+          subject: 'Hello {{company}}',
+          body: 'Hi {company}, could our services help your team?',
+        },
+      ],
+    });
+    assert.equal(badEdit.status, 400, badEdit.text);
+    assert.match(badEdit.body.error, /Message 1/i);
+    assert.match(badEdit.body.error, /\{company\}/);
+
+    // Activating a legacy draft funnel with a placeholder in DB -> 400 naming message 1.
+    f.db
+      .prepare('UPDATE funnels SET steps_json=? WHERE id=? AND project_id=?')
+      .run(
+        JSON.stringify([
+          {
+            delay_days: 0,
+            to: '{{contact_email}}',
+            subject: 'Hello <First name>',
+            body: 'Could our services help your engineering team?',
+          },
+        ]),
+        goodSave.body.id,
+        f.project.id,
+      );
+    const badActivate = await f.status(goodSave.body as Funnel, 'ACTIVE');
+    assert.equal(badActivate.status, 400, badActivate.text);
+    assert.match(badActivate.body.error, /Message 1/i);
+    assert.match(badActivate.body.error, /<First name>/);
+
+    // 9. At delivery, a merged step that still holds {company} -> enrollment BLOCKED, nothing sent.
+    const funnel = await f.funnel([
+      {
+        delay_days: 0,
+        subject: 'Hello {{company}}',
+        body: 'Hello team at {{company}}, would a short call be useful?',
+      },
+    ]);
+    const lead = await f.lead('blocked@pumps.example');
+    const enrolled = await f.enroll(funnel, lead);
+    assert.equal(enrolled.status, 201, enrolled.text);
+    const active = await f.status(funnel, 'ACTIVE');
+    assert.equal(active.status, 200, active.text);
+
+    // Simulate a pre-existing stored step that still carries an unfilled {company} placeholder.
+    f.db
+      .prepare('UPDATE funnels SET steps_json=? WHERE id=? AND project_id=?')
+      .run(
+        JSON.stringify([
+          {
+            delay_days: 0,
+            to: '{{contact_email}}',
+            subject: 'Hello {{company}}',
+            body: 'Hello team at {company}, would a short call be useful?',
+          },
+        ]),
+        funnel.id,
+        f.project.id,
+      );
+
+    await f.worker.tick(Date.now() + 100);
+    assert.equal(f.messages.length, 0);
+    const queue = await f.queue(funnel);
+    assert.equal(queue[0].status, 'BLOCKED');
+    assert.equal(queue[0].reason, 'Replace the placeholder before sending: {company}');
+  } finally {
+    f.dispose();
+  }
+});

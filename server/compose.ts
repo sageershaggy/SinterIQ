@@ -10,12 +10,13 @@ import {
   mergeContext,
   mergeFields,
   renderBlocks,
+  unfilledPlaceholders,
   validateBlocks,
 } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getEmailConfig, renderEmail } from './email';
-import { checkHtml, renderHtmlEmail } from './email-html';
+import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
 import type { createFunnels } from './funnels';
@@ -349,6 +350,10 @@ export function installCompose(
     if (mergedSubject.missing.length)
       throw new HttpError(400, 'Fill missing subject fields: ' + mergedSubject.missing.join(', '));
     const subject = mergedSubject.merged;
+    const subjectPlaceholders = unfilledPlaceholders(subject);
+    const previewPlaceholders = input.preview_text
+      ? unfilledPlaceholders(applyMerge(input.preview_text, context).merged)
+      : [];
     // Starting a campaign is checked before anything is sent, so a lead that cannot follow on
     // is never mailed its first message by accident.
     const plan = input.funnel_id
@@ -375,6 +380,18 @@ export function installCompose(
               throw new HttpError(
                 400,
                 'Fill missing message fields: ' + rendered.missingMergeFields.join(', '),
+              );
+            const placeholders = [
+              ...new Set([
+                ...subjectPlaceholders,
+                ...previewPlaceholders,
+                ...unfilledPlaceholdersInNodes(rendered.nodes),
+              ]),
+            ];
+            if (placeholders.length)
+              throw new HttpError(
+                400,
+                'Replace the placeholder before sending: ' + placeholders.join(', '),
               );
             const shown = fileIds(
               parseEmailHtml(input.html, { projectId: project.id }),
@@ -407,6 +424,18 @@ export function installCompose(
                   400,
                   'Fill missing message fields: ' + rendered.missingMergeFields.join(', '),
                 );
+              const placeholders = [
+                ...new Set([
+                  ...subjectPlaceholders,
+                  ...previewPlaceholders,
+                  ...rendered.placeholders,
+                ]),
+              ];
+              if (placeholders.length)
+                throw new HttpError(
+                  400,
+                  'Replace the placeholder before sending: ' + placeholders.join(', '),
+                );
               return { html: rendered.html, text: rendered.text };
             })()
           : (() => {
@@ -415,6 +444,18 @@ export function installCompose(
               const body = applyMerge(input.body, context);
               if (body.missing.length)
                 throw new HttpError(400, 'Fill missing message fields: ' + body.missing.join(', '));
+              const placeholders = [
+                ...new Set([
+                  ...subjectPlaceholders,
+                  ...previewPlaceholders,
+                  ...unfilledPlaceholders(body.merged),
+                ]),
+              ];
+              if (placeholders.length)
+                throw new HttpError(
+                  400,
+                  'Replace the placeholder before sending: ' + placeholders.join(', '),
+                );
               return {
                 html: renderEmail({
                   body: body.merged,
@@ -494,6 +535,7 @@ export function installCompose(
         preview_text: text(200).default(''),
         html: z.string().max(maxEmailHtml).optional(),
         blocks: z.array(z.unknown()).max(60).optional(),
+        body: text(20000).optional(),
       })
       .strict()
       .parse(req.body);
@@ -519,6 +561,43 @@ export function installCompose(
         text: rendered.text,
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
         warnings: checkHtml(rendered, subject.merged),
+        block_problems: [],
+      });
+    }
+    if (!input.blocks && input.body !== undefined) {
+      const body = applyMerge(input.body, context);
+      const missing = [...new Set([...body.missing, ...subject.missing])];
+      const warnings: string[] = [];
+      if (missing.length)
+        warnings.push(
+          'Unresolved merge field' +
+            (missing.length === 1 ? '' : 's') +
+            ': ' +
+            missing.map((field) => '{{' + field + '}}').join(', ') +
+            ' — fill these fields or edit the message before sending.',
+        );
+      const placeholders = [
+        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+      ];
+      if (placeholders.length)
+        warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
+      if (subject.merged.length > 70)
+        warnings.push(
+          'The subject is ' + subject.merged.length + ' characters; most inboxes cut off near 70.',
+        );
+      if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(body.merged))
+        warnings.push('The wording contains claim language that commonly trips spam filters.');
+      return void res.json({
+        html: renderEmail({
+          body: body.merged,
+          fromName: frame.fromName,
+          fromEmail: frame.fromEmail,
+          signature: frame.signature,
+          leadName: lead.name,
+        }),
+        text: body.merged,
+        missing_merge_fields: missing,
+        warnings,
         block_problems: [],
       });
     }

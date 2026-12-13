@@ -353,3 +353,18 @@
   color: var(--ink);
   font-size: 13px;
 }
+.checks-box li.compose-guard-item {
+  color: #9e2a2b;
+  font-weight: 600;
+}
+.compose-guard-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fdecec;
+  color: #9e2a2b;
+  font-size: 13px;
+  font-weight: 600;
+}

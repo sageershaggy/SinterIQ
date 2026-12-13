@@ -5,6 +5,9 @@ import { HttpError } from './validation';
 import { isPublicIp } from './network';
 import type { DB, Secrets } from './database';
 import type { EmailSettings, Lead } from '../shared/types';
+import { hasPostalAddress, missingPostalAddressWarning } from '../shared/mailbox-status';
+
+export { hasPostalAddress, missingPostalAddressWarning };
 
 /** Submission ports only. 25 is excluded: it is for server-to-server relay, not submission. */
 const allowedPorts = [465, 587, 2525];
@@ -105,7 +108,9 @@ export function saveEmailConfig(
 }
 export function publicEmailSettings(config: SmtpConfig): EmailSettings {
   const { password: _password, ...rest } = config;
-  return rest;
+  return hasPostalAddress(config.signature)
+    ? rest
+    : { ...rest, warning: missingPostalAddressWarning };
 }
 
 /**

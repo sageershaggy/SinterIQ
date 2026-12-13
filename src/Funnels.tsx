@@ -1004,6 +1004,8 @@ function FunnelEditor({
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const stepErrorMatch = /^Message\s+(\d+)\s+[—-]\s+/i.exec(error);
+  const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   const [aiOpen, setAiOpen] = useState(!initial);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiService, setAiService] = useState('');
@@ -1600,6 +1602,7 @@ function FunnelEditor({
                 </span>
               ))}
             </div>
+            {errorStepIndex === i && <Alert>{error}</Alert>}
           </fieldset>
         ))}
         {steps.length < 3 && (
@@ -2017,6 +2020,8 @@ export function OutreachOutcomeForm({
     [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const stepErrorMatch = /^Message\s+(\d+)\s+[—-]\s+/i.exec(error);
+  const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   return (
     <div className="form-stack">
       <h3>Response & email preferences</h3>
