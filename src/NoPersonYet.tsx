@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
+import { shouldShowCameToUsChip } from '../shared/intake';
+import type { WorkingHours } from '../shared/sales';
 import type { Lead } from '../shared/types';
 import { api } from './api';
 import { AssignDialog } from './AssignDialog';
-import { Alert, Spinner } from './ui';
+import { Alert, CameToUsRowMeta, Spinner } from './ui';
 import './AssignDialog.css';
 
 interface NoPersonResponse {
   leads: Lead[];
   count: number;
+  total?: number;
+  came_to_us?: number;
 }
 
 const viaLabels: Record<NonNullable<Lead['created_via']>, string> = {
@@ -16,6 +20,7 @@ const viaLabels: Record<NonNullable<Lead['created_via']>, string> = {
   discovery: 'Discovery',
   manual: 'Added by hand',
   inquiry: 'Inquiry',
+  campaign: 'Campaign form',
 };
 
 function sourceLine(lead: Lead): string {
@@ -31,8 +36,9 @@ function sourceLine(lead: Lead): string {
 }
 
 /**
- * Manager panel listing every unowned company in the project at New or Assigned, with "Assign all"
- * and per-row "Assign". Shown on the project Overview until Today takes it over.
+ * Manager panel listing every unowned company in the project at New or Assigned, sorted with
+ * came-to-us inquiries first (waiting longest first), with "Assign all" and per-row "Assign".
+ * Shown on the project Overview until Today takes it over.
  */
 export function NoPersonYet({
   projectId,
@@ -46,6 +52,7 @@ export function NoPersonYet({
   notify: (text: string) => void;
 }) {
   const [data, setData] = useState<NoPersonResponse | null>(null);
+  const [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined);
   const [error, setError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const [assigning, setAssigning] = useState<{ ids: number[]; leadName?: string } | null>(null);
@@ -53,9 +60,15 @@ export function NoPersonYet({
   useEffect(() => {
     let cancelled = false;
     setError('');
-    api<NoPersonResponse>('/projects/' + projectId + '/no-person-yet')
-      .then((res) => {
-        if (!cancelled) setData(res);
+    Promise.all([
+      api<NoPersonResponse>('/projects/' + projectId + '/no-person-yet'),
+      api<WorkingHours>('/settings/working-hours').catch(() => undefined),
+    ])
+      .then(([res, hours]) => {
+        if (!cancelled) {
+          setData(res);
+          setWorkingHours(hours);
+        }
       })
       .catch((e) => {
         if (!cancelled) setError((e as Error).message);
@@ -66,11 +79,17 @@ export function NoPersonYet({
   }, [projectId, refresh, localRefresh]);
 
   const leads = data?.leads ?? [];
+  const cameToUsCount = data?.came_to_us ?? 0;
 
   return (
     <section className="panel no-person-panel" aria-labelledby="no-person-yet-heading">
       <div className="no-person-head">
-        <h2 id="no-person-yet-heading">No person yet</h2>
+        <div className="no-person-title">
+          <h2 id="no-person-yet-heading">No person yet</h2>
+          {cameToUsCount > 0 && (
+            <span className="came-to-us-chip">{cameToUsCount} came to us</span>
+          )}
+        </div>
         {leads.length > 0 && (
           <button
             type="button"
@@ -97,7 +116,11 @@ export function NoPersonYet({
                 >
                   {lead.name}
                 </a>
-                <span className="no-person-source">{sourceLine(lead)}</span>
+                {shouldShowCameToUsChip(lead) ? (
+                  <CameToUsRowMeta lead={lead} workingHours={workingHours} />
+                ) : (
+                  <span className="no-person-source">{sourceLine(lead)}</span>
+                )}
               </div>
               <button
                 type="button"

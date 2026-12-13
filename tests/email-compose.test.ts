@@ -341,6 +341,14 @@ test('attachments are allowlisted by type and size, kept per project and sent as
       /attachment; filename="brief.pdf"/,
     );
 
+    // First email is plain text with no attachments; attachments are allowed from the second email on.
+    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      to: lead.contact_email,
+      subject: 'Quick note for {{company}}',
+      html: '<p>Hi Dana, quick plain-text introduction before sending the brief.</p>',
+    });
+    assert.equal(opener.status, 201, opener.text);
+
     const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
       to: lead.contact_email,
       subject: 'The brief you asked for',
@@ -348,7 +356,7 @@ test('attachments are allowlisted by type and size, kept per project and sent as
       attachment_ids: [brief.body.id],
     });
     assert.equal(sent.status, 201, sent.text);
-    const message = f.messages[0];
+    const message = f.messages[1];
     assert.equal(message.attachments?.length, 1);
     assert.equal(message.attachments![0].filename, 'brief.pdf');
     assert.equal(message.attachments![0].contentType, 'application/pdf');
@@ -377,7 +385,7 @@ test('attachments are allowlisted by type and size, kept per project and sent as
       attachment_ids: [otherFile.body.id],
     });
     assert.equal(crossed.status, 400);
-    assert.equal(f.messages.length, 1);
+    assert.equal(f.messages.length, 2);
   } finally {
     f.dispose();
   }
@@ -394,6 +402,13 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
       '<h2>Hello {{contact_first_name}}</h2><p onclick="x()">A note for {{company}}.<script>alert(1)</script>' +
       ' <a href="javascript:alert(1)">bad link</a> <a href="https://example.com/book">Book a call</a></p>' +
       `<p><img src="${src}" alt="Pump diagram"></p><ul><li>Point one</li></ul>`;
+    // First email is plain text; send a short opener so the second email exercises rich HTML + inline images.
+    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      to: lead.contact_email,
+      subject: 'Hello {{company}}',
+      html: '<p>Hi {{contact_first_name}}, quick introduction before sending our diagram.</p>',
+    });
+    assert.equal(opener.status, 201, opener.text);
     const preview = await f.req('post', `${f.base}/leads/${lead.id}/email/preview`, {
       subject: 'For {{company}}',
       html,
@@ -407,7 +422,7 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
       html,
     });
     assert.equal(sent.status, 201, sent.text);
-    const message = f.messages[0];
+    const message = f.messages[1];
     assert.equal(message.subject, 'For Pumps <b>&</b> Co');
     assert.match(message.html, /<table role="presentation"/);
     for (const banned of ['<script', 'onclick', 'javascript:', '<style', 'class=', '{{'])
@@ -1062,6 +1077,11 @@ test('a saved template keeps its image, and a campaign built from it sends the i
       steps: [
         {
           delay_days: 0,
+          subject: 'Quick note for {{company}}',
+          body: 'Hello {{company}}, quick plain-text introduction before sharing our diagram.',
+        },
+        {
+          delay_days: 1,
           subject: library[0].subject,
           body: '',
           html: library[0].html,
@@ -1072,8 +1092,11 @@ test('a saved template keeps its image, and a campaign built from it sends the i
     const lead = await f.lead('dana@pumps.example');
     await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, { lead_ids: [lead.id] });
     await f.activate(funnel);
-    await f.worker.tick(Date.now() + 100);
-    const sent = f.messages[0];
+    const t0 = Date.now() + 100;
+    await f.worker.tick(t0);
+    const [afterFirst] = await f.queue(funnel);
+    await f.worker.tick(afterFirst.next_send_at + 60_000);
+    const sent = f.messages[1];
     assert.match(sent.html, new RegExp(`cid:file-${image.id}@innovista`));
     assert.deepEqual(
       sent.attachments!.map((file) => [file.filename, Boolean(file.cid)]),
@@ -1227,6 +1250,83 @@ test('composer refuses unfilled placeholders in plain text, HTML, blocks and sub
       plainPreview.body.warnings.includes('Placeholder left in the message: [Your name]'),
       JSON.stringify(plainPreview.body.warnings),
     );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('first-email guards block links, formatting, attachments and 80+ words on campaign start and one-off sends', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const funnel = await f.funnel({ name: 'Plain start campaign', fit_band: 'HIGH' });
+    await f.activate(funnel);
+    const lead = await f.lead('guarded@pumps.example');
+    const brief = (await f.upload('brief.pdf', pdf())).body;
+    const url = `${f.base}/leads/${lead.id}/email`;
+
+    // Campaign start with a link on first email -> 400, no enrollment, no delivery
+    const withLink = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Question for {{company}}',
+      html: '<p>See <a href="https://example.com">our site</a> for pump bearings.</p>',
+      funnel_id: funnel.id,
+      followups: [
+        new Date(Date.now() + 2 * day).toISOString(),
+        new Date(Date.now() + 5 * day).toISOString(),
+      ],
+    });
+    assert.equal(withLink.status, 400, withLink.text);
+    assert.equal(
+      withLink.body.error,
+      'A first email has no links. Add the link in your second email.',
+    );
+    assert.equal((await f.queue(funnel)).length, 0);
+    assert.equal(f.messages.length, 0);
+
+    // One-off first email with an attachment -> 400
+    const withAttachment = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Question for {{company}}',
+      html: '<p>Short plain note about {{company}}.</p>',
+      attachment_ids: [brief.id],
+    });
+    assert.equal(withAttachment.status, 400, withAttachment.text);
+    assert.equal(withAttachment.body.error, 'A first email has no attachments or images.');
+
+    // One-off first email with bold formatting -> 400
+    const withFormatting = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Question for {{company}}',
+      html: '<p>Short <strong>bold</strong> note about {{company}}.</p>',
+    });
+    assert.equal(withFormatting.status, 400, withFormatting.text);
+    assert.equal(withFormatting.body.error, 'A first email is plain text. Remove the formatting.');
+
+    // Plain short first email starting the campaign -> 201
+    const clean = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'Question for {{company}}',
+      html: '<p>Hi {{contact_first_name|there}}, quick question about {{company}}.</p>',
+      funnel_id: funnel.id,
+      followups: [
+        new Date(Date.now() + 2 * day).toISOString(),
+        new Date(Date.now() + 5 * day).toISOString(),
+      ],
+    });
+    assert.equal(clean.status, 201, clean.text);
+    assert.equal(f.messages.length, 1);
+    assert.equal((await f.queue(funnel)).length, 1);
+
+    // Second email to the same lead may include formatting, links and attachments
+    const second = await f.req('post', url, {
+      to: lead.contact_email,
+      subject: 'More details for {{company}}',
+      html: '<p>Sharing <strong>our guide</strong>: <a href="https://example.com">specs</a>.</p>',
+      attachment_ids: [brief.id],
+    });
+    assert.equal(second.status, 201, second.text);
+    assert.equal(f.messages.length, 2);
   } finally {
     f.dispose();
   }

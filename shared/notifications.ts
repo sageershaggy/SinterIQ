@@ -11,6 +11,7 @@ export const projectNotificationKinds = [
   'training_draft',
   'leads_imported',
   'qualification_job',
+  'campaign_cap',
 ] as const;
 export type ProjectNotificationKind = (typeof projectNotificationKinds)[number];
 

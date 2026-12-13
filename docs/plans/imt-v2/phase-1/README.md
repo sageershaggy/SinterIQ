@@ -22,11 +22,14 @@ Branch: `feat/imt-v2-phase-1`. It merges only when the phase gate passes.
 | 1.12 | task-12-… | "View as" for the Manager (read-only, logged) | 1.1, 1.10 | Claude |
 | 1.13 | task-13-company-dna.md | Company DNA: store every source, answer the DNA questions with AI, Manager-editable questions | 1.1, 1.2, 1.6 | Claude |
 | 1.14 | task-14-dna-view.md | The DNA view on the company page, with "LinkedIn not added yet" | 1.13, 1.11 | agy |
+| 1.16 | task-16-app-shell-navigation.md | App shell and navigation from the mock-up, per role | 1.10, 1.12, 1.14 | agy |
+| 1.17 | task-17-visual-style.md | The mock-up's visual style (tokens, fonts, components) | 1.16 | agy |
+| 1.15 | task-15-guide-book.md | Guide books: team user guide and sandbox test guide | all of Phase 1 | agy + Claude |
 
 ## Build order
 
 ```
-1.1 → 1.2 → 1.3 → { 1.4, 1.5, 1.6, 1.7 } → 1.13 → 1.8 → 1.9 → { 1.10, 1.11 } → { 1.12, 1.14 }
+1.1 → 1.2 → 1.3 → { 1.4, 1.5, 1.6, 1.7 } → 1.13 → 1.8 → 1.9 → { 1.10, 1.11 } → { 1.12, 1.14 } → 1.16 → 1.17 → 1.15 (guide books)
 
 1.13 sits after 1.6 because "Check the company" runs the DNA first and qualification reuses its stored pages.
 ```

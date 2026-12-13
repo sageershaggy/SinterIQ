@@ -20,8 +20,12 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
+import { MailboxesSettings } from './MailboxesSettings';
+import { ImtListsSettings } from './ImtListsSettings';
 import { QualifySettings } from './QualifySettings';
+import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
@@ -31,7 +35,9 @@ import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
+import { WhatsAppSettings } from './WhatsAppSettings';
 import { TeamActivity } from './TeamActivity';
+import { useViewAs } from './ViewAs';
 
 function lastActive(value: string | null) {
   if (!value) return 'Never';
@@ -67,6 +73,7 @@ export default function Settings({
   onCreateProject: () => void;
   onWaitingCount?: (count: number) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [accounts, setAccounts] = useState<Account[]>([]),
     [activity30d, setActivity30d] = useState<TeamActivityRow[] | null>(null),
     [inviting, setInviting] = useState(false),
@@ -108,6 +115,13 @@ export default function Settings({
     return () => {
       cancelled = true;
     };
+  }, [user.role]);
+
+  useEffect(() => {
+    const query = window.location.hash.split('?')[1] || '';
+    if (new URLSearchParams(query).get('section') === 'mailboxes') {
+      document.getElementById('settings-mailboxes')?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [user.role]);
 
   const waiting = accounts.filter(
@@ -507,24 +521,13 @@ export default function Settings({
               </div>
             </section>
           )}
-          {user.role === 'admin' && (
-            <section className="panel">
-              <div className="section-title">
-                <h2>
-                  <Mail size={20} />
-                  Project mailboxes
-                </h2>
-              </div>
-              <p className="muted">
-                Email is not configured here any more. Every project has its own mailbox, so its
-                sending account, incoming replies and message history stay inside that project. Open
-                a project and choose Mailbox to connect it.
-              </p>
-            </section>
-          )}
+          {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
+          {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
+          {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
+          {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
@@ -533,6 +536,7 @@ export default function Settings({
           {user.role === 'admin' && <AlertSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <SystemEmailSettings notify={notify} />}
           {user.role === 'admin' && <SignupDomains notify={notify} />}
+          {user.role === 'admin' && <WhatsAppSettings notify={notify} />}
           <ExtensionSettings />
           <section className="panel">
             <div className="section-title">
@@ -549,7 +553,8 @@ export default function Settings({
               <div>
                 <strong>{user.name}</strong>
                 <small>
-                  @{user.username} · {roleLabels[user.role]}
+                  {user.username ? `@${user.username} · ` : ''}
+                  {roleLabels[user.role]}
                 </small>
               </div>
             </div>
@@ -599,7 +604,11 @@ export default function Settings({
                 <small>At least 15 characters. Other sessions will be signed out.</small>
               </label>
               <div className="form-actions">
-                <button className="button secondary" disabled={!!busy}>
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
                   {busy === 'password' ? <Spinner /> : 'Update password'}
                 </button>
               </div>

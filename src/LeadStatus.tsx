@@ -14,6 +14,7 @@ import {
 } from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
+import { useViewAs } from './ViewAs';
 import './LeadStatus.css';
 
 /**
@@ -56,6 +57,7 @@ export function LeadStatus({
   userRole?: Role;
 }) {
   const id = useId();
+  const { readOnly, readOnlyTip } = useViewAs();
   const stage: Stage = lead.stage || lead.pipeline_status || defaultStage;
   const changes: StageChange[] = lead.stage_changes || lead.pipeline_changes || [];
   const allowed = allowedStageMoves(lead, stage, userRole);
@@ -154,7 +156,8 @@ export function LeadStatus({
         <select
           id={id}
           value={stage}
-          disabled={busy || (allowed.length <= 1 && !canDecide)}
+          disabled={readOnly || busy || (allowed.length <= 1 && !canDecide)}
+          title={readOnly ? readOnlyTip : undefined}
           onChange={(e) => onSelect(e.target.value)}
         >
           <optgroup label="Stage">

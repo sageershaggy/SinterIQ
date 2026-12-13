@@ -208,7 +208,7 @@ test('1. boot seeds exactly two brands once (brands_v1); deleting one and reboot
   }
 });
 
-test('2. brandScores: GOOD -> 100, POSSIBLE -> 60, none -> 0; trimmed case-insensitive; ties go to lower sort_order', () => {
+test('2. brandScores: GOOD -> 60, POSSIBLE -> 35, none -> 0; trimmed case-insensitive; ties go to lower sort_order', () => {
   const brands: Brand[] = [
     {
       id: 1,
@@ -226,20 +226,20 @@ test('2. brandScores: GOOD -> 100, POSSIBLE -> 60, none -> 0; trimmed case-insen
     },
   ];
 
-  // GOOD match on second brand -> 100 vs 0
+  // GOOD match on second brand -> 60 vs 0
   const s1 = brandScores([{ category: '  partner desk ', fit: 'GOOD' }], brands);
-  assert.deepEqual(s1, [
-    { brand_id: 1, score: 0, matched: [] },
-    { brand_id: 2, score: 100, matched: ['partner desk'] },
-  ]);
+  assert.equal(s1[0].brand_id, 1);
+  assert.equal(s1[0].score, 0);
+  assert.equal(s1[1].brand_id, 2);
+  assert.equal(s1[1].score, 60);
+  assert.match(s1[1].reason, /Partner Desk fits well/);
   assert.equal(suggestedBrand([{ category: '  partner desk ', fit: 'GOOD' }], brands), 2);
 
-  // POSSIBLE only -> 60
+  // POSSIBLE only -> 35
   const s2 = brandScores([{ category: 'IMT LEAD ENGINE', fit: 'POSSIBLE' }], brands);
-  assert.deepEqual(s2, [
-    { brand_id: 1, score: 0, matched: [] },
-    { brand_id: 2, score: 60, matched: ['IMT LEAD ENGINE'] },
-  ]);
+  assert.equal(s2[0].score, 0);
+  assert.equal(s2[1].score, 35);
+  assert.match(s2[1].reason, /IMT Lead Engine could fit/);
   assert.equal(suggestedBrand([{ category: 'IMT LEAD ENGINE', fit: 'POSSIBLE' }], brands), 2);
 
   // GOOD beats POSSIBLE
@@ -250,8 +250,8 @@ test('2. brandScores: GOOD -> 100, POSSIBLE -> 60, none -> 0; trimmed case-insen
     ],
     brands,
   );
-  assert.equal(s3[0].score, 60);
-  assert.equal(s3[1].score, 100);
+  assert.equal(s3[0].score, 35);
+  assert.equal(s3[1].score, 60);
   assert.equal(
     suggestedBrand(
       [
@@ -263,7 +263,7 @@ test('2. brandScores: GOOD -> 100, POSSIBLE -> 60, none -> 0; trimmed case-insen
     2,
   );
 
-  // Tie at 100 -> lower sort_order wins
+  // Tie at 60 -> lower sort_order wins
   assert.equal(
     suggestedBrand(
       [

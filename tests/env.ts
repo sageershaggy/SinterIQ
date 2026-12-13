@@ -20,3 +20,7 @@ for (const name of [
   'GOOGLE_PLACES_API_KEY',
 ])
   delete process.env[name];
+
+// Prevent default DNS TXT lookups from touching the network during test runs; tests that
+// exercise DNS pass an injected `resolveTxt` to `createApp` or `checkSendingDns`.
+process.env.INNOVISTA_DISABLE_DNS = '1';

@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
+import {
+  formatIntakeTime,
+  intakeHowLabels,
+  isStageBeforeContact,
+  type LeadIntakeRow,
+} from '../shared/intake';
+import type { Lead, User } from '../shared/types';
+import { api, json } from './api';
+import { intakeLabel } from './CompanyFacts';
+import { Alert, CameToUsChip, Spinner } from './ui';
+import './IntakePanel.css';
+
+/**
+ * Company page panel "Where it came from": shows how the company came in, the time (in the
+ * viewer's time zone), the campaign name, and the company's own words (hidden when erased).
+ * Visible to every role that can see the company. Manager and owning BDA see a small menu item
+ * "It did not come to us" / "It came to us" while the company is before Contacted.
+ */
+export function IntakePanel({
+  base,
+  lead,
+  user,
+  onChanged,
+  notify,
+}: {
+  base: string;
+  lead: Lead;
+  user?: User;
+  onChanged?: () => void;
+  notify?: (text: string) => void;
+}) {
+  const [rows, setRows] = useState<LeadIntakeRow[] | null>(null);
+  const [error, setError] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const stage = lead.stage ?? 'NEW';
+  const canToggle =
+    Boolean(user) &&
+    isStageBeforeContact(stage) &&
+    (user!.role === 'admin' || (user!.role === 'researcher' && lead.assigned_to === user!.id));
+
+  useEffect(() => {
+    let cancelled = false;
+    api<LeadIntakeRow[]>(base + '/intake')
+      .then((data) => {
+        if (!cancelled) {
+          setRows(data);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setRows([]);
+          setError((e as Error).message);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [base, lead.came_to_us_at, lead.updated_at]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  async function toggleCameToUs() {
+    const next = !lead.came_to_us_at;
+    setSaving(true);
+    setError('');
+    setMenuOpen(false);
+    try {
+      await api<Lead>(base + '/came-to-us', {
+        method: 'PUT',
+        body: json({ came_to_us: next }),
+      });
+      notify?.(next ? 'Marked as came to us.' : 'Removed came to us.');
+      onChanged?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fallbackSource = intakeLabel(lead);
+  const hasContent =
+    (rows && rows.length > 0) || Boolean(lead.came_to_us_at) || Boolean(fallbackSource);
+  if (rows !== null && !hasContent && !canToggle) return null;
+
+  return (
+    <section className="company-card intake-panel" aria-label="Where it came from">
+      <div className="intake-panel-head">
+        <div className="intake-panel-title">
+          <h3>Where it came from</h3>
+          <CameToUsChip lead={lead} />
+        </div>
+        {canToggle && (
+          <div className="intake-menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Where it came from options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              disabled={saving}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            {menuOpen && (
+              <div className="intake-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={saving}
+                  onClick={() => void toggleCameToUs()}
+                >
+                  {lead.came_to_us_at ? 'It did not come to us' : 'It came to us'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {rows === null ? (
+        <Spinner text="Loading…" />
+      ) : rows.length > 0 ? (
+        <ul className="intake-list">
+          {rows.map((item) => {
+            const when = formatIntakeTime(item.created_at);
+            return (
+              <li key={item.id} className="intake-item">
+                <div className="intake-item-head">
+                  {intakeHowLabels[item.how]}
+                  {when ? ' · ' + when : ''}
+                </div>
+                {item.campaign_name && (
+                  <div className="intake-item-campaign">{item.campaign_name}</div>
+                )}
+                {item.detail && <p className="intake-item-detail">{item.detail}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="intake-item">
+          <div className="intake-item-head">
+            {lead.came_to_us_at
+              ? 'Came to us' +
+                (formatIntakeTime(lead.came_to_us_at)
+                  ? ' · ' + formatIntakeTime(lead.came_to_us_at)
+                  : '')
+              : fallbackSource || 'Found by us'}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

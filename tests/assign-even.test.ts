@@ -567,7 +567,7 @@ test('11. assigning a Sales account as owner answers 400', async () => {
   }
 });
 
-test('13. GET /no-person-yet and status=UNASSIGNED list only unowned, unarchived NEW/ASSIGNED leads of that project, newest first', async () => {
+test('13. GET /no-person-yet and status=UNASSIGNED list only unowned, unarchived NEW/ASSIGNED leads of that project, queue order', async () => {
   const f = await createFixture();
   try {
     const bda = await f.createUser('bda-list', 'Asma', 'researcher', [f.projectId]);
@@ -603,8 +603,8 @@ test('13. GET /no-person-yet and status=UNASSIGNED list only unowned, unarchived
     assert.equal(res.status, 200, res.text);
     const ids = (res.body.leads as Array<{ id: number }>).map((l) => l.id);
     assert.equal(res.body.count, 3);
-    // Newest first: newLatest, released, newOld.
-    assert.deepEqual(ids, [newLatest, released, newOld]);
+    // Queue order (waiting longest first): newOld, released, newLatest.
+    assert.deepEqual(ids, [newOld, released, newLatest]);
     assert.ok(!ids.includes(owned));
     assert.ok(!ids.includes(qualifiedUnowned));
     assert.ok(!ids.includes(archivedUnowned));

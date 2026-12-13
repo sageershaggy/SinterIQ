@@ -28,6 +28,8 @@ import {
 } from '../shared/types';
 import { classifyRole, rolesSought, type FieldCitation, type LeadContact, type QualificationResearch, type ResearchFact, type ResearchProfile, type ResearchRunSummary } from '../shared/research';
 import { recordExtensionCapture } from './extension-usage';
+import { hasWhatsAppConsentsForContact } from './whatsapp';
+import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
 
 /** Comparison form for a person's name, so one person found twice is listed once. */
 const nameKey = (value: string) =>
@@ -871,24 +873,50 @@ export function createLeadResearch(deps: {
     app.delete('/api/projects/:projectId/leads/:leadId/contacts/:contactId', (req, res) => {
       const { project, lead } = scope(req);
       const contactId = positiveId(req.params.contactId);
+      let hadWhatsApp = false;
       db.transaction(() => {
-        const result = db
-          .prepare('DELETE FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?')
-          .run(contactId, project.id, lead.id);
-        if (!result.changes) throw new HttpError(404, 'Contact not found on this lead.');
+        const existing = db
+          .prepare('SELECT id, phone FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?')
+          .get(contactId, project.id, lead.id) as { id: number; phone: string } | undefined;
+        if (!existing) throw new HttpError(404, 'Contact not found on this lead.');
+        hadWhatsApp = hasWhatsAppConsentsForContact(
+          db,
+          project.id,
+          lead.id,
+          [existing.phone],
+          [existing.id],
+        );
+        db.prepare('DELETE FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?').run(
+          contactId,
+          project.id,
+          lead.id,
+        );
         stopContactSequences(db, project.id, lead.id, [contactId]);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
-      res.json(contactsOf(project, lead.id));
+      const remaining = contactsOf(project, lead.id);
+      if (hadWhatsApp) {
+        res.setHeader('X-WhatsApp-Notice', WHATSAPP_REMAINS_NOTICE);
+        res.json({ contacts: remaining, whatsapp_notice: WHATSAPP_REMAINS_NOTICE });
+        return;
+      }
+      res.json(remaining);
     });
     app.delete('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
       const { project, lead } = scope(req);
+      let hadWhatsApp = false;
       db.transaction(() => {
-        const ids = (
-          db
-            .prepare('SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=?')
-            .all(project.id, lead.id) as Array<{ id: number }>
-        ).map((row) => row.id);
+        const rows = db
+          .prepare('SELECT id, phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
+          .all(project.id, lead.id) as Array<{ id: number; phone: string }>;
+        const ids = rows.map((row) => row.id);
+        hadWhatsApp = hasWhatsAppConsentsForContact(
+          db,
+          project.id,
+          lead.id,
+          rows.map((row) => row.phone),
+          ids,
+        );
         const result = db
           .prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=?')
           .run(project.id, lead.id);
@@ -901,6 +929,11 @@ export function createLeadResearch(deps: {
           lead.name + ': ' + result.changes + ' researched contact(s) erased.',
         );
       })();
+      if (hadWhatsApp) {
+        res.setHeader('X-WhatsApp-Notice', WHATSAPP_REMAINS_NOTICE);
+        res.json({ contacts: [], whatsapp_notice: WHATSAPP_REMAINS_NOTICE });
+        return;
+      }
       res.json([]);
     });
   }

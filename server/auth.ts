@@ -16,8 +16,20 @@ import {
 import { audit, hash, now, type DB, type Secrets } from './database';
 import type { Send } from './email';
 import { credentialsSchema, HttpError, requiredText } from './validation';
-import { roles } from '../shared/roles';
+import { roles, type Role } from '../shared/roles';
 import type { AccountStatus, User } from '../shared/types';
+import {
+  isViewAsAllowedWrite,
+  VIEW_AS_READ_ONLY_ERROR,
+  viewAsAuditLabel,
+  type ViewAsTarget,
+} from '../shared/view-as';
+
+export interface ViewAsSession {
+  id: number;
+  name: string;
+  role: Role;
+}
 
 declare global {
   namespace Express {
@@ -25,6 +37,7 @@ declare global {
       user: User;
       csrfToken: string;
       sessionHash: string;
+      viewAs: ViewAsSession | null;
     }
   }
 }
@@ -273,25 +286,95 @@ export function installAuth(
       user: publicUser(user),
       csrf_token: csrfToken,
       setup_required: false,
+      view_as: null as ViewAsTarget | null,
     };
   };
+  const memberProjectIds = (accountId: number) =>
+    (
+      db
+        .prepare('SELECT project_id FROM project_members WHERE account_id=? ORDER BY project_id')
+        .all(accountId) as Array<{ project_id: number }>
+    ).map((row) => row.project_id);
+  const viewAsPayload = (target: ViewAsSession | null): ViewAsTarget | null =>
+    target
+      ? {
+          id: target.id,
+          name: target.name,
+          role: target.role,
+          project_ids: memberProjectIds(target.id),
+        }
+      : null;
   app.use('/api', (req, _res, next) => {
+    req.viewAs = null;
     const token = cookieToken(req);
     if (/^[a-f0-9]{64}$/.test(token)) {
+      const tokenHash = hash(token);
       const row = db
         .prepare(
-          'SELECT a.id,a.username,a.name,a.role,a.last_seen_at,s.csrf_token FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND a.active=1 AND a.removed_at IS NULL',
+          `SELECT a.id,a.username,a.name,a.role,a.last_seen_at,
+                  s.csrf_token,s.view_as_account_id,
+                  v.id AS v_id,v.name AS v_name,v.role AS v_role,
+                  v.active AS v_active,v.removed_at AS v_removed_at,v.password_set AS v_password_set
+           FROM sessions s
+           JOIN accounts a ON a.id=s.account_id
+           LEFT JOIN accounts v ON v.id=s.view_as_account_id
+           WHERE s.token_hash=? AND s.expires_at>? AND a.active=1 AND a.removed_at IS NULL`,
         )
-        .get(hash(token), Date.now()) as
-        | (User & { last_seen_at: string | null; csrf_token: string })
+        .get(tokenHash, Date.now()) as
+        | (User & {
+            last_seen_at: string | null;
+            csrf_token: string;
+            view_as_account_id: number | null;
+            v_id: number | null;
+            v_name: string | null;
+            v_role: Role | null;
+            v_active: number | null;
+            v_removed_at: string | null;
+            v_password_set: number | null;
+          })
         | undefined;
       if (row) {
         req.user = publicUser(row);
         req.csrfToken = row.csrf_token;
-        req.sessionHash = hash(token);
+        req.sessionHash = tokenHash;
         const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : NaN;
         if (!Number.isFinite(seen) || Date.now() - seen > LAST_SEEN_WINDOW)
           db.prepare('UPDATE accounts SET last_seen_at=? WHERE id=?').run(now(), row.id);
+        if (row.view_as_account_id !== null) {
+          const viewedLabel =
+            row.v_name && row.v_role
+              ? viewAsAuditLabel({ name: row.v_name, role: row.v_role })
+              : `Account #${row.view_as_account_id}`;
+          const targetAlive =
+            row.v_id !== null &&
+            Boolean(row.v_active) &&
+            row.v_removed_at === null &&
+            Boolean(row.v_password_set);
+          const targetAllowed = targetAlive && row.v_role !== 'admin' && row.v_id !== row.id;
+          let autoEndReason: string | null = null;
+          if (row.role !== 'admin') autoEndReason = 'role changed';
+          else if (!targetAlive) autoEndReason = 'account removed';
+          else if (!targetAllowed) autoEndReason = 'role changed';
+
+          if (autoEndReason) {
+            const cleared = db
+              .prepare(
+                'UPDATE sessions SET view_as_account_id=NULL, view_as_started_at=NULL WHERE token_hash=? AND view_as_account_id=?',
+              )
+              .run(tokenHash, row.view_as_account_id).changes;
+            if (cleared) {
+              audit(
+                db,
+                null,
+                row.name,
+                'view_as.ended',
+                `Stopped viewing as ${viewedLabel} (${autoEndReason})`,
+              );
+            }
+          } else {
+            req.viewAs = { id: row.v_id!, name: row.v_name!, role: row.v_role! };
+          }
+        }
       }
     }
     next();
@@ -301,6 +384,7 @@ export function installAuth(
       user: req.user || null,
       csrf_token: req.csrfToken || '',
       setup_required: !db.prepare('SELECT 1 FROM accounts LIMIT 1').get(),
+      view_as: viewAsPayload(req.viewAs),
     }),
   );
   app.post('/api/auth/setup', limiter, async (req, res) => {
@@ -433,10 +517,30 @@ export function installAuth(
         403,
         'The security token is missing or expired. Reload the page and retry.',
       );
+    // While the Manager is viewing IMT as someone else, every write is refused here before any
+    // route runs. The only exceptions are signing out and ending/switching View as.
+    if (
+      req.viewAs &&
+      ((!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+        !isViewAsAllowedWrite(req.method, req.path)) ||
+        req.path === '/integrations/upwork/callback')
+    )
+      throw new HttpError(403, VIEW_AS_READ_ONLY_ERROR);
     next();
   });
   app.post('/api/auth/logout', (req, res) => {
-    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(req.sessionHash);
+    db.transaction(() => {
+      if (req.viewAs) {
+        audit(
+          db,
+          null,
+          req.user.name,
+          'view_as.ended',
+          `Stopped viewing as ${viewAsAuditLabel(req.viewAs)} (signed out)`,
+        );
+      }
+      db.prepare('DELETE FROM sessions WHERE token_hash=?').run(req.sessionHash);
+    })();
     res.clearCookie(COOKIE, cookieOptions).json({ ok: true });
   });
   app.post('/api/auth/password', passwordLimiter, async (req, res) => {
@@ -836,5 +940,76 @@ export function installAuth(
       audit(db, null, req.user.name, 'account.removed', account.name + ' removed.');
     })();
     res.json({ ok: true, released });
+  });
+  // Manager-only, read-only "View as" display mode stored on the Manager's own session.
+  // Never changes req.user or any authorization check; the read-only gate above blocks writes.
+  app.post('/api/admin/view-as', adminOnly, (req, res) => {
+    const input = z
+      .object({ account_id: z.number().int().positive() })
+      .strict()
+      .parse(req.body);
+    const target = db
+      .prepare('SELECT id,name,role,active,removed_at,password_set FROM accounts WHERE id=?')
+      .get(input.account_id) as
+      | {
+          id: number;
+          name: string;
+          role: Role;
+          active: number;
+          removed_at: string | null;
+          password_set: number;
+        }
+      | undefined;
+    if (!target) throw new HttpError(404, 'Account not found.');
+    if (target.id === req.user.id)
+      throw new HttpError(400, 'You are already viewing your own account.');
+    if (target.role === 'admin')
+      throw new HttpError(400, 'You cannot view as another Manager.');
+    if (target.removed_at) throw new HttpError(400, 'This account has been removed.');
+    if (!target.active) throw new HttpError(400, 'This account has been revoked.');
+    if (!target.password_set)
+      throw new HttpError(400, 'This account has not finished setting up yet.');
+    const next: ViewAsSession = { id: target.id, name: target.name, role: target.role };
+    db.transaction(() => {
+      if (req.viewAs && req.viewAs.id !== next.id) {
+        audit(
+          db,
+          null,
+          req.user.name,
+          'view_as.ended',
+          `Stopped viewing as ${viewAsAuditLabel(req.viewAs)}`,
+        );
+      }
+      if (!req.viewAs || req.viewAs.id !== next.id) {
+        db.prepare(
+          'UPDATE sessions SET view_as_account_id=?, view_as_started_at=? WHERE token_hash=?',
+        ).run(next.id, now(), req.sessionHash);
+        audit(
+          db,
+          null,
+          req.user.name,
+          'view_as.started',
+          `Viewing as ${viewAsAuditLabel(next)}`,
+        );
+      }
+    })();
+    res.json({ view_as: viewAsPayload(next) });
+  });
+  app.delete('/api/admin/view-as', adminOnly, (req, res) => {
+    db.transaction(() => {
+      if (req.viewAs) {
+        db.prepare(
+          'UPDATE sessions SET view_as_account_id=NULL, view_as_started_at=NULL WHERE token_hash=?',
+        ).run(req.sessionHash);
+        audit(
+          db,
+          null,
+          req.user.name,
+          'view_as.ended',
+          `Stopped viewing as ${viewAsAuditLabel(req.viewAs)}`,
+        );
+      }
+    })();
+    res.json({ view_as: null });
   });
 }

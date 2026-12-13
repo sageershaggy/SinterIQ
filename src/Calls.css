@@ -45,6 +45,110 @@
   background: #fff;
   overflow: hidden;
 }
+.calls-due-strip {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--brand);
+  border-radius: 9px;
+  background: #fff;
+}
+.calls-due-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.calls-due-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.calls-due-title > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--brand);
+}
+.calls-due-title h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.calls-due-title p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.calls-due-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.calls-due-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+.calls-due-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.calls-due-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.calls-due-step {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 600;
+}
+.calls-due-task-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.calls-due-scripts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.calls-due-note,
+.calls-due-script {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+.calls-due-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .warm-leads-strip {
   margin-bottom: 18px;
   padding: 16px 18px;

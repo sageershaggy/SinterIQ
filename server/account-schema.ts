@@ -71,6 +71,8 @@ export function installAccountSchema(db: DB, dataDir?: string) {
     ['accounts', 'password_set', 'INTEGER NOT NULL DEFAULT 1'],
     ['leads', 'created_by', 'INTEGER REFERENCES accounts(id)'],
     ['leads', 'created_via', 'TEXT'],
+    ['sessions', 'view_as_account_id', 'INTEGER REFERENCES accounts(id)'],
+    ['sessions', 'view_as_started_at', 'TEXT'],
   ] as const)
     if (!hasColumn(db, table, column))
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);

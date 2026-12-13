@@ -212,6 +212,7 @@ export const dateAddedLabels: Record<DateAdded, string> = {
 
 export const leadSorts = [
   { value: 'updated', label: 'Recently updated' },
+  { value: 'queue', label: 'Waiting longest first (they came to us first)' },
   { value: 'added_desc', label: 'Date added — newest first' },
   { value: 'added_asc', label: 'Date added — oldest first' },
   { value: 'name_asc', label: 'Company name — A to Z' },
@@ -231,6 +232,7 @@ export const leadSortValues = leadSorts.map((sort) => sort.value) as [LeadSort, 
 export const UNASSIGNED = 'none';
 export const ASSIGNED_TO_ME = 'me';
 export const ASSIGNED_TO_ANYONE = 'any';
+export const CREATED_BY_CAMPAIGN = 'campaign';
 
 /** The facet half of a lead query, as the browser holds it. */
 export interface LeadFacets {
@@ -468,7 +470,7 @@ export function facetParams(
 
 const isoDay = /^\d{4}-\d{2}-\d{2}$/;
 const assigneePattern = /^(none|me|any|[1-9]\d{0,9})$/;
-const creatorPattern = /^(none|me|[1-9]\d{0,9})$/;
+const creatorPattern = /^(none|me|campaign|[1-9]\d{0,9})$/;
 
 function pickKnown<T extends string>(params: URLSearchParams, key: string, allowed: readonly T[]): T[] {
   const valid = new Set<string>(allowed);

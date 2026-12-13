@@ -3,8 +3,10 @@ import net from 'node:net';
 import nodemailer from 'nodemailer';
 import { HttpError } from './validation';
 import { isPublicIp } from './network';
-import type { DB, Secrets } from './database';
+import { now, type DB, type Secrets } from './database';
+import { getDefaultBrand } from './brand-schema';
 import type { EmailSettings, Lead } from '../shared/types';
+import type { ProjectMailSettings } from '../shared/mailbox';
 import { hasPostalAddress, missingPostalAddressWarning } from '../shared/mailbox-status';
 
 export { hasPostalAddress, missingPostalAddressWarning };
@@ -13,9 +15,18 @@ export { hasPostalAddress, missingPostalAddressWarning };
 const allowedPorts = [465, 587, 2525];
 
 export interface SmtpConfig extends EmailSettings {
+  mailbox_id?: number;
+  brand_id?: number;
   password: string;
 }
-interface MailboxRow {
+export interface MailboxSmtpConfig extends SmtpConfig {
+  mailbox_id: number;
+  brand_id: number;
+}
+interface MailboxTableRow {
+  id: number;
+  project_id: number;
+  brand_id: number;
   smtp_host: string;
   smtp_port: number;
   smtp_secure: number;
@@ -26,43 +37,138 @@ interface MailboxRow {
   reply_to: string;
   copy_to: string;
   signature: string;
-  booking_link: string;
-  outreach_proof: string;
 }
-/**
- * The sending half of one project's mailbox. The project is a required argument because there
- * is no workspace sender to fall back to: a caller cannot accidentally send one project's mail
- * from another project's address.
- */
-export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): SmtpConfig {
+
+/** Project-level email defaults kept on `project_mailboxes` (not per-mailbox). */
+export function getProjectMailSettings(db: DB, projectId: number): ProjectMailSettings {
   const row = db
-    .prepare(
-      `SELECT smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
-        from_name,from_email,reply_to,copy_to,signature,booking_link,outreach_proof
-      FROM project_mailboxes WHERE project_id=?`,
-    )
-    .get(projectId) as MailboxRow | undefined;
+    .prepare('SELECT booking_link, outreach_proof FROM project_mailboxes WHERE project_id=?')
+    .get(projectId) as { booking_link?: string; outreach_proof?: string } | undefined;
   return {
-    project_id: projectId,
-    host: row?.smtp_host || '',
-    port: Number(row?.smtp_port || 587),
-    secure: Boolean(row?.smtp_secure),
-    username: row?.smtp_username || '',
-    from_name: row?.from_name || '',
-    from_email: row?.from_email || '',
-    reply_to: row?.reply_to || '',
-    copy_to: row?.copy_to || '',
-    signature: row?.signature || '',
     booking_link: row?.booking_link || '',
     outreach_proof: row?.outreach_proof || '',
-    configured: Boolean(row?.smtp_host && row?.from_email && row?.smtp_password),
-    has_password: Boolean(row?.smtp_password),
-    password: row?.smtp_password ? secrets.decrypt(row.smtp_password) : '',
   };
 }
+
+/** Saves project-level email defaults (`booking_link`, `outreach_proof`) on `project_mailboxes`. */
+export function saveProjectMailSettings(
+  db: DB,
+  projectId: number,
+  values: ProjectMailSettings,
+): ProjectMailSettings {
+  db.prepare('INSERT OR IGNORE INTO project_mailboxes(project_id) VALUES(?)').run(projectId);
+  db.prepare(
+    'UPDATE project_mailboxes SET booking_link=?, outreach_proof=? WHERE project_id=?',
+  ).run(values.booking_link, values.outreach_proof, projectId);
+  return getProjectMailSettings(db, projectId);
+}
+
+/** Lowest-id mailbox row for a project, or null when the project has no mailboxes yet. */
+export function primaryMailboxId(db: DB, projectId: number): number | null {
+  const row = db
+    .prepare('SELECT id FROM mailboxes WHERE project_id=? ORDER BY id ASC LIMIT 1')
+    .get(projectId) as { id: number } | undefined;
+  return row ? row.id : null;
+}
+
 /**
- * Writes the sending half. A password of null clears it and undefined keeps the stored one, so
- * saving settings never round-trips the secret through the browser.
+ * Ensures the project has a primary mailbox (#1, tagged with the default brand) for legacy
+ * single-mailbox alias routes (`PUT /mailbox/email`, `PUT /mailbox/settings`).
+ */
+export function ensurePrimaryMailbox(db: DB, projectId: number, createdBy = 'Admin'): number {
+  const existing = primaryMailboxId(db, projectId);
+  if (existing !== null) return existing;
+  const def = getDefaultBrand(db);
+  if (!def) throw new HttpError(409, 'Create an active brand before configuring a mailbox.');
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO mailboxes (project_id, brand_id, owner_id, active, revision, created_at, created_by)
+         VALUES (?, ?, NULL, 1, 0, ?, ?)`,
+      )
+      .run(projectId, def.id, now(), createdBy).lastInsertRowid,
+  );
+}
+
+export function mailboxRowToSmtpConfig(
+  db: DB,
+  secrets: Secrets,
+  row: MailboxTableRow,
+): MailboxSmtpConfig {
+  const projectDefaults = getProjectMailSettings(db, row.project_id);
+  return {
+    mailbox_id: row.id,
+    brand_id: row.brand_id,
+    project_id: row.project_id,
+    host: row.smtp_host || '',
+    port: Number(row.smtp_port || 587),
+    secure: Boolean(row.smtp_secure),
+    username: row.smtp_username || '',
+    from_name: row.from_name || '',
+    from_email: row.from_email || '',
+    reply_to: row.reply_to || '',
+    copy_to: row.copy_to || '',
+    signature: row.signature || '',
+    booking_link: projectDefaults.booking_link,
+    outreach_proof: projectDefaults.outreach_proof,
+    configured: Boolean(row.smtp_host && row.from_email && row.smtp_password),
+    has_password: Boolean(row.smtp_password),
+    password: row.smtp_password ? secrets.decrypt(row.smtp_password) : '',
+  };
+}
+
+/**
+ * The sending half of one mailbox belonging to a project. Querying with `WHERE id=? AND project_id=?`
+ * ensures a mailbox of another project answers 404.
+ */
+export function getMailboxConfig(
+  db: DB,
+  secrets: Secrets,
+  projectId: number,
+  mailboxId: number,
+): MailboxSmtpConfig {
+  const row = db
+    .prepare(
+      `SELECT id,project_id,brand_id,smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
+        from_name,from_email,reply_to,copy_to,signature
+       FROM mailboxes WHERE id=? AND project_id=?`,
+    )
+    .get(mailboxId, projectId) as MailboxTableRow | undefined;
+  if (!row) throw new HttpError(404, 'Mailbox not found.');
+  return mailboxRowToSmtpConfig(db, secrets, row);
+}
+
+/**
+ * The project's primary mailbox (lowest id), kept ONLY for the deprecated settings/test alias
+ * routes and unit tests. No send path may call this; send paths resolve through `pickMailbox`.
+ */
+export function getEmailConfig(db: DB, secrets: Secrets, projectId: number): SmtpConfig {
+  const primary = primaryMailboxId(db, projectId);
+  if (primary !== null) return getMailboxConfig(db, secrets, projectId, primary);
+  const projectDefaults = getProjectMailSettings(db, projectId);
+  return {
+    project_id: projectId,
+    host: '',
+    port: 587,
+    secure: false,
+    username: '',
+    from_name: '',
+    from_email: '',
+    reply_to: '',
+    copy_to: '',
+    signature: '',
+    booking_link: projectDefaults.booking_link,
+    outreach_proof: projectDefaults.outreach_proof,
+    configured: false,
+    has_password: false,
+    password: '',
+  };
+}
+
+/**
+ * Writes the sending half of the project's primary mailbox (#1, creating it with the default brand
+ * if absent) and updates project-level defaults when supplied. A password of null clears it and
+ * undefined keeps the stored one, so saving settings never round-trips the secret through the browser.
  */
 export function saveEmailConfig(
   db: DB,
@@ -81,11 +187,24 @@ export function saveEmailConfig(
     outreach_proof?: string;
     password?: string | null;
   },
+  createdBy = 'Admin',
 ) {
-  db.prepare('INSERT OR IGNORE INTO project_mailboxes(project_id) VALUES(?)').run(projectId);
+  const mailboxId = ensurePrimaryMailbox(db, projectId, createdBy);
+  if (values.from_email) {
+    const dup = db
+      .prepare(
+        'SELECT 1 FROM mailboxes WHERE project_id=? AND id<>? AND lower(from_email)=lower(?)',
+      )
+      .get(projectId, mailboxId, values.from_email);
+    if (dup)
+      throw new HttpError(
+        409,
+        'A mailbox with this sender address already exists on this project.',
+      );
+  }
   db.prepare(
-    `UPDATE project_mailboxes SET smtp_host=?,smtp_port=?,smtp_secure=?,smtp_username=?,
-      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=?,booking_link=?,outreach_proof=? WHERE project_id=?`,
+    `UPDATE mailboxes SET smtp_host=?,smtp_port=?,smtp_secure=?,smtp_username=?,
+      from_name=?,from_email=?,reply_to=?,copy_to=?,signature=? WHERE id=? AND project_id=?`,
   ).run(
     values.host,
     values.port,
@@ -96,15 +215,23 @@ export function saveEmailConfig(
     values.reply_to,
     values.copy_to,
     values.signature,
-    values.booking_link ?? '',
-    values.outreach_proof ?? '',
+    mailboxId,
     projectId,
   );
   if (values.password !== undefined)
-    db.prepare('UPDATE project_mailboxes SET smtp_password=? WHERE project_id=?').run(
+    db.prepare('UPDATE mailboxes SET smtp_password=? WHERE id=? AND project_id=?').run(
       values.password || '',
+      mailboxId,
       projectId,
     );
+  if (values.booking_link !== undefined || values.outreach_proof !== undefined) {
+    const existingDefaults = getProjectMailSettings(db, projectId);
+    saveProjectMailSettings(db, projectId, {
+      booking_link: values.booking_link ?? existingDefaults.booking_link,
+      outreach_proof: values.outreach_proof ?? existingDefaults.outreach_proof,
+    });
+  }
+  return mailboxId;
 }
 export function publicEmailSettings(config: SmtpConfig): EmailSettings {
   const { password: _password, ...rest } = config;
@@ -365,6 +492,7 @@ export function draftFor(
     siteHealthIssue?: string;
     signalQuote?: string;
     bookingLink?: string;
+    first?: boolean;
   },
 ) {
   const greeting = lead.contact_name ? 'Hello ' + lead.contact_name.split(' ')[0] : 'Hello';
@@ -372,7 +500,7 @@ export function draftFor(
   const signalQuote = extra?.signalQuote?.trim() || '';
   const siteHealthIssue = extra?.siteHealthIssue?.trim() || '';
   const bestService = extra?.bestService?.trim() || '';
-  const bookingLink = extra?.bookingLink?.trim() || '';
+  const bookingLink = extra?.first ? '' : extra?.bookingLink?.trim() || '';
 
   const paragraphs: string[] = [];
   if (signalQuote) {

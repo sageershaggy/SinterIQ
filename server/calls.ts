@@ -84,6 +84,10 @@ export function recordCall(
          WHERE project_id=? AND lead_id=? AND status IN ('QUEUED','BLOCKED')`,
       ).run(stopReason, stamp, project.id, lead.id);
     }
+    db.prepare(
+      `UPDATE sequence_tasks SET status='DONE', done_at=?, call_log_id=?
+       WHERE project_id=? AND lead_id=? AND status='OPEN'`,
+    ).run(stamp, inserted, project.id, lead.id);
     audit(
       db,
       project.id,

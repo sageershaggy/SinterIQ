@@ -5,7 +5,13 @@ import { generate as defaultGenerate, getAiConfig, type Generate } from './ai';
 import { adminOnly } from './auth';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { advanceStage } from './stages';
-import { getEmailConfig, resolveMailHost } from './email';
+import {
+  ensurePrimaryMailbox,
+  getProjectMailSettings,
+  primaryMailboxId,
+  resolveMailHost,
+} from './email';
+import { hasConfiguredMailbox } from './mailbox-pick';
 import { currentQualificationContext } from './email-blocks';
 import {
   readInbox,
@@ -52,6 +58,8 @@ const settingsSchema = z
   })
   .strict();
 interface StoredSettings extends InboxConfig {
+  mailbox_id: number;
+  project_id: number;
   revision: number;
   enabled: boolean;
   enabled_by: number;
@@ -60,7 +68,7 @@ interface StoredSettings extends InboxConfig {
 }
 const incomingColumns = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_email,i.from_name,
   i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice,
-  i.reply_category,i.reply_summary,i.ooo_return_date`;
+  i.reply_category,i.reply_category_by,i.reply_summary,i.ooo_return_date,i.handled_at`;
 
 export function createMailbox(options: {
   db: DB;
@@ -80,17 +88,24 @@ export function createMailbox(options: {
   const { db, secrets, getProject } = options;
   const receive = options.readInbox || readInbox;
   const callAi = options.generate || defaultGenerate;
-  // Single-flight per project: one project's slow provider must not block another's poll.
-  const running = new Map<number, Promise<{ received: number }>>();
-  function stored(projectId: number): StoredSettings {
+  // Single-flight per mailbox: one mailbox's slow provider must not block another's poll.
+  const running = new Map<
+    number,
+    { projectId: number; promise: Promise<{ received: number }> }
+  >();
+  function stored(mailboxId: number): StoredSettings | null {
     const row = db
       .prepare(
-        `SELECT imap_host host,imap_username username,imap_password password,imap_folder folder,
-          imap_enabled enabled,imap_enabled_by enabled_by,revision,last_sync,last_error
-        FROM project_mailboxes WHERE project_id=?`,
+        `SELECT id mailbox_id, project_id,
+          imap_host host, imap_username username, imap_password password, imap_folder folder,
+          imap_enabled enabled, imap_enabled_by enabled_by, revision,
+          imap_last_sync last_sync, imap_last_error last_error
+        FROM mailboxes WHERE id=?`,
       )
-      .get(projectId) as
+      .get(mailboxId) as
       | (InboxConfig & {
+          mailbox_id: number;
+          project_id: number;
           enabled: number;
           enabled_by: number;
           revision: number;
@@ -98,25 +113,13 @@ export function createMailbox(options: {
           last_error: string;
         })
       | undefined;
-    return row
-      ? { ...row, enabled: Boolean(row.enabled) }
-      : {
-          revision: 0,
-          host: '',
-          username: '',
-          password: '',
-          folder: 'INBOX',
-          enabled: false,
-          enabled_by: 0,
-          last_sync: '',
-          last_error: '',
-        };
+    return row ? { ...row, enabled: Boolean(row.enabled) } : null;
   }
-  function save(projectId: number, config: StoredSettings) {
-    db.prepare('INSERT OR IGNORE INTO project_mailboxes(project_id) VALUES(?)').run(projectId);
+  function save(mailboxId: number, config: StoredSettings) {
     db.prepare(
-      `UPDATE project_mailboxes SET imap_host=?,imap_username=?,imap_password=?,imap_folder=?,
-        imap_enabled=?,imap_enabled_by=?,revision=?,last_sync=?,last_error=? WHERE project_id=?`,
+      `UPDATE mailboxes SET imap_host=?,imap_username=?,imap_password=?,imap_folder=?,
+        imap_enabled=?,imap_enabled_by=?,revision=?,imap_last_sync=?,imap_last_error=?
+       WHERE id=? AND project_id=?`,
     ).run(
       config.host,
       config.username,
@@ -127,14 +130,37 @@ export function createMailbox(options: {
       config.revision,
       config.last_sync,
       config.last_error,
-      projectId,
+      mailboxId,
+      config.project_id,
     );
   }
-  function publicSettings(projectId: number): IncomingSettings {
-    const c = stored(projectId);
+  /** Another mailbox already polling the same inbox ingests its own copy of every message. */
+  function sharedWith(mailboxId: number, projectId: number, host: string, username: string) {
+    if (!host) return [];
+    const rows = db
+      .prepare(
+        `SELECT m.id, m.project_id, m.from_email, p.name
+         FROM mailboxes m JOIN projects p ON p.id=m.project_id
+         WHERE m.id!=? AND m.imap_enabled=1 AND lower(m.imap_host)=? AND lower(m.imap_username)=?
+         ORDER BY p.id, m.id`,
+      )
+      .all(mailboxId, host.toLowerCase(), username.toLowerCase()) as Array<{
+      id: number;
+      project_id: number;
+      from_email: string;
+      name: string;
+    }>;
+    return rows.map((row) =>
+      row.project_id === projectId && row.from_email ? `${row.name} (${row.from_email})` : row.name,
+    );
+  }
+  function publicSettingsForMailbox(mailboxId: number): IncomingSettings {
+    const c = stored(mailboxId);
+    if (!c) throw new HttpError(404, 'Mailbox not found.');
     return {
-      project_id: projectId,
-      shared_with: c.host ? sharedWith(projectId, c.host, c.username).map((p) => p.name) : [],
+      project_id: c.project_id,
+      mailbox_id: c.mailbox_id,
+      shared_with: sharedWith(c.mailbox_id, c.project_id, c.host, c.username),
       host: c.host,
       username: c.username,
       folder: c.folder,
@@ -145,14 +171,21 @@ export function createMailbox(options: {
       last_error: c.last_error,
     };
   }
-  /** Another project already polling the same inbox would ingest its own copy of every message. */
-  function sharedWith(projectId: number, host: string, username: string) {
-    return db
-      .prepare(
-        `SELECT p.name FROM project_mailboxes m JOIN projects p ON p.id=m.project_id
-        WHERE m.project_id!=? AND m.imap_enabled=1 AND lower(m.imap_host)=? AND lower(m.imap_username)=?`,
-      )
-      .all(projectId, host.toLowerCase(), username.toLowerCase()) as Array<{ name: string }>;
+  function publicSettingsForProject(projectId: number): IncomingSettings {
+    const primary = primaryMailboxId(db, projectId);
+    if (primary !== null) return publicSettingsForMailbox(primary);
+    return {
+      project_id: projectId,
+      shared_with: [],
+      host: '',
+      username: '',
+      folder: 'INBOX',
+      enabled: false,
+      has_password: false,
+      revision: 0,
+      last_sync: '',
+      last_error: '',
+    };
   }
   function requireLead(projectId: number, leadId: number, user: User) {
     getProject(db, projectId, user);
@@ -272,11 +305,13 @@ export function createMailbox(options: {
       category: heuristic.category || 'REPLY',
     };
   }
-  async function runSync(projectId: number) {
-    const config = stored(projectId);
-    if (!config.enabled) return { received: 0 };
+  async function runSync(mailboxId: number) {
+    const config = stored(mailboxId);
+    if (!config || !config.enabled) return { received: 0 };
+    const projectId = config.project_id;
     const stillAuthorized = () => {
-      if (stored(projectId).revision !== config.revision)
+      const latest = stored(mailboxId);
+      if (!latest || latest.revision !== config.revision)
         throw new HttpError(
           409,
           'Mailbox settings changed during sync. Retry with the current settings.',
@@ -288,14 +323,14 @@ export function createMailbox(options: {
       )
         throw new HttpError(409, 'An administrator must enable this connection again.');
     };
-    // The project is part of the identity, so two projects on one inbox keep separate
+    // The mailbox is part of the identity, so two mailboxes on one inbox keep separate
     // histories and separate resume points instead of fighting over one cursor.
     const accountKey = hash(
-      JSON.stringify([projectId, config.host, config.username, config.folder]),
+      JSON.stringify([mailboxId, config.host, config.username, config.folder]),
     );
     const cursor = db
-      .prepare('SELECT uid_validity,last_uid FROM project_mailbox_cursors WHERE project_id=?')
-      .get(projectId) as InboxCursor | undefined;
+      .prepare('SELECT uid_validity,last_uid FROM mailbox_imap_cursors WHERE mailbox_id=?')
+      .get(mailboxId) as InboxCursor | undefined;
     try {
       stillAuthorized();
       const batch = await receive(
@@ -312,23 +347,29 @@ export function createMailbox(options: {
             mail.message_id &&
             db
               .prepare(
-                // Keyed on the project rather than on account_key: mail received before
-                // mailboxes became per project carries the old key shape, so keying on the
-                // hash would leave all of it unprotected the next time UID validity changes.
-                `SELECT 1 FROM incoming_messages WHERE mailbox_project_id=? AND internet_message_id=?
-            AND from_email=? AND received_at=? AND subject=?`,
+                `SELECT 1 FROM incoming_messages
+                 WHERE (mailbox_id=? OR (mailbox_id IS NULL AND mailbox_project_id=?))
+                   AND internet_message_id=? AND from_email=? AND received_at=? AND subject=?`,
               )
-              .get(projectId, mail.message_id, mail.from_email, mail.received_at, mail.subject)
+              .get(
+                mailboxId,
+                projectId,
+                mail.message_id,
+                mail.from_email,
+                mail.received_at,
+                mail.subject,
+              )
           )
             continue;
           const inserted = db
             .prepare(
               `INSERT OR IGNORE INTO incoming_messages
-            (mailbox_project_id,account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (mailbox_project_id,mailbox_id,account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             )
             .run(
               projectId,
+              mailboxId,
               accountKey,
               batch.uid_validity,
               mail.uid,
@@ -353,6 +394,7 @@ export function createMailbox(options: {
             continue;
           }
           // Match an app-generated unpredictable Message-ID AND its original recipient. No guessed contact matching.
+          // Stays project-level (not mailbox-level) so forwarded replies to another inbox of the same project match.
           const matches = new Map<string, { project_id: number; lead_id: number }>();
           for (const reference of mail.references) {
             // Only this project's own sent mail can claim the reply: a mailbox must never
@@ -381,9 +423,9 @@ export function createMailbox(options: {
           }
         }
         db.prepare(
-          'INSERT OR REPLACE INTO project_mailbox_cursors(project_id,uid_validity,last_uid) VALUES(?,?,?)',
-        ).run(projectId, batch.uid_validity, batch.last_uid);
-        save(projectId, { ...config, last_sync: now(), last_error: '' });
+          'INSERT OR REPLACE INTO mailbox_imap_cursors(mailbox_id,project_id,uid_validity,last_uid) VALUES(?,?,?,?)',
+        ).run(mailboxId, projectId, batch.uid_validity, batch.last_uid);
+        save(mailboxId, { ...config, last_sync: now(), last_error: '' });
         return { received, pendingAlerts };
       })();
       for (const alert of synced.pendingAlerts) options.onReplyAlert?.(alert);
@@ -403,31 +445,38 @@ export function createMailbox(options: {
             (error as { name?: string })?.name ||
             'UnknownError',
         );
-      if (stored(projectId).revision === config.revision)
-        save(projectId, { ...config, last_error: message });
+      if (stored(mailboxId)?.revision === config.revision)
+        save(mailboxId, { ...config, last_error: message });
       throw new HttpError(error instanceof HttpError ? error.status : 502, message);
     }
   }
-  function sync(projectId: number) {
-    const inflight = running.get(projectId);
-    if (inflight) return inflight;
-    const started = runSync(projectId).finally(() => running.delete(projectId));
-    running.set(projectId, started);
+  function syncMailbox(mailboxId: number) {
+    const inflight = running.get(mailboxId);
+    if (inflight) return inflight.promise;
+    const config = stored(mailboxId);
+    if (!config) return Promise.resolve({ received: 0 });
+    const started = runSync(mailboxId).finally(() => running.delete(mailboxId));
+    running.set(mailboxId, { projectId: config.project_id, promise: started });
     return started;
   }
+  /** Legacy alias: polls the project's primary mailbox (lowest id). */
+  function sync(projectId: number) {
+    const primary = primaryMailboxId(db, projectId);
+    return primary === null ? Promise.resolve({ received: 0 }) : syncMailbox(primary);
+  }
   /**
-   * Polls every project whose mailbox is enabled. One project's failing provider is reported
-   * and skipped rather than stopping the rest of the workspace.
+   * Polls every enabled mailbox across all projects. One failing provider is reported
+   * and skipped rather than stopping the rest of the project or workspace.
    */
   async function syncAll() {
-    const projects = db
-      .prepare('SELECT project_id FROM project_mailboxes WHERE imap_enabled=1 ORDER BY project_id')
-      .all() as Array<{ project_id: number }>;
+    const mailboxes = db
+      .prepare('SELECT id, project_id FROM mailboxes WHERE imap_enabled=1 ORDER BY project_id, id')
+      .all() as Array<{ id: number; project_id: number }>;
     let received = 0;
     const failures: string[] = [];
-    for (const { project_id } of projects)
+    for (const { id, project_id } of mailboxes)
       try {
-        received += (await sync(project_id)).received;
+        received += (await syncMailbox(id)).received;
       } catch (error) {
         failures.push(
           'project ' + project_id + ': ' + (error instanceof Error ? error.message : 'sync failed'),
@@ -435,76 +484,93 @@ export function createMailbox(options: {
       }
     return { received, failures };
   }
+  async function updateIncomingSettings(
+    project: Project,
+    mailboxId: number,
+    rawBody: unknown,
+    user: User,
+  ): Promise<IncomingSettings> {
+    const input = settingsSchema.parse(rawBody);
+    const current = stored(mailboxId);
+    if (!current || current.project_id !== project.id)
+      throw new HttpError(404, 'Mailbox not found.');
+    if (input.revision !== current.revision)
+      throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
+    const host = input.host.toLowerCase();
+    if (
+      (host !== current.host || input.username !== current.username) &&
+      current.password &&
+      !input.password &&
+      !input.clear_password
+    )
+      throw new HttpError(400, 'Enter a new password when changing the host or account.');
+    const password = input.clear_password
+      ? ''
+      : input.password
+        ? secrets.encrypt(input.password)
+        : current.password;
+    if (input.enabled && (!host || !input.username || !password))
+      throw new HttpError(
+        400,
+        'Enter the IMAP host, username and password before enabling incoming mail.',
+      );
+    if (host) await resolveMailHost(host);
+    if (stored(mailboxId)?.revision !== current.revision)
+      throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
+    if (
+      !db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND role='admin'").get(user.id)
+    )
+      throw new HttpError(403, 'Administrator access required.');
+    // A UID cursor belongs to one account and folder. Resuming a different inbox at that
+    // UID would silently skip every message below it, so repointing starts clean.
+    if (
+      host !== current.host ||
+      input.username !== current.username ||
+      input.folder !== current.folder
+    )
+      db.prepare('DELETE FROM mailbox_imap_cursors WHERE mailbox_id=?').run(mailboxId);
+    save(mailboxId, {
+      mailbox_id: mailboxId,
+      project_id: project.id,
+      host,
+      username: input.username,
+      folder: input.folder,
+      password,
+      enabled: input.enabled,
+      enabled_by: user.id,
+      revision: current.revision + 1,
+      last_sync: '',
+      last_error: '',
+    });
+    audit(
+      db,
+      project.id,
+      user.name,
+      'mailbox.incoming_settings',
+      input.enabled ? 'Incoming sync enabled.' : 'Incoming sync disabled.',
+    );
+    return publicSettingsForMailbox(mailboxId);
+  }
   function install(app: Express) {
     const base = '/api/projects/:projectId/mailbox';
     const owner = (req: Request) => getProject(db, positiveId(req.params.projectId), req.user);
-    app.get(base + '/settings', adminOnly, (req, res) => res.json(publicSettings(owner(req).id)));
+    // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
+    app.get(base + '/settings', adminOnly, (req, res) =>
+      res.json(publicSettingsForProject(owner(req).id)),
+    );
+    // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
     app.put(base + '/settings', adminOnly, async (req, res) => {
       const project = owner(req);
-      const input = settingsSchema.parse(req.body),
-        current = stored(project.id);
-      if (input.revision !== current.revision)
-        throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
-      const host = input.host.toLowerCase();
-      if (
-        (host !== current.host || input.username !== current.username) &&
-        current.password &&
-        !input.password &&
-        !input.clear_password
-      )
-        throw new HttpError(400, 'Enter a new password when changing the host or account.');
-      const password = input.clear_password
-        ? ''
-        : input.password
-          ? secrets.encrypt(input.password)
-          : current.password;
-      if (input.enabled && (!host || !input.username || !password))
-        throw new HttpError(
-          400,
-          'Enter the IMAP host, username and password before enabling incoming mail.',
-        );
-      if (host) await resolveMailHost(host);
-      if (stored(project.id).revision !== current.revision)
-        throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
-      if (
-        !db
-          .prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND role='admin'")
-          .get(req.user.id)
-      )
-        throw new HttpError(403, 'Administrator access required.');
-      // A UID cursor belongs to one account and folder. Resuming a different inbox at that
-      // UID would silently skip every message below it, so repointing starts clean.
-      if (
-        host !== current.host ||
-        input.username !== current.username ||
-        input.folder !== current.folder
-      )
-        db.prepare('DELETE FROM project_mailbox_cursors WHERE project_id=?').run(project.id);
-      save(project.id, {
-        host,
-        username: input.username,
-        folder: input.folder,
-        password,
-        enabled: input.enabled,
-        enabled_by: req.user.id,
-        revision: current.revision + 1,
-        last_sync: '',
-        last_error: '',
-      });
-      audit(
-        db,
-        project.id,
-        req.user.name,
-        'mailbox.incoming_settings',
-        input.enabled ? 'Incoming sync enabled.' : 'Incoming sync disabled.',
-      );
-      res.json(publicSettings(project.id));
+      const mailboxId = ensurePrimaryMailbox(db, project.id, req.user.name);
+      res.json(await updateIncomingSettings(project, mailboxId, req.body, req.user));
     });
+    // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
     app.post(base + '/sync', adminOnly, async (req, res) => {
       const project = owner(req);
-      if (!stored(project.id).enabled)
+      const primary = primaryMailboxId(db, project.id);
+      if (primary === null || !stored(primary)?.enabled)
         throw new HttpError(409, 'Enable incoming mail for this project first.');
-      const result = await sync(project.id);
+      const result = await syncMailbox(primary);
       if (
         !db
           .prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND role='admin'")
@@ -529,65 +595,77 @@ export function createMailbox(options: {
         .max(200)
         .parse(req.query.q || '')
         .toLowerCase();
+      const mailboxId = req.query.mailbox_id ? positiveId(req.query.mailbox_id) : null;
+      if (mailboxId !== null) {
+        if (
+          !db
+            .prepare('SELECT 1 FROM mailboxes WHERE id=? AND project_id=?')
+            .get(mailboxId, project.id)
+        )
+          throw new HttpError(404, 'Mailbox not found.');
+      }
+      const mbFilterI = mailboxId !== null ? ` AND i.mailbox_id=${mailboxId}` : '';
+      const mbFilterM = mailboxId !== null ? ` AND m.mailbox_id=${mailboxId}` : '';
+      const mbFilterE = mailboxId !== null ? ` AND e.mailbox_id=${mailboxId}` : '';
       const sql: Record<MailFolder, string> = {
         inbox: `SELECT i.id,'incoming' AS kind,i.project_id,i.lead_id,l.name AS company,i.from_email AS address,
           i.subject,i.body,CASE WHEN i.read_at IS NULL THEN 'UNREAD' ELSE 'READ' END AS status,
           i.received_at AS timestamp,i.notice FROM incoming_messages i LEFT JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
-          WHERE i.mailbox_project_id=${project.id}`,
+          WHERE i.mailbox_project_id=${project.id}${mbFilterI}`,
         sent: `SELECT m.id,'outgoing' AS kind,m.project_id,m.lead_id,l.name AS company,m.to_email AS address,
           m.subject,m.body,m.status,m.created_at AS timestamp,m.error AS notice FROM email_messages m
-          JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id WHERE m.status='SENT' AND m.project_id=${project.id}`,
+          JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id WHERE m.status='SENT' AND m.project_id=${project.id}${mbFilterM}`,
         outbox: `SELECT m.id,'outgoing' AS kind,m.project_id,m.lead_id,l.name AS company,m.to_email AS address,
           m.subject,m.body,COALESCE(d.status,m.status) AS status,m.created_at AS timestamp,m.error AS notice
           FROM email_messages m JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
-          LEFT JOIN email_deliveries d ON d.project_id=m.project_id AND d.lead_id=m.lead_id AND d.message_id=m.id WHERE m.status!='SENT' AND m.project_id=${project.id}
+          LEFT JOIN email_deliveries d ON d.project_id=m.project_id AND d.lead_id=m.lead_id AND d.message_id=m.id WHERE m.status!='SENT' AND m.project_id=${project.id}${mbFilterM}
           UNION ALL SELECT e.id,'queue',e.project_id,e.lead_id,l.name,e.recipient,f.name,'',
           CASE WHEN f.status='ACTIVE' THEN e.status ELSE f.status END,
           strftime('%Y-%m-%dT%H:%M:%fZ',e.next_send_at/1000.0,'unixepoch'),e.reason
           FROM funnel_enrollments e JOIN funnels f ON f.project_id=e.project_id AND f.id=e.funnel_id
-          JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id WHERE e.status='QUEUED' AND e.project_id=${project.id}`,
+          JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id WHERE e.status='QUEUED' AND e.project_id=${project.id}${mbFilterE}`,
         drafts: `SELECT d.lead_id AS id,'draft' AS kind,d.project_id,d.lead_id,l.name AS company,
           json_extract(d.document_json,'$.to') AS address,json_extract(d.document_json,'$.subject') AS subject,
           '' AS body,'DRAFT' AS status,d.updated_at AS timestamp,'' AS notice FROM email_drafts d
           JOIN leads l ON l.project_id=d.project_id AND l.id=d.lead_id
           WHERE d.account_id=${req.user.id} AND d.project_id=${project.id}`,
       };
-      /**
-       * Inbox and Sent grow with every message this team ever exchanges, so neither may be
-       * read whole to show 30 rows. Newest first by id is the order the timestamp already
-       * puts them in — incoming mail is ingested in ascending UID order, and an outgoing row
-       * is stamped by the insert that creates it — and it is the order the per-lead reply
-       * list has always used, so an index delivers the page instead of the history being
-       * sorted and thrown away. The two small folders keep their own order: the outbox
-       * interleaves refused sends with queue rows dated in the future, and a draft is keyed
-       * by its lead rather than by when it was written.
-       */
       const order: Record<MailFolder, string> = {
         inbox: 'id DESC',
         sent: 'id DESC',
         outbox: 'timestamp DESC,id DESC',
         drafts: 'timestamp DESC,id DESC',
       };
-      /**
-       * Every folder counts its own table and its own predicates. count(*) around the folder
-       * query built each joined row of all four folders on every request, and those joins
-       * cannot change a count: each matches a primary key, and a message, draft or enrollment
-       * always has its lead — and an enrollment its funnel — inside the same project.
-       */
       const totals: Record<MailFolder, [string, number[]]> = {
-        inbox: [
-          'SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=?',
-          [project.id],
-        ],
-        sent: [
-          "SELECT count(*) AS n FROM email_messages WHERE project_id=? AND status='SENT'",
-          [project.id],
-        ],
-        outbox: [
-          `SELECT (SELECT count(*) FROM email_messages WHERE project_id=? AND status!='SENT')
-            +(SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND status='QUEUED') AS n`,
-          [project.id, project.id],
-        ],
+        inbox:
+          mailboxId !== null
+            ? [
+                'SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=? AND mailbox_id=?',
+                [project.id, mailboxId],
+              ]
+            : ['SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=?', [project.id]],
+        sent:
+          mailboxId !== null
+            ? [
+                "SELECT count(*) AS n FROM email_messages WHERE project_id=? AND status='SENT' AND mailbox_id=?",
+                [project.id, mailboxId],
+              ]
+            : [
+                "SELECT count(*) AS n FROM email_messages WHERE project_id=? AND status='SENT'",
+                [project.id],
+              ],
+        outbox:
+          mailboxId !== null
+            ? [
+                `SELECT (SELECT count(*) FROM email_messages WHERE project_id=? AND status!='SENT' AND mailbox_id=?)
+                  +(SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND status='QUEUED' AND mailbox_id=?) AS n`,
+                [project.id, mailboxId, project.id, mailboxId],
+              ]
+            : [
+                `SELECT (SELECT count(*) FROM email_messages WHERE project_id=? AND status!='SENT')
+                  +(SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND status='QUEUED') AS n`,
+                [project.id, project.id],
+              ],
         drafts: [
           'SELECT count(*) AS n FROM email_drafts WHERE project_id=? AND account_id=?',
           [project.id, req.user.id],
@@ -606,13 +684,14 @@ export function createMailbox(options: {
       res.json({
         items,
         counts,
-        // An empty search matches the whole folder, so its own count is the total: the one
-        // scan no index can serve is paid for only when somebody really is searching.
         total: query
           ? (db.prepare('SELECT count(*) AS n' + filtered).get(query) as { n: number }).n
           : counts[folder],
-        incoming: publicSettings(project.id),
-        outgoing_configured: getEmailConfig(db, secrets, project.id).configured,
+        incoming:
+          mailboxId !== null
+            ? publicSettingsForMailbox(mailboxId)
+            : publicSettingsForProject(project.id),
+        outgoing_configured: hasConfiguredMailbox(db, project.id, mailboxId),
       });
     });
     app.post(base + '/incoming/:id/read', adminOnly, (req, res) => {
@@ -714,6 +793,11 @@ export function createMailbox(options: {
           messageId,
           req.user,
         );
+        // A person's explicit classification wins: AI never overwrites a category set by a person.
+        if (message.reply_category_by != null && message.reply_category) {
+          res.json(message);
+          return;
+        }
         const result = await classifyReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
@@ -727,7 +811,7 @@ export function createMailbox(options: {
         db.prepare(
           `UPDATE incoming_messages
            SET reply_category=?,reply_summary=?,ooo_return_date=?
-           WHERE id=? AND project_id=? AND lead_id=?`,
+           WHERE id=? AND project_id=? AND lead_id=? AND reply_category_by IS NULL`,
         ).run(
           result.category,
           result.summary,
@@ -760,7 +844,7 @@ export function createMailbox(options: {
           req.user,
         );
         const qual = currentQualificationContext(db, lead);
-        const config = getEmailConfig(db, secrets, project.id);
+        const projectMail = getProjectMailSettings(db, project.id);
         let rubricSummary = project.rubric?.summary || '';
         if (project.active_version) {
           const snapRow = db
@@ -796,14 +880,27 @@ export function createMailbox(options: {
             contact_role: lead.contact_role,
             why_qualified: qual.why_qualified,
             best_service: qual.best_service,
-            booking_link: config.booking_link || '',
+            booking_link: projectMail.booking_link || '',
           },
         );
         res.json(draft);
       },
     );
   }
-  /** A poll in flight for this project (project deletion waits for it). */
-  const syncing = (projectId: number) => running.has(projectId);
-  return { install, sync, syncAll, syncing };
+  /** A poll in flight for any mailbox of this project (project deletion waits for it). */
+  const syncing = (projectId: number) =>
+    [...running.values()].some((entry) => entry.projectId === projectId);
+  const syncingMailbox = (mailboxId: number) => running.has(mailboxId);
+  return {
+    install,
+    sync,
+    syncMailbox,
+    syncAll,
+    syncing,
+    syncingMailbox,
+    sharedWith,
+    publicSettingsForMailbox,
+    updateIncomingSettings,
+    isIncomingEnabled: (mailboxId: number) => Boolean(stored(mailboxId)?.enabled),
+  };
 }

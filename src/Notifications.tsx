@@ -16,6 +16,7 @@ import type { NotificationFeed, NotificationItem } from '../shared/notifications
 import { api, date, json } from './api';
 import { leadLink, type LeadTab } from './navigation';
 import { Alert } from './ui';
+import { useViewAs } from './ViewAs';
 import './Notifications.css';
 
 /** Where a lead notification opens. */
@@ -35,7 +36,9 @@ function href(item: NotificationItem) {
     ? 'training'
     : item.kind === 'leads_imported' || item.kind === 'qualification_job'
       ? 'leads'
-      : 'overview';
+      : item.kind === 'campaign_cap'
+        ? 'campaigns'
+        : 'overview';
   return `#projects/${item.project_id}/${view}`;
 }
 function icon(kind: string): ReactNode {
@@ -50,6 +53,7 @@ function icon(kind: string): ReactNode {
 }
 
 export function Notifications({ refresh }: { refresh: number }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [items, setItems] = useState<NotificationItem[]>([]),
     [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false),
@@ -146,7 +150,12 @@ export function Notifications({ refresh }: { refresh: number }) {
             <h3>
               Updates <span className="muted">{unread} unread</span>
             </h3>
-            <button className="text-button" disabled={!unread || !items.length} onClick={markAll}>
+            <button
+              className="text-button"
+              disabled={readOnly || !unread || !items.length}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={markAll}
+            >
               <CheckCheck size={15} />
               Mark all read
             </button>
@@ -171,7 +180,7 @@ export function Notifications({ refresh }: { refresh: number }) {
                 className={'notification-item ' + (item.unread ? 'is-unread' : '')}
                 href={href(item)}
                 onClick={() => {
-                  void markRead(item);
+                  if (!readOnly) void markRead(item);
                   setOpen(false);
                 }}
               >

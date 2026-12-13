@@ -1,7 +1,36 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phase 1) and 2.1 (Phase 2).
+Updated after every merge. Last update: 13 Dec 2026.
+
+> **Who is orchestrating now: Claude (resumed 13 Dec 2026).** Codex: do not start or merge tasks while this line says Claude. When Claude stops near its usage limit it changes this line to "Codex" and updates the handoff below.
+
+## Handoff to Codex (13 Dec 2026): start here
+
+**Paused at:** Phase 1 merged through 1.12 (686 tests pass); Phase 2 branch has Phase 1 up to 1.11
+plus 2.1, 2.2, 2.4, 3.1, 4.5 (701 tests pass on 2.2's branch). Sandbox runs Phase 1 up to 1.11.
+
+**Five agy builds were still running when Claude paused.** They finish on their own and commit on their
+task branch with a `REPORT.md`; none is merged. For each, check `git -C <worktree> log --oneline -3`,
+read `REPORT.md`, review, then merge:
+
+| Task | Worktree / branch | Merge into | Review focus |
+|---|---|---|---|
+| 1.13 Company DNA | `SinterIQ-p1-t13` / `feat/imt-v2-p1-t13` | phase-1 | **Based on an OLD commit (7ba92ee): expect many conflicts.** Keep everything from phase-1; add 1.13's files. SSRF (server/network.ts guards), robots.txt, gzip HTML never returned, quotes verified, LinkedIn never fetched, Sales rule via the role helper. After merge: wire `collectSources`+`runDna` into "Check the company" (1.6, server/check-decision.ts) and add Sales tests. |
+| 2.3 Sending health | `SinterIQ-p2-t03` / `feat/imt-v2-p2-t03` | phase-2 | DNS-only lookups, auto-pause above 2% logged, Manager-only routes, no passwords returned |
+| 2.5 Contact rhythm | `SinterIQ-p2-t05` / `feat/imt-v2-p2-t05` | phase-2 | every hard-coded "3 steps" changed; call-task step never sends; gate, cap and brand rules on every email step; no FK to funnel_enrollments |
+| 3.2 Public campaign form | `SinterIQ-p3-t02` / `feat/imt-v2-p3-t02` | phase-2 | **security-critical**: /c/:token outside /api, Origin check, unguessable token, rate limits, honeypot, 8 KB urlencoded limit, signed time token must have `enc:v1:` prefix, nothing echoed, not embeddable, AGENTS.md public-writers invariant |
+| 3.6 Weekly scorecard | `SinterIQ-p3-t06` / `feat/imt-v2-p3-t06` | phase-2 | reads stage history/hand-offs/deals, not analytics.ts; weeks Mon–Sun Asia/Dubai; people by account id |
+
+**Queue after that (in order):**
+1. Phase 1: 1.14 DNA view (after 1.13) → **1.16 app shell + navigation from the mock-up** (alone; touches every page) → **1.17 mock-up visual style** → **1.15 guide books** (after Phase 1 is deployed to the sandbox).
+2. Phase 2: 2.6 first-email guards (after 2.5: same send code) and 2.7 daily target per BDA → 2.8 inbox for owners → merge latest phase-1 into phase-2 → 2.9 guide books.
+3. Phase 3: 3.3 (after 3.2), 3.4 and 3.5 (after 1.13/1.14) → 3.7 guide books. Phases 4–6 follow their READMEs.
+4. Sandbox: after Phase 1 is complete, merge `feat/imt-v2-phase-1` into `sandbox` and push (see Sandbox below).
+
+**Waiting for the user, do not build:** `dna-brand-plan.md` (Brand DNA add-on, decisions D15–D18); plan.md §2 open decisions (D1 names, D4 second brand name, D8–D13).
+
+**How each brief was written:** copy `.imt-brief.md` from any finished worktree (for example `SinterIQ-p2-t05`) and change the task, context and rulings; keep the "Working rules" section. Tests use `--test-concurrency=4`. Keep at most 5 agy builds at once (the user's PC is 12 cores; Defender exclusion for `D:\Furquan\Projects` is in place).
 
 ## How the work is run
 
@@ -16,8 +45,10 @@ Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phas
   `agy --dangerously-skip-permissions --output-format text --model gemini-4-neon-xhigh -p 'Read the task brief in .imt-brief.md and carry it out.' *> agy.log`
   (use `gemini-4-neon-high` for UI/simple tasks). Copy the "Working rules" section from an existing brief.
 - **Review before merge (never skip):** read REPORT.md; `git diff --stat`; read security-relevant code (roles, gate, migrations, public routes, Sales access); check that edited old tests were not weakened; confirm `npm run lint`, `npm test`, `npm run build` pass. Then merge into the phase branch with `git merge --no-ff`, resolve conflicts by keeping both sides' features, run the full suite again, commit.
+- **Clean up after the sandbox merge:** once a task branch is in `sandbox`, delete its worktree with `bash docs/plans/imt-v2/cleanup-worktrees.sh <task ids>` (it removes the node_modules junction first, never the real node_modules, and skips anything unmerged or with uncommitted changes). Keep the branches. Never pass a task that is still building.
+- **Every phase ends with a guide-book task** (1.15, 2.9, 3.7, 4.6, 5.4, 6.6): `docs/guides/phase-N/user-guide.md` (per role) and `test-guide.md` (sandbox test cases), written after the phase is deployed to the sandbox. A phase is not finished without them.
 - **Never:** push phase branches, merge to `main`, or deploy production without the user. Never add a FOREIGN KEY to `call_logs`, `funnel_enrollments`, `signals`, `signal_queries` (rebuilt by drop+rename). Count people by account id, never display name.
-- **Machine load:** run at most **3 agy builds at once**, and run tests with `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts` (the full parallel suite on many worktrees pins the CPU; Windows Defender scanning the worktrees adds to it).
+- **Machine load:** run at most **5 agy builds at once** (3 before the Defender exclusion), and run tests with `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts` (the full parallel suite on many worktrees pins the CPU; Windows Defender scanning the worktrees adds to it).
 - **Test baseline:** 473 tests before v2; occasional PDF-timeout flakes when several suites run at once. Re-run a single failing file before believing it.
 
 ## Decisions in force (from the user and the plan)
@@ -48,17 +79,28 @@ Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phas
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
 | 1.13 Company DNA | building | p1-t13 | based on an OLD commit (7ba92ee): expect conflicts; after merge, wire `collectSources`+`runDna` into "Check the company" (1.6) |
-| 1.12 View as | to do (next free slot) | — | 1.10 is merged |
+| 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | to do | — | after 1.13 |
+| 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
+| 1.17 Mock-up visual style | to do | — | after 1.16 |
+| 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
-| 2.2, 2.3, 2.5, 2.6, 2.7, 2.8 | to do | — | 2.2 next free slot, then 2.3/2.5/2.6/2.7, then 2.8 |
-| 3.1 Campaigns | building | p3-t01 | 3.2 public form after it |
-| 4.5 AI cost | building | p4-t05 | |
+| 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
+| 2.3 Sending health | merged into phase-2 | p2-t03 | |
+| 2.5 Contact rhythm | merged into phase-2 | p2-t05 | 4 steps, call tasks never send |
+| 2.6 First-email guards | building | p2-t06 | |
+| 2.7 Daily target per BDA | merged into phase-2 | p2-t07 | counts by sent_by_account_id |
+| 2.8 Inbox for owners | building | p2-t08 | |
+| 3.1 Campaigns | merged into phase-2 | p3-t01 | |
+| 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
+| 3.3 They came to us priority | building | p3-t03 | |
+| 3.6 Weekly scorecard | building | p3-t06 | |
+| 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` after "merge: IMT v2 task 0.3" (670 tests pass). Phase 2 head: `feat/imt-v2-phase-2` after "merge: IMT v2 task 2.1" (Phase 1 up to 1.11 + 2.4 + 2.1).
+Phase 1 merged head: `feat/imt-v2-phase-1` after 1.12 + interim test guide (686 tests). Phase 2 head: `feat/imt-v2-phase-2` after 2.7 (Phase 1 up to 1.11 + 2.1–2.5, 2.7, 3.1, 3.2, 4.5; 779 tests). Sandbox: Phase 1 up to 1.11 (build 4). Interim test guide: docs/guides/phase-1/test-guide-interim.md.
 
 ## Sandbox
 

@@ -1,14 +1,33 @@
 import type { User } from '../shared/types';
+import {
+  isViewAsAllowedWrite,
+  VIEW_AS_READ_ONLY_ERROR,
+  type ViewAsTarget,
+} from '../shared/view-as';
 let csrfToken = '';
+let viewAsActive = false;
 export interface Session {
   user: User | null;
   csrf_token: string;
   setup_required: boolean;
+  view_as?: ViewAsTarget | null;
 }
 export function setSession(session: Session) {
   csrfToken = session.csrf_token;
+  viewAsActive = Boolean(session.view_as);
+}
+export function setApiViewAs(active: boolean) {
+  viewAsActive = active;
 }
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  if (
+    viewAsActive &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+    !isViewAsAllowedWrite(method, url)
+  ) {
+    throw new Error(VIEW_AS_READ_ONLY_ERROR);
+  }
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'Innovista');
   if (options.body && !(options.body instanceof FormData))

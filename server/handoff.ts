@@ -275,6 +275,12 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
         stamp,
       );
 
+      if (incomingMessageId !== null) {
+        db.prepare(
+          'UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?) WHERE id=? AND project_id=? AND lead_id=?',
+        ).run(stamp, incomingMessageId, project.id, lead.id);
+      }
+
       if (stage === 'QUALIFIED' || stage === 'CONTACTED') {
         moveStage(db, {
           projectId: project.id,

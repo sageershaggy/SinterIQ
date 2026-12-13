@@ -1,4 +1,4 @@
-import type { FitBand } from './funnels';
+import type { FitBand, FunnelStepChannel } from './funnels';
 
 /** An uploaded attachment or inline image. The bytes stay on the server. */
 export interface EmailFile {
@@ -22,6 +22,9 @@ export interface CampaignOption {
   stop_on_reply: boolean;
   skip_weekends?: boolean;
   steps: Array<{
+    channel?: FunnelStepChannel;
+    title?: string;
+    note?: string;
     subject: string;
     html: string;
     delay_days: number;

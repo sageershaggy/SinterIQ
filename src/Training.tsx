@@ -16,7 +16,14 @@ import {
   X,
   CircleHelp,
 } from 'lucide-react';
-import type { Project, Source, Rubric, ServiceCategory, TrainingSnapshot } from '../shared/types';
+import type {
+  Project,
+  Source,
+  Rubric,
+  ServiceCategory,
+  TrainingSnapshot,
+  User,
+} from '../shared/types';
 import type { SourceDuplicate, SourceUpload, TrainingGraph } from '../shared/research';
 import { api, date, json } from './api';
 import {
@@ -35,6 +42,8 @@ import {
 } from './TrainingInsight';
 import { CriteriaTemplatePicker } from './CriteriaTemplates';
 import { QualificationJob } from './QualificationJob';
+import { useViewAs } from './ViewAs';
+import { SuggestedRules } from './SuggestedRules';
 
 interface Version {
   version: number;
@@ -81,15 +90,18 @@ const domain = (value: string) => {
 };
 export default function Training({
   project,
+  user,
   onChange,
   onEditProject,
   notify,
 }: {
   project: Project;
+  user: User;
   onChange: () => void;
   onEditProject: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id;
   const [sources, setSources] = useState<Source[]>([]),
     [versions, setVersions] = useState<Version[]>([]),
@@ -368,7 +380,8 @@ export default function Training({
             <div className="source-actions">
               <button
                 className="button secondary"
-                disabled={!!busy}
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => fileRef.current?.click()}
               >
                 <Upload size={16} />
@@ -376,7 +389,8 @@ export default function Training({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy}
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setMode('website')}
               >
                 <Globe size={16} />
@@ -384,7 +398,8 @@ export default function Training({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy}
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setMode('note')}
               >
                 <Plus size={16} />
@@ -392,7 +407,8 @@ export default function Training({
               </button>
               <button
                 className="button secondary"
-                disabled={!!busy}
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setMode('template')}
               >
                 <ClipboardList size={16} />
@@ -447,7 +463,7 @@ export default function Training({
             {busy !== 'upload' && <ReadingNow uploads={uploads} />}
             <DuplicateSources
               duplicates={duplicates}
-              busy={!!busy}
+              busy={readOnly || !!busy}
               onRemove={async (ids) => {
                 await api(base + '/training/duplicates/remove', {
                   method: 'POST',
@@ -493,9 +509,9 @@ export default function Training({
                     </div>
                     <button
                       className="icon-button"
-                      title="Remove source"
+                      title={readOnly ? readOnlyTip : 'Remove source'}
                       aria-label={'Remove ' + source.title}
-                      disabled={!!busy}
+                      disabled={readOnly || !!busy}
                       onClick={() => setRemove(source)}
                     >
                       <Trash2 size={15} />
@@ -514,9 +530,11 @@ export default function Training({
             <div className="source-library-footer">
               <Globe size={15} />
               <ExternalLink url={project.website} />
-              <button className="text-button" onClick={onEditProject}>
-                Edit project context
-              </button>
+              {!readOnly && (
+                <button className="text-button" onClick={onEditProject}>
+                  Edit project context
+                </button>
+              )}
             </div>
           </section>
           {!ready && (
@@ -635,9 +653,13 @@ export default function Training({
           )}
           <button
             className="button analyze-button train-ai-button"
-            disabled={!!busy || !sources.length}
+            disabled={readOnly || !!busy || !sources.length}
             onClick={analyze}
-            title="Reads every source and drafts updated rules. Publishing stays your decision."
+            title={
+              readOnly
+                ? readOnlyTip
+                : 'Reads every source and drafts updated rules. Publishing stays your decision.'
+            }
           >
             {busy === 'analyze' ? (
               <Spinner text="Training on your sources…" />
@@ -731,7 +753,11 @@ export default function Training({
               <span className="fine-print">
                 {dirty ? 'You have unsaved draft changes.' : 'Draft saved.'}
               </span>
-              <button className="button secondary" disabled={!!busy || !dirty}>
+              <button
+                className="button secondary"
+                disabled={readOnly || !!busy || !dirty}
+                title={readOnly ? readOnlyTip : undefined}
+              >
                 {busy === 'save' ? (
                   <Spinner />
                 ) : (
@@ -773,7 +799,8 @@ export default function Training({
                 <button
                   className="button secondary"
                   type="button"
-                  disabled={!!busy}
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={resolveQuestions}
                 >
                   {busy === 'save' ? (
@@ -788,7 +815,8 @@ export default function Training({
               )}
               <button
                 className="button primary"
-                disabled={!!busy || dirty || ready || !checklist.every((c) => c.done)}
+                disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={publish}
               >
                 {busy === 'publish' ? (
@@ -804,6 +832,7 @@ export default function Training({
           )}
         </section>
       </div>
+      <SuggestedRules projectId={project.id} user={user} notify={notify} />
       <section className="panel training-graph-panel" ref={graphRef} aria-labelledby="graph-title">
         <div className="section-title">
           <div>
