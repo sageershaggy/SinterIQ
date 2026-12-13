@@ -1306,6 +1306,18 @@ test('14. owner decision: material change suggests requalification to owner and 
   const viewAfter = await h.asUser(h.bda1).get(`/projects/${h.projectA}/leads/${leadId}/dna/changes`);
   assert.equal(viewAfter.status, 200);
   assert.equal(viewAfter.body.requalify_suggested, false);
+
+  // Losing the owner must never turn a personal prompt into a project-wide prompt.
+  h.db.prepare('UPDATE leads SET assigned_to=NULL WHERE project_id=? AND id=?').run(h.projectA, leadId);
+  saveSnapshot(h.db, h.projectA, leadId, [{ page: oldPage, category: 'home' }], new Date(DUBAI_23_00).toISOString());
+  const unowned = await h.dnaRefresh.refreshOne(
+    getProject(h.db, h.projectA), leadId, DNA_REFRESH_ACTOR, 'SCHEDULE', DUBAI_23_00 + 8 * DAY_MS,
+  );
+  assert.equal(unowned.material, true);
+  const prompts = h.db.prepare(
+    "SELECT account_id FROM notifications WHERE project_id=? AND lead_id=? AND kind='requalify_suggested'",
+  ).all(h.projectA, leadId);
+  assert.deepEqual(prompts, [{ account_id: h.bda1.id }]);
 });
 
 test('15. manual route: Manager/BDA 202, Sales 403, non-member 404, cross-project 404, 6h cooldown 409, no AI key 409, concurrent 409', async (t) => {

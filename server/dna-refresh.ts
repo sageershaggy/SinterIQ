@@ -1404,14 +1404,15 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (notes.length > 0) {
           notifyLead(db, project.id, lead.id, 'change', `${guard.lead.name}: ${notes[0].text}`);
         }
-        if (requalifySuggested) {
+        // A null notification account would broadcast the suggestion to every member.
+        if (requalifySuggested && guard.lead.assigned_to != null) {
           notifyLead(
             db,
             project.id,
             lead.id,
             'requalify_suggested',
             `${guard.lead.name}: Material website change detected. Review and run a new check if needed.`,
-            guard.lead.assigned_to ?? undefined,
+            guard.lead.assigned_to,
           );
         }
         return null;

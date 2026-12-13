@@ -8,6 +8,7 @@ import { Alert } from './ui';
 import { CheckCompany } from './CheckCompany';
 import { CompanyDna } from './CompanyDna';
 import { CompanyProfileFacts } from './CompanyTabsView';
+import { CompanyWhatChanged } from './CompanyWhatChanged';
 import {
   CompanyDetailsCard,
   ResearchSection,
@@ -140,11 +141,39 @@ export function CompanyProfile({
           onChanged={onChanged}
         />
 
-        {dnaSummary && (
+        {dnaSummary ? (
           <CompanyProfileFacts
             dna={dnaSummary}
             lockedMessage={lockMessageFor(lead)}
             onOpenCheck={onJumpCheck}
+            whatChangedCard={
+              <CompanyWhatChanged
+                base={base}
+                lead={lead}
+                user={user}
+                ready={ready}
+                readOnly={readOnly}
+                readOnlyTip={readOnlyTip}
+                refreshKey={refreshKey}
+                qualifying={research.busy}
+                fallbackFacts={dnaSummary.facts.what_changed}
+                onRequalify={isSales ? undefined : research.onQualify}
+                notify={notify}
+              />
+            }
+          />
+        ) : (
+          <CompanyWhatChanged
+            base={base}
+            lead={lead}
+            user={user}
+            ready={ready}
+            readOnly={readOnly}
+            readOnlyTip={readOnlyTip}
+            refreshKey={refreshKey}
+            qualifying={research.busy}
+            onRequalify={isSales ? undefined : research.onQualify}
+            notify={notify}
           />
         )}
 
