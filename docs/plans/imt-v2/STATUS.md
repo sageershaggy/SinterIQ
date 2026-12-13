@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **3.6 merged into phase-2** at b35a18b. 5.2 passed 905 tests. Scorecard on Today and the project lead list. Sandbox build 7 a6af4a2 verified for all three roles with Manager switcher in the top right.
+
 - **5.2 merged into phase-2** at e157a44. Manager and assigned BDA edit and publish under D13. Prior DNA integration passed 891 tests. Verification running.
 
 - **1.13 merged into phase-2** at d37eed2. Phase 1 passed all 702 tests after merge. Phase 2 uses the existing cost recorder. Sandbox switcher build a6af4a2 pushed after 875 tests passed.
