@@ -68,8 +68,15 @@ export function CampaignPicker({
                   )}
                 </strong>
                 <small>
-                  {campaign.steps.length} message{campaign.steps.length === 1 ? '' : 's'} ·{' '}
-                  {fitBandLabels[campaign.fit_band]}
+                  {campaign.steps.length}{' '}
+                  {campaign.steps.some((step) => step.channel === 'call')
+                    ? campaign.steps.length === 1
+                      ? 'step'
+                      : 'steps'
+                    : campaign.steps.length === 1
+                      ? 'message'
+                      : 'messages'}{' '}
+                  · {fitBandLabels[campaign.fit_band]}
                   {campaign.audience ? ' · ' + campaign.audience : ''}
                 </small>
                 <small className="campaign-first">First: {campaign.steps[0]?.subject}</small>

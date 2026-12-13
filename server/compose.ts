@@ -65,7 +65,7 @@ const sendSchema = z
     attachment_ids: z.array(z.number().int().positive()).max(10).default([]),
     /** The campaign this email starts: it becomes message 1 and the follow-ups are queued. */
     funnel_id: z.number().int().positive().nullable().optional(),
-    followups: z.array(z.string().max(40)).max(2).optional(),
+    followups: z.array(z.string().max(40)).max(3).optional(),
     clear_draft: z.boolean().default(false),
   })
   .strict();

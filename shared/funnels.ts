@@ -1,3 +1,5 @@
+export type FunnelStepChannel = 'email' | 'call';
+
 export interface FunnelStep {
   delay_days: number;
   /**
@@ -5,10 +7,16 @@ export interface FunnelStep {
    * delay elapses. Sequences stay relative to enrollment; this only picks the clock time.
    */
   send_time?: string;
-  subject: string;
+  /** Absent means 'email', so stored email-only funnels keep working. */
+  channel?: FunnelStepChannel;
+  /** Short title for a call task step (3 to 120 characters). */
+  title?: string;
+  /** Optional script hint shown on a call task step (up to 500 characters). */
+  note?: string;
+  subject?: string;
   to?: string;
   /** Plain text. Also the text alternative when the message is designed. */
-  body: string;
+  body?: string;
   /**
    * A message designed with the old block editor. Still delivered as written; the rich-text
    * editor opens it as HTML.
@@ -25,15 +33,23 @@ export interface FunnelStep {
   /** Optional A/B test Variant B allowlisted rich-text HTML override. */
   html_b?: string;
 }
+export function isCallStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
+  return step?.channel === 'call';
+}
 export type FunnelVariant = 'A' | 'B';
-export function stepHasVariantB(step: Pick<FunnelStep, 'subject_b' | 'body_b' | 'html_b'>) {
+export function stepHasVariantB(
+  step: Pick<FunnelStep, 'channel' | 'subject_b' | 'body_b' | 'html_b'>,
+) {
+  if (step.channel === 'call') return false;
   return Boolean(
     (step.subject_b && step.subject_b.trim()) ||
       (step.body_b && step.body_b.trim()) ||
       (step.html_b && step.html_b.trim()),
   );
 }
-export function funnelHasAbTest(steps: Array<Pick<FunnelStep, 'subject_b' | 'body_b' | 'html_b'>>) {
+export function funnelHasAbTest(
+  steps: Array<Pick<FunnelStep, 'channel' | 'subject_b' | 'body_b' | 'html_b'>>,
+) {
   return steps.some(stepHasVariantB);
 }
 import type { EmailBlock } from './types';
@@ -114,8 +130,8 @@ export function suggestCampaign(
 }
 /** Where a funnel's leads are, for the progress strip on the funnels page. */
 export interface FunnelProgress {
-  /** Active sequences by the message they are waiting for: index 0 waits for message 1. */
-  waiting: number[];
+  /** Active sequences by the step they are waiting for: index 0 waits for step 1. */
+  waiting: [number, number, number, number];
   replied: number;
   bounced: number;
   stopped: number;
@@ -148,7 +164,7 @@ export interface FunnelCounts {
    * matched to the lead after it joined (which also counts where the funnel keeps going).
    */
   replied: number;
-  /** Message 2 or 3 was accepted by the mailbox. */
+  /** Any follow-up email after step 1 was accepted by the mailbox. */
   followed_up: number;
   /** Stopped by a bounce, or the recipient's address bounced for this lead after it joined. */
   bounced: number;

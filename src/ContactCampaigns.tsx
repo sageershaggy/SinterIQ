@@ -195,12 +195,15 @@ export function ContactCampaigns({
                   to {contact.email} from this project’s mailbox, with their own name and role.
                 </p>
                 <ol>
-                  {joined.schedule.map((time, index) => (
-                    <li key={index}>
-                      <CalendarClock size={12} aria-hidden="true" />
-                      Message {index + 1} on {when(time)}
-                    </li>
-                  ))}
+                  {joined.schedule.map((time, index) => {
+                    const call = chosen?.steps[index]?.channel === 'call';
+                    return (
+                      <li key={index}>
+                        <CalendarClock size={12} aria-hidden="true" />
+                        {call ? 'Call task' : 'Message ' + (index + 1)} on {when(time)}
+                      </li>
+                    );
+                  })}
                 </ol>
                 {chosen?.stop_on_reply && (
                   <p className="muted">
@@ -241,8 +244,15 @@ export function ContactCampaigns({
                     <span>
                       <strong>{campaign.name}</strong>
                       <small>
-                        {campaign.steps.length} message{campaign.steps.length === 1 ? '' : 's'} ·{' '}
-                        {label(campaign.status)}
+                        {campaign.steps.length}{' '}
+                        {campaign.steps.some((step) => step.channel === 'call')
+                          ? campaign.steps.length === 1
+                            ? 'step'
+                            : 'steps'
+                          : campaign.steps.length === 1
+                            ? 'message'
+                            : 'messages'}{' '}
+                        · {label(campaign.status)}
                         {campaign.steps[0] ? ' · first: ' + campaign.steps[0].subject : ''}
                       </small>
                       {campaign.blocked && (

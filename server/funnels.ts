@@ -52,6 +52,7 @@ import {
   funnelGenerateAngles,
   funnelGreetingStyles,
   funnelHasAbTest,
+  isCallStep,
   stepHasVariantB,
   suggestCampaign,
   type Funnel,
@@ -163,6 +164,8 @@ function assertDesignedSteps(body: unknown) {
   const steps = (body as { steps?: unknown }).steps;
   if (!Array.isArray(steps)) return;
   steps.forEach((step, index) => {
+    if (step && typeof step === 'object' && (step as { channel?: unknown }).channel === 'call')
+      return;
     const blocks = step && typeof step === 'object' ? (step as { blocks?: unknown }).blocks : null;
     if (!Array.isArray(blocks) || !blocks.length) return;
     const { problems } = validateBlocks(blocks);
@@ -186,17 +189,21 @@ export const funnelSchema = z
       .array(
         z
           .object({
+            channel: z.enum(['email', 'call']).default('email'),
             delay_days: z.number().int().min(0).max(90),
             send_time: sendTimeSchema,
+            title: text(120).optional(),
+            note: text(500).optional(),
             to: text(200)
-              .optional()
-              .default('{{contact_email}}')
-              .refine((s) => !/[\r\n]/.test(s), 'Recipient cannot contain line breaks.'),
-            subject: requiredText(200).refine(
-              (s) => !/[\r\n]/.test(s),
-              'Subject cannot contain line breaks.',
-            ),
-            body: text(10000).default(''),
+              .refine((s) => !/[\r\n]/.test(s), 'Recipient cannot contain line breaks.')
+              .optional(),
+            subject: z
+              .string()
+              .max(200)
+              .refine((s) => !/[\r\n]/.test(s), 'Subject cannot contain line breaks.')
+              .transform((s) => s.trim())
+              .optional(),
+            body: text(10000).optional(),
             blocks: blocksSchema.optional(),
             html: z.string().max(maxEmailHtml).optional(),
             attachment_ids: z.array(z.number().int().positive()).max(10).optional(),
@@ -210,18 +217,54 @@ export const funnelSchema = z
             html_b: z.string().max(maxEmailHtml).optional(),
           })
           .strict()
-          .refine(
-            (step) =>
+          .superRefine((step, ctx) => {
+            if (step.channel === 'call') {
+              if (
+                step.subject !== undefined ||
+                step.body !== undefined ||
+                step.html !== undefined ||
+                step.blocks !== undefined ||
+                step.to !== undefined ||
+                step.attachment_ids !== undefined ||
+                step.subject_b !== undefined ||
+                step.body_b !== undefined ||
+                step.html_b !== undefined
+              ) {
+                ctx.addIssue({ code: 'custom', message: 'A call step has no message.' });
+              }
+              if ((step.title || '').trim().length < 3) {
+                ctx.addIssue({
+                  code: 'custom',
+                  path: ['title'],
+                  message: 'Write a short title for the call task (at least 3 characters).',
+                });
+              }
+              return;
+            }
+            if (!step.subject || !step.subject.trim()) {
+              ctx.addIssue({
+                code: 'custom',
+                path: ['subject'],
+                message: 'Write a subject for each email.',
+              });
+            }
+            const hasMessage =
               Boolean(step.blocks?.length) ||
               Boolean(step.html && hasContent(step.html)) ||
-              step.body.trim().length >= 20,
-            'Write the message, or design it with blocks.',
-          ),
+              (step.body || '').trim().length >= 20;
+            if (!hasMessage) {
+              ctx.addIssue({
+                code: 'custom',
+                message: 'Write the message, or design it with blocks.',
+              });
+            }
+          }),
       )
       .min(1)
-      .max(3),
+      .max(4),
   })
   .strict()
+  .refine((f) => f.steps[0]?.channel !== 'call', 'The first step must be an email.')
   .refine(
     (f) => f.steps.slice(1).every((s) => s.delay_days >= 1),
     'Follow-ups must be at least one day apart.',
@@ -271,9 +314,10 @@ const serialize = ({
 });
 /** The body a step shows in the rich-text editor, whichever way it was written. */
 export function stepHtml(step: FunnelStep) {
+  if (isCallStep(step)) return '';
   if (step.html) return step.html;
   if (step.blocks?.length) return blocksToHtml(step.blocks);
-  return textToHtml(step.body);
+  return textToHtml(step.body || '');
 }
 /** Follow-up times chosen when a campaign started from a hand-sent first message. */
 function parseSchedule(value: string): Array<number | null> {
@@ -291,7 +335,7 @@ const generateFunnelInputSchema = z
     service_focus: text(160).default(''),
     audience: text(300).default(''),
     angle: z.enum(funnelGenerateAngles).default('general'),
-    step_count: z.number().int().min(1).max(3).default(3),
+    step_count: z.number().int().min(1).max(4).default(3),
     include_ab_test: z.boolean().default(true),
     greeting_style: z.enum(funnelGreetingStyles).default('named'),
     fit_band: z.enum(['ANY', 'HIGH', 'EMAIL']).default('ANY'),
@@ -311,7 +355,7 @@ const generatedFunnelResponseSchema = z.object({
   name: requiredText(120),
   audience: text(500).default(''),
   notes: text(600).default(''),
-  steps: z.array(generatedStepSchema).min(1).max(3),
+  steps: z.array(generatedStepSchema).min(1).max(4),
 });
 
 const generateFunnelPrompt = [
@@ -420,7 +464,7 @@ export function createFunnels(options: {
     const byFunnel = new Map<number, FunnelProgress>();
     for (const row of rows) {
       const entry = byFunnel.get(row.funnel_id) || {
-        waiting: [0, 0, 0],
+        waiting: [0, 0, 0, 0] as [number, number, number, number],
         replied: 0,
         bounced: 0,
         stopped: 0,
@@ -430,7 +474,7 @@ export function createFunnels(options: {
       };
       entry.total += row.n;
       if (row.status === 'QUEUED' || row.status === 'SENDING')
-        entry.waiting[Math.min(2, Math.max(0, row.next_step))] += row.n;
+        entry.waiting[Math.min(3, Math.max(0, row.next_step))] += row.n;
       else if (row.stop_cause === 'BOUNCED') entry.bounced += row.n;
       else if (['REPLIED', 'INTERESTED', 'CONVERTED'].includes(row.status)) entry.replied += row.n;
       else if (row.status === 'COMPLETED') entry.completed += row.n;
@@ -444,10 +488,10 @@ export function createFunnels(options: {
    * How many of each funnel's sequences reached each stage, decided once per enrollment:
    *
    * - Sent: the delivery ledger holds an accepted message under one of the sequence's own
-   *   delivery keys ('funnel:<enrollment>:<message>', at most three messages), or the sequence
+   *   delivery keys ('funnel:<enrollment>:<step>', up to four steps), or the sequence
    *   was started from the composer (schedule_json is set only by startCampaign, which runs once
    *   its hand-sent first message was accepted). An uncertain delivery does not count.
-   * - Follow-up: message 2 or 3 was accepted.
+   * - Follow-up: any email step after step 0 was accepted.
    * - Opened: a message of the sequence had its image loaded at least once.
    * - Replied: the status says a reply, interest or conversion was recorded (what the progress
    *   strip counts), or a reply from the sequence's own recipient was matched to the lead after
@@ -463,9 +507,10 @@ export function createFunnels(options: {
       .prepare(
         `SELECT e.funnel_id, e.variant,
           e.schedule_json<>'' OR EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
-            AND d.delivery_key IN ('funnel:'||e.id||':0','funnel:'||e.id||':1','funnel:'||e.id||':2')) sent,
+            AND d.delivery_key LIKE 'funnel:'||e.id||':%') sent,
           EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
-            AND d.delivery_key IN ('funnel:'||e.id||':1','funnel:'||e.id||':2')) followed_up,
+            AND d.delivery_key LIKE 'funnel:'||e.id||':%'
+            AND d.delivery_key<>'funnel:'||e.id||':0') followed_up,
           EXISTS (SELECT 1 FROM funnel_message_opens o
             WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened,
           e.status IN ('REPLIED','INTERESTED','CONVERTED') OR EXISTS (SELECT 1 FROM incoming_messages i
@@ -604,6 +649,7 @@ export function createFunnels(options: {
   /** Checks that every file a step names still belongs to the project and fits one message. */
   function assertStepFiles(projectId: number, steps: FunnelStep[]) {
     steps.forEach((step, index) => {
+      if (isCallStep(step)) return;
       const inline = step.html ? fileIds(parseEmailHtml(step.html, { projectId }), projectId) : [];
       const inlineB = step.html_b
         ? fileIds(parseEmailHtml(step.html_b, { projectId }), projectId)
@@ -624,11 +670,23 @@ export function createFunnels(options: {
   }
   /** The stored form: rich text re-sanitized here, and nothing added a step did not have. */
   function storedSteps(projectId: number, steps: z.infer<typeof funnelSchema>['steps']) {
-    const stored = steps.map((step) => {
-      const { html, attachment_ids, blocks, subject_b, body_b, html_b, ...rest } = step;
+    const stored = steps.map((step): FunnelStep => {
+      if (step.channel === 'call') {
+        return {
+          delay_days: step.delay_days,
+          send_time: step.send_time,
+          channel: 'call',
+          title: (step.title || '').trim(),
+          note: (step.note || '').trim(),
+        };
+      }
+      const { html, attachment_ids, blocks, subject_b, body_b, html_b, title: _t, note: _n, channel: _c, ...rest } = step;
       const cleanHtmlB = html_b !== undefined ? sanitizeEmailHtml(html_b, { projectId }) : undefined;
       return {
         ...rest,
+        to: rest.to ?? '{{contact_email}}',
+        subject: rest.subject || '',
+        body: rest.body ?? '',
         ...(blocks ? { blocks } : {}),
         ...(html !== undefined ? { html: sanitizeEmailHtml(html, { projectId }) } : {}),
         ...(attachment_ids?.length ? { attachment_ids: [...new Set(attachment_ids)] } : {}),
@@ -644,13 +702,14 @@ export function createFunnels(options: {
   /** Refuses unfilled placeholder shapes in step templates before merge; {{field}} is allowed. */
   function assertNoStepPlaceholders(projectId: number, steps: FunnelStep[]) {
     steps.forEach((step, index) => {
+      if (isCallStep(step)) return;
       const found = new Set<string>();
       const add = (items: string[]) => items.forEach((item) => found.add(item));
       if (step.to) add(unfilledPlaceholders(step.to));
-      add(unfilledPlaceholders(step.subject));
+      add(unfilledPlaceholders(step.subject || ''));
       if (step.html) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html, { projectId })));
       else if (step.blocks?.length) add(unfilledPlaceholdersInBlocks(step.blocks));
-      else add(unfilledPlaceholders(step.body));
+      else add(unfilledPlaceholders(step.body || ''));
       if (step.subject_b) add(unfilledPlaceholders(step.subject_b));
       if (step.html_b) add(unfilledPlaceholdersInNodes(parseEmailHtml(step.html_b, { projectId })));
       else if (step.body_b) add(unfilledPlaceholders(step.body_b));
@@ -710,7 +769,7 @@ export function createFunnels(options: {
     mode: 'send' | 'preview' | 'check' = 'send',
   ) {
     const context = mergeContext(db, lead, sender);
-    const subject = applyMerge(step.subject, context);
+    const subject = applyMerge(step.subject || '', context);
     const to = step.to ? applyMerge(step.to, context) : null;
     const refuse = (missing: string[]) => {
       if (missing.length)
@@ -802,7 +861,7 @@ export function createFunnels(options: {
         files: attachments([]),
       };
     }
-    const body = applyMerge(step.body, context);
+    const body = applyMerge(step.body || '', context);
     refuse([...new Set([...(to?.missing || []), ...subject.missing, ...body.missing])]);
     if (mode !== 'preview') {
       const placeholders = [
@@ -905,7 +964,7 @@ export function createFunnels(options: {
           .get(lead.id, recipient)
       )
         return lead.name + ' already has an active sequence.';
-      if (funnel.steps.length > 3) return 'This campaign has too many messages.';
+      if (funnel.steps.length > 4) return 'This campaign has too many steps.';
       return '';
     } catch (error) {
       return error instanceof HttpError ? error.message : 'This lead cannot join this campaign.';
@@ -928,7 +987,9 @@ export function createFunnels(options: {
         stop_on_reply: funnel.stop_on_reply,
         skip_weekends: funnel.skip_weekends,
         steps: funnel.steps.map((step) => ({
-          subject: step.subject,
+          channel: isCallStep(step) ? ('call' as const) : ('email' as const),
+          ...(isCallStep(step) ? { title: step.title || '', note: step.note || '' } : {}),
+          subject: step.subject || '',
           html: stepHtml(step),
           delay_days: step.delay_days,
           send_time: step.send_time || '',
@@ -965,19 +1026,21 @@ export function createFunnels(options: {
           '). Send to that address, or choose One-off email.',
       );
     for (const step of funnel.steps.slice(1)) {
+      if (isCallStep(step)) continue;
       const built = compose(step, lead, config, sender, 'check');
       assertCanContact(db, stepRecipient(built, lead.contact_email));
       if (stepHasVariantB(step)) {
         compose(stepForVariant(step, 'B'), lead, config, sender, 'check');
       }
     }
-    const start = Date.now();
+    const start = clock();
     let times: number[];
     if (followups === undefined) {
       times = [];
       let previous = start;
       for (const step of funnel.steps.slice(1)) {
-        previous = scheduleNextSend(previous, step.delay_days, step.send_time, {
+        const sendTime = step.send_time || (isCallStep(step) ? '09:00' : '');
+        previous = scheduleNextSend(previous, step.delay_days, sendTime, {
           skipWeekends: funnel.skip_weekends,
           country: lead.country,
         });
@@ -1010,7 +1073,7 @@ export function createFunnels(options: {
     user: User,
     mailboxId: number | null = null,
   ) {
-    const next = plan.schedule[1] ?? Date.now();
+    const next = plan.schedule[1] ?? clock();
     const done = plan.funnel.steps.length <= 1;
     db.transaction(() => {
       const variant = nextVariant(project.id, plan.funnel);
@@ -1072,7 +1135,9 @@ export function createFunnels(options: {
         stop_on_reply: funnel.stop_on_reply,
         skip_weekends: funnel.skip_weekends,
         steps: funnel.steps.map((step) => ({
-          subject: step.subject,
+          channel: isCallStep(step) ? ('call' as const) : ('email' as const),
+          ...(isCallStep(step) ? { title: step.title || '', note: step.note || '' } : {}),
+          subject: step.subject || '',
           html: stepHtml(step),
           delay_days: step.delay_days,
           send_time: step.send_time || '',
@@ -1110,9 +1175,10 @@ export function createFunnels(options: {
         accountId: user.id,
         accountRole: user.role,
         kind: 'outreach',
-        nowMs: Date.now(),
+        nowMs: clock(),
       });
       funnel.steps.forEach((step, index) => {
+        if (isCallStep(step)) return;
         const built = compose(step, person, config, config.from_name || user.name, 'check');
         if (stepRecipient(built, recipient) !== recipient)
           throw new HttpError(
@@ -1127,9 +1193,10 @@ export function createFunnels(options: {
       });
       // When each message is due, the way delivery will schedule it if nothing is held up.
       const schedule: number[] = [];
-      let previous = Date.now();
+      let previous = clock();
       for (const step of funnel.steps) {
-        previous = scheduleNextSend(previous, step.delay_days, step.send_time, {
+        const sendTime = step.send_time || (isCallStep(step) ? '09:00' : '');
+        previous = scheduleNextSend(previous, step.delay_days, sendTime, {
           skipWeekends: funnel.skip_weekends,
           country: lead.country,
         });
@@ -1268,8 +1335,8 @@ export function createFunnels(options: {
       if (!parsed.success)
         throw new HttpError(502, 'The AI returned an unusable funnel draft. Nothing was changed.');
 
-      const defaultDelays = [0, 3, 7];
-      const defaultTimes = ['09:30', '10:15', '11:00'];
+      const defaultDelays = [0, 3, 7, 14];
+      const defaultTimes = ['09:30', '10:15', '11:00', '09:30'];
       const cleanSubject = (value: string) => value.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
       const checkTokens = (textVal: string) => {
         for (const token of mergeFieldsIn(textVal)) {
@@ -1304,6 +1371,7 @@ export function createFunnels(options: {
             : defaultTimes[idx];
 
         const step: FunnelStep = {
+          channel: 'email',
           delay_days,
           send_time,
           to: '{{contact_email}}',
@@ -1354,7 +1422,7 @@ export function createFunnels(options: {
             ...funnel,
             counts: reached.get(funnel.id) || emptyCounts,
             progress: where.get(funnel.id) || {
-              waiting: [0, 0, 0],
+              waiting: [0, 0, 0, 0],
               replied: 0,
               bounced: 0,
               stopped: 0,
@@ -1526,7 +1594,7 @@ export function createFunnels(options: {
             accountId: req.user.id,
             accountRole: req.user.role,
             kind: 'outreach',
-            nowMs: Date.now(),
+            nowMs: clock(),
           });
           // The primary contact joins a campaign once per lead; a researched contact already
           // enrolled at the same address counts as that too.
@@ -1557,6 +1625,7 @@ export function createFunnels(options: {
             );
           const stepRecipients = new Set<string>();
           for (const step of f.steps) {
+            if (isCallStep(step)) continue;
             const built = compose(step, lead, config, config.from_name || req.user.name, 'check');
             const stepTo = stepRecipient(built, lead.contact_email);
             assertCanContact(db, stepTo);
@@ -1599,7 +1668,7 @@ export function createFunnels(options: {
             p.active_version,
             req.user.id,
             req.user.name,
-            scheduleNextSend(Date.now(), f.steps[0].delay_days, f.steps[0].send_time, {
+            scheduleNextSend(clock(), f.steps[0].delay_days, f.steps[0].send_time, {
               skipWeekends: f.skip_weekends,
               country: lead.country,
             }),
@@ -1627,12 +1696,14 @@ export function createFunnels(options: {
       const input = z
         .object({
           lead_id: z.number().int().positive(),
-          step: z.number().int().min(0).max(2),
+          step: z.number().int().min(0).max(3),
           variant: z.enum(['A', 'B']).default('A'),
         })
         .strict()
         .parse(req.body);
       if (!f.steps[input.step]) throw new HttpError(400, 'Message not found.');
+      if (isCallStep(f.steps[input.step]))
+        throw new HttpError(400, 'This step is a call task. There is nothing to preview.');
       const lead = eligible(p, input.lead_id);
       const { config } = tryPickMailboxForPreview(db, secrets, {
         projectId: p.id,
@@ -1640,7 +1711,7 @@ export function createFunnels(options: {
         accountId: req.user.id,
         accountRole: req.user.role,
         kind: 'outreach',
-        nowMs: Date.now(),
+        nowMs: clock(),
       });
       const step = stepForVariant(f.steps[input.step], input.variant);
       const built = compose(step, lead, config, config.from_name || req.user.name, 'preview');
@@ -1674,16 +1745,159 @@ export function createFunnels(options: {
   }
 
   let running = false;
+  function verifyJob(job: Job, expectedStatus: 'QUEUED' | 'SENDING') {
+    const account = db
+      .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
+      .get(job.account_id) as User | undefined;
+    if (!account) throw new HttpError(409, 'The enrolling account is inactive.');
+    if (account.role === 'sales')
+      throw new HttpError(
+        409,
+        'The person who started this sequence can no longer send outreach.',
+      );
+    const p = getProject(db, job.project_id, account);
+    const f = getFunnel(p.id, job.funnel_id);
+    const current = db
+      .prepare('SELECT status FROM funnel_enrollments WHERE id=? AND project_id=?')
+      .get(job.id, p.id) as { status: string } | undefined;
+    if (!current || f.status !== 'ACTIVE' || current.status !== expectedStatus)
+      throw new HttpError(409, 'The sequence was paused or stopped.');
+    // With stop-on-reply turned off, a reply keeps the sequence going. Every other
+    // recorded response, an opt-out or a bounce still stops it.
+    const lead = eligible(p, job.lead_id, {
+      allowReplied: !f.stop_on_reply,
+      allowBounced: job.contact_id !== null,
+    });
+    const changed = () =>
+      new HttpError(
+        409,
+        'Lead, recipient or training changed after enrollment. Review this lead before contacting again.',
+      );
+    if (lead.revision !== job.lead_revision || p.active_version !== job.training_version)
+      throw changed();
+    if (job.contact_id !== null) {
+      // A contact's sequence is checked against that person's own row, and only that
+      // row: whatever happened to them, it stops rather than mailing the primary contact.
+      const contact = readContact(db, p.id, lead.id, job.contact_id);
+      if (!contact)
+        throw new SequenceStop(
+          'CONTACT_ERASED',
+          'The person this sequence was for was erased from the lead, so it stopped. It is never sent to anyone else instead.',
+        );
+      if (contactKey(contact.email) !== job.recipient)
+        throw new SequenceStop(
+          'CONTACT_CHANGED',
+          'This person’s email address changed after they joined, so the sequence stopped. Add them again to use the new address.',
+        );
+      return { account, f, lead: addressedTo(lead, contact) };
+    }
+    if (recipientKey(lead.contact_email) !== job.recipient) throw changed();
+    return { account, f, lead };
+  }
+  function processDueCallTasks(time: number) {
+    const dueCalls = db
+      .prepare(
+        `SELECT e.* FROM funnel_enrollments e
+         JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
+         WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
+           AND json_extract(f.steps_json, '$[' || e.next_step || '].channel')='call'
+         ORDER BY e.next_send_at, e.id
+         LIMIT 50`,
+      )
+      .all(time) as Job[];
+    for (const callJob of dueCalls) {
+      db.transaction(() => {
+        const current = db
+          .prepare('SELECT status FROM funnel_enrollments WHERE id=? AND project_id=?')
+          .get(callJob.id, callJob.project_id) as { status: string } | undefined;
+        if (!current || current.status !== 'QUEUED') return;
+        const funnelRow = db
+          .prepare('SELECT status FROM funnels WHERE id=? AND project_id=?')
+          .get(callJob.funnel_id, callJob.project_id) as { status: string } | undefined;
+        if (!funnelRow || funnelRow.status !== 'ACTIVE') return;
+        try {
+          const { f, lead } = verifyJob(callJob, 'QUEUED');
+          const step = f.steps[callJob.next_step];
+          if (!step || !isCallStep(step)) return;
+          const assigneeId = lead.assigned_to ?? callJob.account_id;
+          db.prepare(
+            `INSERT OR IGNORE INTO sequence_tasks
+              (project_id,lead_id,enrollment_id,funnel_id,step,kind,title,note,assignee_id,due_at,status,created_at)
+             VALUES (?,?,?,?,?,'CALL',?,?,?,?,'OPEN',?)`,
+          ).run(
+            callJob.project_id,
+            callJob.lead_id,
+            callJob.id,
+            callJob.funnel_id,
+            callJob.next_step,
+            (step.title || '').trim() || 'Call',
+            (step.note || '').trim(),
+            assigneeId,
+            time,
+            now(),
+          );
+          const next = callJob.next_step + 1;
+          const nextStep = f.steps[next];
+          const chosen = parseSchedule(callJob.schedule_json)[next];
+          const nextSendAt =
+            chosen ??
+            (nextStep
+              ? scheduleNextSend(
+                  Math.max(time, clock()),
+                  nextStep.delay_days,
+                  nextStep.send_time || (isCallStep(nextStep) ? '09:00' : ''),
+                  { skipWeekends: f.skip_weekends, country: lead.country },
+                )
+              : Math.max(time, clock()));
+          db.prepare(
+            `UPDATE funnel_enrollments SET next_step=?,status=?,next_send_at=?,updated_at=?
+             WHERE id=? AND project_id=? AND status='QUEUED'`,
+          ).run(
+            next,
+            next === f.steps.length ? 'COMPLETED' : 'QUEUED',
+            nextSendAt,
+            now(),
+            callJob.id,
+            callJob.project_id,
+          );
+        } catch (error) {
+          if (error instanceof SequenceStop) {
+            db.prepare(
+              `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=?,reason=?,updated_at=?
+               WHERE id=? AND project_id=? AND status='QUEUED'`,
+            ).run(error.stopCause, error.message, now(), callJob.id, callJob.project_id);
+            return;
+          }
+          const reason =
+            error instanceof HttpError
+              ? error.message
+              : 'Call task failed; inspect this lead before retrying.';
+          if (!(error instanceof HttpError)) {
+            console.error(
+              '[mail] Unexpected call-task error for enrollment ' + callJob.id + ':',
+              error,
+            );
+          }
+          db.prepare(
+            `UPDATE funnel_enrollments SET status='BLOCKED',reason=?,updated_at=?
+             WHERE id=? AND project_id=? AND status='QUEUED'`,
+          ).run(reason, now(), callJob.id, callJob.project_id);
+        }
+      })();
+    }
+  }
   async function tick(time = clock()) {
     if (running) return;
     running = true;
     try {
       outreach.recover();
+      db.prepare(
+        `UPDATE funnel_enrollments SET status='BLOCKED',reason='Delivery interrupted; inspect email history before contacting again.',updated_at=?
+        WHERE status='SENDING' AND updated_at<?`,
+      ).run(now(), new Date(clock() - 10 * 60_000).toISOString());
+      // Process due call steps before email selection without consuming the per-minute email slot.
+      processDueCallTasks(time);
       const job = db.transaction(() => {
-        db.prepare(
-          `UPDATE funnel_enrollments SET status='BLOCKED',reason='Delivery interrupted; inspect email history before contacting again.',updated_at=?
-          WHERE status='SENDING' AND updated_at<?`,
-        ).run(now(), new Date(clock() - 10 * 60_000).toISOString());
         // Across processes/restarts: one send a minute across the workspace, while the per-project
         // key still spaces each project's own sends even if the previous send failed.
         const slotKey = (projectId: number) => 'funnel_last_tick:' + projectId;
@@ -1695,6 +1909,7 @@ export function createFunnels(options: {
             `SELECT DISTINCT e.project_id FROM funnel_enrollments e
             JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
+            AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')<>'call'
             AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
               AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''
               AND NOT (m.imap_enabled=1 AND m.imap_last_error<>''))`,
@@ -1713,6 +1928,7 @@ export function createFunnels(options: {
           .prepare(
             `SELECT e.* FROM funnel_enrollments e JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
+            AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')<>'call'
             AND e.project_id IN (${ready.map(() => '?').join(',')})
           ORDER BY e.next_send_at,e.id LIMIT 200`,
           )
@@ -1775,55 +1991,7 @@ export function createFunnels(options: {
       })();
       if (!job) return;
       try {
-        const verify = () => {
-          const account = db
-            .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
-            .get(job.account_id) as User | undefined;
-          if (!account) throw new HttpError(409, 'The enrolling account is inactive.');
-          if (account.role === 'sales')
-            throw new HttpError(
-              409,
-              'The person who started this sequence can no longer send outreach.',
-            );
-          const p = getProject(db, job.project_id, account);
-          const f = getFunnel(p.id, job.funnel_id);
-          const current = db
-            .prepare('SELECT status FROM funnel_enrollments WHERE id=? AND project_id=?')
-            .get(job.id, p.id) as { status: string };
-          if (f.status !== 'ACTIVE' || current.status !== 'SENDING')
-            throw new HttpError(409, 'The sequence was paused or stopped.');
-          // With stop-on-reply turned off, a reply keeps the sequence going. Every other
-          // recorded response, an opt-out or a bounce still stops it.
-          const lead = eligible(p, job.lead_id, {
-            allowReplied: !f.stop_on_reply,
-            allowBounced: job.contact_id !== null,
-          });
-          const changed = () =>
-            new HttpError(
-              409,
-              'Lead, recipient or training changed after enrollment. Review this lead before contacting again.',
-            );
-          if (lead.revision !== job.lead_revision || p.active_version !== job.training_version)
-            throw changed();
-          if (job.contact_id !== null) {
-            // A contact's sequence is checked against that person's own row, and only that
-            // row: whatever happened to them, it stops rather than mailing the primary contact.
-            const contact = readContact(db, p.id, lead.id, job.contact_id);
-            if (!contact)
-              throw new SequenceStop(
-                'CONTACT_ERASED',
-                'The person this sequence was for was erased from the lead, so it stopped. It is never sent to anyone else instead.',
-              );
-            if (contactKey(contact.email) !== job.recipient)
-              throw new SequenceStop(
-                'CONTACT_CHANGED',
-                'This person’s email address changed after they joined, so the sequence stopped. Add them again to use the new address.',
-              );
-            return { account, f, lead: addressedTo(lead, contact) };
-          }
-          if (recipientKey(lead.contact_email) !== job.recipient) throw changed();
-          return { account, f, lead };
-        };
+        const verify = () => verifyJob(job, 'SENDING');
         const { account, f, lead } = verify();
         const picked = pickMailbox(db, secrets, {
           projectId: job.project_id,
@@ -1905,6 +2073,7 @@ export function createFunnels(options: {
           throw error;
         }
         const next = job.next_step + 1;
+        const nextStep = f.steps[next];
         // A time the author picked for this follow-up wins over the funnel's own delay.
         const chosen = parseSchedule(job.schedule_json)[next];
         db.prepare(
@@ -1916,8 +2085,8 @@ export function createFunnels(options: {
           chosen ??
             scheduleNextSend(
               Math.max(time, clock()),
-              f.steps[next]?.delay_days || 0,
-              f.steps[next]?.send_time,
+              nextStep?.delay_days || 0,
+              nextStep ? nextStep.send_time || (isCallStep(nextStep) ? '09:00' : '') : '',
               { skipWeekends: f.skip_weekends, country: lead.country },
             ),
           picked.mailbox_id,

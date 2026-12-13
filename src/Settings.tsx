@@ -25,6 +25,7 @@ import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
 import { ImtListsSettings } from './ImtListsSettings';
 import { QualifySettings } from './QualifySettings';
+import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
@@ -514,6 +515,7 @@ export default function Settings({
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
+          {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}

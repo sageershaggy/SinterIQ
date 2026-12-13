@@ -534,7 +534,7 @@ test('activation validates setup, funnel edits use revisions, and enrollment is 
     await f.mailbox();
     const invalid = await f.req('post', f.base + '/funnels', {
       name: 'Too many',
-      steps: [...steps, steps[0]],
+      steps: [...steps, { ...steps[1], delay_days: 7 }, { ...steps[2], delay_days: 10 }],
     });
     assert.equal(invalid.status, 400);
     assert.equal(
@@ -1482,7 +1482,7 @@ test('funnel counts follow each sequence once through sent, opened, replied, fol
     assert.equal(report.progress!.total, 5);
     assert.equal(report.progress!.bounced, 1);
     assert.equal(report.progress!.replied, 1);
-    assert.deepEqual(report.progress!.waiting, [1, 1, 1]);
+    assert.deepEqual(report.progress!.waiting, [1, 1, 1, 0]);
   } finally {
     f.dispose();
   }
@@ -1540,7 +1540,7 @@ test('a reply still counts on a funnel that keeps going, and so does a bounce re
     const keeping = await listed(f, keeps);
     assert.equal(keeping.counts!.replied, 1);
     assert.equal(keeping.counts!.reply_rate, 1);
-    assert.deepEqual(keeping.progress!.waiting, [0, 1, 0]);
+    assert.deepEqual(keeping.progress!.waiting, [0, 1, 0, 0]);
     // A one-message sequence is finished; a delivery report arriving afterwards has nothing
     // left to stop, and the funnel still counts the bounce.
     assert.equal((await f.queue(once))[0].status, 'COMPLETED');

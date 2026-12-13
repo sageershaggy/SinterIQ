@@ -75,6 +75,7 @@ import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip, BrandPanel } from './BrandPanel';
+import { ContactPlan } from './ContactPlan';
 import { LaneChannelChips } from './LaneChannelChips';
 import { CheckCompany, ContactLockedCard } from './CheckCompany';
 import { FlowLine } from './FlowLine';
@@ -2166,6 +2167,7 @@ function LeadDetail({
                       }}
                     />
                   </div>
+                  <ContactPlan base={base} lead={lead} refresh={refresh} />
                   <CompanyOverview
                     base={base}
                     lead={lead}

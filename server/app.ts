@@ -18,6 +18,7 @@ import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import { installMailboxes } from './mailboxes';
 import { installSendingPolicy } from './sending-policy';
+import { installContactRhythm } from './contact-rhythm';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -697,6 +698,7 @@ export function createApp(options: {
   );
   mailbox.install(app);
   installCalls(app, db, getProject);
+  installContactRhythm(app, { db, getProject });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   installCampaigns(app, { db, secrets, getProject, getLead, assertAssignee, origin });

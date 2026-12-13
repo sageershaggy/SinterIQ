@@ -8,6 +8,7 @@ import {
   Mail,
   Monitor,
   Paperclip,
+  Phone,
   RotateCcw,
   Smartphone,
   Sparkles,
@@ -549,16 +550,21 @@ export function EmailComposer({
                 {sent.campaign.followups.length
                   ? 'Follow-ups: ' +
                     sent.campaign.followups
-                      .map(
-                        (value, index) =>
-                          'message ' +
+                      .map((value, index) => {
+                        const kind =
+                          campaign?.steps[index + 1]?.channel === 'call' ? 'call task' : 'email';
+                        return (
+                          'step ' +
                           (index + 2) +
-                          ' on ' +
+                          ' (' +
+                          kind +
+                          ') on ' +
                           new Date(value).toLocaleString([], {
                             dateStyle: 'medium',
                             timeStyle: 'short',
-                          }),
-                      )
+                          })
+                        );
+                      })
                       .join(', ') +
                     '.'
                   : 'This campaign has no follow-ups.'}{' '}
@@ -936,42 +942,53 @@ export function EmailComposer({
           </div>
           {campaign.steps.length > 1 ? (
             <ol className="compose-followup-list">
-              {campaign.steps.slice(1).map((step, index) => (
-                <li key={index}>
-                  <span>
-                    <strong>Message {index + 2}</strong>
-                    <small>{step.subject}</small>
-                  </span>
-                  <label>
-                    Date
-                    <input
-                      type="date"
-                      value={followups[index]?.date || ''}
-                      onChange={(e) =>
-                        setFollowups((list) =>
-                          list.map((item, n) =>
-                            n === index ? { ...item, date: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    Time
-                    <input
-                      type="time"
-                      value={followups[index]?.time || ''}
-                      onChange={(e) =>
-                        setFollowups((list) =>
-                          list.map((item, n) =>
-                            n === index ? { ...item, time: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                </li>
-              ))}
+              {campaign.steps.slice(1).map((step, index) => {
+                const call = step.channel === 'call';
+                return (
+                  <li key={index}>
+                    <span>
+                      <strong>
+                        {call ? (
+                          <>
+                            <Phone size={12} aria-hidden="true" /> Step {index + 2} · Call
+                          </>
+                        ) : (
+                          'Step ' + (index + 2) + ' · Email'
+                        )}
+                      </strong>
+                      <small>{call ? step.title || 'Call task' : step.subject}</small>
+                    </span>
+                    <label>
+                      Date
+                      <input
+                        type="date"
+                        value={followups[index]?.date || ''}
+                        onChange={(e) =>
+                          setFollowups((list) =>
+                            list.map((item, n) =>
+                              n === index ? { ...item, date: e.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      Time
+                      <input
+                        type="time"
+                        value={followups[index]?.time || ''}
+                        onChange={(e) =>
+                          setFollowups((list) =>
+                            list.map((item, n) =>
+                              n === index ? { ...item, time: e.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <p className="muted">This campaign has a single message, so nothing follows.</p>
