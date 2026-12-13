@@ -32,6 +32,7 @@ export function intakeLabel(lead: Pick<Lead, 'intake_channel' | 'intake_detail' 
   if (lead.created_via === 'extension') return 'Chrome capture';
   if (lead.created_via === 'discovery') return 'Found online';
   if (lead.created_via === 'manual') return 'Added by hand';
+  if (lead.created_via === 'campaign') return 'Campaign';
   return '';
 }
 

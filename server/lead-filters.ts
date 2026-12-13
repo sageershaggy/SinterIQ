@@ -11,6 +11,7 @@ import {
   AI_SAID_QUALIFIED,
   ASSIGNED_TO_ANYONE,
   ASSIGNED_TO_ME,
+  CREATED_BY_CAMPAIGN,
   UNASSIGNED,
   UTC_TIME_ZONE,
   calendarDayPartsInTimeZone,
@@ -87,7 +88,7 @@ export const leadFacetShape = {
   country: many(text(120)),
   city: many(text(120)),
   assignee: many(z.string().regex(/^(none|me|any|[1-9]\d{0,9})$/, 'Unknown assignee.')),
-  creator: many(z.string().regex(/^(none|me|[1-9]\d{0,9})$/, 'Unknown creator.')),
+  creator: many(z.string().regex(/^(none|me|campaign|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(stageFilterSchema),
   email_status: many(z.enum(emailStatuses)),
   research: many(z.enum(researchStatuses)),
@@ -347,7 +348,7 @@ export function facetWhere(
     where += anyOf(parts);
   }
   if (input.creator.length) {
-    const words = [UNASSIGNED, ASSIGNED_TO_ME];
+    const words = [UNASSIGNED, ASSIGNED_TO_ME, CREATED_BY_CAMPAIGN];
     const ids = input.creator.filter((value) => !words.includes(value)).map(Number);
     if (input.creator.includes(ASSIGNED_TO_ME)) {
       if (!Number.isSafeInteger(context.viewerId)) throw new Error('No viewer for "me".');
@@ -358,7 +359,12 @@ export function facetWhere(
       parts.push('l.created_by IN (' + ids.map(() => '?').join(',') + ')');
       params.push(...ids);
     }
-    if (input.creator.includes(UNASSIGNED)) parts.push('l.created_by IS NULL');
+    if (input.creator.includes(UNASSIGNED)) {
+      parts.push("(l.created_by IS NULL AND (l.created_via IS NULL OR l.created_via <> 'campaign'))");
+    }
+    if (input.creator.includes(CREATED_BY_CAMPAIGN)) {
+      parts.push("l.created_via = 'campaign'");
+    }
     where += anyOf(parts);
   }
   if (input.lead_status.length) where += oneOf(leadStatusSql, input.lead_status);
@@ -490,7 +496,18 @@ export function installLeadFilters(
       .all(...params) as LeadFacetOptions['creator'];
     const untracked = (
       db
-        .prepare('SELECT COUNT(*) n FROM leads l WHERE ' + where + ' AND l.created_by IS NULL')
+        .prepare(
+          'SELECT COUNT(*) n FROM leads l WHERE ' +
+            where +
+            " AND l.created_by IS NULL AND (l.created_via IS NULL OR l.created_via <> 'campaign')",
+        )
+        .get(...params) as { n: number }
+    ).n;
+    const campaignCreated = (
+      db
+        .prepare(
+          'SELECT COUNT(*) n FROM leads l WHERE ' + where + " AND l.created_via = 'campaign'",
+        )
         .get(...params) as { n: number }
     ).n;
     // Every category the training names is offered, at nought too: "no lead fits App development
@@ -520,6 +537,9 @@ export function installLeadFilters(
       assignee: [{ value: UNASSIGNED, label: 'Unassigned', count: unassigned }, ...assigned],
       creator: [
         ...(untracked ? [{ value: UNASSIGNED, label: 'Before tracking', count: untracked }] : []),
+        ...(campaignCreated
+          ? [{ value: CREATED_BY_CAMPAIGN, label: 'Campaign form', count: campaignCreated }]
+          : []),
         ...creators,
       ],
       service_fit: publishedCategories(db, project).map((value) => ({
