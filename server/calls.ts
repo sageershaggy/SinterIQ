@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
+import { advanceStage } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, calendarDay, positiveId, text } from './validation';
 import {
@@ -61,6 +62,7 @@ export function recordCall(
       lead.id,
       project.id,
     );
+    advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'CONTACTED' });
     if (decisiveCallOutcomes.has(input.outcome)) {
       const stopReason =
         'Stopped automatically after call outcome: ' + callOutcomeLabels[input.outcome] + '.';

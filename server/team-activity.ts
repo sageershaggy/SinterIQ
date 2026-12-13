@@ -1,11 +1,11 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
-import { pipelineStatusSql } from './crm';
+import { stageSql } from './stages';
 import type { DB } from './database';
 import { joinedQualificationStateSql, tzSchema } from './lead-filters';
 import { calendarDay, HttpError, positiveId } from './validation';
-import { pipelineStatusLabels, pipelineStatuses } from '../shared/crm';
+import { stageLabels, stages } from '../shared/stages';
 import { csvCell } from '../shared/csv';
 import {
   UTC_TIME_ZONE,
@@ -50,7 +50,7 @@ function resolveRange(input: z.infer<typeof querySchema>, nowMs = Date.now()) {
 }
 
 function emptyOwnedByStatus(): Record<string, number> {
-  return Object.fromEntries(pipelineStatuses.map((status) => [status, 0]));
+  return Object.fromEntries(stages.map((stage) => [stage, 0]));
 }
 
 /**
@@ -167,25 +167,24 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     target.captures.refused = item.refused;
   }
 
-  // 3. Currently owned leads and pipeline status breakdown (current, NOT ranged).
+  // 3. Currently owned leads and stage breakdown (current, NOT ranged).
   const ownedStatusRows = db
     .prepare(
       `SELECT l.assigned_to AS account_id,
-        ${pipelineStatusSql} AS pipeline_status,
+        ${stageSql} AS stage,
         COUNT(*) AS n
       FROM leads l
       WHERE l.assigned_to IS NOT NULL
         AND l.archived_at IS NULL
         AND (? IS NULL OR l.project_id = ?)
-      GROUP BY l.assigned_to, pipeline_status`,
+      GROUP BY l.assigned_to, stage`,
     )
-    .all(projectId, projectId) as Array<{ account_id: number; pipeline_status: string; n: number }>;
+    .all(projectId, projectId) as Array<{ account_id: number; stage: string; n: number }>;
   for (const item of ownedStatusRows) {
     const target = byId.get(item.account_id);
     if (!target) continue;
     target.owned += item.n;
-    target.owned_by_status[item.pipeline_status] =
-      (target.owned_by_status[item.pipeline_status] ?? 0) + item.n;
+    target.owned_by_status[item.stage] = (target.owned_by_status[item.stage] ?? 0) + item.n;
   }
 
   // 4. Qualification breakdown of currently owned leads (current, NOT ranged).
@@ -261,12 +260,14 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     if (target) target.emails_sent += item.n;
   }
 
-  // 7. Pipeline status changes (ranged), attributed by lead_status_events.created_by_id.
+  // 7. Stage changes by a person (ranged): system and migration rows have no person.
   const statusChangeRows = db
     .prepare(
       `SELECT s.created_by_id AS account_id, COUNT(*) AS n
       FROM lead_status_events s
-      WHERE (? IS NULL OR s.project_id = ?)
+      WHERE s.cause = 'person'
+        AND s.created_by_id IS NOT NULL
+        AND (? IS NULL OR s.project_id = ?)
         AND (? IS NULL OR julianday(s.created_at) >= julianday(?))
         AND (? IS NULL OR julianday(s.created_at) < julianday(?))
       GROUP BY s.created_by_id`,
@@ -299,7 +300,7 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
     'Captures (Duplicate)',
     'Captures (Refused)',
     'Owned',
-    ...pipelineStatuses.map((status) => 'Owned (' + pipelineStatusLabels[status] + ')'),
+    ...stages.map((stage) => 'Owned (' + stageLabels[stage] + ')'),
     'Qualified',
     'Needs review',
     'Not a target',
@@ -322,7 +323,7 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
       row.captures.duplicate,
       row.captures.refused,
       row.owned,
-      ...pipelineStatuses.map((status) => row.owned_by_status[status] ?? 0),
+      ...stages.map((stage) => row.owned_by_status[stage] ?? 0),
       row.qualification.QUALIFIED,
       row.qualification.NEEDS_REVIEW,
       row.qualification.NOT_TARGET,

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
+import { advanceStage } from './stages';
 import { assertAddress, RecipientRejected, type Send, type SmtpConfig } from './email';
 import { HttpError } from './validation';
 import { notifyLead } from './workspace';
@@ -319,6 +320,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         `UPDATE leads SET outreach_status=CASE WHEN outreach_status='NOT_CONTACTED' THEN 'CONTACTED' ELSE outreach_status END
         WHERE id=? AND project_id=?`,
       ).run(options.leadId, options.projectId);
+      advanceStage(db, { projectId: options.projectId, leadId: options.leadId, to: 'CONTACTED' });
       audit(
         db,
         options.projectId,

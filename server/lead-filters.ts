@@ -3,7 +3,8 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import type { DB } from './database';
 import { HttpError, positiveId, requiredText, text } from './validation';
-import { pipelineStatusSql } from './crm';
+import { stageSql } from './stages';
+import { normalizeStageParam, stages, type Stage } from '../shared/stages';
 import {
   quickFilters,
   AI_QUALIFIED,
@@ -21,7 +22,6 @@ import {
   fitScoreBands,
   fitScoreValues,
   leadSortValues,
-  leadStatuses,
   nextStepFilters,
   parseTimeZone,
   qualificationFilters,
@@ -69,6 +69,15 @@ export const tzSchema = z
     return parsed;
   });
 
+const stageFilterSchema = z.string().transform((value, ctx): Stage => {
+  const mapped = normalizeStageParam(value);
+  if (!mapped) {
+    ctx.addIssue({ code: 'custom', message: 'Unknown stage.' });
+    return z.NEVER;
+  }
+  return mapped;
+});
+
 export const leadFacetShape = {
   qualification: many(z.enum(qualificationFilters)),
   score: many(z.enum(fitScoreValues)),
@@ -79,7 +88,7 @@ export const leadFacetShape = {
   city: many(text(120)),
   assignee: many(z.string().regex(/^(none|me|any|[1-9]\d{0,9})$/, 'Unknown assignee.')),
   creator: many(z.string().regex(/^(none|me|[1-9]\d{0,9})$/, 'Unknown creator.')),
-  lead_status: many(z.enum(leadStatuses)),
+  lead_status: many(stageFilterSchema),
   email_status: many(z.enum(emailStatuses)),
   research: many(z.enum(researchStatuses)),
   service_fit: many(requiredText(80)),
@@ -182,8 +191,8 @@ export function aiSaidQualifiedSql(project: Project) {
     " AND json_extract(q.result_json,'$.decision')='QUALIFIED'))"
   );
 }
-/** Lead status: the manual CRM status, New until someone moves it (server/crm.ts). */
-export const leadStatusSql = pipelineStatusSql;
+/** Stage: the one stage people see and filter on (server/stages.ts). */
+export const leadStatusSql = stageSql;
 /** Email status: the outreach status the mail and funnel code maintains. */
 export const emailStatusSql = 'l.outreach_status';
 /** Analysed by AI, or has at least one value filled in from its own website. */
@@ -495,6 +504,15 @@ export function installLeadFilters(
           " GROUP BY json_extract(f.value,'$.category') COLLATE NOCASE",
       )
       .all(...params) as Array<{ value: string; count: number }>;
+    const stageCounts = db
+      .prepare(
+        'SELECT ' +
+          stageSql +
+          ' value,COUNT(*) count FROM leads l WHERE ' +
+          where +
+          ' GROUP BY value',
+      )
+      .all(...params) as Array<{ value: string; count: number }>;
     const body: LeadFacetOptions = {
       industry: values('industry'),
       country: values('country'),
@@ -508,6 +526,10 @@ export function installLeadFilters(
         value,
         count:
           rated.find((row) => String(row.value).toLowerCase() === value.toLowerCase())?.count ?? 0,
+      })),
+      stage: stages.map((value) => ({
+        value,
+        count: stageCounts.find((row) => row.value === value)?.count ?? 0,
       })),
     };
     res.json(body);

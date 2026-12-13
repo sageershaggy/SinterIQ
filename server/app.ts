@@ -74,6 +74,8 @@ import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
+import { advanceStage, currentStage, markNotAFit, markQualified, stageSql } from './stages';
+import { settledStages } from '../shared/stages';
 import {
   acceptSignal,
   bulkSignalsAction,
@@ -1418,7 +1420,9 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,' +
+        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
+          stageSql +
+          ') stage,' +
           quickSummarySql +
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -1661,7 +1665,9 @@ export function createApp(options: {
     const { where, params } = filter;
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
+        'SELECT l.*,a.name assigned_to_name,(' +
+          stageSql +
+          ') stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
           ' ORDER BY ' +
           leadOrder(input.sort),
@@ -1692,6 +1698,7 @@ export function createApp(options: {
           'direct_phone',
           'linkedin_url',
           'contact_source',
+          'stage',
           'decision',
           'score',
           'service_fit',
@@ -1807,6 +1814,7 @@ export function createApp(options: {
             person.phone,
             person.profile_url,
             person.source_kind,
+            row.stage || 'NEW',
             row.status,
             row.score,
             serviceFitText,
@@ -1840,6 +1848,7 @@ export function createApp(options: {
         'industry',
         'employee_count',
         'assigned_to',
+        'stage',
         'calls_logged',
         'last_call_outcome',
         'last_call_notes',
@@ -1912,6 +1921,7 @@ export function createApp(options: {
           titleCase(row.industry),
           row.employee_count,
           row.assigned_to_name || '',
+          row.stage || 'NEW',
           calls.total,
           calls.last?.outcome || '',
           calls.last?.notes || '',
@@ -2504,6 +2514,16 @@ export function createApp(options: {
       db.prepare(
         'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
       ).run(input.decision, now(), lead.id, project.id);
+      if (input.decision === 'QUALIFIED') {
+        markQualified(db, { projectId: project.id, leadId: lead.id, user: req.user });
+      } else if (input.decision === 'NOT_A_TARGET') {
+        markNotAFit(db, {
+          projectId: project.id,
+          leadId: lead.id,
+          user: req.user,
+          reason: input.notes,
+        });
+      }
       audit(db, project.id, req.user.name, 'lead.reviewed', lead.name + ': ' + input.decision);
       notifyLead(db, project.id, lead.id, 'qualification', 'Review recorded for ' + lead.name);
     })();
@@ -2593,6 +2613,9 @@ export function createApp(options: {
       );
       for (const lead of found) {
         update.run(accountId, accountId === null ? null : now(), now(), lead.id, project.id);
+        if (accountId !== null) {
+          advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
+        }
       }
       if (accountId !== null && found.length > 0 && accountId !== user.id) {
         if (found.length === 1)
@@ -2663,19 +2686,42 @@ export function createApp(options: {
     const moved = db.transaction(() => {
       const rows = db
         .prepare(
-          'SELECT id,name,status FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
+          'SELECT id,name,status,reviewed FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
-        .all(project.id, ...ids) as Array<{ id: number; name: string; status: string }>;
+        .all(project.id, ...ids) as Array<{
+        id: number;
+        name: string;
+        status: string;
+        reviewed: number;
+      }>;
       if (!rows.length) throw new HttpError(404, 'No matching leads in this project.');
-      const changing = rows.filter((row) => row.status !== input.decision);
-      if (!changing.length) return 0;
       const stamp = now();
       const update = db.prepare(
         'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
       );
-      for (const row of changing) update.run(input.decision, stamp, row.id, project.id);
+      const changing: Array<{ id: number; name: string; status: string }> = [];
+      for (const row of rows) {
+        const stage = currentStage(db, project.id, row.id);
+        if (input.decision === 'QUALIFIED') {
+          const needsStage =
+            stage === 'NEW' || stage === 'ASSIGNED' || settledStages.includes(stage);
+          if (row.status === 'QUALIFIED' && row.reviewed && !needsStage) continue;
+          update.run('QUALIFIED', stamp, row.id, project.id);
+          markQualified(db, { projectId: project.id, leadId: row.id, user: req.user });
+          changing.push(row);
+        } else {
+          const needsStage = stage === 'NEW' || stage === 'ASSIGNED' || stage === 'QUALIFIED';
+          if (row.status === 'DISQUALIFIED' && !needsStage) continue;
+          if (row.status !== 'DISQUALIFIED') {
+            update.run('DISQUALIFIED', stamp, row.id, project.id);
+          }
+          markNotAFit(db, { projectId: project.id, leadId: row.id, user: req.user, reason: '' });
+          changing.push(row);
+        }
+      }
+      if (!changing.length) return 0;
       audit(
         db,
         project.id,

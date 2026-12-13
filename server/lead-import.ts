@@ -2,6 +2,7 @@ import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
+import { advanceStage } from './stages';
 import { getAiConfig, type Generate } from './ai';
 import { notifyProject } from './notifications';
 import { notifyLeadAssignment } from './workspace';
@@ -553,6 +554,7 @@ export function importLeads(
       db.prepare(
         'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
       ).run(assignTo, stamp, stamp, leadId, project.id);
+      advanceStage(db, { projectId: project.id, leadId, to: 'ASSIGNED' });
       assignedSet.add(leadId);
       assignedIds.push(leadId);
     };

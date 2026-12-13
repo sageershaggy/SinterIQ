@@ -4,6 +4,7 @@ import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { getAiConfig, type Generate } from './ai';
 import { audit, now, type DB, type Secrets } from './database';
+import { advanceStage } from './stages';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import { getEmailConfig, renderEmail, type SmtpConfig } from './email';
@@ -775,6 +776,9 @@ export function createFunnels(options: {
       db.prepare(
         "UPDATE leads SET outreach_status=CASE WHEN outreach_status='UNSUBSCRIBED' THEN outreach_status ELSE ? END WHERE id=? AND project_id=?",
       ).run(outcome, leadId, project.id);
+      if (outcome === 'REPLIED' || outcome === 'INTERESTED') {
+        advanceStage(db, { projectId: project.id, leadId, to: 'REPLIED' });
+      }
       db.prepare(
         `UPDATE funnel_enrollments SET status=?,reason=?,updated_at=?
         WHERE project_id=? AND lead_id=? AND status!='UNSUBSCRIBED'`,

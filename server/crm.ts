@@ -1,40 +1,29 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
-import { HttpError, positiveId, requiredText } from './validation';
-import {
-  defaultPipelineStatus,
-  pipelineStatusLabels,
-  pipelineStatuses,
-  type LeadComment,
-  type LeadCrm,
-  type PipelineChange,
-  type PipelineStatus,
-} from '../shared/crm';
+import { currentStage, moveStage, stageSql } from './stages';
+import { HttpError, positiveId, requiredText, text } from './validation';
+import type { LeadComment, LeadCrm } from '../shared/crm';
+import { stages, type StageChange } from '../shared/stages';
 import type { Project, User } from '../shared/types';
 
 type GetProject = (db: DB, id: number, user: User) => Project;
 
-/**
- * The current pipeline status of a lead aliased `l`, New when nobody has moved it. For the lead
- * list's "Lead status" filter: `WHERE ` + pipelineStatusSql + `=?` with a value from
- * shared/crm.ts pipelineStatuses.
- */
-export const pipelineStatusSql =
-  "COALESCE((SELECT s.to_status FROM lead_status_events s WHERE s.lead_id=l.id AND s.project_id=l.project_id ORDER BY s.id DESC LIMIT 1),'" +
-  defaultPipelineStatus +
-  "')";
+/** Alias of `stageSql` (server/stages.ts), kept for one release. */
+export const pipelineStatusSql = stageSql;
 
 /**
- * The CRM layer of one lead as the given viewer sees it. The lead detail spreads this in, so the
- * status control, the comments and the lead's activity all read the same rows.
+ * The stage and comments of one company as the given viewer sees it. The lead detail spreads this
+ * in, so the stage control, the comments and the lead's activity all read the same rows.
+ * `pipeline_status` and `pipeline_changes` stay for one release as aliases of `stage` and
+ * `stage_changes`.
  */
 export function leadCrm(db: DB, projectId: number, leadId: number, viewer: User): LeadCrm {
   const changes = db
     .prepare(
-      'SELECT id,from_status,to_status,created_by,created_at FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 100',
+      'SELECT id,from_status,to_status,created_by,created_at,cause,reason FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 100',
     )
-    .all(projectId, leadId) as PipelineChange[];
+    .all(projectId, leadId) as StageChange[];
   const comments = (
     db
       .prepare(
@@ -48,36 +37,32 @@ export function leadCrm(db: DB, projectId: number, leadId: number, viewer: User)
     can_edit: author_id === viewer.id,
     can_delete: author_id === viewer.id || viewer.role === 'admin',
   }));
+  const stage = currentStage(db, projectId, leadId);
   return {
-    pipeline_status: currentStatus(db, projectId, leadId),
+    stage,
+    stage_changes: changes,
+    pipeline_status: stage,
     pipeline_changes: changes,
     comments,
   };
 }
 
-function currentStatus(db: DB, projectId: number, leadId: number): PipelineStatus {
-  const row = db
-    .prepare(
-      'SELECT to_status FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1',
-    )
-    .get(projectId, leadId) as { to_status: PipelineStatus } | undefined;
-  return row?.to_status ?? defaultPipelineStatus;
-}
-
 const statusSchema = z
   .object({
-    status: z.enum(pipelineStatuses),
-    /** The status the person was looking at, so two people cannot silently overwrite each other. */
-    from: z.enum(pipelineStatuses),
+    status: z.enum(stages),
+    /** The stage the person was looking at, so two people cannot silently overwrite each other. */
+    from: z.enum(stages),
+    /** Optional reason, e.g. when moving a company back. */
+    reason: text(200).optional().default(''),
   })
   .strict();
 const commentSchema = z.object({ body: requiredText(4000) }).strict();
 
 /**
- * Manual lead status and comments. Both are bookkeeping by people: neither route reads or
- * writes the leads row, so the qualification, fit score, decision, review and revision stay
- * exactly as they were. Project membership is checked on every route (404 otherwise), and a
- * lead or comment is only ever found through its project.
+ * Stage moves and comments. Both are bookkeeping: neither route writes the leads row, so the
+ * qualification, fit score, decision, review and revision stay exactly as they were. Project
+ * membership is checked on every route (404 otherwise), and a lead or comment is only ever found
+ * through its project.
  */
 export function installCrm(app: Express, db: DB, getProject: GetProject) {
   function scope(projectId: unknown, leadId: unknown, user: User) {
@@ -94,7 +79,8 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
         'SELECT id,author_id,author FROM lead_comments WHERE id=? AND project_id=? AND lead_id=?',
       )
       .get(positiveId(id), projectId, leadId) as
-      { id: number; author_id: number; author: string } | undefined;
+      | { id: number; author_id: number; author: string }
+      | undefined;
     if (!row) throw new HttpError(404, 'Comment not found.');
     return row;
   }
@@ -106,30 +92,14 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     const input = statusSchema.parse(req.body);
     db.transaction(() => {
-      const current = currentStatus(db, project.id, lead.id);
-      if (current !== input.from)
-        throw new HttpError(
-          409,
-          'Someone else changed this status to ' +
-            pipelineStatusLabels[current] +
-            '. Refresh before changing it.',
-        );
-      if (current === input.status)
-        throw new HttpError(400, 'The lead is already ' + pipelineStatusLabels[current] + '.');
-      db.prepare(
-        'INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at) VALUES (?,?,?,?,?,?,?)',
-      ).run(project.id, lead.id, current, input.status, req.user.id, req.user.name, now());
-      audit(
-        db,
-        project.id,
-        req.user.name,
-        'lead.status_changed',
-        lead.name +
-          ': ' +
-          pipelineStatusLabels[current] +
-          ' → ' +
-          pipelineStatusLabels[input.status],
-      );
+      moveStage(db, {
+        projectId: project.id,
+        leadId: lead.id,
+        to: input.status,
+        from: input.from,
+        reason: input.reason,
+        user: req.user,
+      });
     })();
     res.json(leadCrm(db, project.id, lead.id, req.user));
   });

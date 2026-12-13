@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine } from 'lucide-react';
-import { pipelineStatusLabels, pipelineStatuses } from '../shared/crm';
+import { stageLabels, stages, type Stage } from '../shared/stages';
 import {
   UTC_TIME_ZONE,
   calendarDayInTimeZone,
@@ -134,7 +134,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
           viewerTz.raw,
         );
 
-  const statusHref = (accountId: number, status: (typeof pipelineStatuses)[number]) =>
+  const statusHref = (accountId: number, stage: Stage) =>
     targetProjectId === null
       ? null
       : leadsFilterLink(
@@ -142,7 +142,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
           {
             ...emptyFacets,
             assignee: [String(accountId)],
-            lead_status: [status],
+            lead_status: [stage],
             tz: viewerTz.raw,
           },
           viewerTz.raw,
@@ -196,8 +196,8 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
         </a>
       </div>
       <p className="muted">
-        Created leads, captures, calls, sent emails and status changes reflect the chosen date
-        range. Owned leads, pipeline status and qualification show current ownership.
+        Created leads, captures, calls, sent emails and stage changes reflect the chosen date
+        range. Owned leads, stage and qualification show current ownership.
       </p>
       <div className="team-activity-controls">
         <label>
@@ -270,11 +270,11 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                 <th scope="col">Created</th>
                 <th scope="col">Captures</th>
                 <th scope="col">Owned</th>
-                <th scope="col">Pipeline status</th>
+                <th scope="col">Stage</th>
                 <th scope="col">Qualification</th>
                 <th scope="col">Calls</th>
                 <th scope="col">Emails sent</th>
-                <th scope="col">Status changes</th>
+                <th scope="col">Stage changes</th>
                 <th scope="col">Last active</th>
               </tr>
             </thead>
@@ -283,8 +283,8 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                 const createdTotal = totalCreated(row.created);
                 const cHref = creatorHref(row.account_id);
                 const oHref = ownedHref(row.account_id);
-                const activeStatuses = pipelineStatuses.filter(
-                  (status) => (row.owned_by_status[status] ?? 0) > 0,
+                const activeStatuses = stages.filter(
+                  (stage) => (row.owned_by_status[stage] ?? 0) > 0,
                 );
                 return (
                   <tr key={row.account_id}>
@@ -325,12 +325,12 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                         <span className="muted">None</span>
                       ) : (
                         <div className="team-activity-breakdown">
-                          {activeStatuses.map((status) => {
-                            const count = row.owned_by_status[status] ?? 0;
-                            const href = statusHref(row.account_id, status);
+                          {activeStatuses.map((stage) => {
+                            const count = row.owned_by_status[stage] ?? 0;
+                            const href = statusHref(row.account_id, stage);
                             return (
-                              <span className="team-activity-chip" key={status}>
-                                {pipelineStatusLabels[status]}{' '}
+                              <span className="team-activity-chip" key={stage}>
+                                {stageLabels[stage]}{' '}
                                 {href ? (
                                   <a href={href}>{count}</a>
                                 ) : (

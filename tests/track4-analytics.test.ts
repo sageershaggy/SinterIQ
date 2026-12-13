@@ -406,12 +406,12 @@ test('Track 4 analytics: funnel counts, archived & stale exclusions, actions_tod
       '2026-12-05T12:00:00.000Z',
       'INTERESTED',
     );
-    // Mark pipeline status WON
-    const wonRes = await admin.req('put', `/projects/${project.id}/leads/${leadConverted.id}/pipeline-status`, {
-      from: 'NEW',
-      status: 'WON',
-    });
-    assert.equal(wonRes.status, 200, wonRes.text);
+    // Seed stage WON (WON is set from Sales leads rather than the general status route).
+    db.prepare(
+      `INSERT INTO lead_status_events
+        (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+       VALUES (?,?,'PROPOSAL','WON',NULL,'IMT',?,'system','')`,
+    ).run(project.id, leadConverted.id, '2026-12-05T13:00:00.000Z');
     // Mark outreach status INTERESTED
     db.prepare("UPDATE leads SET outreach_status='INTERESTED' WHERE id=?").run(leadConverted.id);
 

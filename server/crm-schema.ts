@@ -1,20 +1,23 @@
+import path from 'node:path';
 import type { DB } from './database';
+import { snapshotDatabase } from './snapshot';
 import { callOutcomes } from '../shared/calls';
 
 /**
- * Calling and the manual CRM layer. Additive: nothing here rewrites research, qualification or
+ * Calling and the CRM layer. Additive: nothing here rewrites research, qualification or
  * an existing call entry.
  *
  * - call_logs keeps every entry it has; its outcome CHECK is widened to shared/calls.ts and it
  *   gains a next-action date.
- * - lead_status_events is the append-only history of the manual pipeline status. The current
- *   status is the newest row (New when there is none), so the history and the value can never
- *   disagree.
+ * - lead_status_events is the append-only history of each company's stage. The current stage is
+ *   the newest row (New when there is none), so the history and the value can never disagree.
+ *   `created_by_id` is nullable so automatic ('system') and one-time ('migration') moves do not
+ *   masquerade as a person.
  * - lead_comments holds the team's comments on a lead.
  *
- * Both new tables cascade from leads, so deleting a lead deletes its status history and its
- * comments with it. Their enum columns are validated by the API rather than a CHECK, so a new
- * status never needs a table rebuild.
+ * Both tables cascade from leads, so deleting a lead deletes its stage history and its comments
+ * with it. Their enum columns are validated by the API rather than a CHECK, so a new stage never
+ * needs a table rebuild.
  */
 export function installCrmSchema(db: DB) {
   widenCallLog(db);
@@ -24,8 +27,10 @@ export function installCrmSchema(db: DB) {
       project_id INTEGER NOT NULL REFERENCES projects(id),
       lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
       from_status TEXT NOT NULL, to_status TEXT NOT NULL,
-      created_by_id INTEGER NOT NULL REFERENCES accounts(id),
-      created_by TEXT NOT NULL, created_at TEXT NOT NULL
+      created_by_id INTEGER REFERENCES accounts(id),
+      created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+      cause TEXT NOT NULL DEFAULT 'person',
+      reason TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS lead_status_events_lead
       ON lead_status_events(project_id, lead_id, id DESC);
@@ -39,6 +44,67 @@ export function installCrmSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS lead_comments_lead ON lead_comments(project_id, lead_id, id DESC);
   `);
+}
+
+/**
+ * Rebuilds pre-IMT-v2 `lead_status_events` (where `created_by_id` was NOT NULL) so automatic
+ * system moves and migration rows can store `created_by_id = NULL`, `cause`, and `reason`.
+ * `lead_status_events` is a leaf child table (nothing references it), so rebuilding with
+ * foreign keys ON is safe; we still take a verified snapshot first. No-op once rebuilt.
+ */
+export function installStageSchema(db: DB, dataDir?: string) {
+  const columns = db
+    .prepare("SELECT name, \"notnull\" FROM pragma_table_info('lead_status_events')")
+    .all() as Array<{ name: string; notnull: number }>;
+  if (!columns.length) return;
+  const createdById = columns.find((col) => col.name === 'created_by_id');
+  if (createdById && createdById.notnull === 1) {
+    const backupDir = dataDir || (db.name && db.name !== ':memory:' ? path.dirname(db.name) : '');
+    if (!backupDir) throw new Error('Cannot take a safety snapshot without a data directory.');
+    snapshotDatabase(db, backupDir, 'before-stage-schema');
+    db.transaction(() => {
+      const before = (
+        db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
+      ).n;
+      db.exec(`
+        DROP TABLE IF EXISTS lead_status_events_new;
+        CREATE TABLE lead_status_events_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES projects(id),
+          lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+          created_by_id INTEGER REFERENCES accounts(id),
+          created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+          cause TEXT NOT NULL DEFAULT 'person',
+          reason TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO lead_status_events_new
+          (id, project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at)
+          SELECT id, project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at
+          FROM lead_status_events;
+        DROP TABLE lead_status_events;
+        ALTER TABLE lead_status_events_new RENAME TO lead_status_events;
+        CREATE INDEX IF NOT EXISTS lead_status_events_lead
+          ON lead_status_events(project_id, lead_id, id DESC);
+      `);
+      const after = (
+        db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
+      ).n;
+      if (after !== before) {
+        throw new Error('Stage history row count changed during lead_status_events rebuild.');
+      }
+      if ((db.pragma('foreign_key_check(lead_status_events)') as unknown[]).length) {
+        throw new Error('Foreign keys broken while rebuilding lead_status_events.');
+      }
+    })();
+    return;
+  }
+  if (!columns.some((col) => col.name === 'cause')) {
+    db.exec("ALTER TABLE lead_status_events ADD COLUMN cause TEXT NOT NULL DEFAULT 'person'");
+  }
+  if (!columns.some((col) => col.name === 'reason')) {
+    db.exec("ALTER TABLE lead_status_events ADD COLUMN reason TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 /**

@@ -1754,6 +1754,7 @@ function LeadDetail({
             projectBase={'/projects/' + project.id}
             lead={lead}
             canDecide={!isSales}
+            userRole={user.role}
             onSaved={(crm) => setLead((current) => current && { ...current, ...crm })}
             onDecided={() => {
               setRefresh((n) => n + 1);

@@ -75,6 +75,7 @@ const noOptions: LeadFacetOptions = {
   assignee: [],
   creator: [],
   service_fit: [],
+  stage: [],
 };
 
 /** Values for the Industry, Location, Assigned-to and Service fit facets. Refetched on reload. */
@@ -143,7 +144,7 @@ const facetTitles: Record<ListFacet, string> = {
   city: 'City',
   assignee: 'Assigned to',
   creator: 'Added by',
-  lead_status: 'Lead status',
+  lead_status: 'Stage',
   email_status: 'Email status',
   research: 'Research status',
   service_fit: 'Service fit',
@@ -356,7 +357,17 @@ export function LeadFilterBar({
         {select('qualification', 'All', fixed.qualification)}
         {select('quick', 'Any', fixed.quick)}
         {select('score', 'Any score', fixed.score)}
-        {select('lead_status', 'All statuses', fixed.lead_status)}
+        {select(
+          'lead_status',
+          'All stages',
+          options.stage.length
+            ? options.stage.map((option) => ({
+                value: option.value,
+                label: leadStatusLabels[option.value],
+                count: option.count,
+              }))
+            : fixed.lead_status,
+        )}
         {select('email_status', 'All statuses', fixed.email_status)}
         {select('call', 'All call statuses', fixed.call)}
         {select('assignee', 'All', people)}
