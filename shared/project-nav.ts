@@ -11,7 +11,8 @@ export type View =
   | 'activity'
   | 'settings'
   | 'mailbox'
-  | 'calls';
+  | 'calls'
+  | 'sales';
 
 export type NavGroupId = 'prospecting' | 'outreach' | 'knowledge';
 
@@ -22,7 +23,7 @@ export interface NavChildItem {
   label: string;
   adminOnly?: boolean;
   roles?: readonly Role[];
-  badge?: 'review' | 'signals-new';
+  badge?: 'review' | 'signals-new' | 'sales-new';
 }
 
 export interface NavGroup {
@@ -46,6 +47,7 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Outreach',
     items: [
       { id: 'calls', label: 'Calls' },
+      { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
       { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
       { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     ],
@@ -129,6 +131,7 @@ const projectScopedViews = new Set<View>([
   'review',
   'signals',
   'calls',
+  'sales',
   'funnels',
   'mailbox',
   'training',

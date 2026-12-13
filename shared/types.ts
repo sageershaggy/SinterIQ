@@ -117,6 +117,7 @@ export interface Project {
   lead_count: number;
   qualified_count: number;
   review_count: number;
+  sales_new_count?: number;
   source_count: number;
   member_count: number;
   pending_feedback_count: number;
@@ -311,6 +312,8 @@ export interface Lead {
   handoff?: import('./handoff').SalesHandoff | null;
   /** True on lead list rows when the company already has a Sales hand-off record. */
   has_handoff?: boolean;
+  /** Sales leads summary (task 1.9), optional until Sales leads merges. */
+  sales?: import('./flow').FlowSales | null;
   emails?: EmailMessage[];
   outreach_status?: string;
   campaigns?: Array<

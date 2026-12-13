@@ -1,0 +1,33 @@
+.flow-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 16px;
+  margin: 0 0 18px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.flow-line strong {
+  font-weight: 650;
+  color: var(--brand);
+  white-space: nowrap;
+}
+
+.flow-line span {
+  color: var(--ink-secondary);
+}
+
+.flow-line.is-finished {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+}
+
+.flow-line.is-finished strong {
+  color: var(--ink);
+}
