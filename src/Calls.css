@@ -11,46 +11,51 @@
   gap: 4px;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   text-align: left;
   transition:
-    border-color 0.15s,
-    background 0.15s;
+    border-color 120ms var(--ease-out),
+    background 120ms var(--ease-out);
 }
 .calls-summary-item:hover {
   border-color: var(--line-strong);
+  background: var(--panel-2);
 }
 .calls-summary-item strong {
-  font-size: 24px;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: var(--fs-22);
+  font-weight: 700;
   line-height: 1.2;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.02em;
 }
 .calls-summary-item span {
-  font-size: 11px;
-  color: var(--ink-secondary);
+  font-size: var(--fs-12);
+  color: var(--muted);
 }
 .calls-summary-item.is-due strong {
-  color: #85501a;
+  color: var(--warn-ink);
 }
 .calls-summary-item.is-active {
-  border-color: var(--green);
-  background: var(--brand-soft);
-  box-shadow: inset 0 0 0 1px var(--green);
+  border-color: var(--action);
+  background: var(--action-soft);
+  box-shadow: inset 0 0 0 1px var(--action);
 }
 .calls-panel {
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: #fff;
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   overflow: hidden;
 }
 .calls-due-strip {
   margin-bottom: 18px;
   padding: 16px 18px;
-  border: 1px solid var(--brand);
-  border-radius: 9px;
-  background: #fff;
+  border: 1px solid var(--action);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 .calls-due-head {
   display: flex;
@@ -153,8 +158,9 @@
   margin-bottom: 18px;
   padding: 16px 18px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: #fff;
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 .warm-leads-head {
   display: flex;
@@ -232,8 +238,8 @@
 .warm-lead-score {
   padding: 1px 7px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: #fff;
+  border-radius: var(--r-tag);
+  background: var(--panel);
   font-size: 11px;
   font-weight: 600;
   color: var(--ink);
@@ -250,8 +256,8 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: #fff;
+  border-radius: var(--r-tag);
+  background: var(--panel);
   border: 1px solid var(--line);
   font-size: 11px;
   font-weight: 550;
@@ -386,11 +392,11 @@
 }
 .calls-when.is-today {
   font-weight: 650;
-  color: #7a5a1d;
+  color: var(--warn-ink);
 }
 .calls-when.is-overdue {
   font-weight: 650;
-  color: #a2463c;
+  color: var(--bad-ink);
 }
 .calls-none {
   padding: 30px 20px;

@@ -1498,6 +1498,7 @@ export function createFunnels(options: {
       assertDesignedSteps(req.body);
       const input = funnelSchema.parse(req.body);
       const steps = storedSteps(p.id, input.steps);
+      const createdAt = now();
       const id = Number(
         db
           .prepare(
@@ -1512,8 +1513,8 @@ export function createFunnels(options: {
             input.skip_weekends ? 1 : 0,
             input.track_opens ? 1 : 0,
             input.fit_band,
-            now(),
-            now(),
+            createdAt,
+            createdAt,
             req.user.name,
           ).lastInsertRowid,
       );
@@ -1858,6 +1859,7 @@ export function createFunnels(options: {
         `SELECT e.* FROM funnel_enrollments e
          JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
          WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
+           AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
            AND json_extract(f.steps_json, '$[' || e.next_step || '].channel')='call'
          ORDER BY e.next_send_at, e.id
          LIMIT 50`,
@@ -1967,6 +1969,7 @@ export function createFunnels(options: {
             `SELECT DISTINCT e.project_id FROM funnel_enrollments e
             JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
+            AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')<>'call'
             AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
               AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''

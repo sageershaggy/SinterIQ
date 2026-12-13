@@ -12,6 +12,7 @@ import { api } from './api';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import { Alert, Empty, Spinner } from './ui';
+import { laneToneClass } from './theme';
 import './Pipeline.css';
 
 const PIPELINE_STAGES: readonly Stage[] = [
@@ -272,6 +273,9 @@ export default function Pipeline({
                         {lead.name}
                       </a>
                       <span className="pipeline-stage-pill">{stageLabels[stage]}</span>
+                      {lead.lane && (
+                        <span className={'lane-tag ' + laneToneClass(lead.lane)}>{lead.lane}</span>
+                      )}
                       {lead.score !== null && (
                         <span className="pipeline-score-pill">Fit {lead.score}</span>
                       )}

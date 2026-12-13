@@ -540,7 +540,9 @@ test('the research log shows each pass, run and review per lead with what was fo
     assert.ok(!JSON.stringify(page).includes('sales@rotterdam-pumps'));
 
     // Scoped like every other project read.
-    assert.equal((await f.get(`/projects/1/research-log?lead_id=${pump.body.id}`)).status, 404);
+    const otherProject = await f.post('/projects', { name: 'Independent research' });
+    assert.equal(otherProject.status, 201);
+    assert.equal((await f.get(`/projects/${otherProject.body.id}/research-log?lead_id=${pump.body.id}`)).status, 404);
     assert.equal((await f.get(`${log}?kind=everything`)).status, 400);
     const researcher = await f.researcher();
     assert.equal((await researcher.get(log)).status, 404);
@@ -608,11 +610,10 @@ test('the mailbox status names exactly what the server still needs before it can
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-mailbox-status-'));
   const { db, secrets } = openDatabase(dir);
   try {
-    const projectId = (
-      db.prepare('SELECT id FROM projects ORDER BY id LIMIT 1').get() as {
-        id: number;
-      }
-    ).id;
+    const stamp = new Date().toISOString();
+    const projectId = Number(db
+      .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+      .run('Mailbox status', stamp, stamp).lastInsertRowid);
     for (const host of ['', 'smtp.example.com'])
       for (const from of ['', 'research@example.com'])
         for (const password of ['', 'app-password']) {

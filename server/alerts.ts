@@ -171,13 +171,15 @@ export async function dispatchProjectAlert(
   try {
     const row = db
       .prepare(
-        `SELECT w.*, p.name AS project_name
+        `SELECT w.*, p.name AS project_name, p.archived_at AS project_archived_at
          FROM project_alert_webhooks w
          JOIN projects p ON p.id=w.project_id
          WHERE w.project_id=?`,
       )
-      .get(projectId) as (StoredAlertRow & { project_name: string }) | undefined;
-    if (!row || !row.enabled || !row.webhook_url) return false;
+      .get(projectId) as
+      | (StoredAlertRow & { project_name: string; project_archived_at: string | null })
+      | undefined;
+    if (!row || !row.enabled || !row.webhook_url || row.project_archived_at) return false;
     if (event === 'reply' && !row.on_reply) return false;
     if (event === 'hot_open' && !row.on_hot_open) return false;
     if (event === 'high_upwork') {
@@ -343,7 +345,7 @@ export function installAlerts(
       throw new HttpError(400, 'Save a webhook URL before sending a test alert.');
     }
     const payload: AlertWebhookPayload = {
-      text: `[${project.name}] Test alert from Innovista Research AI. Real-time alerts are connected.`,
+      text: `[${project.name}] Test alert from IMT. Real-time alerts are connected.`,
       event: 'test',
       project_id: project.id,
       project_name: project.name,

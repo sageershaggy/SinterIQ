@@ -127,7 +127,7 @@ export function installJevSettings(
       const result = await decide({
         apiKey: key,
         model,
-        state: 'Innovista Research AI health check ping.',
+        state: 'IMT health check ping.',
         questions: healthDecisionQuestions(),
       });
       recordStatus(db, key, model, {

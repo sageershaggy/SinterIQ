@@ -1,0 +1,166 @@
+// ============================================================
+// IMT SANDBOX — Jenkins Declarative Pipeline
+//
+// Deploys the `sandbox` branch to https://imt.sb.zengineeringapp.com so work can
+// be reviewed before it reaches production. Same mechanism as the production
+// Jenkinsfile (build -> push -> compose up via docker.sock -> health check ->
+// rollback), but a FULLY SEPARATE stack. The image is built on the VPS and used
+// locally: it is never pushed to or pulled from Docker Hub, so the sandbox needs no
+// registry credential.
+//
+//   * compose project  imt-sandbox          (prod: innovista-research-ai)
+//   * container        imt-sandbox-app      (prod: innovista-research-ai-app)
+//   * data volume      imt-sandbox_data     (prod: innovista-research-ai_data)
+//   * network          imt-sandbox_net
+//   * host port        127.0.0.1:8111       (prod: 8110)
+//   * image tag        sandbox-<sha>        (prod: app-<sha>), local to the VPS only
+//   * env credential   imt-sandbox-env      (prod: innovista-research-ai-env)
+//
+// The sandbox never reads or writes the production database. Its own database
+// starts empty: create the first Manager with the setup token in imt-sandbox-env.
+//
+// Required Jenkins credentials:
+//   - 'imt-sandbox-env'  : Secret file — the sandbox .env (see deploy/jenkins/SANDBOX.md).
+//   - 'github-https-pat' : existing SCM credential.
+// ============================================================
+
+pipeline {
+  agent any
+
+  environment {
+    REGISTRY     = 'docker.io'
+    IMAGE_OWNER  = 'yasinshaikh111'
+    IMAGE_REPO   = 'innovista-research-ai'
+    REPO_REF     = "${REGISTRY}/${IMAGE_OWNER}/${IMAGE_REPO}"
+
+    PROJECT      = 'imt-sandbox'
+    CONTAINER    = 'imt-sandbox-app'
+    COMPOSE_FILE = 'docker-compose.sandbox.yml'
+    DOMAIN       = 'imt.sb.zengineeringapp.com'
+    HEALTH_PATH  = '/api/health'
+
+    DOCKER_CONFIG = "${env.WORKSPACE}/.docker"
+
+    TAG          = "${env.GIT_COMMIT?.take(12) ?: env.BUILD_NUMBER}"
+  }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+  }
+
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
+    }
+
+    stage('Verify') {
+      steps {
+        sh '''
+          docker build --target build --build-arg INNOVISTA_ORIGIN=https://${DOMAIN} -t ${REPO_REF}:sandbox-verify-${TAG} .
+          verify_container=
+          cleanup() {
+            if [ -n "$verify_container" ]; then
+              docker rm "$verify_container" >/dev/null 2>&1 || true
+            fi
+            docker image rm ${REPO_REF}:sandbox-verify-${TAG} >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          verify_container=$(docker create ${REPO_REF}:sandbox-verify-${TAG} sh -c 'npm run lint && npm test')
+          docker start -a "$verify_container"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$verify_container")" -eq 0
+        '''
+      }
+    }
+
+    stage('Build image') {
+      steps {
+        sh '''
+          docker build \
+            --build-arg INNOVISTA_ORIGIN=https://${DOMAIN} \
+            --build-arg INNOVISTA_BUILD_SHA=${GIT_COMMIT} \
+            --build-arg INNOVISTA_BUILD_NUMBER=${BUILD_NUMBER} \
+            --build-arg INNOVISTA_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            -t ${REPO_REF}:sandbox-${TAG} -t ${REPO_REF}:sandbox-latest \
+            -f Dockerfile .
+        '''
+      }
+    }
+
+    stage('Deploy') {
+      steps {
+        withCredentials([file(credentialsId: 'imt-sandbox-env', variable: 'ENV_SRC')]) {
+          script {
+            env.PREV_APP = sh(returnStdout: true, script:
+              "docker inspect --format '{{.Config.Image}}' ${CONTAINER} 2>/dev/null || true").trim()
+          }
+          sh '''
+            trap 'rm -f .env.deploy' EXIT INT TERM
+            cp "$ENV_SRC" .env.deploy
+
+            if grep -q '^IMAGE_TAG=' .env.deploy; then
+              sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${TAG}|" .env.deploy
+            else
+              echo "IMAGE_TAG=${TAG}" >> .env.deploy
+            fi
+
+            # Refuse an env file that points the sandbox at the production origin.
+            if grep -q '^INNOVISTA_ORIGIN=https://innovista-research-ai' .env.deploy; then
+              echo "FATAL: imt-sandbox-env carries the PRODUCTION origin. Use https://${DOMAIN}."
+              exit 1
+            fi
+
+            # The image was built on this host in 'Build image'; never pull it.
+            docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.deploy up -d --pull never
+
+            # Keep the last 5 sandbox images for rollback, remove older ones.
+            docker images ${REPO_REF} --format '{{.Tag}}' | grep -E '^sandbox-[0-9a-f]{12}$' | tail -n +6 \
+              | while read t; do docker image rm ${REPO_REF}:$t >/dev/null 2>&1 || true; done
+          '''
+        }
+      }
+    }
+
+    stage('Health check') {
+      steps {
+        sh '''
+          for i in $(seq 1 20); do
+            if curl -fsS https://${DOMAIN}${HEALTH_PATH} | grep -q "\\"sha\\":\\"${GIT_COMMIT}\\""; then
+              echo "Health OK"; exit 0
+            fi
+            echo "waiting for health... ($i)"; sleep 6
+          done
+          echo "Deployed build is not ${GIT_COMMIT}"
+          docker logs --tail 80 ${CONTAINER} || true
+          exit 1
+        '''
+      }
+    }
+  }
+
+  post {
+    failure {
+      script {
+        if (env.PREV_APP?.trim()) {
+          echo "Rolling back sandbox to previous image: ${env.PREV_APP}"
+          def prevTag = env.PREV_APP.tokenize(':').last().replaceFirst(/^sandbox-/, '')
+          withCredentials([file(credentialsId: 'imt-sandbox-env', variable: 'ENV_SRC')]) {
+            sh """
+              trap 'rm -f .env.rollback' EXIT INT TERM
+              cp "\$ENV_SRC" .env.rollback
+              if grep -q '^IMAGE_TAG=' .env.rollback; then
+                sed -i 's|^IMAGE_TAG=.*|IMAGE_TAG=${prevTag}|' .env.rollback
+              else
+                echo 'IMAGE_TAG=${prevTag}' >> .env.rollback
+              fi
+              docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.rollback up -d --pull never || true
+            """
+          }
+        } else {
+          echo "No previous sandbox image recorded — nothing to roll back to."
+        }
+      }
+    }
+  }
+}

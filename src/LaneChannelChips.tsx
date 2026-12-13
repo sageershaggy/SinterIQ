@@ -3,6 +3,7 @@ import { Pencil } from 'lucide-react';
 import type { ImtLists } from '../shared/campaigns';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
+import { laneToneClass } from './theme';
 import './LaneChannelChips.css';
 
 /**
@@ -101,11 +102,14 @@ export function LaneChannelChips({
 
   const laneLabel = lead.lane || 'No lane';
   const channelLabel = lead.channel || 'Not set';
+  const laneTone = laneToneClass(lead.lane);
+  const laneChipClass =
+    'lane-channel-chip' + (lead.lane ? (laneTone ? ' lane-tag ' + laneTone : '') : ' is-empty');
 
   if (!canEdit) {
     return (
       <span className="lane-channel-wrap">
-        <span className={'lane-channel-chip' + (lead.lane ? '' : ' is-empty')}>{laneLabel}</span>
+        <span className={laneChipClass}>{laneLabel}</span>
         <span className={'lane-channel-chip' + (lead.channel ? '' : ' is-empty')}>
           {channelLabel}
         </span>
@@ -117,7 +121,7 @@ export function LaneChannelChips({
     <div className="lane-channel-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={'lane-channel-chip' + (lead.lane ? '' : ' is-empty')}
+        className={laneChipClass}
         aria-expanded={open}
         onClick={() => {
           setError('');

@@ -44,14 +44,23 @@ playwright-report
 .tmp_docx
 *.tmp.json
 
-# Docs. server/database.ts seeds the starter training library by reading
-# ../docs/sintertechnik-training.md on first run (unguarded readFileSync),
-# so that one file MUST stay in the image or a fresh DB crash-loops on boot.
+# Exclude documentation except the criteria templates and visual test fixture.
 docs/**
-!docs/sintertechnik-training.md
 # The criteria documents the Training library offers (server/criteria-templates.ts).
 !docs/qualification-criteria
 !docs/qualification-criteria/**
+# Prototype HTML read by tests/visual-style.test.ts in the build/verify stage
+# (not copied into the runtime stage).
+!docs/design
+docs/design/**
+!docs/design/imt-prototype
+docs/design/imt-prototype/**
+!docs/design/imt-prototype/IMT-prototype.html
+
+# Allow only reviewed guide content through the build context.
+!docs/guides
+!docs/guides/**
+docs/guides/**/*.mjs
 
 # Docker / deploy files themselves
 Dockerfile

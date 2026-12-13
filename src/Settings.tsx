@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
   Check,
   CheckCircle2,
   Copy,
@@ -9,6 +10,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   Users,
@@ -25,6 +27,8 @@ import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
 import { ImtListsSettings } from './ImtListsSettings';
 import { DnaQuestionsSettings } from './DnaQuestionsSettings';
+import { DnaRefreshSettings } from './DnaRefreshSettings';
+import './DnaRefreshSettings.css';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
@@ -66,6 +70,7 @@ export default function Settings({
   query = '',
   notify,
   onCreateProject,
+  onProjectsChanged,
   onWaitingCount,
 }: {
   user: User;
@@ -73,10 +78,12 @@ export default function Settings({
   query?: string;
   notify: (message: string) => void;
   onCreateProject: () => void;
+  onProjectsChanged?: () => void;
   onWaitingCount?: (count: number) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [accounts, setAccounts] = useState<Account[]>([]),
+    [archivedProjects, setArchivedProjects] = useState<Project[]>([]),
     [activity30d, setActivity30d] = useState<TeamActivityRow[] | null>(null),
     [inviting, setInviting] = useState(false),
     [assigning, setAssigning] = useState<Account | null>(null),
@@ -111,13 +118,21 @@ export default function Settings({
         .catch(() => {
           if (!cancelled) setActivity30d(null);
         });
+      api<Project[]>('/projects?include_archived=1')
+        .then((rows) => {
+          if (!cancelled) setArchivedProjects(rows.filter((p) => Boolean(p.archived_at)));
+        })
+        .catch(() => {
+          if (!cancelled) setArchivedProjects([]);
+        });
     } else {
       setActivity30d(null);
+      setArchivedProjects([]);
     }
     return () => {
       cancelled = true;
     };
-  }, [user.role]);
+  }, [user.role, projects]);
 
   useEffect(() => {
     const query = window.location.hash.split('?')[1] || '';
@@ -512,15 +527,75 @@ export default function Settings({
                 </h2>
               </div>
               <p className="muted">
-                Create a research project for each business, such as Sintertechnik. Each project has
-                its own training documents, websites and leads within your team workspace.
+                Create a research project for each business or product line. Each project has its
+                own training documents, websites and leads within your team workspace.
               </p>
               <div className="form-actions">
-                <button className="button primary" onClick={onCreateProject}>
+                <button
+                  className="button primary"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={onCreateProject}
+                >
                   <Plus size={16} />
                   Create research project
                 </button>
               </div>
+              {archivedProjects.length > 0 && (
+                <div className="archived-projects-section">
+                  <h3>
+                    <Archive size={16} aria-hidden="true" />
+                    Archived
+                  </h3>
+                  <ul className="archived-projects-list">
+                    {archivedProjects.map((archived) => (
+                      <li className="archived-projects-item" key={archived.id}>
+                        <div>
+                          <strong>{archived.name}</strong>
+                          <small>
+                            Archived {archived.archived_at ? date(archived.archived_at) : ''}
+                            {archived.archived_by ? ` · by ${archived.archived_by}` : ''}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="button secondary"
+                          disabled={readOnly || !!busy}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={async () => {
+                            setBusy('restore-' + archived.id);
+                            setError('');
+                            try {
+                              await api<Project>('/projects/' + archived.id + '/restore', {
+                                method: 'POST',
+                                body: json({}),
+                              });
+                              setArchivedProjects((prev) =>
+                                prev.filter((item) => item.id !== archived.id),
+                              );
+                              onProjectsChanged?.();
+                              notify(archived.name + ' restored.');
+                            } catch (e) {
+                              setError((e as Error).message);
+                            } finally {
+                              setBusy('');
+                            }
+                          }}
+                        >
+                          {busy === 'restore-' + archived.id ? (
+                            <Spinner />
+                          ) : (
+                            <>
+                              <RotateCcw size={14} aria-hidden="true" />
+                              Restore
+                            </>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </section>
           )}
           {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
@@ -529,6 +604,13 @@ export default function Settings({
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}
+          {user.role === 'admin' && (
+            <DnaRefreshSettings
+              notify={notify}
+              readOnly={readOnly}
+              readOnlyTip={readOnlyTip}
+            />
+          )}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}

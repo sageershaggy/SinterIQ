@@ -183,7 +183,37 @@ test('restoring research into an existing installation preserves edits and snaps
     const originalBytes = hash(fs.readFileSync(oldPath));
     const first = openDatabase(path.join(dir, 'active'), oldPath);
     const originalCompany = first.db.prepare('SELECT legacy_json FROM leads').get();
-    // Model an already-upgraded database from before research-record restoration existed.
+    const starter = first.db
+      .prepare("SELECT value FROM meta WHERE key='starter_project_id'")
+      .get() as { value: string };
+    const projectId = Number(starter.value);
+    const legacyFilename = 'sintertechnik-training.md';
+    const legacyTitle = 'Sintertechnik · qualification handbook';
+    const handbook = 'Historic Sintertechnik qualification handbook';
+    // Model an already-upgraded database from before research-record restoration existed:
+    // historic installs identified their starter project by its seeded handbook source, while
+    // docs/sintertechnik-training.md is absent in Docker by design since task 0.4.
+    first.db
+      .prepare(
+        `INSERT INTO sources (project_id,kind,title,content,filename,sha256,created_at)
+         SELECT id, 'document', ?, ?, ?, ?, ?
+         FROM projects
+         WHERE id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM sources
+             WHERE project_id = projects.id AND filename = ? AND title = ?
+           )`,
+      )
+      .run(
+        legacyTitle,
+        handbook,
+        legacyFilename,
+        hash(handbook),
+        new Date().toISOString(),
+        projectId,
+        legacyFilename,
+        legacyTitle,
+      );
     first.db.exec(
       "DROP TABLE preserved_research; DELETE FROM meta WHERE key IN ('preserved_research_v1','starter_project_id'); UPDATE leads SET name='User edited company',notes='Current user notes',revision=8,status='QUALIFIED',latest_run_id=7; UPDATE projects SET description='Current project objective',revision=5;",
     );

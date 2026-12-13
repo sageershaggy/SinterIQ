@@ -475,8 +475,9 @@ export function installCampaignForm(
                 c.status, c.daily_cap, c.revision,
                 COALESCE(b.name, '') AS brand_name
          FROM campaigns c
+         JOIN projects p ON p.id = c.project_id
          LEFT JOIN brands b ON b.id = c.brand_id
-         WHERE c.token_hash = ?`,
+         WHERE c.token_hash = ? AND p.archived_at IS NULL`,
       )
       .get(hash(token)) as LiveCampaignRow | undefined;
     if (!row || row.status !== 'LIVE') return null;

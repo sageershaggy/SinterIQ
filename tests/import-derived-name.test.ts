@@ -38,12 +38,18 @@ async function fixture(t: TestContext) {
     password: 'A-long-import-password-2026',
   });
   assert.equal(setup.status, 201);
+  const project = await agent.post('/api/projects')
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', setup.body.csrf_token)
+    .send({ name: 'Derived names' })
+    .expect(201);
+  const projectId = project.body.id;
   const post = (route: string) =>
     agent
-      .post('/api/projects/1/leads' + route)
+      .post('/api/projects/' + projectId + '/leads' + route)
       .set('X-Requested-With', 'Innovista')
       .set('X-CSRF-Token', setup.body.csrf_token);
-  return { db, post };
+  return { db, post, projectId };
 }
 
 test('previews a company name from a business email domain and refuses free mail', async (t) => {
@@ -61,7 +67,7 @@ test('previews a company name from a business email domain and refuses free mail
 });
 
 test('research can replace a derived import name with the company name on its verified site', async (t) => {
-  const { db, post } = await fixture(t);
+  const { db, post, projectId } = await fixture(t);
   const imported = await post('/import/rows').send({
     list_name: 'Derived Name Test',
     leads: [{ name: '', contact_email: 'ahmed@kestrel-pumps.ae' }],
@@ -71,13 +77,13 @@ test('research can replace a derived import name with the company name on its ve
   const history = () =>
     db
       .prepare(
-        "SELECT origin,new_value FROM lead_field_history WHERE project_id=1 AND lead_id=? AND field='name' ORDER BY id",
+        "SELECT origin,new_value FROM lead_field_history WHERE project_id=? AND lead_id=? AND field='name' ORDER BY id",
       )
-      .all(id);
+      .all(projectId, id);
   assert.deepEqual(history(), [{ origin: 'import', new_value: 'Kestrel Pumps' }]);
   const result = await post('/' + id + '/research').send({});
   assert.equal(result.status, 200, JSON.stringify(result.body));
-  assert.deepEqual(db.prepare('SELECT name FROM leads WHERE project_id=1 AND id=?').get(id), {
+  assert.deepEqual(db.prepare('SELECT name FROM leads WHERE project_id=? AND id=?').get(projectId, id), {
     name: company,
   });
   assert.deepEqual(history(), [
