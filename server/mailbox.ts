@@ -68,7 +68,7 @@ interface StoredSettings extends InboxConfig {
 }
 const incomingColumns = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_email,i.from_name,
   i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice,
-  i.reply_category,i.reply_summary,i.ooo_return_date`;
+  i.reply_category,i.reply_category_by,i.reply_summary,i.ooo_return_date,i.handled_at`;
 
 export function createMailbox(options: {
   db: DB;
@@ -793,6 +793,11 @@ export function createMailbox(options: {
           messageId,
           req.user,
         );
+        // A person's explicit classification wins: AI never overwrites a category set by a person.
+        if (message.reply_category_by != null && message.reply_category) {
+          res.json(message);
+          return;
+        }
         const result = await classifyReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
@@ -806,7 +811,7 @@ export function createMailbox(options: {
         db.prepare(
           `UPDATE incoming_messages
            SET reply_category=?,reply_summary=?,ooo_return_date=?
-           WHERE id=? AND project_id=? AND lead_id=?`,
+           WHERE id=? AND project_id=? AND lead_id=? AND reply_category_by IS NULL`,
         ).run(
           result.category,
           result.summary,

@@ -109,8 +109,10 @@ export interface IncomingMessage {
   attachment_count: number;
   notice: string;
   reply_category?: ReplyCategory | '';
+  reply_category_by?: number | null;
   reply_summary?: string;
   ooo_return_date?: string | null;
+  handled_at?: string | null;
 }
 export type MailFolder = 'inbox' | 'outbox' | 'sent' | 'drafts';
 export interface MailRow {

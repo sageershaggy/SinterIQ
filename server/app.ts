@@ -16,6 +16,7 @@ import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
+import { installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
 import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
@@ -709,6 +710,7 @@ export function createApp(options: {
     },
   );
   mailbox.install(app);
+  installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
   installContactRhythm(app, { db, getProject });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
