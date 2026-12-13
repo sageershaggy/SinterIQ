@@ -154,6 +154,7 @@ export function createLeadResearch(deps: {
       search: searching.search,
       searchOff: searching.off,
       onPages: options.onPages,
+      reuseStored: { db, projectId: project.id, leadId: lead.id },
     });
     const applied: ResearchableField[] = [];
     const replaced: string[] = [];

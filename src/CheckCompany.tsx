@@ -94,7 +94,7 @@ export function CheckCompany({
     setChecking(true);
     setError('');
     try {
-      const { result } = await api<{ result: Run['result'] }>(base + '/qualify', {
+      const { result } = await api<{ result: Run['result'] }>(base + '/check', {
         method: 'POST',
         body: json({}),
       });
@@ -275,7 +275,7 @@ export function CheckCompany({
                 {taking ? <Spinner text="Taking…" /> : 'Take it'}
               </button>
             )
-          ) : (
+          ) : canDecide ? (
             <button
               type="button"
               className="button primary"
@@ -289,6 +289,11 @@ export function CheckCompany({
                 'Check the company'
               )}
             </button>
+          ) : (
+            <p className="check-card-sub">
+              Only {lead.assigned_to_name || 'the person who has this company'}, or a Manager, can
+              check it.
+            </p>
           )}
           {canDecide && (
             <button

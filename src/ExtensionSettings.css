@@ -33,3 +33,30 @@
 .plib + .panel {
   margin-top: 1.5rem;
 }
+
+.dna-match-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.dna-match-box p {
+  margin: 0;
+}
+
+.dna-company-picker {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.dna-picker-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

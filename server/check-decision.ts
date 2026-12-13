@@ -1,7 +1,8 @@
-import type { Express } from 'express';
+import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
+import { canRunDna, type LeadDnaExecutionResult } from './dna';
 import { currentStage, markNotAFit, markQualified, moveStage } from './stages';
 import { HttpError, positiveId, text } from './validation';
 import { notifyLead } from './workspace';
@@ -13,7 +14,7 @@ import {
   type QualificationSettings,
 } from '../shared/qualify';
 import { stageLabels, stages, type Stage } from '../shared/stages';
-import type { Lead, LeadStatus, Project, User } from '../shared/types';
+import type { Lead, LeadStatus, Project, Qualification, User } from '../shared/types';
 
 const THRESHOLD_KEY = 'qualify_threshold';
 
@@ -94,9 +95,46 @@ export function installCheckDecision(
     db: DB;
     getProject: (db: DB, id: number, user: User) => Project;
     getLead: (db: DB, project: Project, id: number) => Lead;
+    runLeadDna?: (
+      project: Project,
+      lead: Lead,
+      user: Pick<User, 'id' | 'name' | 'role'>,
+    ) => Promise<LeadDnaExecutionResult>;
+    qualifyLead?: (
+      project: Project,
+      leadId: number,
+      actor: string,
+    ) => Promise<{ run_id: number; result: Qualification }>;
+    limit?: RequestHandler;
   },
 ) {
   const { db, getProject, getLead } = deps;
+
+  // Step 3 "Check the company": runs Company DNA (collectSources + runDna) FIRST, then
+  // qualification reading the stored pages (reusing pages younger than 7 days with no second fetch).
+  if (deps.runLeadDna && deps.qualifyLead) {
+    const checkMiddleware: RequestHandler[] = deps.limit ? [deps.limit] : [];
+    app.post(
+      '/api/projects/:projectId/leads/:leadId/check',
+      ...checkMiddleware,
+      async (req, res) => {
+        const project = getProject(db, positiveId(req.params.projectId), req.user);
+        const lead = getLead(db, project, positiveId(req.params.leadId));
+        if (!canRunDna(req.user, lead)) {
+          throw new HttpError(
+            403,
+            'Only the person who owns this company, or a Manager, can check it.',
+          );
+        }
+        if (!project.active_version || project.revision !== project.trained_revision) {
+          throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+        }
+        const dna = await deps.runLeadDna!(project, lead, req.user);
+        const qualified = await deps.qualifyLead!(project, lead.id, req.user.name);
+        res.json({ ...qualified, dna });
+      },
+    );
+  }
 
   app.get('/api/settings/qualification', (_req, res) => {
     const body: QualificationSettings = { qualify_threshold: getQualifyThreshold(db) };

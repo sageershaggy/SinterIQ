@@ -138,6 +138,8 @@ import {
   leadSummary,
 } from './lead-filters';
 import { createLeadResearch } from './lead-research';
+import { installDnaRoutes } from './dna';
+import { pruneSupersededDnaSources } from './dna-sources';
 import { createTrainingLibrary } from './training-library';
 import {
   HttpError,
@@ -325,6 +327,7 @@ function storedServiceFit(value: unknown): LeadServiceFit {
 }
 export const leadQuerySchema = z.object({
   search: text(200).default(''),
+  q: text(200).default(''),
   status: z.enum(leadStatusFilters).default('ALL'),
   assigned_to: z.enum(['any', 'me']).default('any'),
   // The Filters panel: qualification, fit score, calls, industry, location, assignee, lead
@@ -342,11 +345,12 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   const params: (string | number)[] = [project.id];
   where +=
     input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
-  if (input.search) {
+  const searchQuery = input.search || input.q;
+  if (searchQuery) {
     where +=
-      " AND (l.name LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
-    const q = '%' + input.search.replace(/[\\%_]/g, '\\$&') + '%';
-    params.push(q, q, q, q, q);
+      " AND (l.name LIKE ? ESCAPE '\\' OR l.website LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
+    const q = '%' + searchQuery.replace(/[\\%_]/g, '\\$&') + '%';
+    params.push(q, q, q, q, q, q);
   }
   const current = [project.active_version || 0, project.trained_revision || 0, project.revision];
   const stale =
@@ -634,7 +638,6 @@ export function createApp(options: {
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
   installHandoff(app, db, getProject);
-  installCheckDecision(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
@@ -2407,7 +2410,15 @@ export function createApp(options: {
         ? null
         : pages.length && websiteKey(pages[0].page.url) === websiteKey(lead.website)
           ? { pages, failures: [], notes: [] }
-          : await readSite(lead.website, readForQualification, { limit: crawlLimit });
+          : await readSite(lead.website, readForQualification, {
+              limit: crawlLimit,
+              reuseStored: {
+                db,
+                projectId: project.id,
+                leadId: lead.id,
+                measureHealth: project.weak_site_opportunity,
+              },
+            });
       fetchFailures.push(...(reading?.failures || []));
       for (const [index, { page }] of (reading?.pages || []).entries())
         if (!evidence.some((item) => item.content === page.content))
@@ -2589,9 +2600,42 @@ export function createApp(options: {
       })();
     });
   }
+  const dnaRoutes = installDnaRoutes(app, {
+    db,
+    secrets,
+    getProject,
+    getLead,
+    generate: callAi,
+    hasFakeAi: Boolean(options.generate),
+    fetchWebsite: readWebsite,
+    fetchText: options.fetchText,
+    findWebsite: async (project, lead, actor, config) => {
+      await leadResearch.run({ project, lead, actor, origin: 'manual', config });
+    },
+    single,
+    limit: expensiveLimit,
+  });
+  installCheckDecision(app, {
+    db,
+    getProject,
+    getLead,
+    runLeadDna: dnaRoutes.runLeadDna,
+    qualifyLead,
+    limit: expensiveLimit,
+  });
   app.post('/api/projects/:projectId/leads/:leadId/qualify', expensiveLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(await qualifyLead(project, positiveId(req.params.leadId), req.user.name));
+    const leadId = positiveId(req.params.leadId);
+    const includeDna = Boolean((req.body as { include_dna?: unknown } | undefined)?.include_dna);
+    if (includeDna) {
+      const lead = getLead(db, project, leadId);
+      if (!project.active_version || project.revision !== project.trained_revision)
+        throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+      const dna = await dnaRoutes.runLeadDna(project, lead, req.user);
+      const qualified = await qualifyLead(project, leadId, req.user.name);
+      return res.json({ ...qualified, dna });
+    }
+    res.json(await qualifyLead(project, leadId, req.user.name));
   });
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
   const qualificationJobs = createQualificationJobs({
@@ -3512,6 +3556,18 @@ export function createApp(options: {
   app.use(errorHandler);
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
-  if (options.runJobs !== false) signalPulls.resume();
+  if (options.runJobs !== false) {
+    signalPulls.resume();
+    const dnaRetentionTimer = setInterval(() => {
+      if (db.open) {
+        try {
+          pruneSupersededDnaSources(db);
+        } catch {
+          // ignore transient lock
+        }
+      }
+    }, 24 * 60 * 60_000);
+    dnaRetentionTimer.unref?.();
+  }
   return { app, db, secrets, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
 }

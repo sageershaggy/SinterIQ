@@ -1,0 +1,122 @@
+import { now, type DB } from './database';
+
+export const BUILT_IN_DNA_QUESTIONS = [
+  {
+    key: 'who',
+    question: 'Who are they?',
+    guidance: 'What they do, for whom, where, how big.',
+    position: 1,
+  },
+  {
+    key: 'how_sell',
+    question: 'How do they sell?',
+    guidance: 'How customers find them and buy: channels, booking, forms, sales team.',
+    position: 2,
+  },
+  {
+    key: 'weak',
+    question: 'What is weak?',
+    guidance: 'Gaps a buyer would notice: slow replies, no online booking, thin pages.',
+    position: 3,
+  },
+  {
+    key: 'changed',
+    question: 'What changed recently?',
+    guidance: 'New services, locations, hires, news, compared with the last run.',
+    position: 4,
+  },
+  {
+    key: 'offer',
+    question: 'What should we offer?',
+    guidance: 'Which of our services fits, and why, in one or two sentences.',
+    position: 5,
+  },
+] as const;
+
+export function installDnaSchema(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dna_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      url TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      page_kind TEXT NOT NULL DEFAULT '',
+      html_gz BLOB,
+      text TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      http_status INTEGER,
+      fetched_at TEXT NOT NULL,
+      captured_by_id INTEGER,
+      superseded_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS dna_sources_lead
+      ON dna_sources(project_id, lead_id, superseded_at);
+
+    CREATE TABLE IF NOT EXISTS dna_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER REFERENCES projects(id),
+      key TEXT NOT NULL,
+      question TEXT NOT NULL,
+      guidance TEXT NOT NULL DEFAULT '',
+      built_in INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dna_questions_project
+      ON dna_questions(project_id, position);
+
+    CREATE TABLE IF NOT EXISTS dna_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      source_ids_json TEXT NOT NULL,
+      questions_json TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      input_tokens INTEGER,
+      output_tokens INTEGER,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dna_runs_lead
+      ON dna_runs(project_id, lead_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS dna_answers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id INTEGER NOT NULL REFERENCES dna_runs(id) ON DELETE CASCADE,
+      question_id INTEGER NOT NULL,
+      question_key TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      found INTEGER NOT NULL,
+      evidence_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dna_answers_run
+      ON dna_answers(run_id);
+  `);
+
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='dna_questions_seeded_v1'").get()) {
+    db.transaction(() => {
+      if (db.prepare("SELECT 1 FROM meta WHERE key='dna_questions_seeded_v1'").get()) return;
+      const stamp = now();
+      const insert = db.prepare(
+        `INSERT INTO dna_questions
+          (project_id, key, question, guidance, built_in, position, active, created_by, created_at, updated_at)
+         VALUES (NULL, ?, ?, ?, 1, ?, 1, 'System', ?, ?)`,
+      );
+      for (const q of BUILT_IN_DNA_QUESTIONS) {
+        const exists = db
+          .prepare('SELECT 1 FROM dna_questions WHERE project_id IS NULL AND key=? AND built_in=1')
+          .get(q.key);
+        if (!exists) insert.run(q.key, q.question, q.guidance, q.position, stamp, stamp);
+      }
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('dna_questions_seeded_v1', ?)").run(
+        stamp,
+      );
+    })();
+  }
+}

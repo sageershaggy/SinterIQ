@@ -1,10 +1,18 @@
 import type { FormEvent } from 'react';
 import type { CapturedPost } from '../shared/extension-capture';
+import { isPersonProfileUrl } from '../shared/dna';
 import { label } from './api';
 import { leadLink } from './navigation';
 import { Alert } from './ui';
 
-export type CaptureMode = 'signal' | 'lead' | 'contact';
+export type CaptureMode = 'signal' | 'dna' | 'lead' | 'contact';
+
+export interface DnaCompanyMatch {
+  id: number;
+  name: string;
+  website: string;
+  assigned_to?: number | null;
+}
 
 export interface ContactCaptureFields {
   companyName: string;
@@ -50,11 +58,20 @@ export function Capture({
   onCompanyWebsiteChange,
   duplicateLead,
   checkingDup,
+  dnaMatch,
+  dnaMatching,
+  dnaSelectedLead,
+  dnaSearchQuery,
+  dnaSearchResults,
+  dnaSearching,
+  onDnaSearchChange,
+  onDnaSelectLead,
   contact,
   onContactChange,
   result,
   busy,
   onSaveSignal,
+  onSaveDna,
   onSaveLead,
   onSaveContact,
 }: {
@@ -70,15 +87,39 @@ export function Capture({
   onCompanyWebsiteChange: (value: string) => void;
   duplicateLead: DuplicateLeadInfo | null;
   checkingDup: boolean;
+  dnaMatch: DnaCompanyMatch | null;
+  dnaMatching: boolean;
+  dnaSelectedLead: DnaCompanyMatch | null;
+  dnaSearchQuery: string;
+  dnaSearchResults: DnaCompanyMatch[];
+  dnaSearching: boolean;
+  onDnaSearchChange: (q: string) => void;
+  onDnaSelectLead: (lead: DnaCompanyMatch | null) => void;
   contact: ContactCaptureFields;
   onContactChange: (patch: Partial<ContactCaptureFields>) => void;
   result?: CaptureResult;
   busy: boolean;
   onSaveSignal: (data: { url: string; title: string; text: string }) => void;
+  onSaveDna: (data: { url: string; title: string; text: string }) => void;
   onSaveLead: (qualify: boolean) => void;
   onSaveContact: () => void;
 }) {
   if (result) {
+    if (result.kind === 'dna' && result.leadId) {
+      return (
+        <>
+          <p role="status">
+            {result.duplicate
+              ? 'This page is already saved to company DNA in'
+              : 'Page saved to company DNA in'}{' '}
+            {result.project.name}.
+          </p>
+          <a className="button primary" href={leadLink(result.project.id, result.leadId)}>
+            Open company
+          </a>
+        </>
+      );
+    }
     if (result.kind === 'contact' && result.leadId) {
       return (
         <>
@@ -144,6 +185,16 @@ export function Capture({
     });
   }
 
+  function submitDna(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    onSaveDna({
+      url: String(form.get('url') || ''),
+      title: String(form.get('title') || ''),
+      text: String(form.get('text') || ''),
+    });
+  }
+
   function submitLead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onSaveLead(false);
@@ -160,6 +211,15 @@ export function Capture({
           onClick={() => onModeChange('signal')}
         >
           Save as Signal
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'dna'}
+          className={'button' + (mode === 'dna' ? ' primary' : ' secondary')}
+          onClick={() => onModeChange('dna')}
+        >
+          Save to company DNA
         </button>
         <button
           type="button"
@@ -220,6 +280,89 @@ export function Capture({
           <div className="form-actions">
             <button className="button primary" disabled={busy || !projectId}>
               {busy ? 'Saving…' : 'Save post'}
+            </button>
+            <a href="#projects" className="button">
+              Cancel
+            </a>
+          </div>
+        </form>
+      ) : mode === 'dna' ? (
+        <form className="extension-capture-form" onSubmit={submitDna}>
+          <p className="muted">
+            Save a company page (LinkedIn, Facebook, website) into that company’s DNA sources.
+          </p>
+          {isPersonProfileUrl(post.url) && (
+            <Alert>Save the company’s page, not a person’s profile.</Alert>
+          )}
+          {projectId && dnaMatching && <p className="muted">Matching company…</p>}
+          {projectId && !dnaMatching && dnaSelectedLead && (
+            <div className="dna-match-box">
+              <p role="status">
+                {dnaMatch && dnaMatch.id === dnaSelectedLead.id ? 'Matched company: ' : 'Company: '}
+                <strong>{dnaSelectedLead.name}</strong>
+                {dnaSelectedLead.website ? ` (${dnaSelectedLead.website})` : ''}
+              </p>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => onDnaSelectLead(null)}
+              >
+                Choose another company
+              </button>
+            </div>
+          )}
+          {projectId && !dnaMatching && !dnaSelectedLead && (
+            <div className="dna-company-picker">
+              <label>
+                Find company
+                <input
+                  type="search"
+                  value={dnaSearchQuery}
+                  placeholder="Type a company name or website"
+                  onChange={(e) => onDnaSearchChange(e.target.value)}
+                />
+              </label>
+              {dnaSearching ? (
+                <p className="muted">Searching companies…</p>
+              ) : dnaSearchResults.length > 0 ? (
+                <div className="dna-picker-list" role="listbox" aria-label="Matching companies">
+                  {dnaSearchResults.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className="button secondary small"
+                      onClick={() => onDnaSelectLead(item)}
+                    >
+                      {item.name}
+                      {item.website ? ` · ${item.website}` : ''}
+                    </button>
+                  ))}
+                </div>
+              ) : dnaSearchQuery.trim() ? (
+                <p className="muted">No matching company in this project.</p>
+              ) : (
+                <p className="muted">No automatic match found. Search and pick a company above.</p>
+              )}
+            </div>
+          )}
+          <label>
+            Page URL
+            <input name="url" type="url" required maxLength={2000} defaultValue={post.url} />
+          </label>
+          <label>
+            Title
+            <input name="title" required maxLength={500} defaultValue={post.title} />
+          </label>
+          <label>
+            Page text
+            <textarea name="text" rows={10} required maxLength={20000} defaultValue={post.text} />
+          </label>
+          <div className="form-actions">
+            <button
+              className="button primary"
+              disabled={busy || !projectId || !dnaSelectedLead}
+            >
+              {busy ? 'Saving…' : 'Save to company DNA'}
             </button>
             <a href="#projects" className="button">
               Cancel

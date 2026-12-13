@@ -102,22 +102,27 @@ export async function publicRequest(
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
+        let aborted = false;
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
           if (size > (options.maxBytes || 1_000_000)) {
+            aborted = true;
+            const tooLarge = new HttpError(413, 'The remote response is too large.');
+            reject(tooLarge);
             res.destroy();
-            request.destroy(new HttpError(413, 'The remote response is too large.'));
+            request.destroy(tooLarge);
           } else chunks.push(chunk);
         });
         res.on('error', reject);
-        res.on('end', () =>
+        res.on('end', () => {
+          if (aborted) return;
           resolve({
             status: res.statusCode || 502,
             type: String(res.headers['content-type'] || ''),
             location: res.headers.location,
             text: Buffer.concat(chunks).toString('utf8'),
-          }),
-        );
+          });
+        });
       },
     );
     // Fail fast when the host cannot be reached at all, rather than sitting in SYN-retry until
@@ -214,16 +219,45 @@ export interface WebsitePage {
   /** Same-site contact, team, imprint and about pages, for finding the company's people. */
   contact_links?: string[];
   health?: SiteHealthMeasurements;
+  /** Raw HTML when requested by callers that store it (e.g. Company DNA). */
+  html?: string;
+  /** Clean text title extracted from <title> when available. */
+  title?: string;
+  /** HTTP status code of the final response. */
+  status?: number;
+}
+export function extractHtmlTitle(html: string): string {
+  const match = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (!match) return '';
+  return match[1]
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
 }
 export async function fetchWebsite(
   raw: string,
-  options: { measureHealth?: boolean } = {},
+  options: {
+    measureHealth?: boolean;
+    maxBytes?: number;
+    timeout?: number;
+    maxContentLength?: number;
+    includeHtml?: boolean;
+  } = {},
 ): Promise<WebsitePage> {
   const start = performance.now();
-  const response = await publicRequest(
-    raw,
-    options.measureHealth ? { maxBytes: siteHealthByteLimit } : {},
-  );
+  const maxBytes =
+    options.maxBytes ?? (options.measureHealth ? siteHealthByteLimit : undefined);
+  const response = await publicRequest(raw, {
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
+    ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+  });
   const durationMs = performance.now() - start;
   if (response.status < 200 || response.status >= 300)
     throw new HttpError(
@@ -253,13 +287,18 @@ export async function fetchWebsite(
       422,
       'The page has too little readable text. Paste its content or upload a document.',
     );
+  const maxContent = options.maxContentLength ?? 30000;
+  const isHtml = /(?:text\/html|application\/xhtml\+xml)/i.test(response.contentType);
   return {
     url: response.url,
-    content: text.slice(0, 30000),
-    truncated: text.length > 30000,
+    content: text.slice(0, maxContent),
+    truncated: text.length > maxContent,
     links: siteLinks(response.text, response.url),
     contact_links: researchLinks(response.text, response.url, contactLinkPattern, 3),
-    ...(/(?:text\/html|application\/xhtml\+xml)/i.test(response.contentType)
+    status: response.status,
+    ...(isHtml ? { title: extractHtmlTitle(response.text) } : {}),
+    ...(options.includeHtml && isHtml ? { html: response.text } : {}),
+    ...(isHtml
       ? {
           health: siteHealthMeasurements(
             response.text,

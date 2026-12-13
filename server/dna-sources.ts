@@ -1,0 +1,1024 @@
+import zlib from 'node:zlib';
+import { hash, now, websiteKey, type DB } from './database';
+import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
+import { categorize, parseRobotsTxt, readSite } from './crawl';
+import { profileSites } from './enrich';
+import { storedListData } from './import';
+import { HttpError } from './validation';
+import { isCapturedPost } from '../shared/extension-capture';
+import {
+  DNA_DEFAULT_MAX_SOURCES,
+  DNA_DEFAULT_PAGE_LIMIT,
+  DNA_DEFAULT_TOKEN_BUDGET,
+  DNA_FETCH_TIMEOUT_MS,
+  DNA_MAX_ACTIVE_QUESTIONS,
+  DNA_MAX_HTML_BYTES,
+  DNA_MAX_SOURCE_TEXT,
+  isPersonProfileUrl,
+  profileSiteInfo,
+  type DnaMissingProfile,
+  type DnaSourceKind,
+  type DnaSourceSummary,
+} from '../shared/dna';
+import type { Lead } from '../shared/types';
+
+export interface DnaLimits {
+  pageLimit: number;
+  maxSources: number;
+  maxSourceChars: number;
+  maxHtmlBytes: number;
+  maxActiveQuestions: number;
+  tokenBudget: number;
+  allowPersonProfiles: boolean;
+}
+
+function readIntSetting(db: DB, key: string, fallback: number, min: number, max: number): number {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(key) as
+    | { value: string }
+    | undefined;
+  if (!row) return fallback;
+  const parsed = Number(row.value);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) return fallback;
+  return parsed;
+}
+
+export function getDnaLimits(db: DB): DnaLimits {
+  const d14 = db.prepare("SELECT value FROM settings WHERE key='dna_allow_person_profiles'").get() as
+    | { value: string }
+    | undefined;
+  return {
+    pageLimit: readIntSetting(db, 'dna_page_limit', DNA_DEFAULT_PAGE_LIMIT, 1, 50),
+    maxSources: readIntSetting(db, 'dna_max_sources', DNA_DEFAULT_MAX_SOURCES, 1, 100),
+    maxSourceChars: readIntSetting(db, 'dna_max_source_chars', DNA_MAX_SOURCE_TEXT, 1000, 200_000),
+    maxHtmlBytes: readIntSetting(db, 'dna_max_html_bytes', DNA_MAX_HTML_BYTES, 100_000, 10_000_000),
+    maxActiveQuestions: readIntSetting(
+      db,
+      'dna_max_active_questions',
+      DNA_MAX_ACTIVE_QUESTIONS,
+      1,
+      50,
+    ),
+    tokenBudget: readIntSetting(db, 'dna_token_budget', DNA_DEFAULT_TOKEN_BUDGET, 2000, 500_000),
+    allowPersonProfiles: d14?.value === '1' || d14?.value === 'true',
+  };
+}
+
+export function isProfileSiteUrl(rawUrl: string): boolean {
+  try {
+    return profileSites.test(new URL(rawUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function canonicalSourceUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('internal:')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    return parsed.href.slice(0, 2000);
+  } catch {
+    return trimmed.slice(0, 2000);
+  }
+}
+
+export interface ContactRedactList {
+  emails?: string[];
+  phones?: string[];
+}
+
+export function contactRedactListForLead(
+  db: DB,
+  projectId: number,
+  lead: Partial<Pick<Lead, 'id' | 'contact_email' | 'contact_phone'>>,
+): ContactRedactList {
+  const emails: string[] = [];
+  const phones: string[] = [];
+  if (lead.contact_email?.trim()) emails.push(lead.contact_email.trim());
+  if (lead.contact_phone?.trim()) phones.push(lead.contact_phone.trim());
+  if (lead.id) {
+    const extra = db
+      .prepare(
+        "SELECT email, phone FROM lead_contacts WHERE project_id = ? AND lead_id = ? AND (email <> '' OR phone <> '')",
+      )
+      .all(projectId, lead.id) as Array<{ email: string; phone: string }>;
+    for (const c of extra) {
+      if (c.email?.trim()) emails.push(c.email.trim());
+      if (c.phone?.trim()) phones.push(c.phone.trim());
+    }
+  }
+  return { emails, phones };
+}
+
+/**
+ * Strips contact emails and phone numbers from text so DNA answers and route payloads never leak
+ * personal contact details. Preserves ISO dates (YYYY-MM-DD) and plain counts/amounts.
+ */
+export function scrubContactDetails(
+  text: string,
+  lead?: Partial<Pick<Lead, 'contact_email' | 'contact_phone'>> & ContactRedactList,
+): string {
+  let out = text;
+  const emails = [
+    ...(lead?.contact_email?.trim() ? [lead.contact_email.trim()] : []),
+    ...(lead?.emails ?? []),
+  ];
+  const phones = [
+    ...(lead?.contact_phone?.trim() ? [lead.contact_phone.trim()] : []),
+    ...(lead?.phones ?? []),
+  ];
+
+  for (const email of emails) {
+    if (!email) continue;
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(escaped, 'gi'), '[redacted]');
+  }
+  for (const phone of phones) {
+    if (!phone) continue;
+    const escaped = phone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(escaped, 'gi'), '[redacted]');
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length >= 7) {
+      const flex = digits.split('').join('[\\s().-]*');
+      out = out.replace(new RegExp('\\+?' + flex, 'g'), '[redacted]');
+    }
+  }
+  // General email addresses
+  out = out.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[redacted]');
+  // General phone numbers (with international prefix, parens, or multi-group separators), avoiding ISO dates.
+  out = out.replace(
+    /(?<!\d)(?:\+\d{1,3}[\s.-]?)(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,5}(?!\d)|(?<!\d)(?:\(\d{2,4}\)[\s.-]?)\d{3,4}[\s.-]\d{3,4}(?!\d)|(?<!\d)\d{3}[\s.-]\d{3}[\s.-]\d{4}(?!\d)/g,
+    (match) => (/^\d{4}-\d{2}-\d{2}$/.test(match) ? match : '[redacted]'),
+  );
+  return out;
+}
+
+/**
+ * Keeps the current version and at most one superseded version per (project, lead, kind, url).
+ * Older superseded rows are deleted. Safe to call after any supersede or from a nightly sweep.
+ */
+export function pruneSupersededDnaSources(
+  db: DB,
+  scope?: { projectId: number; leadId: number },
+): number {
+  const groups = (
+    scope
+      ? db
+          .prepare(
+            `SELECT project_id, lead_id, kind, url
+             FROM dna_sources
+             WHERE project_id = ? AND lead_id = ? AND superseded_at IS NOT NULL
+             GROUP BY project_id, lead_id, kind, url
+             HAVING COUNT(*) > 1`,
+          )
+          .all(scope.projectId, scope.leadId)
+      : db
+          .prepare(
+            `SELECT project_id, lead_id, kind, url
+             FROM dna_sources
+             WHERE superseded_at IS NOT NULL
+             GROUP BY project_id, lead_id, kind, url
+             HAVING COUNT(*) > 1`,
+          )
+          .all()
+  ) as Array<{ project_id: number; lead_id: number; kind: string; url: string }>;
+
+  let deleted = 0;
+  const delStmt = db.prepare(
+    `DELETE FROM dna_sources
+     WHERE project_id = ? AND lead_id = ? AND kind = ? AND url = ?
+       AND superseded_at IS NOT NULL
+       AND id NOT IN (
+         SELECT id FROM dna_sources
+         WHERE project_id = ? AND lead_id = ? AND kind = ? AND url = ?
+           AND superseded_at IS NOT NULL
+         ORDER BY superseded_at DESC, id DESC
+         LIMIT 1
+       )`,
+  );
+  for (const g of groups) {
+    deleted += delStmt.run(
+      g.project_id,
+      g.lead_id,
+      g.kind,
+      g.url,
+      g.project_id,
+      g.lead_id,
+      g.kind,
+      g.url,
+    ).changes;
+  }
+  return deleted;
+}
+
+interface UpsertSourceInput {
+  projectId: number;
+  leadId: number;
+  kind: DnaSourceKind;
+  url: string;
+  title: string;
+  pageKind?: string;
+  htmlGz?: Buffer | null;
+  text: string;
+  httpStatus?: number | null;
+  fetchedAt: string;
+  capturedById?: number | null;
+  maxSourceChars: number;
+}
+
+function upsertDnaSource(
+  db: DB,
+  input: UpsertSourceInput,
+): { id: number; inserted: boolean; superseded: boolean } {
+  const url = canonicalSourceUrl(input.url);
+  const text = input.text.replace(/\s+/g, ' ').trim().slice(0, input.maxSourceChars);
+  if (!text) return { id: 0, inserted: false, superseded: false };
+  const contentHash = hash(text);
+
+  const existing = db
+    .prepare(
+      `SELECT id, content_hash
+       FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND kind = ? AND url = ? AND superseded_at IS NULL
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(input.projectId, input.leadId, input.kind, url) as
+    | { id: number; content_hash: string }
+    | undefined;
+
+  if (existing && existing.content_hash === contentHash) {
+    return { id: existing.id, inserted: false, superseded: false };
+  }
+
+  let superseded = false;
+  if (existing) {
+    db.prepare('UPDATE dna_sources SET superseded_at = ? WHERE id = ?').run(now(), existing.id);
+    superseded = true;
+  }
+
+  const res = db
+    .prepare(
+      `INSERT INTO dna_sources
+        (project_id, lead_id, kind, url, title, page_kind, html_gz, text, content_hash, http_status, fetched_at, captured_by_id, superseded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    )
+    .run(
+      input.projectId,
+      input.leadId,
+      input.kind,
+      url,
+      input.title.trim().slice(0, 500),
+      (input.pageKind || '').trim().slice(0, 80),
+      input.htmlGz ?? null,
+      text,
+      contentHash,
+      input.httpStatus ?? null,
+      input.fetchedAt,
+      input.capturedById ?? null,
+    );
+
+  if (superseded) {
+    pruneSupersededDnaSources(db, { projectId: input.projectId, leadId: input.leadId });
+  }
+  return { id: Number(res.lastInsertRowid), inserted: true, superseded };
+}
+
+async function fetchRobotsPolicy(
+  siteUrl: string,
+  fetchText?: (url: string) => Promise<string>,
+  skipNetwork = false,
+): Promise<(url: string) => boolean> {
+  let robotsUrl: string;
+  try {
+    const parsed = checkedUrl(siteUrl);
+    robotsUrl = `${parsed.origin}/robots.txt`;
+    checkedUrl(robotsUrl);
+  } catch {
+    return () => false;
+  }
+  if (!fetchText && skipNetwork) return () => true;
+  try {
+    let body = '';
+    if (fetchText) {
+      body = await fetchText(robotsUrl);
+    } else {
+      const res = await publicRequest(robotsUrl, {
+        timeout: 5_000,
+        maxBytes: 512 * 1024,
+      });
+      if (res.status >= 200 && res.status < 300) body = res.text;
+    }
+    return body ? parseRobotsTxt(body) : () => true;
+  } catch {
+    return () => true;
+  }
+}
+
+export interface CollectSourcesOptions {
+  fetchWebsite?: typeof fetchWebsite;
+  fetchText?: (url: string) => Promise<string>;
+  /** Optional website-discovery hook when the lead has no website yet (server/enrich.ts). */
+  findWebsite?: (lead: Lead) => Promise<void>;
+}
+
+export interface CollectSourcesResult {
+  website_pages: number;
+  internal_sources: number;
+  inserted: number;
+  superseded: number;
+  notes: string[];
+}
+
+export async function collectSources(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  options: CollectSourcesOptions = {},
+): Promise<CollectSourcesResult> {
+  const limits = getDnaLimits(db);
+  let lead = db
+    .prepare('SELECT * FROM leads WHERE id = ? AND project_id = ?')
+    .get(leadId, projectId) as Lead | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+
+  const notes: string[] = [];
+
+  // Company with no website: run existing "find the website" research step first if available.
+  if (!lead.website.trim() && options.findWebsite) {
+    try {
+      await options.findWebsite(lead);
+      const refreshed = db
+        .prepare('SELECT * FROM leads WHERE id = ? AND project_id = ?')
+        .get(leadId, projectId) as Lead | undefined;
+      if (refreshed) lead = refreshed;
+    } catch {
+      notes.push('Website discovery could not run; continuing with internal sources.');
+    }
+  }
+
+  const crawledPages: Array<{ page: WebsitePage; category: string }> = [];
+  const rawWebsite = lead.website.trim();
+
+  if (rawWebsite) {
+    if (isProfileSiteUrl(rawWebsite)) {
+      notes.push('Profile site URL on record was not fetched.');
+    } else {
+      let validStart: URL | null = null;
+      try {
+        validStart = checkedUrl(rawWebsite);
+      } catch {
+        notes.push('Website URL on record is not a public HTTP(S) address and was not fetched.');
+      }
+
+      if (validStart) {
+        const isCustomFetch = Boolean(options.fetchWebsite && options.fetchWebsite !== fetchWebsite);
+        const isAllowed = await fetchRobotsPolicy(validStart.href, options.fetchText, isCustomFetch);
+        const baseFetch = options.fetchWebsite ?? fetchWebsite;
+        const guardedFetch = async (targetUrl: string): Promise<WebsitePage> => {
+          const checked = checkedUrl(targetUrl);
+          if (isProfileSiteUrl(checked.href)) {
+            throw new HttpError(400, 'Profile sites are never fetched.');
+          }
+          const page = await baseFetch(checked.href, {
+            timeout: DNA_FETCH_TIMEOUT_MS,
+            maxBytes: limits.maxHtmlBytes,
+            maxContentLength: limits.maxSourceChars,
+            includeHtml: true,
+          });
+          // Re-check final URL after any redirects.
+          const finalChecked = checkedUrl(page.url);
+          if (isProfileSiteUrl(finalChecked.href)) {
+            throw new HttpError(400, 'Redirected to a profile site.');
+          }
+          if (page.html && Buffer.byteLength(page.html, 'utf8') > limits.maxHtmlBytes) {
+            throw new HttpError(413, 'The remote response is too large.');
+          }
+          return page;
+        };
+
+        const reading = await readSite(validStart.href, guardedFetch, {
+          limit: Math.max(0, limits.pageLimit - 1),
+          isAllowed,
+        });
+        notes.push(...reading.notes);
+        for (const item of reading.pages) {
+          crawledPages.push({ page: item.page, category: item.category });
+        }
+      }
+    }
+  }
+
+  const redact = contactRedactListForLead(db, projectId, lead);
+
+  let websitePagesStored = 0;
+  let internalSourcesStored = 0;
+  let inserted = 0;
+  let superseded = 0;
+  const stamp = now();
+
+  db.transaction(() => {
+    // 1. Store website pages (raw HTML gzip + clean text)
+    for (const { page, category } of crawledPages) {
+      let htmlGz: Buffer | null = null;
+      if (typeof page.html === 'string' && page.html.length > 0) {
+        if (Buffer.byteLength(page.html, 'utf8') > limits.maxHtmlBytes) continue;
+        const gz = zlib.gzipSync(Buffer.from(page.html, 'utf8'));
+        if (gz.length > limits.maxHtmlBytes) continue;
+        htmlGz = gz;
+      }
+      let fallbackTitle = page.url;
+      try {
+        const u = new URL(page.url);
+        fallbackTitle = u.hostname + (u.pathname === '/' ? '' : u.pathname);
+      } catch {
+        // keep url
+      }
+      const res = upsertDnaSource(db, {
+        projectId,
+        leadId,
+        kind: 'website',
+        url: page.url,
+        title: page.title?.trim() || fallbackTitle,
+        pageKind: category,
+        htmlGz,
+        text: page.content,
+        httpStatus: page.status ?? 200,
+        fetchedAt: stamp,
+        maxSourceChars: limits.maxSourceChars,
+      });
+      if (res.id) {
+        websitePagesStored++;
+        if (res.inserted) inserted++;
+        if (res.superseded) superseded++;
+      }
+    }
+
+    const recordInternal = (
+      entry: Omit<UpsertSourceInput, 'projectId' | 'leadId' | 'maxSourceChars'>,
+    ) => {
+      const res = upsertDnaSource(db, {
+        ...entry,
+        projectId,
+        leadId,
+        htmlGz: null,
+        httpStatus: null,
+        maxSourceChars: limits.maxSourceChars,
+      });
+      if (res.id) {
+        internalSourcesStored++;
+        if (res.inserted) inserted++;
+        if (res.superseded) superseded++;
+      }
+    };
+
+    // 2. List data
+    const listData = storedListData(lead.list_data);
+    const listEntries = Object.entries(listData);
+    if (listEntries.length) {
+      recordInternal({
+        kind: 'list',
+        url: 'internal:list',
+        title: 'Imported list data',
+        text: scrubContactDetails(
+          listEntries.map(([k, v]) => `${k}: ${v}`).join('\n'),
+          redact,
+        ),
+        fetchedAt: lead.created_at,
+      });
+    }
+
+    // 3. Lead notes and basic company profile fields (never personal contact email/phone)
+    if (lead.notes.trim()) {
+      recordInternal({
+        kind: 'note',
+        url: 'internal:lead-notes',
+        title: 'Company notes',
+        text: scrubContactDetails(lead.notes, redact),
+        fetchedAt: lead.updated_at || lead.created_at,
+      });
+    }
+    const profileParts = [
+      lead.industry.trim() ? `Industry: ${lead.industry.trim()}` : '',
+      lead.city.trim() ? `City: ${lead.city.trim()}` : '',
+      lead.country.trim() ? `Country: ${lead.country.trim()}` : '',
+      lead.employee_count.trim() ? `Employees: ${lead.employee_count.trim()}` : '',
+    ].filter(Boolean);
+    if (profileParts.length) {
+      recordInternal({
+        kind: 'note',
+        url: 'internal:company-record',
+        title: 'Company record',
+        text: `Company: ${lead.name}\n` + profileParts.join('\n'),
+        fetchedAt: lead.updated_at || lead.created_at,
+      });
+    }
+
+    // 4. Research citations (non-contact company details only)
+    const citations = db
+      .prepare(
+        `SELECT id, field, value, evidence, source_url, created_at
+         FROM lead_research_citations
+         WHERE project_id = ? AND lead_id = ? AND field NOT LIKE 'contact_%'
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{
+      id: number;
+      field: string;
+      value: string;
+      evidence: string;
+      source_url: string;
+      created_at: string;
+    }>;
+    for (const c of citations) {
+      const text = scrubContactDetails(
+        `${c.field}: ${c.value}` + (c.evidence ? ` — ${c.evidence}` : ''),
+        redact,
+      );
+      recordInternal({
+        kind: 'search',
+        url: `internal:citation:${c.id}`,
+        title: `Research citation (${c.field})`,
+        text,
+        fetchedAt: c.created_at,
+      });
+    }
+
+    // 5. Web-search citations & research run findings
+    const researchRuns = db
+      .prepare(
+        `SELECT id, summary_json, created_at
+         FROM lead_research_runs
+         WHERE project_id = ? AND lead_id = ?
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{ id: number; summary_json: string; created_at: string }>;
+    for (const run of researchRuns) {
+      try {
+        const summary = JSON.parse(run.summary_json) as {
+          searches?: Array<{ query?: string; results?: Array<{ url?: string; title?: string }> }>;
+          facts?: Array<{ rule?: string; quote?: string; source_url?: string }>;
+          opportunities?: Array<{ rule?: string; quote?: string; source_url?: string }>;
+        };
+        const lines: string[] = [];
+        for (const opp of summary.opportunities || []) {
+          if (opp.quote) lines.push(`Opportunity (${opp.rule || ''}): ${opp.quote}`);
+        }
+        for (const fact of summary.facts || []) {
+          if (fact.quote) lines.push(`Fact (${fact.rule || ''}): ${fact.quote}`);
+        }
+        for (const s of summary.searches || []) {
+          const hits = (s.results || [])
+            .map((r) => [r.title, r.url].filter(Boolean).join(' '))
+            .filter(Boolean);
+          if (hits.length) lines.push(`Search "${s.query || ''}": ${hits.join('; ')}`);
+        }
+        if (lines.length) {
+          recordInternal({
+            kind: 'search',
+            url: `internal:search-run:${run.id}`,
+            title: 'Web search & research findings',
+            text: scrubContactDetails(lines.join('\n'), redact),
+            fetchedAt: run.created_at,
+          });
+        }
+      } catch {
+        // skip malformed summary_json
+      }
+    }
+
+    // 6. Accepted signals
+    const signals = db
+      .prepare(
+        `SELECT id, source, url, title, posted_at, captured_at, text
+         FROM signals
+         WHERE project_id = ? AND lead_id = ? AND status = 'ACCEPTED'
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{
+      id: number;
+      source: string;
+      url: string;
+      title: string;
+      posted_at: string | null;
+      captured_at: string;
+      text: string;
+    }>;
+    for (const sig of signals) {
+      recordInternal({
+        kind: 'signal',
+        url: sig.url || `internal:signal:${sig.id}`,
+        title: sig.title || 'Accepted signal',
+        pageKind: sig.source || '',
+        text: scrubContactDetails(sig.text, redact),
+        fetchedAt: sig.posted_at || sig.captured_at,
+      });
+    }
+
+    // 7. Call notes
+    const calls = db
+      .prepare(
+        `SELECT id, outcome, notes, created_at
+         FROM call_logs
+         WHERE project_id = ? AND lead_id = ?
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{
+      id: number;
+      outcome: string;
+      notes: string;
+      created_at: string;
+    }>;
+    for (const call of calls) {
+      const body = call.notes.trim()
+        ? `Call outcome: ${call.outcome}. Notes: ${call.notes.trim()}`
+        : `Call outcome: ${call.outcome}.`;
+      recordInternal({
+        kind: 'call_note',
+        url: `internal:call:${call.id}`,
+        title: `Call (${call.outcome})`,
+        text: scrubContactDetails(body, redact),
+        fetchedAt: call.created_at,
+      });
+    }
+
+    // 8. Incoming replies (no email headers, scrubbed for contact details)
+    const replies = db
+      .prepare(
+        `SELECT id, subject, body, received_at, created_at
+         FROM incoming_messages
+         WHERE project_id = ? AND lead_id = ?
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{
+      id: number;
+      subject: string;
+      body: string;
+      received_at: string;
+      created_at: string;
+    }>;
+    for (const msg of replies) {
+      const body = [msg.subject.trim(), msg.body.trim()].filter(Boolean).join('\n');
+      if (!body) continue;
+      recordInternal({
+        kind: 'reply',
+        url: `internal:reply:${msg.id}`,
+        title: msg.subject.trim() || 'Email reply',
+        text: scrubContactDetails(body, redact),
+        fetchedAt: msg.received_at || msg.created_at,
+      });
+    }
+
+    // 9. Team comments
+    const comments = db
+      .prepare(
+        `SELECT id, body, created_at, updated_at
+         FROM lead_comments
+         WHERE project_id = ? AND lead_id = ?
+         ORDER BY id ASC`,
+      )
+      .all(projectId, leadId) as Array<{
+      id: number;
+      body: string;
+      created_at: string;
+      updated_at: string | null;
+    }>;
+    for (const comment of comments) {
+      if (!comment.body.trim()) continue;
+      recordInternal({
+        kind: 'note',
+        url: `internal:comment:${comment.id}`,
+        title: 'Team comment',
+        text: scrubContactDetails(comment.body, redact),
+        fetchedAt: comment.updated_at || comment.created_at,
+      });
+    }
+  })();
+
+  return {
+    website_pages: websitePagesStored,
+    internal_sources: internalSourcesStored,
+    inserted,
+    superseded,
+    notes,
+  };
+}
+
+export function captureDnaSource(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  userId: number,
+  body: unknown,
+): { source: DnaSourceSummary; duplicate: boolean } {
+  if (!isCapturedPost(body)) {
+    throw new HttpError(
+      400,
+      'Provide a valid URL, title, and page text (up to 20,000 characters).',
+    );
+  }
+  const allowedKeys = new Set(['url', 'title', 'text']);
+  if (Object.keys(body as unknown as Record<string, unknown>).some((k) => !allowedKeys.has(k))) {
+    throw new HttpError(400, 'Unexpected field in capture request.');
+  }
+
+  const limits = getDnaLimits(db);
+  if (isPersonProfileUrl(body.url) && !limits.allowPersonProfiles) {
+    throw new HttpError(400, "Save the company's page, not a person's profile.");
+  }
+
+  const lead = db
+    .prepare('SELECT id, contact_email, contact_phone FROM leads WHERE id = ? AND project_id = ?')
+    .get(leadId, projectId) as
+    | { id: number; contact_email: string; contact_phone: string }
+    | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+
+  const redact = contactRedactListForLead(db, projectId, lead);
+  const profile = profileSiteInfo(body.url);
+  const pageKind = profile ? profile.site : categorize(body.url);
+  const stamp = now();
+  const res = db.transaction(() =>
+    upsertDnaSource(db, {
+      projectId,
+      leadId,
+      kind: 'capture',
+      url: body.url,
+      title: body.title,
+      pageKind,
+      htmlGz: null,
+      text: scrubContactDetails(body.text, redact),
+      httpStatus: null,
+      fetchedAt: stamp,
+      capturedById: userId,
+      maxSourceChars: limits.maxSourceChars,
+    }),
+  )();
+
+  const row = db
+    .prepare(
+      `SELECT id, kind, url, title, page_kind, length(text) AS size, http_status, fetched_at, captured_by_id, superseded_at
+       FROM dna_sources WHERE id = ?`,
+    )
+    .get(res.id) as DnaSourceSummary;
+
+  return { source: row, duplicate: !res.inserted };
+}
+
+export function listDnaSources(db: DB, projectId: number, leadId: number): DnaSourceSummary[] {
+  return db
+    .prepare(
+      `SELECT id, kind, url, title, page_kind, length(text) AS size, http_status, fetched_at, captured_by_id, superseded_at
+       FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND superseded_at IS NULL
+       ORDER BY fetched_at DESC, id DESC`,
+    )
+    .all(projectId, leadId) as DnaSourceSummary[];
+}
+
+function extractUrls(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/https?:\/\/[^\s<>")'\],;]+/gi) || [];
+  return matches.map((u) => u.replace(/[.)]+$/, ''));
+}
+
+function extractHtmlHrefs(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/href\s*=\s*["']((?:https?:)?\/\/[^"']+)["']/gi)) {
+    const raw = m[1].replace(/&amp;/g, '&');
+    out.push(raw.startsWith('//') ? 'https:' + raw : raw);
+  }
+  return out;
+}
+
+function normalizeProfileKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const segments = u.pathname.toLowerCase().replace(/\/+$/, '').split('/').filter(Boolean);
+    if (host.endsWith('linkedin.com') && segments[0] === 'company' && segments[1]) {
+      return `linkedin.com/company/${segments[1]}`;
+    }
+    return host + '/' + segments.join('/');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Finds profile links (LinkedIn, Facebook, Instagram, X, etc.) known for a company that do not
+ * yet have an extension capture in dna_sources.
+ */
+export function missingProfilesForLead(
+  db: DB,
+  projectId: number,
+  leadId: number,
+): DnaMissingProfile[] {
+  const limits = getDnaLimits(db);
+  const lead = db
+    .prepare(
+      'SELECT id, name_key, website, website_key, notes, list_data FROM leads WHERE id = ? AND project_id = ?',
+    )
+    .get(leadId, projectId) as
+    | {
+        id: number;
+        name_key: string;
+        website: string;
+        website_key: string;
+        notes: string;
+        list_data: string;
+      }
+    | undefined;
+  if (!lead) return [];
+
+  const candidates: string[] = [];
+  if (lead.website && isProfileSiteUrl(lead.website)) candidates.push(lead.website);
+  candidates.push(...extractUrls(lead.notes || ''));
+  for (const value of Object.values(storedListData(lead.list_data))) {
+    candidates.push(...extractUrls(value));
+  }
+
+  // Profile links from research runs / searches
+  const researchRuns = db
+    .prepare('SELECT summary_json FROM lead_research_runs WHERE project_id = ? AND lead_id = ?')
+    .all(projectId, leadId) as Array<{ summary_json: string }>;
+  for (const r of researchRuns) {
+    candidates.push(...extractUrls(r.summary_json));
+  }
+  const searchPasses = db
+    .prepare('SELECT searches_json FROM research_log_passes WHERE project_id = ? AND lead_id = ?')
+    .all(projectId, leadId) as Array<{ searches_json: string }>;
+  for (const p of searchPasses) {
+    candidates.push(...extractUrls(p.searches_json));
+  }
+
+  // Contacts & Apollo index (filtered by D14 so person /in/ profiles are not nudged by default)
+  const contactProfiles = db
+    .prepare(
+      "SELECT profile_url FROM lead_contacts WHERE project_id = ? AND lead_id = ? AND profile_url <> ''",
+    )
+    .all(projectId, leadId) as Array<{ profile_url: string }>;
+  for (const c of contactProfiles) candidates.push(c.profile_url);
+
+  if (lead.website_key || lead.name_key) {
+    const apolloProfiles = db
+      .prepare(
+        `SELECT profile_url FROM workspace_apollo_contacts
+         WHERE profile_url <> '' AND (
+           (? <> '' AND website_key = ?) OR (? <> '' AND name_key = ?)
+         ) LIMIT 20`,
+      )
+      .all(lead.website_key, lead.website_key, lead.name_key, lead.name_key) as Array<{
+      profile_url: string;
+    }>;
+    for (const a of apolloProfiles) candidates.push(a.profile_url);
+  }
+
+  // Outgoing profile links from the company's crawled website HTML
+  const siteHtmlRows = db
+    .prepare(
+      `SELECT html_gz FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND kind = 'website' AND superseded_at IS NULL AND html_gz IS NOT NULL`,
+    )
+    .all(projectId, leadId) as Array<{ html_gz: Buffer }>;
+  for (const row of siteHtmlRows) {
+    try {
+      const html = zlib.gunzipSync(row.html_gz).toString('utf8');
+      candidates.push(...extractHtmlHrefs(html));
+    } catch {
+      // ignore corrupted gzip
+    }
+  }
+
+  // Captures already present for this lead
+  const captures = db
+    .prepare(
+      `SELECT url, page_kind FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND kind = 'capture' AND superseded_at IS NULL`,
+    )
+    .all(projectId, leadId) as Array<{ url: string; page_kind: string }>;
+  const capturedSites = new Set<string>();
+  const capturedKeys = new Set<string>();
+  for (const cap of captures) {
+    const info = profileSiteInfo(cap.url);
+    if (info) capturedSites.add(info.site);
+    if (cap.page_kind) capturedSites.add(cap.page_kind.toLowerCase());
+    const key = normalizeProfileKey(cap.url);
+    if (key) capturedKeys.add(key);
+  }
+
+  const seenSites = new Set<string>();
+  const missing: DnaMissingProfile[] = [];
+  for (const raw of candidates) {
+    const clean = canonicalSourceUrl(raw);
+    const info = profileSiteInfo(clean);
+    if (!info) continue;
+    if (!limits.allowPersonProfiles && isPersonProfileUrl(clean)) continue;
+    // Skip generic share/intent links like facebook.com/sharer or linkedin.com/shareArticle
+    try {
+      const pathLower = new URL(clean).pathname.toLowerCase();
+      if (
+        pathLower === '/' ||
+        pathLower === '' ||
+        /^\/(sharer|share|intent|login|signup|home|hashtag|search)\b/.test(pathLower)
+      ) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const key = normalizeProfileKey(clean);
+    if (capturedSites.has(info.site) || (key && capturedKeys.has(key))) continue;
+    if (seenSites.has(info.site)) continue;
+    seenSites.add(info.site);
+    missing.push({ site: info.site, label: info.label, url: clean });
+  }
+  return missing;
+}
+
+/**
+ * Matches a page URL from the browser extension to an existing company in the project by website
+ * domain or by a stored LinkedIn/profile company URL.
+ */
+export function matchLeadForDnaUrl(
+  db: DB,
+  projectId: number,
+  rawUrl: string,
+): { id: number; name: string; website: string; assigned_to: number | null } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+
+  const profile = profileSiteInfo(parsed.href);
+  if (!profile) {
+    const key = websiteKey(parsed.href);
+    if (!key) return null;
+    const bySite = db
+      .prepare(
+        `SELECT id, name, website, assigned_to
+         FROM leads
+         WHERE project_id = ? AND website_key = ?
+         ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, id ASC
+         LIMIT 1`,
+      )
+      .get(projectId, key) as
+      | { id: number; name: string; website: string; assigned_to: number | null }
+      | undefined;
+    return bySite ?? null;
+  }
+
+  // Profile page (e.g. linkedin.com/company/acme): match against leads in this project.
+  const targetKey = normalizeProfileKey(parsed.href);
+  if (!targetKey) return null;
+
+  const leads = db
+    .prepare(
+      `SELECT id, name, website, assigned_to, notes, list_data
+       FROM leads
+       WHERE project_id = ?
+       ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, id ASC`,
+    )
+    .all(projectId) as Array<{
+    id: number;
+    name: string;
+    website: string;
+    assigned_to: number | null;
+    notes: string;
+    list_data: string;
+  }>;
+
+  for (const lead of leads) {
+    if (lead.website && normalizeProfileKey(lead.website) === targetKey) {
+      return { id: lead.id, name: lead.name, website: lead.website, assigned_to: lead.assigned_to };
+    }
+    const urls = [
+      ...extractUrls(lead.notes || ''),
+      ...Object.values(storedListData(lead.list_data)).flatMap(extractUrls),
+    ];
+    if (urls.some((u) => normalizeProfileKey(u) === targetKey)) {
+      return { id: lead.id, name: lead.name, website: lead.website, assigned_to: lead.assigned_to };
+    }
+  }
+
+  // Check existing captures / stored DNA sources in this project
+  const existingSources = db
+    .prepare(
+      `SELECT lead_id, url FROM dna_sources
+       WHERE project_id = ? AND kind = 'capture' AND superseded_at IS NULL`,
+    )
+    .all(projectId) as Array<{ lead_id: number; url: string }>;
+  for (const s of existingSources) {
+    if (normalizeProfileKey(s.url) === targetKey) {
+      const lead = leads.find((l) => l.id === s.lead_id);
+      if (lead) {
+        return { id: lead.id, name: lead.name, website: lead.website, assigned_to: lead.assigned_to };
+      }
+    }
+  }
+
+  return null;
+}
