@@ -8,6 +8,7 @@ import {
   Settings,
   ArrowUpRight,
   Mail,
+  Pause,
   Pencil,
   Plus,
   Power,
@@ -25,7 +26,13 @@ import { Alert, Badge, Empty, Spinner } from './ui';
 import { leadLink } from './navigation';
 import { ReplyForm } from './IncomingReplies';
 import { MailboxSettings } from './MailboxSettings';
-import { MailboxCapStepper, mailboxStatusBadge } from './MailboxesSettings';
+import {
+  MailboxBounceCell,
+  MailboxCapStepper,
+  MailboxDnsPills,
+  MailboxPausedNotice,
+  mailboxStatusBadge,
+} from './MailboxesSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
 
@@ -172,6 +179,40 @@ export default function Mailbox({
       );
       setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       notify('Daily cap set to ' + updated.daily_cap + '.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function pauseMailbox(mb: MailboxPublic) {
+    setTogglingId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${project.id}/mailboxes/${mb.id}/pause`,
+        { method: 'POST', body: json({}) },
+      );
+      setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      notify('Mailbox paused.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function resumeMailbox(mb: MailboxPublic) {
+    setTogglingId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${project.id}/mailboxes/${mb.id}/resume`,
+        { method: 'POST', body: json({}) },
+      );
+      setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      notify('Mailbox resumed.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -392,10 +433,12 @@ export default function Mailbox({
                     <tr>
                       <th>Mailbox</th>
                       <th>Owner</th>
+                      <th>DNS health</th>
                       <th>Status</th>
                       <th>Warm-up</th>
                       <th>Daily cap</th>
                       <th>Sent today</th>
+                      <th>Bounce rate</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -421,10 +464,18 @@ export default function Mailbox({
                                 </span>
                                 {mb.incoming.enabled && <span>Inbox connected</span>}
                               </div>
+                              <MailboxPausedNotice
+                                mailbox={mb}
+                                busy={togglingId === mb.id}
+                                onResume={() => void resumeMailbox(mb)}
+                              />
                             </div>
                           </td>
                           <td>
                             {mb.owner ? mb.owner.name : <span className="muted">Shared</span>}
+                          </td>
+                          <td>
+                            <MailboxDnsPills dns={mb.dns} />
                           </td>
                           <td>
                             <Badge value={status.value}>{status.label}</Badge>
@@ -444,6 +495,9 @@ export default function Mailbox({
                           <td className="mailboxes-sent-today">
                             sent today {mb.sent_today} of {mb.effective_cap}
                           </td>
+                          <td className="mailboxes-nowrap">
+                            <MailboxBounceCell bounce={mb.bounce} />
+                          </td>
                           <td>
                             <div className="mailboxes-actions">
                               <button
@@ -454,6 +508,17 @@ export default function Mailbox({
                                 <Pencil size={14} />
                                 Edit
                               </button>
+                              {!mb.paused && (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  disabled={togglingId === mb.id}
+                                  onClick={() => void pauseMailbox(mb)}
+                                >
+                                  <Pause size={14} />
+                                  Pause
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="text-button"

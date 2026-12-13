@@ -211,7 +211,7 @@ export function createOutreach(
           mailboxId !== null
             ? (db
                 .prepare(
-                  'SELECT id, brand_id, active, daily_cap, warmup_started_on FROM mailboxes WHERE id=? AND project_id=?',
+                  'SELECT id, brand_id, active, daily_cap, warmup_started_on, paused_at, spf_status, dkim_status, dmarc_status FROM mailboxes WHERE id=? AND project_id=?',
                 )
                 .get(mailboxId, options.projectId) as
                 | {
@@ -220,11 +220,25 @@ export function createOutreach(
                     active: number;
                     daily_cap: number;
                     warmup_started_on: string;
+                    paused_at: string | null;
+                    spf_status: string;
+                    dkim_status: string;
+                    dmarc_status: string;
                   }
                 | undefined)
             : undefined;
         if (!mailboxRow || !mailboxRow.active)
           throw new HttpError(500, 'The mailbox does not belong to this project.');
+        if (
+          mailboxRow.paused_at !== null ||
+          mailboxRow.spf_status === 'fail' ||
+          mailboxRow.dkim_status === 'fail' ||
+          mailboxRow.dmarc_status === 'fail'
+        )
+          throw new HttpError(
+            409,
+            'This mailbox is paused or failing DNS checks and cannot send right now.',
+          );
         // Re-check the mailbox's daily cap inside the reservation transaction so interleaved
         // composer and worker sends can never exceed it. Replies are never refused by the cap.
         if (mailKind === 'outreach') {
@@ -351,13 +365,18 @@ export function createOutreach(
         ).run(messageId, error.message, deliveryId);
         // A permanent refusal of the address is a bounce: stop its sequences and suppress it.
         if (error instanceof RecipientRejected && error.recipient.toLowerCase() === recipient)
-          recordBounce(db, {
-            recipient,
-            projectId: options.projectId,
-            leadId: options.leadId,
-            source: 'SMTP',
-            status: String(error.responseCode),
-          });
+          recordBounce(
+            db,
+            {
+              recipient,
+              projectId: options.projectId,
+              leadId: options.leadId,
+              mailboxId,
+              source: 'SMTP',
+              status: String(error.responseCode),
+            },
+            sendNowMs,
+          );
         throw error;
       }
       // An SMTP connection failure can occur after acceptance. Count it conservatively.

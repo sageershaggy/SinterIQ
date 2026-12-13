@@ -1,6 +1,7 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
+import { mailboxBounceRate } from './bounces';
 import { audit, now, type DB, type Secrets } from './database';
 import {
   assertAddress,
@@ -15,6 +16,13 @@ import {
 import { checkedUrl } from './network';
 import type { createMailbox } from './mailbox';
 import {
+  checkSendingDns,
+  defaultResolveTxt,
+  domainFromEmail,
+  normalizeDkimSelector,
+  type ResolveTxt,
+} from './sending-dns';
+import {
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   effectiveCap,
@@ -26,8 +34,16 @@ import {
   type SendingPolicy,
 } from './sending-policy';
 import { emailAddress, HttpError, positiveId, text, webUrl } from './validation';
-import type { MailboxPublic } from '../shared/mailbox';
+import type { DnsState, MailboxPublic } from '../shared/mailbox';
 import type { Project, User } from '../shared/types';
+
+const dkimSelectorSchema = z
+  .string()
+  .trim()
+  .max(63)
+  .refine((value) => value === '' || /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(value), {
+    message: 'Enter a valid DKIM selector.',
+  });
 
 const createMailboxSchema = z
   .object({
@@ -46,6 +62,7 @@ const createMailboxSchema = z
     signature: text(1000).default(''),
     daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
     warmup_started_on: z.string().max(10).nullable().optional(),
+    dkim_selector: dkimSelectorSchema.optional().default(''),
   })
   .strict();
 
@@ -68,8 +85,26 @@ const updateMailboxSchema = z
     signature: text(1000).optional(),
     daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
     warmup_started_on: z.string().max(10).nullable().optional(),
+    dkim_selector: dkimSelectorSchema.optional(),
   })
   .strict();
+
+const checkDnsPreviewSchema = z
+  .object({
+    from_email: emailAddress,
+    dkim_selector: dkimSelectorSchema.optional().default(''),
+  })
+  .strict();
+
+const checkDnsMailboxSchema = z
+  .object({
+    dkim_selector: dkimSelectorSchema.optional(),
+  })
+  .strict();
+
+function normalizeDnsState(value: string | null | undefined): DnsState {
+  return value === 'pass' || value === 'fail' ? value : 'unknown';
+}
 
 const projectMailSchema = z
   .object({
@@ -107,6 +142,16 @@ interface JoinedMailboxRow {
   imap_last_error: string;
   daily_cap: number;
   warmup_started_on: string;
+  dkim_selector: string;
+  spf_status: string;
+  dkim_status: string;
+  dmarc_status: string;
+  dmarc_policy: string;
+  dns_checked_at: string;
+  paused_at: string | null;
+  pause_reason: string;
+  pause_detail: string;
+  health_reset_at: string;
   revision: number;
 }
 
@@ -118,7 +163,9 @@ const selectMailboxJoined = `
     m.active, m.from_name, m.from_email, m.reply_to, m.copy_to, m.signature,
     m.smtp_host, m.smtp_port, m.smtp_secure, m.smtp_username, m.smtp_password,
     m.imap_host, m.imap_username, m.imap_password, m.imap_folder, m.imap_enabled,
-    m.imap_last_sync, m.imap_last_error, m.daily_cap, m.warmup_started_on, m.revision
+    m.imap_last_sync, m.imap_last_error, m.daily_cap, m.warmup_started_on,
+    m.dkim_selector, m.spf_status, m.dkim_status, m.dmarc_status, m.dmarc_policy, m.dns_checked_at,
+    m.paused_at, m.pause_reason, m.pause_detail, m.health_reset_at, m.revision
   FROM mailboxes m
   JOIN projects p ON p.id=m.project_id
   JOIN brands b ON b.id=m.brand_id
@@ -134,12 +181,17 @@ export function installMailboxes(
     deliver: Send;
     mailbox: ReturnType<typeof createMailbox>;
     mailLimit: RequestHandler;
+    dnsCheckLimit?: RequestHandler;
+    resolveTxt?: ResolveTxt;
     single: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
     clock?: () => number;
   },
 ) {
   const { db, secrets, getProject, deliver, mailbox, mailLimit, single } = deps;
   const clock = deps.clock ?? Date.now;
+  const resolveTxt = deps.resolveTxt ?? defaultResolveTxt;
+  const dnsCheckLimit: RequestHandler =
+    deps.dnsCheckLimit ?? ((_req, _res, next) => next());
 
   function serialize(
     row: JoinedMailboxRow,
@@ -187,6 +239,22 @@ export function installMailboxes(
       sent_today: sent,
       warmup_started_on: warmupStartedOn || null,
       warmup,
+      dns: {
+        spf: normalizeDnsState(row.spf_status),
+        dkim: normalizeDnsState(row.dkim_status),
+        dmarc: normalizeDnsState(row.dmarc_status),
+        dmarc_policy: row.dmarc_policy || '',
+        dkim_selector: row.dkim_selector || '',
+        checked_at: row.dns_checked_at || '',
+      },
+      bounce: mailboxBounceRate(db, row.id, nowMs, policy, row.health_reset_at || ''),
+      paused: row.paused_at
+        ? {
+            at: row.paused_at,
+            reason: row.pause_reason || '',
+            detail: row.pause_detail || '',
+          }
+        : null,
       ...(hasPostalAddress(row.signature) ? {} : { warning: missingPostalAddressWarning }),
       incoming: {
         host: row.imap_host,
@@ -258,6 +326,16 @@ export function installMailboxes(
           smtp_password: string;
           daily_cap: number;
           warmup_started_on: string;
+          dkim_selector: string;
+          spf_status: string;
+          dkim_status: string;
+          dmarc_status: string;
+          dmarc_policy: string;
+          dns_checked_at: string;
+          paused_at: string | null;
+          pause_reason: string;
+          pause_detail: string;
+          health_reset_at: string;
           revision: number;
         }
       | undefined;
@@ -314,6 +392,24 @@ export function installMailboxes(
     if (input.host && !fromEmail)
       throw new HttpError(400, 'A sender address is required — recipients must see who sent it.');
 
+    const initialSelector = normalizeDkimSelector(input.dkim_selector);
+    let dnsResult = {
+      spf: 'unknown' as DnsState,
+      dkim: 'unknown' as DnsState,
+      dmarc: 'unknown' as DnsState,
+      dmarc_policy: '',
+      dkim_selector: initialSelector,
+    };
+    let dnsCheckedAt = '';
+    if (fromEmail) {
+      try {
+        dnsResult = await checkSendingDns(domainFromEmail(fromEmail), initialSelector, resolveTxt);
+        dnsCheckedAt = new Date(clock()).toISOString();
+      } catch {
+        dnsCheckedAt = new Date(clock()).toISOString();
+      }
+    }
+
     const createdId = db.transaction(() => {
       assertBrand(input.brand_id);
       assertOwner(project.id, input.owner_id);
@@ -336,8 +432,9 @@ export function installMailboxes(
               from_name, from_email, reply_to, copy_to, signature,
               smtp_host, smtp_port, smtp_secure, smtp_username, smtp_password,
               daily_cap, warmup_started_on,
+              dkim_selector, spf_status, dkim_status, dmarc_status, dmarc_policy, dns_checked_at,
               revision, created_at, created_by
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
           )
           .run(
             project.id,
@@ -356,6 +453,12 @@ export function installMailboxes(
             encrypted,
             dailyCap,
             warmupStartedOn,
+            dnsResult.dkim_selector,
+            dnsResult.spf,
+            dnsResult.dkim,
+            dnsResult.dmarc,
+            dnsResult.dmarc_policy,
+            dnsCheckedAt,
             now(),
             req.user.name,
           ).lastInsertRowid,
@@ -370,6 +473,15 @@ export function installMailboxes(
       return id;
     })();
     res.status(201).json(readMailbox(project.id, createdId));
+  });
+
+  app.post(base + '/check-dns', adminOnly, dnsCheckLimit, async (req, res) => {
+    getProject(db, positiveId(req.params.projectId), req.user);
+    const input = checkDnsPreviewSchema.parse(req.body ?? {});
+    const fromEmail = assertAddress(input.from_email, 'The sender address');
+    const selector = normalizeDkimSelector(input.dkim_selector);
+    const result = await checkSendingDns(domainFromEmail(fromEmail), selector, resolveTxt);
+    res.json({ ...result, checked_at: new Date(clock()).toISOString() });
   });
 
   app.put(base + '/:mailboxId', adminOnly, async (req, res) => {
@@ -424,6 +536,51 @@ export function installMailboxes(
     if (nextHost && !fromEmail)
       throw new HttpError(400, 'A sender address is required — recipients must see who sent it.');
 
+    const nextSelectorInput =
+      input.dkim_selector !== undefined
+        ? normalizeDkimSelector(input.dkim_selector)
+        : current.dkim_selector || '';
+    const domainChanged = domainFromEmail(fromEmail) !== domainFromEmail(current.from_email);
+    const selectorChanged = nextSelectorInput !== (current.dkim_selector || '');
+
+    let nextDkimSelector = current.dkim_selector || '';
+    let nextSpf = normalizeDnsState(current.spf_status);
+    let nextDkim = normalizeDnsState(current.dkim_status);
+    let nextDmarc = normalizeDnsState(current.dmarc_status);
+    let nextDmarcPolicy = current.dmarc_policy || '';
+    let nextDnsCheckedAt = current.dns_checked_at || '';
+
+    if (domainChanged || selectorChanged) {
+      if (fromEmail) {
+        try {
+          const checked = await checkSendingDns(
+            domainFromEmail(fromEmail),
+            nextSelectorInput,
+            resolveTxt,
+          );
+          nextDkimSelector = checked.dkim_selector;
+          nextSpf = checked.spf;
+          nextDkim = checked.dkim;
+          nextDmarc = checked.dmarc;
+          nextDmarcPolicy = checked.dmarc_policy;
+        } catch {
+          nextDkimSelector = nextSelectorInput;
+          nextSpf = 'unknown';
+          nextDkim = 'unknown';
+          nextDmarc = 'unknown';
+          nextDmarcPolicy = '';
+        }
+        nextDnsCheckedAt = new Date(clock()).toISOString();
+      } else {
+        nextDkimSelector = nextSelectorInput;
+        nextSpf = 'unknown';
+        nextDkim = 'unknown';
+        nextDmarc = 'unknown';
+        nextDmarcPolicy = '';
+        nextDnsCheckedAt = '';
+      }
+    }
+
     db.transaction(() => {
       const fresh = requireProjectMailboxRow(project.id, mailboxId);
       if (fresh.revision !== current.revision)
@@ -453,6 +610,7 @@ export function installMailboxes(
              from_name=?, from_email=?, reply_to=?, copy_to=?, signature=?,
              smtp_host=?, smtp_port=?, smtp_secure=?, smtp_username=?, smtp_password=?,
              daily_cap=?, warmup_started_on=?,
+             dkim_selector=?, spf_status=?, dkim_status=?, dmarc_status=?, dmarc_policy=?, dns_checked_at=?,
              revision=revision+1
          WHERE id=? AND project_id=?`,
       ).run(
@@ -471,6 +629,12 @@ export function installMailboxes(
         nextPassword,
         nextDailyCap,
         nextWarmupStartedOn,
+        nextDkimSelector,
+        nextSpf,
+        nextDkim,
+        nextDmarc,
+        nextDmarcPolicy,
+        nextDnsCheckedAt,
         mailboxId,
         project.id,
       );
@@ -494,7 +658,8 @@ export function installMailboxes(
     db.transaction(() => {
       const hasHistory =
         db.prepare('SELECT 1 FROM email_messages WHERE mailbox_id=? LIMIT 1').get(mailboxId) ||
-        db.prepare('SELECT 1 FROM incoming_messages WHERE mailbox_id=? LIMIT 1').get(mailboxId);
+        db.prepare('SELECT 1 FROM incoming_messages WHERE mailbox_id=? LIMIT 1').get(mailboxId) ||
+        db.prepare('SELECT 1 FROM email_bounces WHERE mailbox_id=? LIMIT 1').get(mailboxId);
       if (hasHistory) throw new HttpError(409, 'Switch it off instead; its history stays.');
       db.prepare('DELETE FROM mailbox_imap_cursors WHERE mailbox_id=?').run(mailboxId);
       db.prepare('DELETE FROM mailboxes WHERE id=? AND project_id=?').run(mailboxId, project.id);
@@ -525,6 +690,96 @@ export function installMailboxes(
     );
     audit(db, project.id, req.user.name, 'settings.email_tested', 'Test message sent.');
     res.json({ ok: true, sent_to: config.from_email });
+  });
+
+  app.post(base + '/:mailboxId/check-dns', adminOnly, dnsCheckLimit, async (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const mailboxId = positiveId(req.params.mailboxId);
+    const current = requireProjectMailboxRow(project.id, mailboxId);
+    const input = checkDnsMailboxSchema.parse(req.body ?? {});
+    const selector =
+      input.dkim_selector !== undefined
+        ? normalizeDkimSelector(input.dkim_selector)
+        : current.dkim_selector || '';
+    const result = await checkSendingDns(
+      domainFromEmail(current.from_email),
+      selector,
+      resolveTxt,
+    );
+    const checkedAt = new Date(clock()).toISOString();
+    db.prepare(
+      `UPDATE mailboxes
+       SET dkim_selector=?, spf_status=?, dkim_status=?, dmarc_status=?, dmarc_policy=?, dns_checked_at=?
+       WHERE id=? AND project_id=?`,
+    ).run(
+      result.dkim_selector,
+      result.spf,
+      result.dkim,
+      result.dmarc,
+      result.dmarc_policy,
+      checkedAt,
+      mailboxId,
+      project.id,
+    );
+    res.json({
+      spf: result.spf,
+      dkim: result.dkim,
+      dmarc: result.dmarc,
+      dmarc_policy: result.dmarc_policy,
+      dkim_selector: result.dkim_selector,
+      checked_at: checkedAt,
+    });
+  });
+
+  app.post(base + '/:mailboxId/pause', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const mailboxId = positiveId(req.params.mailboxId);
+    const current = requireProjectMailboxRow(project.id, mailboxId);
+    const when = new Date(clock()).toISOString();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE mailboxes
+         SET paused_at=?, pause_reason='MANUAL', pause_detail=''
+         WHERE id=? AND project_id=?`,
+      ).run(when, mailboxId, project.id);
+      audit(
+        db,
+        project.id,
+        req.user.name,
+        'mailbox.paused',
+        'Mailbox paused: ' + (current.from_email || 'mailbox #' + mailboxId) + '.',
+      );
+    })();
+    res.json(readMailbox(project.id, mailboxId));
+  });
+
+  app.post(base + '/:mailboxId/resume', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const mailboxId = positiveId(req.params.mailboxId);
+    const current = requireProjectMailboxRow(project.id, mailboxId);
+    if (
+      current.spf_status === 'fail' ||
+      current.dkim_status === 'fail' ||
+      current.dmarc_status === 'fail'
+    ) {
+      throw new HttpError(409, 'Fix the DNS record first.');
+    }
+    const when = new Date(clock()).toISOString();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE mailboxes
+         SET paused_at=NULL, pause_reason='', pause_detail='', health_reset_at=?
+         WHERE id=? AND project_id=?`,
+      ).run(when, mailboxId, project.id);
+      audit(
+        db,
+        project.id,
+        req.user.name,
+        'mailbox.resumed',
+        'Mailbox resumed: ' + (current.from_email || 'mailbox #' + mailboxId) + '.',
+      );
+    })();
+    res.json(readMailbox(project.id, mailboxId));
   });
 
   app.get(base + '/:mailboxId/incoming', adminOnly, (req, res) => {

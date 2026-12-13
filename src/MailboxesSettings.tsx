@@ -1,7 +1,30 @@
-import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
-import { Mail, Minus, Pencil, Plus, Power, SlidersHorizontal, Trash2 } from 'lucide-react';
-import type { MailboxPublic } from '../shared/mailbox';
+import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
+  AlertTriangle,
+  Check,
+  Mail,
+  Minus,
+  Pause,
+  Pencil,
+  Plus,
+  Power,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  DnsState,
+  MailboxBouncePublic,
+  MailboxDnsPublic,
+  MailboxPublic,
+} from '../shared/mailbox';
+import {
+  BOUNCE_MIN_SAMPLE_MAX,
+  BOUNCE_MIN_SAMPLE_MIN,
+  BOUNCE_PAUSE_PERCENT_MAX,
+  BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_WINDOW_DAYS_MAX,
+  BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
@@ -34,10 +57,124 @@ const commonTimeZones = [
 
 export function mailboxStatusBadge(mb: MailboxPublic): { value: string; label: string } {
   if (!mb.active) return { value: 'blocked', label: 'Off' };
+  if (mb.paused) return { value: 'blocked', label: 'Paused' };
+  if (mb.dns.spf === 'fail' || mb.dns.dkim === 'fail' || mb.dns.dmarc === 'fail')
+    return { value: 'blocked', label: 'DNS issue' };
   if (mb.incoming.enabled && mb.incoming.last_error)
     return { value: 'blocked', label: 'Needs attention' };
   if (mb.configured) return { value: 'ready', label: 'Ready' };
   return { value: 'draft', label: 'Not configured' };
+}
+
+function DnsPill({ label, state }: { label: string; state: DnsState }) {
+  if (state === 'pass') {
+    return (
+      <span className="dns-pill is-ok">
+        <Check size={12} />
+        {label}
+      </span>
+    );
+  }
+  if (state === 'fail') {
+    return (
+      <span className="dns-pill is-bad">
+        <X size={12} />
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span className="dns-pill is-unknown" title="Not checked">
+      {label} · Not checked
+    </span>
+  );
+}
+
+export function MailboxDnsPills({ dns }: { dns: MailboxDnsPublic }) {
+  const hasFail = dns.spf === 'fail' || dns.dkim === 'fail' || dns.dmarc === 'fail';
+  return (
+    <div className="dns-health-cell">
+      <div className="dns-badges">
+        <DnsPill label="SPF" state={dns.spf} />
+        <DnsPill label="DKIM" state={dns.dkim} />
+        <div className="dns-pill-stack">
+          <DnsPill label="DMARC" state={dns.dmarc} />
+          {dns.dmarc === 'pass' && dns.dmarc_policy === 'none' && (
+            <small className="dns-pill-note">Monitoring only</small>
+          )}
+        </div>
+      </div>
+      {hasFail && (
+        <small className="dns-pill-note is-bad">
+          Fix the record at your domain host, then check again.
+        </small>
+      )}
+    </div>
+  );
+}
+
+export function MailboxBounceCell({
+  bounce,
+  threshold = 2,
+}: {
+  bounce: MailboxBouncePublic;
+  threshold?: number;
+}) {
+  if (!bounce.enough_sample) {
+    return <span className="muted">Too few sends yet</span>;
+  }
+  const text = bounce.rate_percent.toFixed(1) + '%';
+  if (bounce.rate_percent > threshold) {
+    return (
+      <span className="bounce-chip is-warn">
+        <AlertTriangle size={12} />
+        {text}
+      </span>
+    );
+  }
+  return <span className="muted mailboxes-bounce-value">{text}</span>;
+}
+
+export function MailboxPausedNotice({
+  mailbox,
+  busy,
+  onResume,
+}: {
+  mailbox: MailboxPublic;
+  busy: boolean;
+  onResume: () => void;
+}) {
+  if (!mailbox.paused) return null;
+  let chipText: string;
+  if (mailbox.paused.reason === 'BOUNCE_RATE') {
+    if (mailbox.bounce.sent > 0) {
+      chipText = `Paused automatically: ${mailbox.bounce.rate_percent.toFixed(1)}% bounced (${mailbox.bounce.bounced} of ${mailbox.bounce.sent})`;
+    } else if (mailbox.paused.detail) {
+      chipText = `Paused automatically: ${mailbox.paused.detail}`;
+    } else {
+      chipText = 'Paused automatically';
+    }
+  } else if (mailbox.paused.reason === 'MANUAL') {
+    chipText = 'Paused manually';
+  } else {
+    chipText = mailbox.paused.detail ? `Paused: ${mailbox.paused.detail}` : 'Paused';
+  }
+  return (
+    <div className="mailbox-paused-row">
+      <span className="bounce-chip is-warn">
+        <AlertTriangle size={12} />
+        {chipText}
+      </span>
+      <button
+        type="button"
+        className="text-button mailbox-resume-link"
+        disabled={busy}
+        onClick={onResume}
+      >
+        Resume
+      </button>
+    </div>
+  );
 }
 
 export function MailboxCapStepper({
@@ -86,9 +223,11 @@ export function MailboxCapStepper({
 function SendingRulesCard({
   notify,
   onSaved,
+  onPolicyLoaded,
 }: {
   notify: (message: string) => void;
   onSaved: () => void;
+  onPolicyLoaded?: (policy: SendingPolicy) => void;
 }) {
   const tzListId = useId();
   const [policy, setPolicy] = useState<SendingPolicy>(DEFAULT_SENDING_POLICY);
@@ -102,6 +241,7 @@ function SendingRulesCard({
       .then((data) => {
         if (!cancelled) {
           setPolicy(data);
+          onPolicyLoaded?.(data);
           setError('');
         }
       })
@@ -114,7 +254,7 @@ function SendingRulesCard({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onPolicyLoaded]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -129,9 +269,13 @@ function SendingRulesCard({
           warmup_days: policy.warmup_days,
           warmup_ramp: policy.warmup_ramp,
           default_daily_cap: policy.default_daily_cap,
+          bounce_pause_percent: policy.bounce_pause_percent,
+          bounce_min_sample: policy.bounce_min_sample,
+          bounce_window_days: policy.bounce_window_days,
         }),
       });
       setPolicy(saved);
+      onPolicyLoaded?.(saved);
       notify('Sending rules saved.');
       onSaved();
     } catch (e) {
@@ -261,6 +405,62 @@ function SendingRulesCard({
               ))}
             </div>
           </div>
+          <div className="form-grid sending-bounce-grid">
+            <label>
+              Auto-pause bounce rate (%)
+              <input
+                type="number"
+                min={BOUNCE_PAUSE_PERCENT_MIN}
+                max={BOUNCE_PAUSE_PERCENT_MAX}
+                step={0.1}
+                required
+                disabled={busy}
+                value={policy.bounce_pause_percent}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    bounce_pause_percent: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Minimum sends before pausing
+              <input
+                type="number"
+                min={BOUNCE_MIN_SAMPLE_MIN}
+                max={BOUNCE_MIN_SAMPLE_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.bounce_min_sample}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    bounce_min_sample: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Bounce window (days)
+              <input
+                type="number"
+                min={BOUNCE_WINDOW_DAYS_MIN}
+                max={BOUNCE_WINDOW_DAYS_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.bounce_window_days}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    bounce_window_days: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+          </div>
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={busy}>
               {busy ? <Spinner text="Saving…" /> : 'Save sending rules'}
@@ -290,6 +490,9 @@ export function MailboxesSettings({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [addingProjectId, setAddingProjectId] = useState<number | null>(null);
   const [editing, setEditing] = useState<MailboxPublic | null>(null);
+  const [bounceThreshold, setBounceThreshold] = useState<number>(
+    DEFAULT_SENDING_POLICY.bounce_pause_percent,
+  );
 
   async function load() {
     setLoading(true);
@@ -356,6 +559,52 @@ export function MailboxesSettings({
     }
   }
 
+  async function pauseMailbox(mb: MailboxPublic) {
+    setBusyId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${mb.project_id}/mailboxes/${mb.id}/pause`,
+        { method: 'POST', body: json({}) },
+      );
+      setItems((current) =>
+        current.map((item) =>
+          item.id === updated.id ? { ...updated, project_name: item.project_name } : item,
+        ),
+      );
+      notify('Mailbox paused.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function resumeMailbox(mb: MailboxPublic) {
+    setBusyId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${mb.project_id}/mailboxes/${mb.id}/resume`,
+        { method: 'POST', body: json({}) },
+      );
+      setItems((current) =>
+        current.map((item) =>
+          item.id === updated.id ? { ...updated, project_name: item.project_name } : item,
+        ),
+      );
+      notify('Mailbox resumed.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const handlePolicyLoaded = useCallback((p: SendingPolicy) => {
+    setBounceThreshold(p.bounce_pause_percent);
+  }, []);
+
   const addingProject =
     addingProjectId !== null ? projects.find((p) => p.id === addingProjectId) ?? null : null;
   const editingProject =
@@ -396,10 +645,12 @@ export function MailboxesSettings({
                 <tr>
                   <th>Mailbox</th>
                   <th>Owner</th>
+                  <th>DNS health</th>
                   <th>Status</th>
                   <th>Warm-up</th>
                   <th>Daily cap</th>
                   <th>Sent today</th>
+                  <th>Bounce rate</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -423,12 +674,20 @@ export function MailboxesSettings({
                             </span>
                             {mb.project_name && <span>{mb.project_name}</span>}
                           </div>
+                          <MailboxPausedNotice
+                            mailbox={mb}
+                            busy={busyId === mb.id}
+                            onResume={() => void resumeMailbox(mb)}
+                          />
                           {mb.incoming.enabled && mb.incoming.last_error && (
                             <small className="muted">{mb.incoming.last_error}</small>
                           )}
                         </div>
                       </td>
                       <td>{mb.owner ? mb.owner.name : <span className="muted">Shared</span>}</td>
+                      <td>
+                        <MailboxDnsPills dns={mb.dns} />
+                      </td>
                       <td>
                         <Badge value={status.value}>{status.label}</Badge>
                       </td>
@@ -447,6 +706,9 @@ export function MailboxesSettings({
                       <td className="mailboxes-sent-today">
                         sent today {mb.sent_today} of {mb.effective_cap}
                       </td>
+                      <td className="mailboxes-nowrap">
+                        <MailboxBounceCell bounce={mb.bounce} threshold={bounceThreshold} />
+                      </td>
                       <td>
                         <div className="mailboxes-actions">
                           <button
@@ -457,6 +719,17 @@ export function MailboxesSettings({
                             <Pencil size={14} />
                             Edit
                           </button>
+                          {!mb.paused && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={busyId === mb.id}
+                              onClick={() => void pauseMailbox(mb)}
+                            >
+                              <Pause size={14} />
+                              Pause
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="text-button"
@@ -530,7 +803,11 @@ export function MailboxesSettings({
         )}
       </section>
 
-      <SendingRulesCard notify={notify} onSaved={() => void load()} />
+      <SendingRulesCard
+        notify={notify}
+        onSaved={() => void load()}
+        onPolicyLoaded={handlePolicyLoaded}
+      />
     </div>
   );
 }

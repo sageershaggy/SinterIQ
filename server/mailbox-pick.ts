@@ -36,6 +36,10 @@ interface PickCandidateRow {
   imap_last_error: string;
   daily_cap: number;
   warmup_started_on: string;
+  paused_at: string | null;
+  spf_status: string;
+  dkim_status: string;
+  dmarc_status: string;
 }
 
 export interface PickMailboxInput {
@@ -55,18 +59,32 @@ export interface PickedMailbox {
 
 /**
  * A mailbox is usable when switched on, SMTP is configured (host, sender address and password),
- * and its enabled inbox is not in error (so incoming replies can still stop sequences).
+ * its enabled inbox is not in error (so incoming replies can still stop sequences),
+ * it is not paused, and none of its SPF/DKIM/DMARC checks are failing (`unknown` does not block).
  */
 export function isMailboxUsable(
   row: Pick<
     PickCandidateRow,
-    'active' | 'smtp_host' | 'from_email' | 'smtp_password' | 'imap_enabled' | 'imap_last_error'
+    | 'active'
+    | 'smtp_host'
+    | 'from_email'
+    | 'smtp_password'
+    | 'imap_enabled'
+    | 'imap_last_error'
+    | 'paused_at'
+    | 'spf_status'
+    | 'dkim_status'
+    | 'dmarc_status'
   >,
 ): boolean {
   return (
     Boolean(row.active) &&
     Boolean(row.smtp_host && row.from_email && row.smtp_password) &&
-    !(Boolean(row.imap_enabled) && Boolean(row.imap_last_error))
+    !(Boolean(row.imap_enabled) && Boolean(row.imap_last_error)) &&
+    row.paused_at === null &&
+    row.spf_status !== 'fail' &&
+    row.dkim_status !== 'fail' &&
+    row.dmarc_status !== 'fail'
   );
 }
 
@@ -106,7 +124,7 @@ export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): 
   const selectCols = `id,project_id,brand_id,owner_id,active,
     smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
     from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_last_error,
-    daily_cap,warmup_started_on`;
+    daily_cap,warmup_started_on,paused_at,spf_status,dkim_status,dmarc_status`;
 
   if (input.pinnedMailboxId !== undefined) {
     const pinned = db
@@ -249,6 +267,8 @@ export function hasUsableCopyMailbox(db: DB, projectId: number): boolean {
            AND smtp_host<>'' AND from_email<>'' AND smtp_password<>''
            AND copy_to<>''
            AND NOT (imap_enabled=1 AND imap_last_error<>'')
+           AND paused_at IS NULL
+           AND spf_status<>'fail' AND dkim_status<>'fail' AND dmarc_status<>'fail'
          LIMIT 1`,
       )
       .get(projectId),
@@ -290,7 +310,8 @@ export function summaryMailboxForCaller(
   if (accountRole === 'sales') return { configured: false, from_email: '', from_name: '' };
   const rows = db
     .prepare(
-      `SELECT owner_id, active, smtp_host, from_email, from_name, smtp_password, imap_enabled, imap_last_error
+      `SELECT owner_id, active, smtp_host, from_email, from_name, smtp_password, imap_enabled, imap_last_error,
+              paused_at, spf_status, dkim_status, dmarc_status
        FROM mailboxes WHERE project_id=? ORDER BY id ASC`,
     )
     .all(projectId) as Array<{
@@ -302,6 +323,10 @@ export function summaryMailboxForCaller(
     smtp_password: string;
     imap_enabled: number;
     imap_last_error: string;
+    paused_at: string | null;
+    spf_status: string;
+    dkim_status: string;
+    dmarc_status: string;
   }>;
   const usable = rows.filter(isMailboxUsable);
   const chosen =

@@ -208,3 +208,144 @@
   font-size: 13px;
   color: var(--muted);
 }
+
+.dns-health-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dns-badges {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dns-pill-stack {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dns-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+}
+
+.dns-pill.is-ok {
+  background: rgba(47, 111, 78, 0.12);
+  border-color: rgba(47, 111, 78, 0.35);
+  color: var(--green, #2f6f4e);
+}
+
+.dns-pill.is-bad {
+  background: var(--danger-bg, #fef2f2);
+  border-color: var(--danger-border, #fecaca);
+  color: var(--danger, #b91c1c);
+}
+
+.dns-pill.is-unknown {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.dns-pill-note {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.dns-pill-note.is-bad {
+  color: var(--danger, #b91c1c);
+}
+
+.bounce-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.bounce-chip.is-warn {
+  background: var(--warn-bg, #fdf5e6);
+  border: 1px solid var(--warn-border, #e7c78e);
+  color: var(--warn, #9a6700);
+}
+
+.mailboxes-bounce-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.mailbox-paused-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.mailbox-resume-link {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dns-check-box {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-subtle);
+}
+
+.dns-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dns-check-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dns-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.dns-check-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sending-bounce-grid {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}

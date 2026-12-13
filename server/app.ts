@@ -17,6 +17,7 @@ import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts'
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import { installMailboxes } from './mailboxes';
+import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
@@ -475,6 +476,8 @@ export function createApp(options: {
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
+  /** DNS TXT lookup seam for SPF/DKIM/DMARC checks (tests pass a stub). */
+  resolveTxt?: ResolveTxt;
   sendWebhook?: SendWebhook;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
@@ -1003,6 +1006,14 @@ export function createApp(options: {
     legacyHeaders: false,
     message: { error: 'Email send limit reached. Please retry in 15 minutes.' },
   });
+  const dnsCheckLimit = rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    keyGenerator: (req) => String(req.user.id),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'DNS check limit reached. Please retry in 15 minutes.' },
+  });
   const fileLimit = rateLimit({
     windowMs: 15 * 60_000,
     limit: 40,
@@ -1119,7 +1130,18 @@ export function createApp(options: {
     options.poolDeadlineMs ?? 15 * 60_000,
   );
   installSendingPolicy(app, { db });
-  installMailboxes(app, { db, secrets, getProject, deliver, mailbox, mailLimit, single, clock });
+  installMailboxes(app, {
+    db,
+    secrets,
+    getProject,
+    deliver,
+    mailbox,
+    mailLimit,
+    dnsCheckLimit,
+    resolveTxt: options.resolveTxt ?? defaultResolveTxt,
+    single,
+    clock,
+  });
   const readUpload = pool(
     3,
     'Your previous document is still being read. Upload the next one when it has finished.',

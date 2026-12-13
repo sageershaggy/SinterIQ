@@ -209,6 +209,16 @@ export function installMailboxesSchema(db: DB) {
       imap_last_error TEXT NOT NULL DEFAULT '',
       daily_cap INTEGER NOT NULL DEFAULT 25,
       warmup_started_on TEXT NOT NULL DEFAULT '',
+      dkim_selector TEXT NOT NULL DEFAULT '',
+      spf_status TEXT NOT NULL DEFAULT 'unknown',
+      dkim_status TEXT NOT NULL DEFAULT 'unknown',
+      dmarc_status TEXT NOT NULL DEFAULT 'unknown',
+      dmarc_policy TEXT NOT NULL DEFAULT '',
+      dns_checked_at TEXT NOT NULL DEFAULT '',
+      paused_at TEXT,
+      pause_reason TEXT NOT NULL DEFAULT '',
+      pause_detail TEXT NOT NULL DEFAULT '',
+      health_reset_at TEXT NOT NULL DEFAULT '',
       revision INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       created_by TEXT NOT NULL
@@ -228,6 +238,17 @@ export function installMailboxesSchema(db: DB) {
   for (const [table, column, definition] of [
     ['mailboxes', 'daily_cap', 'INTEGER NOT NULL DEFAULT 25'],
     ['mailboxes', 'warmup_started_on', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'dkim_selector', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'spf_status', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['mailboxes', 'dkim_status', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['mailboxes', 'dmarc_status', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['mailboxes', 'dmarc_policy', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'dns_checked_at', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'paused_at', 'TEXT'],
+    ['mailboxes', 'pause_reason', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'pause_detail', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'health_reset_at', "TEXT NOT NULL DEFAULT ''"],
+    ['email_bounces', 'mailbox_id', 'INTEGER REFERENCES mailboxes(id)'],
     ['email_messages', 'mailbox_id', 'INTEGER REFERENCES mailboxes(id)'],
     ['email_messages', 'sent_by_account_id', 'INTEGER'],
     ['email_messages', 'kind', "TEXT NOT NULL DEFAULT 'outreach'"],
@@ -247,7 +268,31 @@ export function installMailboxesSchema(db: DB) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS deliveries_mailbox_day ON email_deliveries(mailbox_id, started_at);
     CREATE INDEX IF NOT EXISTS incoming_mailbox_id ON incoming_messages(mailbox_id, id DESC);
+    CREATE INDEX IF NOT EXISTS email_bounces_mailbox ON email_bounces(mailbox_id, created_at);
   `);
+}
+
+export const BOUNCE_MAILBOX_META_KEY = 'bounce_mailbox_v1';
+
+/**
+ * One-time history backfill (IMT v2 task 2.3): matches historical email_bounces rows to the
+ * newest email_messages row for the same project, lead and recipient. Unmatched rows stay NULL
+ * and count toward no mailbox.
+ */
+export function backfillBounceMailboxes(db: DB) {
+  if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(BOUNCE_MAILBOX_META_KEY)) return;
+  db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(BOUNCE_MAILBOX_META_KEY)) return;
+    db.prepare(
+      `UPDATE email_bounces SET mailbox_id=(
+        SELECT m.mailbox_id FROM email_messages m
+        WHERE m.project_id=email_bounces.project_id AND m.lead_id=email_bounces.lead_id
+          AND lower(trim(m.to_email))=email_bounces.recipient AND m.mailbox_id IS NOT NULL
+        ORDER BY m.id DESC LIMIT 1)
+      WHERE mailbox_id IS NULL AND project_id IS NOT NULL AND lead_id IS NOT NULL`,
+    ).run();
+    db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(BOUNCE_MAILBOX_META_KEY, now());
+  })();
 }
 
 const configuredProjectMailboxesSql = `

@@ -12,6 +12,12 @@ export const RAMP_CAP_MIN = 1;
 export const RAMP_CAP_MAX = 50;
 export const WARMUP_DAYS_MIN = 1;
 export const WARMUP_DAYS_MAX = 90;
+export const BOUNCE_PAUSE_PERCENT_MIN = 0.5;
+export const BOUNCE_PAUSE_PERCENT_MAX = 10;
+export const BOUNCE_MIN_SAMPLE_MIN = 20;
+export const BOUNCE_MIN_SAMPLE_MAX = 500;
+export const BOUNCE_WINDOW_DAYS_MIN = 1;
+export const BOUNCE_WINDOW_DAYS_MAX = 30;
 
 export interface WarmupRampStep {
   week: number;
@@ -24,6 +30,9 @@ export interface SendingPolicy {
   warmup_days: number;
   warmup_ramp: WarmupRampStep[];
   default_daily_cap: number;
+  bounce_pause_percent: number;
+  bounce_min_sample: number;
+  bounce_window_days: number;
 }
 
 export interface MailboxWarmup {
@@ -43,6 +52,9 @@ export const DEFAULT_SENDING_POLICY: SendingPolicy = {
     { week: 3, cap: 20 },
   ],
   default_daily_cap: 25,
+  bounce_pause_percent: 2,
+  bounce_min_sample: 50,
+  bounce_window_days: 7,
 };
 
 const defaultParsedTz: ParsedTimeZone = { kind: 'iana', zone: 'Asia/Dubai', raw: 'Asia/Dubai' };
