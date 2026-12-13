@@ -13,6 +13,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { defaultQualifyThreshold } from '../shared/qualify';
 import {
   qualifiedFloor,
   type CriterionResult,
@@ -78,8 +79,11 @@ export function FitBands({ score, inline }: { score: number | null; inline?: boo
 export function FitScore({ lead }: { lead: Lead }) {
   const [open, setOpen] = useState(false);
   const legendId = useId();
+  const threshold = lead.qualify_threshold ?? defaultQualifyThreshold;
   const band = lead.stale ? null : fitBandFor(lead.score);
   const scored = lead.score !== null;
+  const inReviewBand =
+    !lead.stale && lead.score !== null && lead.score >= qualifiedFloor && lead.score < threshold;
   return (
     <section className={'lead-fit' + (lead.stale ? ' is-stale' : '')} aria-label="Fit score">
       <small className="lead-fit-label">FIT SCORE</small>
@@ -94,7 +98,13 @@ export function FitScore({ lead }: { lead: Lead }) {
         )}
       </div>
       <p className="lead-fit-band">
-        {!scored ? 'Not scored yet' : lead.stale ? 'Out of date' : band?.label}
+        {!scored
+          ? 'Not scored yet'
+          : lead.stale
+            ? 'Out of date'
+            : inReviewBand
+              ? 'Score to review'
+              : band?.label}
       </p>
       <div className="lead-fit-badges">
         {/* The earlier decision stays on show; the band line above already says out of date. */}
@@ -120,7 +130,11 @@ export function FitScore({ lead }: { lead: Lead }) {
             source or your lead list behind each. A supported exclusion sets it to 0.
           </p>
           <p>
-            Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a target; the bands
+            Qualifying score: {threshold} or more is suggested as qualified
+            {threshold > qualifiedFloor
+              ? ` (${qualifiedFloor}–${threshold - 1} is Score to review)`
+              : ''}
+            . Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a target; the bands
             above are the outreach step. Needs review only when research or verification is blocked,
             such as a website that cannot be read.
           </p>

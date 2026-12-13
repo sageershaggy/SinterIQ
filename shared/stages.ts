@@ -129,7 +129,12 @@ const salesLeadsOnlyTargets = new Set<Stage>(['WON', 'LOST', 'CALL_BOOKED', 'LAT
  * server/stages.ts `moveStage`; the server remains authoritative). Always includes `current`.
  */
 export function allowedStageMoves(
-  lead: { status: string; assigned_to: number | null },
+  lead: {
+    status: string;
+    assigned_to: number | null;
+    latest_run_id?: number | null;
+    stale?: boolean;
+  },
   current: Stage,
   role: Role,
 ): Stage[] {
@@ -153,8 +158,14 @@ export function allowedStageMoves(
         return false;
       }
     }
-    // Rule 4: Moving to QUALIFIED requires leads.status === 'QUALIFIED'.
-    if (candidate === 'QUALIFIED' && lead.status !== 'QUALIFIED') return false;
+    // Rule 4: Moving to QUALIFIED requires a current check (and NEW/ASSIGNED when locked) as well as leads.status === 'QUALIFIED'.
+    if (candidate === 'QUALIFIED') {
+      if (lead.status !== 'QUALIFIED') return false;
+      if (lockedStages.includes(current)) {
+        if (current === 'NOT_A_FIT') return false;
+        if (lead.latest_run_id === null || lead.stale) return false;
+      }
+    }
     // Rule 5: Moving to ASSIGNED requires an owner.
     if (candidate === 'ASSIGNED' && lead.assigned_to === null) return false;
     return true;

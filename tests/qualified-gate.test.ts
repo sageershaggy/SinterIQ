@@ -1324,3 +1324,58 @@ test('21. router walk: no GET route under /api/projects/:projectId returns a loc
     f.dispose();
   }
 });
+
+test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT answers 409 "This company was marked not a fit."', async () => {
+  const f = await createFixture();
+  try {
+    const passLead = await f.seedLead('ASSIGNED', {
+      assignedTo: f.bdaId,
+      email: 'pass-check@example.com',
+      qualifyRow: false,
+    });
+    const failLead = await f.seedLead('ASSIGNED', {
+      assignedTo: f.bdaId,
+      email: 'fail-check@example.com',
+      qualifyRow: false,
+    });
+
+    // Run check on passLead and mark QUALIFIED through check-decision.
+    assert.equal(
+      (await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/qualify`, {})).status,
+      200,
+    );
+    const qualified = await f.bda(
+      'post',
+      `/projects/${f.project.id}/leads/${passLead.id}/check-decision`,
+      { decision: 'QUALIFIED', from_stage: 'ASSIGNED' },
+    );
+    assert.equal(qualified.status, 200, qualified.text);
+
+    // Sending now passes assertStageOpen (201).
+    const sent = await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/email`, {
+      to: passLead.contact_email,
+      subject: 'Hello after check-decision',
+      body: 'Hello Elena, we checked your company and would like to discuss pump solutions.',
+    });
+    assert.equal(sent.status, 201, sent.text);
+    assert.equal(f.messages.length, 1);
+
+    // Mark failLead NOT_A_FIT through check-decision -> sending answers 409 NOT_A_FIT_MSG.
+    const notFit = await f.bda(
+      'post',
+      `/projects/${f.project.id}/leads/${failLead.id}/check-decision`,
+      { decision: 'NOT_A_FIT', from_stage: 'ASSIGNED', reason: 'Too small' },
+    );
+    assert.equal(notFit.status, 200, notFit.text);
+    const blocked = await f.bda('post', `/projects/${f.project.id}/leads/${failLead.id}/email`, {
+      to: failLead.contact_email,
+      subject: 'Should be refused',
+      body: 'Hello Elena, this message must be refused by the qualified gate.',
+    });
+    assert.equal(blocked.status, 409, blocked.text);
+    assert.equal(blocked.body.error, NOT_A_FIT_MSG);
+    assert.equal(f.messages.length, 1);
+  } finally {
+    f.dispose();
+  }
+});

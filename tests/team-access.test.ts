@@ -1388,3 +1388,41 @@ test('project lead brand route answers 404 for a project the caller cannot reach
   });
   assert.equal(res.status, 404, res.text);
 });
+
+test('check-decision, qualify-many, not-a-fit and reopen answer 404 for a project the caller cannot reach', async () => {
+  const f = await systemEmailFixture();
+  const project = (await f.admin('post', '/projects', { name: 'Hidden Check Project' })).body as {
+    id: number;
+  };
+  const lead = (
+    await f.admin('post', `/projects/${project.id}/leads`, { name: 'Hidden Check Co' })
+  ).body as { id: number };
+
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/${lead.id}/check-decision`, {
+        decision: 'NOT_A_FIT',
+        from_stage: 'NEW',
+        reason: 'Too small',
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/qualify-many`, {
+        ids: [lead.id],
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await f.researcher('get', `/projects/${project.id}/not-a-fit?days=7`)).status, 404);
+  assert.equal(
+    (
+      await f.researcher('post', `/projects/${project.id}/leads/${lead.id}/reopen`, {
+        from_stage: 'NOT_A_FIT',
+      })
+    ).status,
+    404,
+  );
+});

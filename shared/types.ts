@@ -279,6 +279,8 @@ export interface Lead {
   brand_fixed_at?: string | null;
   /** Server-computed brand in use, suggestion and per-brand scores (shared/brands.ts). */
   brand?: import('./brands').LeadBrandInfo;
+  /** Workspace qualifying score threshold (settings.qualify_threshold, default 60). */
+  qualify_threshold?: number;
   /**
    * The imported list's other columns (shared/lead-import.ts ListData), label → value. Written
    * only by an import, never by the lead form; empty when the list had none.

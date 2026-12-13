@@ -43,6 +43,7 @@ import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
 import { NoPersonYet } from './NoPersonYet';
+import { NotFitWeek } from './NotFitWeek';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
@@ -686,13 +687,22 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                     />
                   </div>
                   {user.role === 'admin' && (
-                    <NoPersonYet
-                      key={'npy-' + activeProject.id}
-                      projectId={activeProject.id}
-                      refresh={refresh}
-                      onAssigned={reload}
-                      notify={setNotice}
-                    />
+                    <>
+                      <NoPersonYet
+                        key={'npy-' + activeProject.id}
+                        projectId={activeProject.id}
+                        refresh={refresh}
+                        onAssigned={reload}
+                        notify={setNotice}
+                      />
+                      <NotFitWeek
+                        key={'nfw-' + activeProject.id}
+                        projectId={activeProject.id}
+                        refresh={refresh}
+                        onReopened={reload}
+                        notify={setNotice}
+                      />
+                    </>
                   )}
                   {user.role !== 'sales' && (
                     <>
