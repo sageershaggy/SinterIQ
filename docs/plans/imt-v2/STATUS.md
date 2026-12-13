@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **1.17a merged into local sandbox** at 3c5a236. Retesting Phase 1 and sandbox before push.
+
 - **1.17a merged into phase-1** at bae028b. Both 2.6b merges passed 934. Jenkins accepted d5d5e6c but health stayed on build 8. Docker had excluded required prototype HTML. 3.5 server a7ce994 passed 963 on updated base, needs Profile integration.
 
 - **2.6b merged into local sandbox** at d5d5e6c. Phase 1 and sandbox each running their own full post-merge suite before push.
