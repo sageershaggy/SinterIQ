@@ -17,6 +17,7 @@ Updated after every merge. Last update: 13 Dec 2026, after task 1.11.
   (use `gemini-4-neon-high` for UI/simple tasks). Copy the "Working rules" section from an existing brief.
 - **Review before merge (never skip):** read REPORT.md; `git diff --stat`; read security-relevant code (roles, gate, migrations, public routes, Sales access); check that edited old tests were not weakened; confirm `npm run lint`, `npm test`, `npm run build` pass. Then merge into the phase branch with `git merge --no-ff`, resolve conflicts by keeping both sides' features, run the full suite again, commit.
 - **Never:** push phase branches, merge to `main`, or deploy production without the user. Never add a FOREIGN KEY to `call_logs`, `funnel_enrollments`, `signals`, `signal_queries` (rebuilt by drop+rename). Count people by account id, never display name.
+- **Machine load:** run at most **3 agy builds at once**, and run tests with `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts` (the full parallel suite on many worktrees pins the CPU; Windows Defender scanning the worktrees adds to it).
 - **Test baseline:** 473 tests before v2; occasional PDF-timeout flakes when several suites run at once. Re-run a single failing file before believing it.
 
 ## Decisions in force (from the user and the plan)
