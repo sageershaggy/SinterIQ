@@ -1,11 +1,18 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 13 Dec 2026.
+Updated after every merge. Last update: 14 Dec 2026.
 
 > **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
 
-## Latest handoff (13 Dec 2026, read this before the older section below)
+## Latest handoff (14 Dec 2026)
+
+- Sandbox build 17 at `b7f2690` passed 69 live Chrome checks across Manager, BDA and Sales with a connected database. See the [browser report](../../guides/browser-qa.md).
+- The next Sandbox update fixes first outreach formatting. The delivery check verifies plain text, the unsubscribe footer and headers, the hidden copy and the exact inline PNG in the follow-up. See the [email report](../../guides/phase-4/mime-qa.md).
+- The [migration rehearsal](../../guides/phase-1/migration-rehearsal.md) used 24 synthetic companies. The [video test](../../guides/phase-4/qa-report.md) used a simulated provider. The [local Chrome suite](../../../scripts/qa/README.md) covers the sequence, blocked image, inbox and scheduled refresh.
+- Keep real delivery disabled for QA. Human acceptance, a rehearsal on an approved database copy, paid provider verification and external delivery checks remain open. Phase 6 onboarding awaits the agreed volume and review. Brand DNA remains on hold.
+
+## Earlier handoff (13 Dec 2026)
 - **Sandbox build 16 deployed and verified** at a8d2c82 with a connected database, 1,048 passing local tests, a clean dependency audit and successful GitHub and Jenkins checks. [Release and browser QA](../../guides/browser-qa.md) records 62 live Chrome observations. All three roles opened ten guides. Manager-only settings and mobile width passed. No real sends. The follow-up adds live screenshots and aligns weekly audit settings with adjacent controls. Reviewer sign-off and Phase 6 readiness are still open.
 
 - **Mobile and CI follow-up.** [Defect report](../../guides/browser-qa.md) includes 47 role and page combinations at three widths. Fixed Signals overflow and a duplicated BDA queue. The first GitHub check at 8f38578 stopped before deployment when the test client closed its temporary listener during the 12-request audit test. The revised fixture holds one loopback listener until all responses arrive. The expected 10 accepted and 2 refused requests are unchanged.
