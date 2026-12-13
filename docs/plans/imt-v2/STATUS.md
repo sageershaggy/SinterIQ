@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **5.2 merged into phase-2** at e157a44. Manager and assigned BDA edit and publish under D13. Prior DNA integration passed 891 tests. Verification running.
+
 - **1.13 merged into phase-2** at d37eed2. Phase 1 passed all 702 tests after merge. Phase 2 uses the existing cost recorder. Sandbox switcher build a6af4a2 pushed after 875 tests passed.
 
 - **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge lint, build and 686 tests passed. Local sandbox merge a6af4a2 under test before pushing.
