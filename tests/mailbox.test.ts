@@ -125,7 +125,14 @@ async function fixture(reader?: ReadInbox, deliver?: Send) {
       contact_email: email,
     });
     assert.equal(added.status, 201, added.text);
-    const lead = added.body as Lead;
+    instance.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Mailbox QA',?,'person','')",
+      )
+      .run(project.id, added.body.id, new Date().toISOString());
+    const open = await req('get', `/projects/${project.id}/leads/${added.body.id}`);
+    assert.equal(open.status, 200, open.text);
+    const lead = open.body as Lead;
     return {
       project,
       lead,

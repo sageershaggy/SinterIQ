@@ -2,6 +2,8 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
+import { assertStageOpen, gateMessage, stageOpen } from './gate';
+import { currentStage } from './stages';
 import { getAiConfig, type Generate } from './ai';
 import {
   applyMerge,
@@ -271,6 +273,7 @@ export function installCompose(
    */
   app.get(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const qual = currentQualificationContext(db, lead);
     const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
@@ -308,6 +311,7 @@ export function installCompose(
   /** Discards the caller's own draft for this lead. Other people's drafts are untouched. */
   app.delete(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
       project.id,
       lead.id,
@@ -318,6 +322,7 @@ export function installCompose(
 
   app.post(lead(''), mailLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
@@ -534,6 +539,7 @@ export function installCompose(
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
   app.post(lead('/preview'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = z
       .object({
         subject: text(200).default(''),
@@ -626,6 +632,7 @@ export function installCompose(
    */
   app.post(lead('/improve'), aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = improveSchema.parse(req.body);
     const nodes = parseEmailHtml(input.html, { projectId: project.id });
     if (!emailText(nodes).trim())
@@ -672,6 +679,7 @@ export function installCompose(
    */
   app.post(lead('/draft-ai'), aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
     const input = draftAiSchema.parse(req.body ?? {});
     const evidence = leadEmailEvidence(db, project, lead);
     const raw = await options.generate(getAiConfig(db, secrets), draftAiPrompt, {
@@ -751,6 +759,7 @@ export function installCompose(
       notes: string;
       draft_revision: number;
       status: 'generated' | 'existing' | 'skipped' | 'failed';
+      reason?: string;
       warning?: string;
       error?: string;
     }> = [];
@@ -760,6 +769,24 @@ export function installCompose(
       try {
         leadRow = getLead(db, project, leadId);
       } catch {
+        continue;
+      }
+      const leadStage = currentStage(db, project.id, leadRow.id);
+      if (!stageOpen(leadStage)) {
+        const message = gateMessage(leadStage);
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: '',
+          contacts: [],
+          subject: '',
+          html: '',
+          notes: '',
+          draft_revision: 0,
+          status: 'skipped',
+          reason: message,
+          error: message,
+        });
         continue;
       }
       const contacts = db

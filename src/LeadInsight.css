@@ -75,6 +75,17 @@
   line-height: inherit;
   color: inherit;
 }
+.lead-header-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 10px;
+}
+.lead-header-contact-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
 
 /* One row of controls at one height: the status select with its history, calling, archiving. */
 .lead-header-controls {

@@ -88,6 +88,11 @@ async function fixture(dataDir?: string) {
     );
     assert.equal(response.status, 200, response.text);
   };
+  const openStage = (target: Project, item: Lead, to = 'QUALIFIED') => {
+    db.prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW',?,1,'Calling Admin',?,'person','')",
+    ).run(target.id, item.id, to, new Date().toISOString());
+  };
   return {
     app,
     db,
@@ -100,6 +105,7 @@ async function fixture(dataDir?: string) {
     outsider,
     lead,
     assign,
+    openStage,
     detail: async (session: Session, target: Project, item: Lead) => {
       const response = await session.agent.get('/api/projects/' + target.id + '/leads/' + item.id);
       assert.equal(response.status, 200, response.text);
@@ -133,6 +139,7 @@ test('the Calls page lists every assigned lead, defaults researchers to their ow
     const pool = await f.lead(f.main, { name: 'Unassigned Seals AG' });
     await f.assign(f.main, mine, f.caller.id);
     await f.assign(f.main, admins, 1);
+    f.openStage(f.main, mine);
 
     // A researcher starts from "assigned to me".
     const own = (await f.caller.agent.get(base)).body as CallQueue;
@@ -197,6 +204,7 @@ test('a manual call status is saved to the call history, dated only for a call b
   try {
     const item = await f.lead(f.main, { name: 'Status Update Pumps' });
     await f.assign(f.main, item, f.caller.id);
+    f.openStage(f.main, item);
     const url = '/projects/' + f.main.id + '/leads/' + item.id + '/call-status';
     const saved = await send(f.caller, 'post', url, {
       outcome: 'CALLBACK',
@@ -326,6 +334,7 @@ test('calls, statuses and comments never change the qualification, fit score, de
     f.db
       .prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?')
       .run(f.main.id);
+    f.openStage(f.main, item);
     const snapshot = () => {
       const { updated_at: _ignored, ...row } = f.db
         .prepare('SELECT * FROM leads WHERE id=?')
@@ -602,15 +611,7 @@ test('deleting a lead deletes its status history and comments with it', async ()
     const kept = await f.lead(f.main, { name: 'Kept Lead' });
     for (const item of [one, bulk, kept]) {
       const lead = '/projects/' + f.main.id + '/leads/' + item.id;
-      assert.equal(
-        (
-          await send(f.admin, 'put', lead + '/pipeline-status', {
-            from: 'NEW',
-            status: 'NOT_A_FIT',
-          })
-        ).status,
-        200,
-      );
+      f.openStage(f.main, item, 'CONTACTED');
       assert.equal(
         (await send(f.admin, 'post', lead + '/comments', { body: 'Noted.' })).status,
         201,

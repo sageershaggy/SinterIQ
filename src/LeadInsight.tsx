@@ -30,6 +30,7 @@ import {
   type ResearchProfile,
 } from '../shared/research';
 import { label, safeHref } from './api';
+import { ContactLockedInfo } from './CompanyFacts';
 import { Badge, ExternalLink, Spinner } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import './LeadInsight.css';
@@ -293,6 +294,20 @@ export function LeadHeader({
               )}
             </div>
           )}
+          {lead?.contact_locked && (
+            <div className="lead-header-locked">
+              {lead.contact_name && (
+                <strong className="lead-header-contact-name">
+                  {lead.contact_name}
+                  {lead.contact_role ? ' · ' + lead.contact_role : ''}
+                </strong>
+              )}
+              <ContactLockedInfo
+                hasEmail={lead.has_contact_email}
+                hasPhone={lead.has_contact_phone}
+              />
+            </div>
+          )}
           {lead && children && (
             // The lead status, the calling assignment (its chip names who calls) and archiving:
             // one row of controls that share a height, so their text sits on one line.
@@ -404,6 +419,7 @@ export function ContactsCard({
   onEraseAll,
   base,
   onEnrolled,
+  onOpenCheck,
   canErase = true,
 }: {
   lead: Lead;
@@ -414,6 +430,7 @@ export function ContactsCard({
   /** The lead's API path; with it, each person can be added to a campaign. */
   base?: string;
   onEnrolled?: (message: string) => void;
+  onOpenCheck?: () => void;
   canErase?: boolean;
 }) {
   const contacts = profile?.contacts || [];
@@ -439,7 +456,11 @@ export function ContactsCard({
         </div>
         <Users size={18} />
       </div>
-      {(lead.contact_name || lead.contact_email || lead.contact_phone) && (
+      {(lead.contact_name ||
+        lead.contact_email ||
+        lead.contact_phone ||
+        lead.has_contact_email ||
+        lead.has_contact_phone) && (
         <div className="contact-row is-primary">
           <div className="contact-main">
             <strong>{lead.contact_name || 'Primary contact'}</strong>
@@ -447,17 +468,26 @@ export function ContactsCard({
             <span className="contact-tag">On the record</span>
           </div>
           <div className="contact-channels">
-            {lead.contact_email && (
-              <a href={'mailto:' + lead.contact_email}>
-                <Mail size={13} />
-                {lead.contact_email}
-              </a>
-            )}
-            {lead.contact_phone && (
-              <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
-                <Phone size={13} />
-                {lead.contact_phone}
-              </a>
+            {lead.contact_locked ? (
+              <ContactLockedInfo
+                hasEmail={lead.has_contact_email}
+                hasPhone={lead.has_contact_phone}
+              />
+            ) : (
+              <>
+                {lead.contact_email && (
+                  <a href={'mailto:' + lead.contact_email}>
+                    <Mail size={13} />
+                    {lead.contact_email}
+                  </a>
+                )}
+                {lead.contact_phone && (
+                  <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
+                    <Phone size={13} />
+                    {lead.contact_phone}
+                  </a>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -483,26 +513,34 @@ export function ContactsCard({
                 )}
               </div>
               <div className="contact-channels">
-                {contact.email && (
-                  <a href={'mailto:' + contact.email}>
-                    <Mail size={13} />
-                    {contact.email}
-                  </a>
-                )}
-                {contact.phone && (
-                  <a href={'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
-                    <Phone size={13} />
-                    {contact.phone}
-                  </a>
+                {contact.locked || lead.contact_locked ? (
+                  <ContactLockedInfo hasEmail={contact.has_email} hasPhone={contact.has_phone} />
+                ) : (
+                  <>
+                    {contact.email && (
+                      <a href={'mailto:' + contact.email}>
+                        <Mail size={13} />
+                        {contact.email}
+                      </a>
+                    )}
+                    {contact.phone && (
+                      <a href={'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
+                        <Phone size={13} />
+                        {contact.phone}
+                      </a>
+                    )}
+                  </>
                 )}
               </div>
-              <details className="contact-source">
-                <summary>Where this came from</summary>
-                <blockquote>“{contact.evidence}”</blockquote>
-                <ExternalLink url={contact.source_url}>
-                  {safePath(contact.source_url)}
-                </ExternalLink>
-              </details>
+              {contact.evidence && (
+                <details className="contact-source">
+                  <summary>Where this came from</summary>
+                  <blockquote>“{contact.evidence}”</blockquote>
+                  <ExternalLink url={contact.source_url}>
+                    {safePath(contact.source_url)}
+                  </ExternalLink>
+                </details>
+              )}
               {canErase && (
                 <button
                   type="button"
@@ -522,6 +560,7 @@ export function ContactsCard({
                   contact={contact}
                   disabled={busy}
                   onEnrolled={onEnrolled}
+                  onOpenCheck={onOpenCheck}
                 />
               )}
             </li>

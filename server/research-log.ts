@@ -1,6 +1,8 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { now, type DB } from './database';
+import { stageOpen } from './gate';
+import { currentStage } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, positiveId } from './validation';
 import {
@@ -191,11 +193,24 @@ export function installResearchLog(
             )
             .all(project.id, ...leadIds) as CitationRow[])
         : [];
+      const openCache = new Map<number, boolean>();
+      const isLeadOpen = (id: number) => {
+        let open = openCache.get(id);
+        if (open === undefined) {
+          open = stageOpen(currentStage(db, project.id, id));
+          openCache.set(id, open);
+        }
+        return open;
+      };
+      const isHiddenContactField = (field: string, leadId: number) =>
+        (field === 'contact_email' || field === 'contact_phone') && !isLeadOpen(leadId);
+
       for (const run of runs) {
         const applied = parseList(run.applied_json);
         const found: ResearchFinding[] = [];
         const erased: string[] = [];
         for (const field of applied) {
+          if (isHiddenContactField(field, Number(run.lead_id))) continue;
           const cited = citations.find(
             (row) =>
               row.lead_id === run.lead_id &&
@@ -271,7 +286,10 @@ export function installResearchLog(
             website: site?.value || newest.source_url,
             discovered: Boolean(site),
             tried: [],
-            found: [...group].reverse().map(finding),
+            found: [...group]
+              .reverse()
+              .filter((row) => !isHiddenContactField(row.field, row.lead_id))
+              .map(finding),
             erased: [],
             refused_count: 0,
             notes: [],

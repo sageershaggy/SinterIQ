@@ -1,7 +1,9 @@
 import type { Express } from 'express';
 import type { DB } from './database';
 import { positiveId } from './validation';
+import { stageOpen } from './gate';
 import { stageSql } from './stages';
+import { defaultStage, normalizeStageParam } from '../shared/stages';
 import { latestCallSql } from './calls';
 import { storedListData } from './import';
 import type { FunnelCounts, FunnelStatus } from '../shared/funnels';
@@ -261,12 +263,13 @@ export function computeConversionAnalytics(
         lead.outreach_status === 'NOT_CONTACTED' &&
         hasContact
       ) {
+        const open = stageOpen(normalizeStageParam(lead.pipeline_status) ?? defaultStage);
         highFitAll.push({
           lead_id: lead.id,
           lead_name: lead.name,
           score: lead.score,
-          contact_email: lead.contact_email,
-          contact_phone: lead.contact_phone,
+          contact_email: open ? lead.contact_email : '',
+          contact_phone: open ? lead.contact_phone : '',
         });
       }
       if (!hasContact) {

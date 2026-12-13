@@ -213,6 +213,11 @@ async function fixture(
       assert.equal(created.status, 201, created.text);
       const qualified = await req('post', `${leads}/${created.body.id}/qualify`, {});
       assert.equal(qualified.status, 200, qualified.text);
+      const marked = await req('post', `${leads}/decision`, {
+        ids: [created.body.id],
+        decision: 'QUALIFIED',
+      });
+      assert.equal(marked.status, 200, marked.text);
       return (await req('get', `${leads}/${created.body.id}`)).body as Lead;
     },
     async funnel(messages = steps, target = project) {
@@ -268,6 +273,12 @@ test('lead drafts and project templates persist before qualification without ove
   const f = await fixture();
   try {
     const lead = (await f.req('post', f.base + '/leads', { name: 'Unreviewed company' })).body;
+    // Open the stage so drafts may be saved while leads.status remains UNREVIEWED.
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'QA Administrator',?,'person','')",
+      )
+      .run(f.project.id, lead.id, new Date().toISOString());
     const url = f.base + '/leads/' + lead.id + '/email/draft';
     const draft = {
       revision: 0,

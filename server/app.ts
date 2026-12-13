@@ -75,7 +75,8 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
 import { advanceStage, currentStage, markNotAFit, markQualified, stageSql } from './stages';
-import { settledStages } from '../shared/stages';
+import { redactContact, stageOpen } from './gate';
+import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
 import {
   acceptSignal,
   bulkSignalsAction,
@@ -241,15 +242,17 @@ function assertRevision(actual: number, expected: unknown) {
   if (positiveId(expected) !== actual)
     throw new HttpError(409, 'This record changed in another session. Refresh before saving.');
 }
-function serializeLead(row: Lead, project: Project): Lead {
+function serializeLeadBase(row: Lead, project: Project): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
     (row.training_version !== project.active_version ||
       row.qualified_revision !== row.revision ||
       project.revision !== project.trained_revision),
   );
+  const stage: Stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
   return {
     ...row,
+    stage,
     reviewed: Boolean(row.reviewed),
     stale,
     // A superseded result must not keep advertising an outreach step.
@@ -263,6 +266,10 @@ function serializeLead(row: Lead, project: Project): Lead {
         }
       : {}),
   };
+}
+function serializeLead(row: Lead, project: Project): Lead {
+  const base = serializeLeadBase(row, project);
+  return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
 function storedServiceFit(value: unknown): LeadServiceFit {
@@ -363,11 +370,18 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   where += facetWhere(project, input, params, { viewerId });
   return { where, params };
 }
-function getLead(db: DB, project: Project, id: number) {
-  const row = db.prepare('SELECT * FROM leads WHERE id=? AND project_id=?').get(id, project.id) as
-    Lead | undefined;
+function getRawLead(db: DB, project: Project, id: number): Lead {
+  const row = db
+    .prepare('SELECT l.*,(' + stageSql + ') stage FROM leads l WHERE l.id=? AND l.project_id=?')
+    .get(id, project.id) as Lead | undefined;
   if (!row) throw new HttpError(404, 'Lead not found in this project.');
-  return serializeLead(row, project);
+  return row;
+}
+function getInternalLead(db: DB, project: Project, id: number): Lead {
+  return serializeLeadBase(getRawLead(db, project, id), project);
+}
+function getLead(db: DB, project: Project, id: number) {
+  return serializeLead(getRawLead(db, project, id), project);
 }
 
 export function createApp(options: {
@@ -1621,7 +1635,7 @@ export function createApp(options: {
    * address still takes its place in the email column, so the lists line up and the third name is
    * always the third email. Empty strings where nothing was found.
    */
-  function contactColumns(db: DB, projectId: number, leadId: number) {
+  function contactColumns(db: DB, projectId: number, leadId: number, locked = false) {
     const rows = db
       .prepare(
         'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
@@ -1638,8 +1652,8 @@ export function createApp(options: {
     return [
       column((row) => row.name),
       column((row) => row.role),
-      column((row) => row.email),
-      column((row) => row.phone),
+      locked ? '' : column((row) => row.email),
+      locked ? '' : column((row) => row.phone),
       column((row) => row.profile_url),
     ];
   }
@@ -1799,6 +1813,7 @@ export function createApp(options: {
           });
         }
 
+        const locked = Boolean(serialized.contact_locked);
         for (const person of combined) {
           contactRows.push([
             titleCase(row.name),
@@ -1806,12 +1821,12 @@ export function createApp(options: {
             titleCase(row.industry),
             titleCase(row.city),
             titleCase(row.country),
-            row.contact_phone,
+            serialized.contact_phone,
             titleCase(person.name),
             titleCase(person.role),
             person.role_category,
-            person.email,
-            person.phone,
+            locked ? '' : person.email,
+            locked ? '' : person.phone,
             person.profile_url,
             person.source_kind,
             row.stage || 'NEW',
@@ -1914,8 +1929,8 @@ export function createApp(options: {
           row.website,
           titleCase(row.contact_name),
           titleCase(row.contact_role),
-          row.contact_email,
-          row.contact_phone,
+          serialized.contact_email,
+          serialized.contact_phone,
           titleCase(row.country),
           titleCase(row.city),
           titleCase(row.industry),
@@ -1945,7 +1960,7 @@ export function createApp(options: {
           review?.notes || '',
           review?.created_by || '',
           review?.created_at || '',
-          ...contactColumns(db, project.id, row.id),
+          ...contactColumns(db, project.id, row.id, Boolean(serialized.contact_locked)),
           // What the research pass itself concluded, as the lead page shows it.
           result?.summary || '',
         ];
@@ -2026,82 +2041,92 @@ export function createApp(options: {
   });
   app.put('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const leadId = positiveId(req.params.leadId);
     const { revision, ...body } = req.body;
-    assertRevision(lead.revision, revision);
-    const input = leadSchema.parse(body);
-    if (input.website) checkedUrl(input.website);
-    const duplicate = db
-      .prepare(
-        "SELECT id FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>''))",
-      )
-      .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
-    if (duplicate)
-      throw new HttpError(409, 'A lead with that name or website already exists in this project.');
-    /*
-     * A lead someone already decided keeps its decision when its details are corrected. The
-     * revision still moves, so a second session editing the same lead is caught; what follows it
-     * is qualified_revision, which is what makes a result read as out of date. Carrying that
-     * forward means a Qualified lead stays Qualified with its score and next step, instead of
-     * returning to the review queue because an address was fixed. Requalifying is still a button.
-     *
-     * Only for a lead whose verdict is settled: a Needs review lead is edited precisely so it can
-     * be judged again, and for it the staleness is the point ("fill the gaps, then analyze again").
-     */
-    const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
-    db.prepare(
-      'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,notes=?,revision=revision+1,' +
-        (keepsVerdict
-          ? 'qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END,'
-          : 'reviewed=0,') +
-        'updated_at=? WHERE id=? AND project_id=?',
-    ).run(
-      input.name,
-      nameKey(input.name),
-      input.website,
-      websiteKey(input.website),
-      input.country,
-      input.city,
-      input.industry,
-      input.employee_count,
-      input.contact_name,
-      input.contact_role,
-      input.contact_email,
-      input.contact_phone,
-      input.notes,
-      now(),
-      lead.id,
-      project.id,
-    );
-    // The details this person changed are theirs now: research never replaces them on its own.
-    // Synchronous with the update above, so no other request can run between the two.
-    recordFieldChanges(db, {
-      projectId: project.id,
-      leadId: lead.id,
-      before: lead,
-      // End derived-name provenance on rename without copying a potentially personal name.
-      after: {
-        ...input,
-        name:
-          lead.name !== input.name &&
-          currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
-            ? ''
-            : undefined,
-      },
-      origin: 'person',
-      actor: req.user.name,
-    });
-    audit(
-      db,
-      project.id,
-      req.user.name,
-      'lead.updated',
-      input.name +
-        (keepsVerdict
-          ? '. The lead keeps its qualification: only the details changed.'
-          : '. Previous qualification retained for comparison.'),
-    );
-    res.json(getLead(db, project, lead.id));
+    db.transaction(() => {
+      const lead = getInternalLead(db, project, leadId);
+      assertRevision(lead.revision, revision);
+      const input = leadSchema.parse(body);
+      if (input.website) checkedUrl(input.website);
+      const duplicate = db
+        .prepare(
+          "SELECT id FROM leads WHERE project_id=? AND id<>? AND ((name_key=? AND name_key<>'') OR (website_key=? AND website_key<>''))",
+        )
+        .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
+      if (duplicate)
+        throw new HttpError(409, 'A lead with that name or website already exists in this project.');
+      // On a locked company the edit form receives '' for hidden email/phone; keep stored values
+      // on empty input while still allowing a non-empty replacement. Erasing stays DELETE /contact.
+      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      const contactEmail =
+        locked && input.contact_email === '' ? lead.contact_email : input.contact_email;
+      const contactPhone =
+        locked && input.contact_phone === '' ? lead.contact_phone : input.contact_phone;
+      /*
+       * A lead someone already decided keeps its decision when its details are corrected. The
+       * revision still moves, so a second session editing the same lead is caught; what follows it
+       * is qualified_revision, which is what makes a result read as out of date. Carrying that
+       * forward means a Qualified lead stays Qualified with its score and next step, instead of
+       * returning to the review queue because an address was fixed. Requalifying is still a button.
+       *
+       * Only for a lead whose verdict is settled: a Needs review lead is edited precisely so it can
+       * be judged again, and for it the staleness is the point ("fill the gaps, then analyze again").
+       */
+      const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
+      db.prepare(
+        'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,notes=?,revision=revision+1,' +
+          (keepsVerdict
+            ? 'qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END,'
+            : 'reviewed=0,') +
+          'updated_at=? WHERE id=? AND project_id=?',
+      ).run(
+        input.name,
+        nameKey(input.name),
+        input.website,
+        websiteKey(input.website),
+        input.country,
+        input.city,
+        input.industry,
+        input.employee_count,
+        input.contact_name,
+        input.contact_role,
+        contactEmail,
+        contactPhone,
+        input.notes,
+        now(),
+        lead.id,
+        project.id,
+      );
+      // The details this person changed are theirs now: research never replaces them on its own.
+      // Synchronous with the update above, so no other request can run between the two.
+      recordFieldChanges(db, {
+        projectId: project.id,
+        leadId: lead.id,
+        before: lead,
+        // End derived-name provenance on rename without copying a potentially personal name.
+        after: {
+          ...input,
+          name:
+            lead.name !== input.name &&
+            currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
+              ? ''
+              : undefined,
+        },
+        origin: 'person',
+        actor: req.user.name,
+      });
+      audit(
+        db,
+        project.id,
+        req.user.name,
+        'lead.updated',
+        input.name +
+          (keepsVerdict
+            ? '. The lead keeps its qualification: only the details changed.'
+            : '. Previous qualification retained for comparison.'),
+      );
+    })();
+    res.json(getLead(db, project, leadId));
   });
   /**
    * Researches what a lead record is missing, from the company's own website. Values arrive
@@ -2112,7 +2137,7 @@ export function createApp(options: {
    */
   app.post('/api/projects/:projectId/leads/:leadId/research', expensiveLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const lead = getInternalLead(db, project, positiveId(req.params.leadId));
     const outcome = await single('lead-research:' + lead.id, async () => {
       const config = getAiConfig(db, secrets);
       if (!config.api_key && !options.generate)
@@ -2128,7 +2153,7 @@ export function createApp(options: {
    * project-wide qualification job both come through here, so they can never judge differently.
    */
   async function qualifyLead(project: Project, leadId: number, actor: string) {
-    const before = getLead(db, project, leadId);
+    const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
     const version = db
@@ -2187,7 +2212,7 @@ export function createApp(options: {
         opportunities: [],
         pages: [],
       };
-      const lead = getLead(db, project, before.id);
+      const lead = getInternalLead(db, project, before.id);
       const found = leadResearch.qualificationContext(
         project,
         lead,
@@ -2330,7 +2355,7 @@ export function createApp(options: {
       }
       return db.transaction(() => {
         const current = getProject(db, project.id),
-          currentLead = getLead(db, current, lead.id);
+          currentLead = getInternalLead(db, current, lead.id);
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||

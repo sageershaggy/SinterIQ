@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
+import { assertStageOpen } from './gate';
 import { advanceStage } from './stages';
 import { assertAddress, RecipientRejected, type Send, type SmtpConfig } from './email';
 import { HttpError } from './validation';
@@ -171,6 +172,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
             'This message already has a delivery attempt. Check its history.',
           );
         assertCanContact(db, recipient);
+        assertStageOpen(db, options.projectId, options.leadId);
         if (!options.config.configured)
           throw new HttpError(
             409,
@@ -191,6 +193,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         )
           throw new HttpError(409, 'A message is already being sent to this recipient.');
         options.beforeSend?.();
+        assertStageOpen(db, options.projectId, options.leadId);
         const id = Number(
           db
             .prepare(
@@ -277,6 +280,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
           if (db.prepare('SELECT 1 FROM email_suppressions WHERE recipient=?').get(recipient))
             throw new HttpError(409, 'The recipient opted out before delivery.');
           options.beforeSend?.();
+          assertStageOpen(db, options.projectId, options.leadId);
         },
       });
     } catch (error) {

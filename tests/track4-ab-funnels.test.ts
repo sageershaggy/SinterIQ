@@ -155,7 +155,12 @@ async function setupAbFixture() {
     const lead = created.body as Lead;
     const q = await admin.req('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(q.status, 200, q.text);
-    return lead;
+    const marked = await admin.req('post', `/projects/${project.id}/leads/decision`, {
+      ids: [lead.id],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(marked.status, 200, marked.text);
+    return (await admin.req('get', `/projects/${project.id}/leads/${lead.id}`)).body as Lead;
   }
 
   return {

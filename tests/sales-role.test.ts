@@ -1139,6 +1139,15 @@ test('15. funnel tick blocks an enrollment whose enrolling BDA was changed to Sa
       (await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {})).status,
       200,
     );
+    assert.equal(
+      (
+        await bda.call('post', `/projects/${project.id}/leads/decision`, {
+          ids: [lead.id],
+          decision: 'QUALIFIED',
+        })
+      ).status,
+      200,
+    );
 
     const createdFunnel = await f.admin('post', `/projects/${project.id}/funnels`, {
       name: 'Outreach Seq',
@@ -1202,6 +1211,15 @@ test('15. funnel tick blocks an enrollment whose enrolling BDA was changed to Sa
     const lead = await f2.addLead(project.id, 'Composer Lead GmbH');
     assert.equal(
       (await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {})).status,
+      200,
+    );
+    assert.equal(
+      (
+        await bda.call('post', `/projects/${project.id}/leads/decision`, {
+          ids: [lead.id],
+          decision: 'QUALIFIED',
+        })
+      ).status,
       200,
     );
     flipToSales = () => {
@@ -1357,6 +1375,12 @@ test('18. BDA (researcher) can still research, qualify, take a lead and send ema
 
     const qualified = await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(qualified.status, 200, qualified.text);
+
+    const marked = await bda.call('post', `/projects/${project.id}/leads/decision`, {
+      ids: [lead.id],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(marked.status, 200, marked.text);
 
     const taken = await bda.call('put', `/projects/${project.id}/leads/${lead.id}/assignment`, {
       account_id: bda.id,

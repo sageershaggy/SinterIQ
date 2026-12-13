@@ -1,9 +1,11 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
-import { advanceStage } from './stages';
+import { assertStageOpen, stageOpen } from './gate';
+import { advanceStage, stageSql } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, calendarDay, positiveId, text } from './validation';
+import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';
 import {
   callOutcomeLabels,
   callOutcomes,
@@ -48,6 +50,7 @@ export function recordCall(
   if (input.next_action_at && !datedCallOutcomes.includes(input.outcome))
     throw new HttpError(400, 'Only a call back or a follow-up carries a next-action date.');
   const id = db.transaction(() => {
+    assertStageOpen(db, project.id, lead.id);
     const stamp = now();
     const inserted = Number(
       db
@@ -90,15 +93,31 @@ export function recordCall(
 
 const queueColumns = `l.id lead_id,l.name,l.contact_name,l.contact_role,l.contact_phone,l.contact_email,
   l.city,l.country,l.assigned_to,a.name assigned_to_name,l.assigned_at,
+  (${stageSql}) stage,
   c.outcome call_status,c.created_at last_call_at,c.created_by last_call_by,
   COALESCE(c.notes,'') last_call_notes,c.next_action_at,
   (SELECT COUNT(*) FROM call_logs n WHERE n.lead_id=l.id AND n.project_id=l.project_id) call_count
   FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
   LEFT JOIN call_logs c ON c.id=${latestCallSql}`;
 
-function toRow(row: Omit<CallQueueRow, 'call_stage' | 'next_action'>): CallQueueRow {
+type RawCallQueueRow = Omit<
+  CallQueueRow,
+  'call_stage' | 'next_action' | 'stage' | 'locked' | 'has_contact_email' | 'has_contact_phone'
+> & { stage: string };
+
+function toRow(row: RawCallQueueRow): CallQueueRow {
+  const stage: Stage = normalizeStageParam(row.stage) ?? defaultStage;
+  const locked = !stageOpen(stage);
+  const has_contact_email = Boolean(row.contact_email?.trim());
+  const has_contact_phone = Boolean(row.contact_phone?.trim());
   return {
     ...row,
+    stage,
+    contact_phone: locked ? '' : row.contact_phone,
+    contact_email: locked ? '' : row.contact_email,
+    locked,
+    has_contact_email,
+    has_contact_phone,
     call_stage: callStage(row.call_status),
     next_action: nextCallAction(row.call_status),
   };
@@ -126,7 +145,7 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
   function queueRow(projectId: number, leadId: number) {
     const row = db
       .prepare('SELECT ' + queueColumns + ' WHERE l.project_id=? AND l.id=?')
-      .get(projectId, leadId) as Omit<CallQueueRow, 'call_stage' | 'next_action'> | undefined;
+      .get(projectId, leadId) as RawCallQueueRow | undefined;
     if (!row) throw new HttpError(404, 'Lead not found in this project.');
     return toRow(row);
   }
@@ -153,7 +172,7 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
           (c.outcome IS 'NOT_INTERESTED'), (c.id IS NOT NULL), c.created_at,
           l.name COLLATE NOCASE LIMIT 501`,
       )
-      .all(...params) as Array<Omit<CallQueueRow, 'call_stage' | 'next_action'>>;
+      .all(...params) as RawCallQueueRow[];
     const people = db
       .prepare(
         `SELECT DISTINCT a.id,a.name FROM accounts a
@@ -195,7 +214,8 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
              WHERE o.project_id=l.project_id AND o.lead_id=l.id),
             0
           ) AS open_count,
-          l.score
+          l.score,
+          (${stageSql}) AS stage
         FROM leads l
         WHERE l.project_id = ?
           AND l.archived_at IS NULL
@@ -215,14 +235,22 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
         ORDER BY open_count DESC, COALESCE(l.score, -1) DESC, l.id DESC
         LIMIT 25`,
       )
-      .all(project.id) as Array<Omit<WarmEmailLead, 'reason'>>;
-    const leads: WarmEmailLead[] = rows.map((row) => ({
-      ...row,
-      reason:
-        row.open_count >= 2
-          ? `Opened ${row.open_count}× without replying`
-          : 'Email sequence completed',
-    }));
+      .all(project.id) as Array<Omit<WarmEmailLead, 'reason' | 'stage' | 'locked'> & { stage: string }>;
+    const leads: WarmEmailLead[] = rows.map((row) => {
+      const stage: Stage = normalizeStageParam(row.stage) ?? defaultStage;
+      const locked = !stageOpen(stage);
+      return {
+        ...row,
+        stage,
+        contact_phone: locked ? '' : row.contact_phone,
+        researched_phone: locked ? '' : row.researched_phone,
+        locked,
+        reason:
+          row.open_count >= 2
+            ? `Opened ${row.open_count}× without replying`
+            : 'Email sequence completed',
+      };
+    });
     res.json({ leads });
   });
   /** A manual call status. Saved as an ordinary call-log entry, so it is in the lead's history. */

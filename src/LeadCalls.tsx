@@ -3,6 +3,7 @@ import type { CallLog, Lead } from '../shared/types';
 import { callOutcomes } from '../shared/calls';
 import { date } from './api';
 import { CallStatusBadge, CallStatusForm, formatDay } from './CallStatus';
+import { ContactLockedInfo, GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import './LeadCalls.css';
 
 /**
@@ -14,12 +15,15 @@ export function LeadCalls({
   lead,
   calls,
   onSaved,
+  onOpenCheck,
 }: {
   projectId: number;
   lead: Lead;
   calls: CallLog[];
   onSaved: () => void;
+  onOpenCheck?: () => void;
 }) {
+  const locked = isLeadLocked(lead);
   return (
     <div className="lead-calls">
       <div className="call-contact">
@@ -29,21 +33,30 @@ export function LeadCalls({
           {lead.contact_role && <small>{lead.contact_role}</small>}
         </div>
         <div className="call-contact-channels">
-          {lead.contact_phone ? (
-            <a href={'tel:' + lead.contact_phone.replace(/[^+\d]/g, '')}>
-              <Phone size={14} />
-              {lead.contact_phone}
-            </a>
+          {locked ? (
+            <ContactLockedInfo
+              hasEmail={lead.has_contact_email}
+              hasPhone={lead.has_contact_phone}
+            />
           ) : (
-            <span className="muted">No phone number</span>
-          )}
-          {lead.contact_email ? (
-            <a href={'mailto:' + lead.contact_email}>
-              <Mail size={14} />
-              {lead.contact_email}
-            </a>
-          ) : (
-            <span className="muted">No email address</span>
+            <>
+              {lead.contact_phone ? (
+                <a href={'tel:' + lead.contact_phone.replace(/[^+\d]/g, '')}>
+                  <Phone size={14} />
+                  {lead.contact_phone}
+                </a>
+              ) : (
+                <span className="muted">No phone number</span>
+              )}
+              {lead.contact_email ? (
+                <a href={'mailto:' + lead.contact_email}>
+                  <Mail size={14} />
+                  {lead.contact_email}
+                </a>
+              ) : (
+                <span className="muted">No email address</span>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -54,12 +67,17 @@ export function LeadCalls({
         A call status is added to the history below; it never changes the qualification or the
         decision.
       </p>
-      <CallStatusForm
-        projectId={projectId}
-        leadId={lead.id}
-        options={callOutcomes}
-        onSaved={() => onSaved()}
-      />
+      {locked ? (
+        <GateLock message={lockMessageFor(lead)} onOpenCheck={onOpenCheck} />
+      ) : (
+        <CallStatusForm
+          projectId={projectId}
+          leadId={lead.id}
+          options={callOutcomes}
+          onSaved={() => onSaved()}
+          onOpenCheck={onOpenCheck}
+        />
+      )}
       <h3 className="lead-calls-title">Call history</h3>
       {calls.length ? (
         <ol className="lead-call-history">

@@ -1195,6 +1195,12 @@ test('a contact is kept only with a sentence from the company site that names th
     assert.deepEqual(outcome.pages, [home, team]);
     assert.equal(outcome.contacts_added, 3);
     assert.ok(outcome.notes.some((note) => /2 people offered by the model were not kept/.test(note)));
+    // Open the stage so researched contact emails, phones and quotes are revealed under the gate.
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Research QA',?,'person','')",
+      )
+      .run(project.id, lead.id, new Date().toISOString());
     const contacts = (await f.get(base + '/contacts')).body as LeadContact[];
     const names = contacts.map((contact) => contact.name).sort();
     assert.deepEqual(names, ['Jonas Brandt', 'Maria Keller', 'Sabine Ott']);
