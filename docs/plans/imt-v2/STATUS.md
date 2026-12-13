@@ -66,6 +66,10 @@ Phase 1 merged head: `feat/imt-v2-phase-1` after "merge: IMT v2 task 0.3" (670 t
 - To deploy: merge `feat/imt-v2-phase-1` into `sandbox`, push; the GitHub action triggers Jenkins (if the trigger times out, start job `imt-sandbox` in Jenkins).
 - Deployed now: Phase 1 up to 1.8 (build 3). Users: `sb-manager`, `sb-bda`, `sb-sales` (passwords given to the user), and the user's own Manager account.
 
+## Proposed, not yet approved
+
+- [dna-brand-plan.md](dna-brand-plan.md): Pomelli-style Brand DNA add-on (tasks D.1–D.6, decisions D15–D18). Do not build until the user approves.
+
 ## Known issues for the user
 
 - Production Jenkins job `sinteriq` fails at Docker Hub login (`dockerhub-yasin` credential invalid); production still runs a manual deploy of 26004b7 from 11 Dec.

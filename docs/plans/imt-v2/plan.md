@@ -10,7 +10,7 @@ This plan turns the seven-step process into working software, phase by phase. Ea
 folder of task files (`phase-N/task-NN-*.md`). A task is the unit we build, review and merge.
 **Nothing is built until this page is signed off** (§9).
 
-**Build progress and handoff:** [STATUS.md](STATUS.md).
+**Build progress and handoff:** [STATUS.md](STATUS.md). **Brand DNA add-on (Pomelli-style), for review:** [dna-brand-plan.md](dna-brand-plan.md).
 
 ### What changed after the task files read the code (13 December)
 
