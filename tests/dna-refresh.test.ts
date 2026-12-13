@@ -2640,9 +2640,9 @@ test('26. createApp integration: ordinary DNA read (POST .../dna) and qualificat
 
   const sitePages = new Map<string, WebsitePage>([
     [
-      'https://dnareadco.example.com/',
+      'https://dnareadco.example/',
       {
-        url: 'https://dnareadco.example.com/',
+        url: 'https://dnareadco.example/',
         title: 'DnaReadCo',
         content: [
           'DnaReadCo builds robotic palletizers for beverage bottling lines across Europe.',
@@ -2650,13 +2650,13 @@ test('26. createApp integration: ordinary DNA read (POST .../dna) and qualificat
           'We serve enterprise food producers with spare parts support.',
         ].join(' '),
         truncated: false,
-        links: ['https://dnareadco.example.com/about'],
+        links: ['https://dnareadco.example/about'],
       },
     ],
     [
-      'https://dnareadco.example.com/about',
+      'https://dnareadco.example/about',
       {
-        url: 'https://dnareadco.example.com/about',
+        url: 'https://dnareadco.example/about',
         title: 'About DnaReadCo',
         content: 'DnaReadCo employs ninety mechanical engineers focused on high-speed packaging.',
         truncated: false,
@@ -2751,7 +2751,7 @@ test('26. createApp integration: ordinary DNA read (POST .../dna) and qualificat
     .set(ws.adminHeaders)
     .send({
       name: 'DnaReadCo',
-      website: 'https://dnareadco.example.com/',
+      website: 'https://dnareadco.example/',
       country: 'Germany',
       city: 'Stuttgart',
       industry: 'Automation',
