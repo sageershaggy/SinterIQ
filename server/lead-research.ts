@@ -137,6 +137,7 @@ export function createLeadResearch(deps: {
     lead: Lead;
     actor: string;
     origin: 'manual' | 'qualification';
+    dnaCollected?: boolean;
     config: AiConfig;
     generate?: Generate;
     /** Receives the pages read, for a qualification that follows straight away. */
@@ -149,7 +150,9 @@ export function createLeadResearch(deps: {
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
       generate: options.generate ?? deps.generate,
-      fetchPage: deps.fetchPage,
+      fetchPage: options.dnaCollected
+        ? async () => { throw new HttpError(422, 'No stored website evidence.'); }
+        : deps.fetchPage,
       training: trainingFor(project),
       search: searching.search,
       searchOff: searching.off,
@@ -495,6 +498,7 @@ export function createLeadResearch(deps: {
    * qualification run or job never starts the same research over.
    */
   async function beforeQualification(options: {
+    dnaCollected?: boolean;
     project: Project;
     lead: Lead;
     actor: string;

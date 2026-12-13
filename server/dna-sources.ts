@@ -2,7 +2,6 @@ import zlib from 'node:zlib';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
 import { categorize, parseRobotsTxt, readSite } from './crawl';
-import { profileSites } from './enrich';
 import { storedListData } from './import';
 import { HttpError } from './validation';
 import { isCapturedPost } from '../shared/extension-capture';
@@ -29,7 +28,6 @@ export interface DnaLimits {
   maxHtmlBytes: number;
   maxActiveQuestions: number;
   tokenBudget: number;
-  allowPersonProfiles: boolean;
 }
 
 function readIntSetting(db: DB, key: string, fallback: number, min: number, max: number): number {
@@ -43,14 +41,11 @@ function readIntSetting(db: DB, key: string, fallback: number, min: number, max:
 }
 
 export function getDnaLimits(db: DB): DnaLimits {
-  const d14 = db.prepare("SELECT value FROM settings WHERE key='dna_allow_person_profiles'").get() as
-    | { value: string }
-    | undefined;
   return {
     pageLimit: readIntSetting(db, 'dna_page_limit', DNA_DEFAULT_PAGE_LIMIT, 1, 50),
     maxSources: readIntSetting(db, 'dna_max_sources', DNA_DEFAULT_MAX_SOURCES, 1, 100),
     maxSourceChars: readIntSetting(db, 'dna_max_source_chars', DNA_MAX_SOURCE_TEXT, 1000, 200_000),
-    maxHtmlBytes: readIntSetting(db, 'dna_max_html_bytes', DNA_MAX_HTML_BYTES, 100_000, 10_000_000),
+    maxHtmlBytes: readIntSetting(db, 'dna_max_html_bytes', DNA_MAX_HTML_BYTES, 100_000, DNA_MAX_HTML_BYTES),
     maxActiveQuestions: readIntSetting(
       db,
       'dna_max_active_questions',
@@ -59,16 +54,11 @@ export function getDnaLimits(db: DB): DnaLimits {
       50,
     ),
     tokenBudget: readIntSetting(db, 'dna_token_budget', DNA_DEFAULT_TOKEN_BUDGET, 2000, 500_000),
-    allowPersonProfiles: d14?.value === '1' || d14?.value === 'true',
   };
 }
 
 export function isProfileSiteUrl(rawUrl: string): boolean {
-  try {
-    return profileSites.test(new URL(rawUrl).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+  return profileSiteInfo(rawUrl) !== null;
 }
 
 export function canonicalSourceUrl(rawUrl: string): string {
@@ -284,6 +274,11 @@ function upsertDnaSource(
   return { id: Number(res.lastInsertRowid), inserted: true, superseded };
 }
 
+function sameCompanyHost(start: URL, target: URL) {
+  const host = (url: URL) => url.hostname.replace(/^www\./, '').replace(/\.$/, '');
+  return host(start) === host(target) && !isProfileSiteUrl(target.href);
+}
+
 async function fetchRobotsPolicy(
   siteUrl: string,
   fetchText?: (url: string) => Promise<string>,
@@ -306,12 +301,14 @@ async function fetchRobotsPolicy(
       const res = await publicRequest(robotsUrl, {
         timeout: 5_000,
         maxBytes: 512 * 1024,
+        allowUrl: (target) => sameCompanyHost(new URL(robotsUrl), target),
       });
+      if (res.status >= 500 || res.status === 429) return () => false;
       if (res.status >= 200 && res.status < 300) body = res.text;
     }
     return body ? parseRobotsTxt(body) : () => true;
   } catch {
-    return () => true;
+    return () => false;
   }
 }
 
@@ -374,10 +371,12 @@ export async function collectSources(
       if (validStart) {
         const isCustomFetch = Boolean(options.fetchWebsite && options.fetchWebsite !== fetchWebsite);
         const isAllowed = await fetchRobotsPolicy(validStart.href, options.fetchText, isCustomFetch);
+        const start = validStart;
+        const allowUrl = (target: URL) => sameCompanyHost(start, target) && isAllowed(target.href);
         const baseFetch = options.fetchWebsite ?? fetchWebsite;
         const guardedFetch = async (targetUrl: string): Promise<WebsitePage> => {
           const checked = checkedUrl(targetUrl);
-          if (isProfileSiteUrl(checked.href)) {
+          if (!allowUrl(checked)) {
             throw new HttpError(400, 'Profile sites are never fetched.');
           }
           const page = await baseFetch(checked.href, {
@@ -385,10 +384,11 @@ export async function collectSources(
             maxBytes: limits.maxHtmlBytes,
             maxContentLength: limits.maxSourceChars,
             includeHtml: true,
+            allowUrl,
           });
           // Re-check final URL after any redirects.
           const finalChecked = checkedUrl(page.url);
-          if (isProfileSiteUrl(finalChecked.href)) {
+          if (!allowUrl(finalChecked)) {
             throw new HttpError(400, 'Redirected to a profile site.');
           }
           if (page.html && Buffer.byteLength(page.html, 'utf8') > limits.maxHtmlBytes) {
@@ -723,7 +723,7 @@ export function captureDnaSource(
   }
 
   const limits = getDnaLimits(db);
-  if (isPersonProfileUrl(body.url) && !limits.allowPersonProfiles) {
+  if (isPersonProfileUrl(body.url)) {
     throw new HttpError(400, "Save the company's page, not a person's profile.");
   }
 
@@ -814,7 +814,6 @@ export function missingProfilesForLead(
   projectId: number,
   leadId: number,
 ): DnaMissingProfile[] {
-  const limits = getDnaLimits(db);
   const lead = db
     .prepare(
       'SELECT id, name_key, website, website_key, notes, list_data FROM leads WHERE id = ? AND project_id = ?',
@@ -913,7 +912,7 @@ export function missingProfilesForLead(
     const clean = canonicalSourceUrl(raw);
     const info = profileSiteInfo(clean);
     if (!info) continue;
-    if (!limits.allowPersonProfiles && isPersonProfileUrl(clean)) continue;
+    if (isPersonProfileUrl(clean)) continue;
     // Skip generic share/intent links like facebook.com/sharer or linkedin.com/shareArticle
     try {
       const pathLower = new URL(clean).pathname.toLowerCase();

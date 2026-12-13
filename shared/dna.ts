@@ -109,7 +109,7 @@ const PROFILE_SITE_RULES: Array<{ pattern: RegExp; site: string; label: string }
 
 export function profileSiteInfo(rawUrl: string): { site: string; label: string } | null {
   try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, '');
     for (const rule of PROFILE_SITE_RULES) {
       if (rule.pattern.test(host)) return { site: rule.site, label: rule.label };
     }
@@ -120,22 +120,24 @@ export function profileSiteInfo(rawUrl: string): { site: string; label: string }
 }
 
 /**
- * D14 default: company pages only. Detects person profile URLs (e.g. LinkedIn /in/... or /pub/...,
- * Xing /profile/...) so captures can refuse them unless D14 explicitly allows them.
+ * D14: company pages only. Detects person profile URLs (e.g. LinkedIn /in/... or /pub/...,
+ * Xing /profile/...) so captures can refuse them even if a stale setting is present.
  */
 export function isPersonProfileUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    const path = parsed.pathname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    const path = decodeURIComponent(parsed.pathname).toLowerCase();
     if (/(^|\.)linkedin\.com$/i.test(host)) {
-      return /^\/(in|pub)(\/|$)/i.test(path);
+      return !/^\/company\/[^/]+/.test(path);
     }
     if (/(^|\.)xing\.com$/i.test(host)) {
-      return /^\/profile(\/|$)/i.test(path);
+      return !/^\/pages\/[^/]+/.test(path);
     }
+    if (/(^|\.)(facebook|fb)\.com$/.test(host)) return /^\/(people|profile\.php)(\/|$)/.test(path);
+    if (/(^|\.)theorg\.com$/.test(host)) return /\/org-chart\//.test(path);
     return false;
   } catch {
-    return false;
+    return true;
   }
 }

@@ -2298,7 +2298,7 @@ export function createApp(options: {
    * evaluate against the published training and store the run. The single-lead endpoint and the
    * project-wide qualification job both come through here, so they can never judge differently.
    */
-  async function qualifyLead(project: Project, leadId: number, actor: string) {
+  async function qualifyLead(project: Project, leadId: number, actor: string, dnaCollected = false) {
     const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
@@ -2342,7 +2342,7 @@ export function createApp(options: {
       markStage(stageKey, 'research');
       const researched = await Promise.race([
         leadResearch
-          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate })
+          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate, dnaCollected })
           .then((outcome) => ({ outcome, ranOut: false })),
         new Promise<{ outcome: null; ranOut: true }>((resolve) => {
           const timer = setTimeout(
@@ -2398,6 +2398,8 @@ export function createApp(options: {
       const fetchFailures: string[] = [];
       let oversizedHome = false;
       const readForQualification = async (url: string) => {
+        // The DNA crawler already applied robots and site limits. Never retry a rejected page.
+        if (dnaCollected) throw new HttpError(422, 'No stored website evidence.');
         if (!project.weak_site_opportunity || url !== lead.website) return readWebsite(url);
         try {
           return await readWebsite(url, { measureHealth: true });
@@ -2620,7 +2622,7 @@ export function createApp(options: {
     getProject,
     getLead,
     runLeadDna: dnaRoutes.runLeadDna,
-    qualifyLead,
+    qualifyLead: (project, id, actor) => qualifyLead(project, id, actor, true),
     limit: expensiveLimit,
   });
   app.post('/api/projects/:projectId/leads/:leadId/qualify', expensiveLimit, async (req, res) => {
@@ -2632,7 +2634,7 @@ export function createApp(options: {
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
       const dna = await dnaRoutes.runLeadDna(project, lead, req.user);
-      const qualified = await qualifyLead(project, leadId, req.user.name);
+      const qualified = await qualifyLead(project, leadId, req.user.name, true);
       return res.json({ ...qualified, dna });
     }
     res.json(await qualifyLead(project, leadId, req.user.name));

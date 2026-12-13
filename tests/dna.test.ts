@@ -69,11 +69,12 @@ async function startFakeSite(initial: Record<string, FakeRoute | string>) {
 
   const rawHttpGet = async (
     rawUrl: string,
-    opts: { maxBytes?: number; timeout?: number } = {},
+    opts: { maxBytes?: number; timeout?: number; allowUrl?: (url: URL) => boolean } = {},
     redirects = 0,
   ): Promise<{ url: string; status: number; contentType: string; text: string }> => {
     // Enforce real server/network.ts URL validation BEFORE any request.
     const parsed = checkedUrl(rawUrl);
+    if (opts.allowUrl && !opts.allowUrl(parsed)) throw new Error('Blocked by URL policy');
     requests.push(parsed.href);
     const localUrl = `http://127.0.0.1:${basePort}${parsed.pathname}${parsed.search}`;
     const maxBytes = opts.maxBytes ?? 2 * 1024 * 1024;
@@ -136,6 +137,7 @@ async function startFakeSite(initial: Record<string, FakeRoute | string>) {
 
   const fakeFetchWebsite: typeof fetchWebsite = async (rawUrl, options = {}) => {
     const response = await rawHttpGet(rawUrl, {
+      allowUrl: options.allowUrl,
       maxBytes: options.maxBytes ?? 2 * 1024 * 1024,
       timeout: options.timeout ?? 10_000,
     });
@@ -187,6 +189,7 @@ async function startFakeSite(initial: Record<string, FakeRoute | string>) {
 
   const fakeFetchText = async (rawUrl: string): Promise<string> => {
     const res = await rawHttpGet(rawUrl, { maxBytes: 512 * 1024, timeout: 5_000 });
+    if (res.status === 404) return '';
     if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
     return res.text;
   };
@@ -597,6 +600,9 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
       'Secret page disallowed by robots.txt with plenty of readable text that should never be fetched.',
     ),
     'guard.example/products': bigHtml,
+    'guard.example/redir': {status: 302, location: 'https://www.linkedin.com/company/example', body: ''},
+    'guard.example/blocked': {status: 302, location: '/secret/team', body: ''},
+    'guard.example/away': {status: 302, location: 'https://evil-other.example/news', body: ''},
     'guard.example/news/redirect-off': {
       status: 302,
       contentType: 'text/plain',
@@ -683,6 +689,18 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
   assert.ok(!site.requests.some((u) => u.includes('/secret/')), 'must respect robots.txt /secret/');
   assert.ok(!urls.some((u) => u.includes('/products')), 'oversized >2 MB page must not be stored');
   assert.ok(!urls.some((u) => u.includes('evil-other.example')), 'off-site redirect must not be stored');
+
+  for (const [i, path] of ['redir','blocked','away'].entries()) {
+    ws.db.prepare('UPDATE leads SET website=? WHERE project_id=? AND id=?')
+      .run('https://guard.example/' + path, project.id, lead.id);
+    const before = site.requests.length;
+    await collectSources(ws.db, project.id, lead.id, {
+      fetchWebsite: site.fetchWebsite, fetchText: site.fetchText,
+    });
+    assert.deepEqual(site.requests.slice(before), [
+      'https://guard.example/robots.txt', 'https://guard.example/' + path,
+    ], 'blocked redirect ' + i + ' must never be requested');
+  }
 
   // Direct private-address websites on leads are refused before any fetch.
   for (const priv of [
@@ -964,7 +982,7 @@ test('5. A company with no website gets a DNA run from its internal sources only
   assert.equal(callSource?.fetched_at, '2026-12-01T10:00:00.000Z');
 });
 
-test('6. Capture & DNA access rules (owner BDA 201, Manager 201, non-owner BDA 403, Sales read-only/403 write, non-member 404, invalid 400, >20k 400, /in/ 400 unless D14)', async (t) => {
+test('6. Capture & DNA access rules (owner BDA 201, Manager 201, non-owner BDA 403, Sales read-only/403 write, non-member 404, invalid 400, >20k 400, personal profiles always refused)', async (t) => {
   const ws = await setupWorkspace({ generate: makeEchoAi() });
   t.after(() => ws.cleanup());
 
@@ -1127,7 +1145,7 @@ test('6. Capture & DNA access rules (owner BDA 201, Manager 201, non-owner BDA 4
     .expect(400);
   assert.equal(personRes.body.error, "Save the company's page, not a person's profile.");
 
-  // When D14 setting allows person profiles, /in/... succeeds
+  // An obsolete setting must never override the company-only decision.
   ws.db
     .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('dna_allow_person_profiles', '1')")
     .run();
@@ -1139,7 +1157,7 @@ test('6. Capture & DNA access rules (owner BDA 201, Manager 201, non-owner BDA 4
       title: 'Jane Doe | LinkedIn',
       text: 'Jane Doe is VP of Operations at Target Co.',
     })
-    .expect(201);
+    .expect(400);
 });
 
 test('7. runDna puts active questions in order and wraps sources in <source> tags; prompt injection changes nothing', async (t) => {

@@ -1,3 +1,4 @@
+import { profileSiteInfo } from '../shared/dna';
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns/promises';
@@ -63,10 +64,15 @@ export async function publicRequest(
     maxBytes?: number;
     /** False for a request carrying credentials: a redirect must never receive them. */
     followRedirects?: boolean;
+    /** Applied before DNS for the initial request and every redirect. */
+    allowUrl?: (url: URL) => boolean;
   } = {},
   redirects = 0,
 ): Promise<NetworkResponse> {
   const url = checkedUrl(raw);
+  if (options.allowUrl && !options.allowUrl(url)) {
+    throw new HttpError(400, 'Website address is outside the allowed crawl.');
+  }
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   let timer: ReturnType<typeof setTimeout> | undefined;
   const records = await Promise.race([
@@ -249,12 +255,14 @@ export async function fetchWebsite(
     timeout?: number;
     maxContentLength?: number;
     includeHtml?: boolean;
+    allowUrl?: (url: URL) => boolean;
   } = {},
 ): Promise<WebsitePage> {
   const start = performance.now();
   const maxBytes =
     options.maxBytes ?? (options.measureHealth ? siteHealthByteLimit : undefined);
   const response = await publicRequest(raw, {
+    allowUrl: (url) => !profileSiteInfo(url.href) && (options.allowUrl?.(url) ?? true),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
   });
