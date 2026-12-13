@@ -1,3 +1,5 @@
+import type { MailboxWarmup } from './sending-policy';
+
 export interface IncomingSettings {
   /** A mailbox belongs to one project and one brand. */
   project_id: number;
@@ -43,6 +45,11 @@ export interface MailboxPublic {
   username: string;
   has_password: boolean;
   configured: boolean;
+  daily_cap: number;
+  effective_cap: number;
+  sent_today: number;
+  warmup_started_on: string | null;
+  warmup: MailboxWarmup;
   warning?: string;
   incoming: MailboxIncomingPublic;
   revision: number;

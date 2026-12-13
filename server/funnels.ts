@@ -15,6 +15,7 @@ import {
   pickMailbox,
   tryPickMailboxForPreview,
 } from './mailbox-pick';
+import { DailyCapReachedError } from './sending-policy';
 import {
   applyMerge,
   blocksSchema,
@@ -391,8 +392,10 @@ export function createFunnels(options: {
   outreach: ReturnType<typeof createOutreach>;
   getProject: (db: DB, id: number, user?: User) => Project;
   generate?: Generate;
+  clock?: () => number;
 }) {
   const { db, secrets, publicOrigin, outreach, getProject, generate } = options;
+  const clock = options.clock ?? Date.now;
   const getFunnel = (projectId: number, id: number) => {
     const row = db.prepare(selectFunnel + ' WHERE f.project_id=? AND f.id=?').get(projectId, id) as
       StoredFunnel | undefined;
@@ -1666,7 +1669,7 @@ export function createFunnels(options: {
   }
 
   let running = false;
-  async function tick(time = Date.now()) {
+  async function tick(time = clock()) {
     if (running) return;
     running = true;
     try {
@@ -1675,17 +1678,13 @@ export function createFunnels(options: {
         db.prepare(
           `UPDATE funnel_enrollments SET status='BLOCKED',reason='Delivery interrupted; inspect email history before contacting again.',updated_at=?
           WHERE status='SENDING' AND updated_at<?`,
-        ).run(now(), new Date(Date.now() - 10 * 60_000).toISOString());
-        // Across processes/restarts: reserve one slot per minute PER PROJECT, even if the
-        // previous send failed. Each project sends from its own mailbox with its own sending
-        // reputation, so one project's queue must not starve behind another's.
+        ).run(now(), new Date(clock() - 10 * 60_000).toISOString());
+        // Across processes/restarts: one send a minute across the workspace, while the per-project
+        // key still spaces each project's own sends even if the previous send failed.
         const slotKey = (projectId: number) => 'funnel_last_tick:' + projectId;
         const paced = db.prepare('SELECT value FROM meta WHERE key=?');
-        // Pick the PROJECT first, then its oldest due job. Scanning a window of jobs instead
-        // would let one project with a deep queue fill the window and starve the others.
-        // A project whose own mailbox is enabled but failing does not send at all: its replies
-        // are not being ingested, so the "they already replied" stop cannot fire and a
-        // sequence would keep mailing someone who has already asked to be left alone.
+        // A project with no healthy mailbox (active, configured, and enabled inbox not failing)
+        // cannot send anything yet.
         const due = db
           .prepare(
             `SELECT DISTINCT e.project_id FROM funnel_enrollments e
@@ -1703,15 +1702,64 @@ export function createFunnels(options: {
             return !slot || time - Number(slot.value) >= 60_000;
           });
         if (!ready.length) return;
-        const selected = db
+        // Scan up to 200 due candidates in order; skip jobs whose mailboxes have reached today's
+        // cap (or are otherwise not ready), leaving them QUEUED and untouched until a mailbox frees up.
+        const candidates = db
           .prepare(
             `SELECT e.* FROM funnel_enrollments e JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
             AND e.project_id IN (${ready.map(() => '?').join(',')})
-          ORDER BY e.next_send_at,e.id LIMIT 1`,
+          ORDER BY e.next_send_at,e.id LIMIT 200`,
           )
-          .get(time, ...ready) as Job | undefined;
-        if (!selected) return;
+          .all(time, ...ready) as Job[];
+        const accountStmt = db.prepare(
+          'SELECT id,username,name,role FROM accounts WHERE id=? AND active=1',
+        );
+        const leadStmt = db.prepare(
+          'SELECT id,project_id,brand_id FROM leads WHERE id=? AND project_id=?',
+        );
+        let selected: Job | undefined;
+        let waitingForCap = 0;
+        for (const candidate of candidates) {
+          const account = accountStmt.get(candidate.account_id) as User | undefined;
+          const leadRow = leadStmt.get(candidate.lead_id, candidate.project_id) as
+            | { id: number; project_id: number; brand_id: number | null }
+            | undefined;
+          if (!account || account.role === 'sales' || !leadRow) {
+            selected = candidate;
+            break;
+          }
+          try {
+            pickMailbox(db, secrets, {
+              projectId: candidate.project_id,
+              brandId: leadEffectiveBrandId(db, leadRow),
+              accountId: account.id,
+              accountRole: account.role,
+              kind: 'outreach',
+              pinnedMailboxId: candidate.mailbox_id ?? undefined,
+              nowMs: time,
+            });
+            selected = candidate;
+            break;
+          } catch (err) {
+            if (err instanceof DailyCapReachedError) {
+              waitingForCap++;
+              continue;
+            }
+            if (err instanceof HttpError && err.status === 409) {
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!selected) {
+          if (waitingForCap > 0) {
+            console.info(
+              `[mail] ${waitingForCap} due sequence message(s) waiting for daily mailbox cap.`,
+            );
+          }
+          return;
+        }
         db.prepare(
           'INSERT INTO meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
         ).run(slotKey(selected.project_id), String(time));
@@ -1834,6 +1882,7 @@ export function createFunnels(options: {
             html: open ? withOpenPixel(html, open.url) : html,
             files: built.files,
             deliveryKey,
+            nowMs: time,
             beforeSend: () => {
               // Do not call assertCanContact here: outreach already reserved a SENDING row,
               // which counts toward the three-email limit and would falsely block the 3rd send.
@@ -1861,7 +1910,7 @@ export function createFunnels(options: {
           next === f.steps.length ? 'COMPLETED' : 'QUEUED',
           chosen ??
             scheduleNextSend(
-              Math.max(time, Date.now()),
+              Math.max(time, clock()),
               f.steps[next]?.delay_days || 0,
               f.steps[next]?.send_time,
               { skipWeekends: f.skip_weekends, country: lead.country },
@@ -1872,6 +1921,14 @@ export function createFunnels(options: {
           job.project_id,
         );
       } catch (error) {
+        if (error instanceof DailyCapReachedError) {
+          console.info('[mail] Deferred enrollment ' + job.id + ' until daily mailbox cap resets.');
+          db.prepare(
+            `UPDATE funnel_enrollments SET status='QUEUED',updated_at=?
+            WHERE id=? AND project_id=? AND status='SENDING'`,
+          ).run(now(), job.id, job.project_id);
+          return;
+        }
         if (error instanceof SequenceStop) {
           db.prepare(
             `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=?,reason=?,updated_at=?

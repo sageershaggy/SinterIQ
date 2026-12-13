@@ -1,0 +1,174 @@
+import {
+  calendarDayInTimeZone,
+  calendarDayPartsInTimeZone,
+  dayStartIsoInTimeZone,
+  parseTimeZone,
+  type ParsedTimeZone,
+} from './lead-filters';
+
+export const DAILY_CAP_MIN = 10;
+export const DAILY_CAP_MAX = 50;
+export const RAMP_CAP_MIN = 1;
+export const RAMP_CAP_MAX = 50;
+export const WARMUP_DAYS_MIN = 1;
+export const WARMUP_DAYS_MAX = 90;
+
+export interface WarmupRampStep {
+  week: number;
+  cap: number;
+}
+
+export interface SendingPolicy {
+  revision: number;
+  timezone: string;
+  warmup_days: number;
+  warmup_ramp: WarmupRampStep[];
+  default_daily_cap: number;
+}
+
+export interface MailboxWarmup {
+  state: 'warming' | 'ready';
+  day: number | null;
+  of: number;
+  label: string;
+}
+
+export const DEFAULT_SENDING_POLICY: SendingPolicy = {
+  revision: 1,
+  timezone: 'Asia/Dubai',
+  warmup_days: 21,
+  warmup_ramp: [
+    { week: 1, cap: 10 },
+    { week: 2, cap: 15 },
+    { week: 3, cap: 20 },
+  ],
+  default_daily_cap: 25,
+};
+
+const defaultParsedTz: ParsedTimeZone = { kind: 'iana', zone: 'Asia/Dubai', raw: 'Asia/Dubai' };
+
+export function parsePolicyTimeZone(tz: string | ParsedTimeZone): ParsedTimeZone {
+  if (typeof tz !== 'string') return tz;
+  const parsed = parseTimeZone(tz);
+  return parsed && parsed.kind === 'iana' ? parsed : defaultParsedTz;
+}
+
+/** Strict calendar date check for YYYY-MM-DD (rejects e.g. 2026-02-30). */
+export function parseIsoDate(value: string): { year: number; month: number; day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function isoDateUtcMs(value: string): number | null {
+  const parts = parseIsoDate(value);
+  if (!parts) return null;
+  return Date.UTC(parts.year, parts.month - 1, parts.day);
+}
+
+/** Human label for a workspace timezone, e.g. "Asia/Dubai" -> "Dubai time", "UTC" -> "UTC". */
+export function timeZoneLabel(tz: string): string {
+  if (tz === 'UTC' || tz === 'Etc/UTC') return 'UTC';
+  const parts = tz.split('/');
+  const place = parts[parts.length - 1].replace(/_/g, ' ');
+  return place + ' time';
+}
+
+/** Calendar day (YYYY-MM-DD) and half-open UTC ms bounds [startMs, endMs) for `nowMs` in `tz`. */
+export function workspaceDayBounds(
+  nowMs: number,
+  tz: string | ParsedTimeZone,
+): { day: string; startMs: number; endMs: number } {
+  const parsed = parsePolicyTimeZone(tz);
+  const { year, month, day } = calendarDayPartsInTimeZone(nowMs, parsed);
+  const startMs = Date.parse(dayStartIsoInTimeZone(year, month, day, parsed, 0));
+  const endMs = Date.parse(dayStartIsoInTimeZone(year, month, day, parsed, 1));
+  const isoDay =
+    String(year).padStart(4, '0') +
+    '-' +
+    String(month).padStart(2, '0') +
+    '-' +
+    String(day).padStart(2, '0');
+  return { day: isoDay, startMs, endMs };
+}
+
+/** Today's YYYY-MM-DD in the workspace timezone. */
+export function todayInWorkspaceTimeZone(nowMs: number, tz: string | ParsedTimeZone): string {
+  return calendarDayInTimeZone(nowMs, parsePolicyTimeZone(tz));
+}
+
+/**
+ * Computes a mailbox's warm-up status for display (`Ready` or `Warming, day N of M`).
+ */
+export function warmupState(
+  warmupStartedOn: string | null | undefined,
+  policy: Pick<SendingPolicy, 'timezone' | 'warmup_days'>,
+  nowMs: number,
+): MailboxWarmup {
+  const total = policy.warmup_days;
+  const started = (warmupStartedOn || '').trim();
+  if (!started) {
+    return { state: 'ready', day: null, of: total, label: 'Ready' };
+  }
+  const startUtc = isoDateUtcMs(started);
+  if (startUtc === null) {
+    return { state: 'ready', day: null, of: total, label: 'Ready' };
+  }
+  const todayStr = todayInWorkspaceTimeZone(nowMs, policy.timezone);
+  const todayUtc = isoDateUtcMs(todayStr)!;
+  const day = Math.round((todayUtc - startUtc) / 86_400_000) + 1;
+  if (day > total) {
+    return { state: 'ready', day: null, of: total, label: 'Ready' };
+  }
+  const clamped = Math.max(0, day);
+  return {
+    state: 'warming',
+    day: clamped,
+    of: total,
+    label: `Warming, day ${clamped} of ${total}`,
+  };
+}
+
+/**
+ * Effective daily outreach cap for a mailbox at `nowMs`:
+ * - `warmup_started_on === ''` -> `daily_cap`
+ * - `d = (today - warmup_started_on) + 1`:
+ *   - `d <= 0` (future start date) -> `0`
+ *   - `d > policy.warmup_days` -> `daily_cap`
+ *   - otherwise `min(daily_cap, ramp cap for ceil(d / 7))`, using the last ramp entry for later weeks.
+ */
+export function effectiveCap(
+  mailbox: { daily_cap: number; warmup_started_on?: string | null },
+  policy: Pick<SendingPolicy, 'timezone' | 'warmup_days' | 'warmup_ramp'>,
+  nowMs: number,
+): number {
+  const started = (mailbox.warmup_started_on || '').trim();
+  if (!started) return mailbox.daily_cap;
+  const startUtc = isoDateUtcMs(started);
+  if (startUtc === null) return mailbox.daily_cap;
+  const todayStr = todayInWorkspaceTimeZone(nowMs, policy.timezone);
+  const todayUtc = isoDateUtcMs(todayStr)!;
+  const day = Math.round((todayUtc - startUtc) / 86_400_000) + 1;
+  if (day <= 0) return 0;
+  if (day > policy.warmup_days) return mailbox.daily_cap;
+  const week = Math.ceil(day / 7);
+  const ramp = [...policy.warmup_ramp].sort((a, b) => a.week - b.week);
+  if (ramp.length === 0) return mailbox.daily_cap;
+  let rampCap = ramp[0].cap;
+  for (const step of ramp) {
+    if (step.week <= week) rampCap = step.cap;
+    else break;
+  }
+  return Math.min(mailbox.daily_cap, rampCap);
+}

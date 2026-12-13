@@ -6,6 +6,14 @@ import {
   type MailboxSmtpConfig,
   type SmtpConfig,
 } from './email';
+import {
+  DailyCapReachedError,
+  brandDailyLimitMessage,
+  effectiveCap,
+  mailboxDailyLimitMessage,
+  readSendingPolicy,
+  sentToday,
+} from './sending-policy';
 import { HttpError } from './validation';
 
 interface PickCandidateRow {
@@ -26,6 +34,8 @@ interface PickCandidateRow {
   signature: string;
   imap_enabled: number;
   imap_last_error: string;
+  daily_cap: number;
+  warmup_started_on: string;
 }
 
 export interface PickMailboxInput {
@@ -81,17 +91,22 @@ export function mailboxNotReadyMessage(brandName: string): string {
  * Rules, in order:
  * 1. Usable = active=1, SMTP configured (host, from_email, password), and NOT (imap_enabled=1 AND imap_last_error<>'').
  * 2. pinnedMailboxId (an enrolled sequence or a reply) requires exactly that mailbox in this project, else 409.
+ *    For outreach, a pinned mailbox at its effective cap answers 409; replies ignore the cap.
  * 3. Otherwise candidates are the project's usable mailboxes with brand_id = input.brandId. No cross-brand fallback.
- * 4. Order: (a) owner_id = accountId, (b) shared (owner_id IS NULL), (c) other people's only for admin. Lowest id within a tier.
+ * 4. Tiers: (a) owner_id = accountId, (b) shared (owner_id IS NULL), (c) other people's only for admin.
+ * 5. Rotation (for outreach): drop candidates with sent_today >= effective_cap, order remaining within a tier
+ *    by sent_today / effective_cap ASC, id ASC. Replies skip the cap filter.
  */
 export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): PickedMailbox {
   if (input.accountRole === 'sales') {
     throw new HttpError(403, 'Sales cannot send email.');
   }
 
+  const policy = readSendingPolicy(db);
   const selectCols = `id,project_id,brand_id,owner_id,active,
     smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
-    from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_last_error`;
+    from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_last_error,
+    daily_cap,warmup_started_on`;
 
   if (input.pinnedMailboxId !== undefined) {
     const pinned = db
@@ -100,6 +115,13 @@ export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): 
     if (!pinned || !isMailboxUsable(pinned)) {
       const name = brandNameFor(db, pinned?.brand_id ?? input.brandId);
       throw new HttpError(409, mailboxNotReadyMessage(name));
+    }
+    if (input.kind !== 'reply') {
+      const cap = effectiveCap(pinned, policy, input.nowMs);
+      const sent = sentToday(db, pinned.id, input.nowMs, policy.timezone);
+      if (sent >= cap) {
+        throw new DailyCapReachedError(mailboxDailyLimitMessage(cap));
+      }
     }
     return {
       mailbox_id: pinned.id,
@@ -134,15 +156,48 @@ export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): 
       ? usable.filter((row) => row.owner_id !== null && row.owner_id !== input.accountId)
       : [];
 
-  const chosen = own[0] ?? shared[0] ?? others[0];
-  if (!chosen) {
+  const tiers = [own, shared, others];
+  if (tiers.every((tier) => tier.length === 0)) {
     throw new HttpError(409, mailboxNotReadyMessage(brandName));
   }
 
-  return {
-    mailbox_id: chosen.id,
-    config: mailboxRowToSmtpConfig(db, secrets, chosen),
-  };
+  if (input.kind === 'reply') {
+    for (const tier of tiers) {
+      if (tier.length === 0) continue;
+      const scored = tier.map((row) => {
+        const cap = effectiveCap(row, policy, input.nowMs);
+        const sent = sentToday(db, row.id, input.nowMs, policy.timezone);
+        return { row, ratio: cap > 0 ? sent / cap : Number.POSITIVE_INFINITY };
+      });
+      scored.sort((a, b) => a.ratio - b.ratio || a.row.id - b.row.id);
+      const chosen = scored[0].row;
+      return {
+        mailbox_id: chosen.id,
+        config: mailboxRowToSmtpConfig(db, secrets, chosen),
+      };
+    }
+  }
+
+  for (const tier of tiers) {
+    const withRoom = tier
+      .map((row) => ({
+        row,
+        cap: effectiveCap(row, policy, input.nowMs),
+        sent: sentToday(db, row.id, input.nowMs, policy.timezone),
+      }))
+      .filter((item) => item.sent < item.cap);
+    if (withRoom.length === 0) continue;
+    // Exact ratio comparison (sent_a / cap_a < sent_b / cap_b <=> sent_a * cap_b < sent_b * cap_a),
+    // breaking ties by id ASC so mailboxes fill evenly without float rounding drift.
+    withRoom.sort((a, b) => a.sent * b.cap - b.sent * a.cap || a.row.id - b.row.id);
+    const chosen = withRoom[0].row;
+    return {
+      mailbox_id: chosen.id,
+      config: mailboxRowToSmtpConfig(db, secrets, chosen),
+    };
+  }
+
+  throw new DailyCapReachedError(brandDailyLimitMessage(brandName, policy.timezone));
 }
 
 /**

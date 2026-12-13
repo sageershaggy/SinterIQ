@@ -1,3 +1,9 @@
+.mailboxes-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .mailboxes-panel {
   display: flex;
   flex-direction: column;
@@ -50,6 +56,141 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.mailboxes-nowrap {
+  white-space: nowrap;
+}
+
+.mailboxes-sent-today {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.mailboxes-cap-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cap-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.cap-stepper button {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cap-stepper button:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.cap-stepper button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.cap-stepper-value {
+  min-width: 26px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.mailboxes-cap-note {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.sending-rules-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sending-ramp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sending-ramp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sending-ramp-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sending-ramp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.sending-ramp-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.sending-ramp-row label {
+  flex: 1;
+}
+
+.mailbox-warmup-choice {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.mailbox-warmup-choice legend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 0 4px;
+}
+
+.mailbox-warmup-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mailbox-warmup-option input[type='radio'] {
+  width: auto;
+  margin: 0;
 }
 
 .mailboxes-filter-bar {

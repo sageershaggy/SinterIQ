@@ -1,12 +1,36 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { Mail, Pencil, Plus, Power } from 'lucide-react';
+import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
+import { Mail, Minus, Pencil, Plus, Power, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { MailboxPublic } from '../shared/mailbox';
+import {
+  DAILY_CAP_MAX,
+  DAILY_CAP_MIN,
+  DEFAULT_SENDING_POLICY,
+  RAMP_CAP_MAX,
+  RAMP_CAP_MIN,
+  WARMUP_DAYS_MAX,
+  WARMUP_DAYS_MIN,
+  type SendingPolicy,
+} from '../shared/sending-policy';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { MailboxSettings } from './MailboxSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
+
+const commonTimeZones = [
+  'Asia/Dubai',
+  'Europe/London',
+  'Europe/Berlin',
+  'Europe/Paris',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Asia/Kolkata',
+  'Asia/Singapore',
+  'Asia/Riyadh',
+  'UTC',
+];
 
 export function mailboxStatusBadge(mb: MailboxPublic): { value: string; label: string } {
   if (!mb.active) return { value: 'blocked', label: 'Off' };
@@ -16,9 +40,242 @@ export function mailboxStatusBadge(mb: MailboxPublic): { value: string; label: s
   return { value: 'draft', label: 'Not configured' };
 }
 
+export function MailboxCapStepper({
+  mailbox,
+  disabled,
+  onStep,
+}: {
+  mailbox: MailboxPublic;
+  disabled: boolean;
+  onStep: (nextCap: number) => void;
+}) {
+  return (
+    <div className="mailboxes-cap-cell">
+      <div
+        className="cap-stepper"
+        role="group"
+        aria-label={'Daily cap for ' + (mailbox.from_email || 'mailbox #' + mailbox.id)}
+      >
+        <button
+          type="button"
+          aria-label="Decrease daily cap"
+          disabled={disabled || mailbox.daily_cap <= DAILY_CAP_MIN}
+          onClick={() => onStep(Math.max(DAILY_CAP_MIN, mailbox.daily_cap - 5))}
+        >
+          <Minus size={13} />
+        </button>
+        <span className="cap-stepper-value">{mailbox.daily_cap}</span>
+        <button
+          type="button"
+          aria-label="Increase daily cap"
+          disabled={disabled || mailbox.daily_cap >= DAILY_CAP_MAX}
+          onClick={() => onStep(Math.min(DAILY_CAP_MAX, mailbox.daily_cap + 5))}
+        >
+          <Plus size={13} />
+        </button>
+      </div>
+      {mailbox.warmup.state === 'warming' && (
+        <small className="mailboxes-cap-note">
+          Target {mailbox.daily_cap}. Limited to {mailbox.effective_cap} while warming.
+        </small>
+      )}
+    </div>
+  );
+}
+
+function SendingRulesCard({
+  notify,
+  onSaved,
+}: {
+  notify: (message: string) => void;
+  onSaved: () => void;
+}) {
+  const tzListId = useId();
+  const [policy, setPolicy] = useState<SendingPolicy>(DEFAULT_SENDING_POLICY);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api<SendingPolicy>('/settings/sending')
+      .then((data) => {
+        if (!cancelled) {
+          setPolicy(data);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api<SendingPolicy>('/settings/sending', {
+        method: 'PUT',
+        body: json({
+          revision: policy.revision,
+          timezone: policy.timezone.trim(),
+          warmup_days: policy.warmup_days,
+          warmup_ramp: policy.warmup_ramp,
+          default_daily_cap: policy.default_daily_cap,
+        }),
+      });
+      setPolicy(saved);
+      notify('Sending rules saved.');
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateRampCap(index: number, cap: number) {
+    setPolicy((current) => ({
+      ...current,
+      warmup_ramp: current.warmup_ramp.map((step, i) => (i === index ? { ...step, cap } : step)),
+    }));
+  }
+
+  function addRampWeek() {
+    setPolicy((current) => {
+      const last = current.warmup_ramp[current.warmup_ramp.length - 1];
+      const nextWeek = (last?.week ?? 0) + 1;
+      const nextCap = Math.min(RAMP_CAP_MAX, (last?.cap ?? 10) + 5);
+      return {
+        ...current,
+        warmup_ramp: [...current.warmup_ramp, { week: nextWeek, cap: nextCap }],
+      };
+    });
+  }
+
+  function removeRampWeek(index: number) {
+    setPolicy((current) => {
+      if (current.warmup_ramp.length <= 1) return current;
+      const next = current.warmup_ramp
+        .filter((_, i) => i !== index)
+        .map((step, i) => ({ ...step, week: i + 1 }));
+      return { ...current, warmup_ramp: next };
+    });
+  }
+
+  return (
+    <section className="panel sending-rules-panel" aria-label="Sending rules">
+      <div className="section-title">
+        <h2>
+          <SlidersHorizontal size={19} />
+          Sending rules
+        </h2>
+      </div>
+      <p className="muted">Mailboxes that are warming send no more than the weekly limit.</p>
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Spinner text="Loading sending rules…" />
+      ) : (
+        <form className="form-stack" onSubmit={(e) => void save(e)}>
+          <div className="form-grid">
+            <label>
+              Workspace timezone
+              <input
+                value={policy.timezone}
+                list={tzListId}
+                maxLength={100}
+                required
+                disabled={busy}
+                onChange={(e) => setPolicy((cur) => ({ ...cur, timezone: e.target.value }))}
+              />
+              <datalist id={tzListId}>
+                {commonTimeZones.map((zone) => (
+                  <option key={zone} value={zone} />
+                ))}
+              </datalist>
+            </label>
+            <label>
+              Warm-up length (days)
+              <input
+                type="number"
+                min={WARMUP_DAYS_MIN}
+                max={WARMUP_DAYS_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.warmup_days}
+                onChange={(e) =>
+                  setPolicy((cur) => ({ ...cur, warmup_days: Number(e.target.value) || 0 }))
+                }
+              />
+            </label>
+          </div>
+          <div className="sending-ramp-block">
+            <div className="sending-ramp-head">
+              <span className="sending-ramp-label">Weekly ramp</span>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy || policy.warmup_ramp.length >= 13}
+                onClick={addRampWeek}
+              >
+                <Plus size={13} />
+                Add week
+              </button>
+            </div>
+            <div className="sending-ramp-grid">
+              {policy.warmup_ramp.map((step, index) => (
+                <div className="sending-ramp-row" key={step.week}>
+                  <label>
+                    Week {step.week}
+                    <input
+                      type="number"
+                      min={RAMP_CAP_MIN}
+                      max={RAMP_CAP_MAX}
+                      step={1}
+                      required
+                      disabled={busy}
+                      value={step.cap}
+                      onChange={(e) => updateRampCap(index, Number(e.target.value) || 0)}
+                    />
+                  </label>
+                  {policy.warmup_ramp.length > 1 && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={'Remove week ' + step.week}
+                      disabled={busy}
+                      onClick={() => removeRampWeek(index)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? <Spinner text="Saving…" /> : 'Save sending rules'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 /**
  * Workspace-wide Settings → Mailboxes panel (Manager only).
- * Lists every mailbox across every project with address, brand under the address, owner and status.
+ * Lists every mailbox across every project with address, brand, owner, status, warm-up,
+ * daily cap stepper and today's send count, plus the Manager-only Sending rules card.
  */
 export function MailboxesSettings({
   projects,
@@ -75,159 +332,205 @@ export function MailboxesSettings({
     }
   }
 
+  async function updateDailyCap(mb: MailboxPublic, nextCap: number) {
+    setBusyId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${mb.project_id}/mailboxes/${mb.id}`,
+        {
+          method: 'PUT',
+          body: json({ revision: mb.revision, daily_cap: nextCap }),
+        },
+      );
+      setItems((current) =>
+        current.map((item) =>
+          item.id === updated.id ? { ...updated, project_name: item.project_name } : item,
+        ),
+      );
+      notify('Daily cap set to ' + updated.daily_cap + '.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const addingProject =
     addingProjectId !== null ? projects.find((p) => p.id === addingProjectId) ?? null : null;
   const editingProject =
     editing !== null ? projects.find((p) => p.id === editing.project_id) ?? null : null;
 
   return (
-    <section className="panel mailboxes-panel" id="settings-mailboxes">
-      <div className="section-title">
-        <h2>
-          <Mail size={20} />
-          Mailboxes
-          <Badge value="ready">{items.length}</Badge>
-        </h2>
-        <button
-          type="button"
-          className="button primary"
-          disabled={projects.length === 0}
-          onClick={() => setAddingProjectId(projects[0]?.id ?? null)}
-        >
-          <Plus size={15} />
-          Add mailbox
-        </button>
-      </div>
-      <p className="muted">
-        Each mailbox belongs to one project and one brand. Outbound sends pick the sending BDA’s own
-        mailbox for the company’s brand first, then a shared mailbox for that brand.
-      </p>
-      {error && <Alert>{error}</Alert>}
-      {loading ? (
-        <Spinner text="Loading mailboxes…" />
-      ) : items.length === 0 ? (
-        <p className="muted">No mailboxes connected yet. Click Add mailbox to connect one.</p>
-      ) : (
-        <div className="table-scroll">
-          <table className="mailboxes-table">
-            <thead>
-              <tr>
-                <th>Mailbox</th>
-                <th>Owner</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((mb) => {
-                const status = mailboxStatusBadge(mb);
-                return (
-                  <tr key={mb.id}>
-                    <td>
-                      <div className="mailboxes-address-cell">
-                        <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
-                        <div className="mailboxes-sub">
-                          <span
-                            className="brand-chip"
-                            style={
-                              { '--brand-colour': mb.brand_colour || '#2f6f4e' } as CSSProperties
-                            }
-                          >
-                            <span className="brand-chip-dot" aria-hidden="true" />
-                            {mb.brand_name}
-                          </span>
-                          {mb.project_name && <span>{mb.project_name}</span>}
-                        </div>
-                        {mb.incoming.enabled && mb.incoming.last_error && (
-                          <small className="muted">{mb.incoming.last_error}</small>
-                        )}
-                      </div>
-                    </td>
-                    <td>{mb.owner ? mb.owner.name : <span className="muted">Shared</span>}</td>
-                    <td>
-                      <Badge value={status.value}>{status.label}</Badge>
-                    </td>
-                    <td>
-                      <div className="mailboxes-actions">
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={() => setEditing(mb)}
-                        >
-                          <Pencil size={14} />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="text-button"
-                          disabled={busyId === mb.id}
-                          onClick={() => void toggleMailbox(mb)}
-                        >
-                          <Power size={14} />
-                          {mb.active ? 'Switch off' : 'Switch on'}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+    <div className="mailboxes-settings-stack" id="settings-mailboxes">
+      <section className="panel mailboxes-panel">
+        <div className="section-title">
+          <h2>
+            <Mail size={20} />
+            Mailboxes
+            <Badge value="ready">{items.length}</Badge>
+          </h2>
+          <button
+            type="button"
+            className="button primary"
+            disabled={projects.length === 0}
+            onClick={() => setAddingProjectId(projects[0]?.id ?? null)}
+          >
+            <Plus size={15} />
+            Add mailbox
+          </button>
         </div>
-      )}
+        <p className="muted">
+          Each mailbox belongs to one project and one brand. Outbound sends pick the sending BDA’s
+          own healthy mailbox with the most room left today, then a shared mailbox for that brand.
+        </p>
+        {error && <Alert>{error}</Alert>}
+        {loading ? (
+          <Spinner text="Loading mailboxes…" />
+        ) : items.length === 0 ? (
+          <p className="muted">No mailboxes connected yet. Click Add mailbox to connect one.</p>
+        ) : (
+          <div className="table-scroll">
+            <table className="mailboxes-table">
+              <thead>
+                <tr>
+                  <th>Mailbox</th>
+                  <th>Owner</th>
+                  <th>Status</th>
+                  <th>Warm-up</th>
+                  <th>Daily cap</th>
+                  <th>Sent today</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((mb) => {
+                  const status = mailboxStatusBadge(mb);
+                  return (
+                    <tr key={mb.id}>
+                      <td>
+                        <div className="mailboxes-address-cell">
+                          <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
+                          <div className="mailboxes-sub">
+                            <span
+                              className="brand-chip"
+                              style={
+                                { '--brand-colour': mb.brand_colour || '#2f6f4e' } as CSSProperties
+                              }
+                            >
+                              <span className="brand-chip-dot" aria-hidden="true" />
+                              {mb.brand_name}
+                            </span>
+                            {mb.project_name && <span>{mb.project_name}</span>}
+                          </div>
+                          {mb.incoming.enabled && mb.incoming.last_error && (
+                            <small className="muted">{mb.incoming.last_error}</small>
+                          )}
+                        </div>
+                      </td>
+                      <td>{mb.owner ? mb.owner.name : <span className="muted">Shared</span>}</td>
+                      <td>
+                        <Badge value={status.value}>{status.label}</Badge>
+                      </td>
+                      <td className="mailboxes-nowrap">
+                        <Badge value={mb.warmup.state === 'ready' ? 'ready' : 'draft'}>
+                          {mb.warmup.label}
+                        </Badge>
+                      </td>
+                      <td>
+                        <MailboxCapStepper
+                          mailbox={mb}
+                          disabled={busyId === mb.id}
+                          onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
+                        />
+                      </td>
+                      <td className="mailboxes-sent-today">
+                        sent today {mb.sent_today} of {mb.effective_cap}
+                      </td>
+                      <td>
+                        <div className="mailboxes-actions">
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setEditing(mb)}
+                          >
+                            <Pencil size={14} />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={busyId === mb.id}
+                            onClick={() => void toggleMailbox(mb)}
+                          >
+                            <Power size={14} />
+                            {mb.active ? 'Switch off' : 'Switch on'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-      {addingProject && (
-        <Modal title="Add mailbox" onClose={() => setAddingProjectId(null)}>
-          <div className="form-stack">
-            {projects.length > 1 && (
-              <label>
-                Project
-                <select
-                  value={String(addingProject.id)}
-                  onChange={(e) => setAddingProjectId(Number(e.target.value))}
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+        {addingProject && (
+          <Modal title="Add mailbox" onClose={() => setAddingProjectId(null)}>
+            <div className="form-stack">
+              {projects.length > 1 && (
+                <label>
+                  Project
+                  <select
+                    value={String(addingProject.id)}
+                    onChange={(e) => setAddingProjectId(Number(e.target.value))}
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <MailboxSettings
+                key={'add-' + addingProject.id}
+                project={addingProject}
+                mailboxId={null}
+                notify={notify}
+                onCancel={() => setAddingProjectId(null)}
+                onSaved={() => {
+                  setAddingProjectId(null);
+                  void load();
+                }}
+              />
+            </div>
+          </Modal>
+        )}
+
+        {editing && editingProject && (
+          <Modal
+            title={'Edit mailbox · ' + (editing.from_email || '#' + editing.id)}
+            onClose={() => setEditing(null)}
+          >
             <MailboxSettings
-              key={'add-' + addingProject.id}
-              project={addingProject}
-              mailboxId={null}
+              key={'edit-' + editing.id}
+              project={editingProject}
+              mailboxId={editing.id}
               notify={notify}
-              onCancel={() => setAddingProjectId(null)}
-              onSaved={() => {
-                setAddingProjectId(null);
+              onCancel={() => setEditing(null)}
+              onSaved={() => void load()}
+              onDeleted={() => {
+                setEditing(null);
                 void load();
               }}
             />
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        )}
+      </section>
 
-      {editing && editingProject && (
-        <Modal
-          title={'Edit mailbox · ' + (editing.from_email || '#' + editing.id)}
-          onClose={() => setEditing(null)}
-        >
-          <MailboxSettings
-            key={'edit-' + editing.id}
-            project={editingProject}
-            mailboxId={editing.id}
-            notify={notify}
-            onCancel={() => setEditing(null)}
-            onSaved={() => void load()}
-            onDeleted={() => {
-              setEditing(null);
-              void load();
-            }}
-          />
-        </Modal>
-      )}
-    </section>
+      <SendingRulesCard notify={notify} onSaved={() => void load()} />
+    </div>
   );
 }

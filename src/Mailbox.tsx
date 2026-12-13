@@ -25,7 +25,7 @@ import { Alert, Badge, Empty, Spinner } from './ui';
 import { leadLink } from './navigation';
 import { ReplyForm } from './IncomingReplies';
 import { MailboxSettings } from './MailboxSettings';
-import { mailboxStatusBadge } from './MailboxesSettings';
+import { MailboxCapStepper, mailboxStatusBadge } from './MailboxesSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
 
@@ -152,6 +152,26 @@ export default function Mailbox({
       setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       notify(updated.active ? 'Mailbox switched on.' : 'Mailbox switched off.');
       setRefresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function updateDailyCap(mb: MailboxPublic, nextCap: number) {
+    setTogglingId(mb.id);
+    setError('');
+    try {
+      const updated = await api<MailboxPublic>(
+        `/projects/${project.id}/mailboxes/${mb.id}`,
+        {
+          method: 'PUT',
+          body: json({ revision: mb.revision, daily_cap: nextCap }),
+        },
+      );
+      setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      notify('Daily cap set to ' + updated.daily_cap + '.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -373,6 +393,9 @@ export default function Mailbox({
                       <th>Mailbox</th>
                       <th>Owner</th>
                       <th>Status</th>
+                      <th>Warm-up</th>
+                      <th>Daily cap</th>
+                      <th>Sent today</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -405,6 +428,21 @@ export default function Mailbox({
                           </td>
                           <td>
                             <Badge value={status.value}>{status.label}</Badge>
+                          </td>
+                          <td className="mailboxes-nowrap">
+                            <Badge value={mb.warmup.state === 'ready' ? 'ready' : 'draft'}>
+                              {mb.warmup.label}
+                            </Badge>
+                          </td>
+                          <td>
+                            <MailboxCapStepper
+                              mailbox={mb}
+                              disabled={togglingId === mb.id}
+                              onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
+                            />
+                          </td>
+                          <td className="mailboxes-sent-today">
+                            sent today {mb.sent_today} of {mb.effective_cap}
                           </td>
                           <td>
                             <div className="mailboxes-actions">

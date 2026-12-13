@@ -1,0 +1,274 @@
+import type { Express } from 'express';
+import { z } from 'zod';
+import { adminOnly } from './auth';
+import { audit, type DB } from './database';
+import { HttpError } from './validation';
+import { parseTimeZone } from '../shared/lead-filters';
+import {
+  DAILY_CAP_MAX,
+  DAILY_CAP_MIN,
+  DEFAULT_SENDING_POLICY,
+  RAMP_CAP_MAX,
+  RAMP_CAP_MIN,
+  WARMUP_DAYS_MAX,
+  WARMUP_DAYS_MIN,
+  effectiveCap,
+  parseIsoDate,
+  timeZoneLabel,
+  todayInWorkspaceTimeZone,
+  warmupState,
+  workspaceDayBounds,
+  type MailboxWarmup,
+  type SendingPolicy,
+  type WarmupRampStep,
+} from '../shared/sending-policy';
+
+export {
+  DAILY_CAP_MAX,
+  DAILY_CAP_MIN,
+  DEFAULT_SENDING_POLICY,
+  RAMP_CAP_MAX,
+  RAMP_CAP_MIN,
+  WARMUP_DAYS_MAX,
+  WARMUP_DAYS_MIN,
+  effectiveCap,
+  parseIsoDate,
+  timeZoneLabel,
+  todayInWorkspaceTimeZone,
+  warmupState,
+  workspaceDayBounds,
+  type MailboxWarmup,
+  type SendingPolicy,
+  type WarmupRampStep,
+};
+
+export const SENDING_POLICY_KEY = 'sending_policy';
+
+/**
+ * Thrown when a mailbox or all brand mailboxes have reached their daily outreach cap.
+ * Carries HTTP 409 for API callers and lets the funnel worker distinguish a daily-cap wait
+ * from a permanent block.
+ */
+export class DailyCapReachedError extends HttpError {
+  constructor(message: string) {
+    super(409, message);
+  }
+}
+
+export function mailboxDailyLimitMessage(cap: number): string {
+  return `This mailbox reached today's limit (${cap}).`;
+}
+
+export function brandDailyLimitMessage(brandName: string, tz: string): string {
+  return `All ${brandName} mailboxes reached today's limit. They reset at midnight (${timeZoneLabel(tz)}).`;
+}
+
+function readRawPolicyRecord(db: DB): Record<string, unknown> {
+  const row = db
+    .prepare('SELECT value FROM settings WHERE key=?')
+    .get(SENDING_POLICY_KEY) as { value: string } | undefined;
+  if (!row) return {};
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Reads the workspace sending policy from `settings.sending_policy`, merged over defaults so a
+ * missing key is always safe.
+ */
+export function readSendingPolicy(db: DB): SendingPolicy {
+  const stored = readRawPolicyRecord(db);
+  const revision =
+    typeof stored.revision === 'number' &&
+    Number.isInteger(stored.revision) &&
+    stored.revision >= 1
+      ? stored.revision
+      : DEFAULT_SENDING_POLICY.revision;
+  const timezone =
+    typeof stored.timezone === 'string' && parseTimeZone(stored.timezone)?.kind === 'iana'
+      ? stored.timezone
+      : DEFAULT_SENDING_POLICY.timezone;
+  const warmup_days =
+    typeof stored.warmup_days === 'number' &&
+    Number.isInteger(stored.warmup_days) &&
+    stored.warmup_days >= WARMUP_DAYS_MIN &&
+    stored.warmup_days <= WARMUP_DAYS_MAX
+      ? stored.warmup_days
+      : DEFAULT_SENDING_POLICY.warmup_days;
+  const default_daily_cap =
+    typeof stored.default_daily_cap === 'number' &&
+    Number.isInteger(stored.default_daily_cap) &&
+    stored.default_daily_cap >= DAILY_CAP_MIN &&
+    stored.default_daily_cap <= DAILY_CAP_MAX
+      ? stored.default_daily_cap
+      : DEFAULT_SENDING_POLICY.default_daily_cap;
+
+  let warmup_ramp: WarmupRampStep[] = DEFAULT_SENDING_POLICY.warmup_ramp.map((s) => ({ ...s }));
+  if (Array.isArray(stored.warmup_ramp) && stored.warmup_ramp.length > 0) {
+    const valid = stored.warmup_ramp.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as { week?: unknown }).week === 'number' &&
+        Number.isInteger((item as { week: number }).week) &&
+        (item as { week: number }).week >= 1 &&
+        typeof (item as { cap?: unknown }).cap === 'number' &&
+        Number.isInteger((item as { cap: number }).cap) &&
+        (item as { cap: number }).cap >= RAMP_CAP_MIN &&
+        (item as { cap: number }).cap <= RAMP_CAP_MAX,
+    );
+    if (valid) {
+      warmup_ramp = (stored.warmup_ramp as WarmupRampStep[]).map((s) => ({
+        week: s.week,
+        cap: s.cap,
+      }));
+    }
+  }
+
+  return {
+    revision,
+    timezone,
+    warmup_days,
+    warmup_ramp,
+    default_daily_cap,
+  };
+}
+
+/**
+ * Counts deliveries sent or in-flight today (in `tz`) for one mailbox.
+ * SENDING, SENT and UNKNOWN count; FAILED and BLOCKED do not.
+ */
+export function sentToday(db: DB, mailboxId: number, nowMs: number, tz: string): number {
+  const { startMs, endMs } = workspaceDayBounds(nowMs, tz);
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM email_deliveries
+       WHERE mailbox_id=? AND status IN ('SENDING','SENT','UNKNOWN')
+         AND started_at>=? AND started_at<?`,
+    )
+    .get(mailboxId, startMs, endMs) as { count: number };
+  return row.count;
+}
+
+/** Grouped `sentToday` count across all mailboxes for the current workspace day. */
+export function sentTodayByMailbox(db: DB, nowMs: number, tz: string): Map<number, number> {
+  const { startMs, endMs } = workspaceDayBounds(nowMs, tz);
+  const rows = db
+    .prepare(
+      `SELECT mailbox_id, COUNT(*) AS count FROM email_deliveries
+       WHERE mailbox_id IS NOT NULL AND status IN ('SENDING','SENT','UNKNOWN')
+         AND started_at>=? AND started_at<?
+       GROUP BY mailbox_id`,
+    )
+    .all(startMs, endMs) as Array<{ mailbox_id: number; count: number }>;
+  return new Map(rows.map((row) => [row.mailbox_id, row.count]));
+}
+
+/**
+ * Validates `warmup_started_on` from a mailbox POST/PUT payload:
+ * - `null` or `''` -> `''` (already warm)
+ * - `'YYYY-MM-DD'` must be a valid calendar date and not after today in the workspace timezone.
+ */
+export function validateWarmupStartDate(
+  value: string | null | undefined,
+  policy: Pick<SendingPolicy, 'timezone'>,
+  nowMs: number,
+): string {
+  if (value === null || value === undefined || value.trim() === '') return '';
+  const trimmed = value.trim();
+  if (!parseIsoDate(trimmed)) {
+    throw new HttpError(400, 'Enter a warm-up start date as YYYY-MM-DD.');
+  }
+  const today = todayInWorkspaceTimeZone(nowMs, policy.timezone);
+  if (trimmed > today) {
+    throw new HttpError(400, 'Warm-up start date cannot be in the future.');
+  }
+  return trimmed;
+}
+
+const rampStepSchema = z
+  .object({
+    week: z.number().int().min(1).max(20),
+    cap: z.number().int().min(RAMP_CAP_MIN).max(RAMP_CAP_MAX),
+  })
+  .strict();
+
+const updateSendingPolicySchema = z
+  .object({
+    revision: z.number().int().min(1),
+    timezone: z.string().trim().min(1).max(100).optional(),
+    warmup_days: z.number().int().min(WARMUP_DAYS_MIN).max(WARMUP_DAYS_MAX).optional(),
+    warmup_ramp: z.array(rampStepSchema).min(1).max(13).optional(),
+    default_daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
+  })
+  .strict();
+
+function assertValidRamp(ramp: WarmupRampStep[]) {
+  for (let i = 1; i < ramp.length; i++) {
+    if (ramp[i].week <= ramp[i - 1].week) {
+      throw new HttpError(400, 'Warm-up ramp weeks must be in ascending order.');
+    }
+    if (ramp[i].cap < ramp[i - 1].cap) {
+      throw new HttpError(400, 'Warm-up ramp limits must be in ascending order.');
+    }
+  }
+}
+
+export function installSendingPolicy(app: Express, deps: { db: DB }) {
+  const { db } = deps;
+
+  app.get('/api/settings/sending', (_req, res) => {
+    res.json(readSendingPolicy(db));
+  });
+
+  app.put('/api/settings/sending', adminOnly, (req, res) => {
+    const input = updateSendingPolicySchema.parse(req.body ?? {});
+    let nextTimezone: string | undefined;
+    if (input.timezone !== undefined) {
+      const parsed = parseTimeZone(input.timezone);
+      if (!parsed || parsed.kind !== 'iana') {
+        throw new HttpError(400, 'Enter a valid IANA time zone (for example, Asia/Dubai).');
+      }
+      nextTimezone = parsed.zone;
+    }
+    if (input.warmup_ramp !== undefined) {
+      assertValidRamp(input.warmup_ramp);
+    }
+
+    const saved = db.transaction(() => {
+      const current = readSendingPolicy(db);
+      if (input.revision !== current.revision) {
+        throw new HttpError(409, 'Sending settings changed. Reload before saving.');
+      }
+      const raw = readRawPolicyRecord(db);
+      const next: SendingPolicy = {
+        revision: current.revision + 1,
+        timezone: nextTimezone ?? current.timezone,
+        warmup_days: input.warmup_days ?? current.warmup_days,
+        warmup_ramp: input.warmup_ramp
+          ? input.warmup_ramp.map((s) => ({ week: s.week, cap: s.cap }))
+          : current.warmup_ramp,
+        default_daily_cap: input.default_daily_cap ?? current.default_daily_cap,
+      };
+      db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
+        SENDING_POLICY_KEY,
+        JSON.stringify({ ...raw, ...next }),
+      );
+      audit(
+        db,
+        null,
+        req.user.name,
+        'settings.sending_updated',
+        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}.`,
+      );
+      return next;
+    })();
+    res.json(saved);
+  });
+}

@@ -16,6 +16,7 @@ import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts'
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import { installMailboxes } from './mailboxes';
+import { installSendingPolicy } from './sending-policy';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -501,7 +502,8 @@ export function createApp(options: {
     throw new Error('Production requires INNOVISTA_ORIGIN with an HTTPS origin.');
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
-  const outreach = createOutreach(db, deliver, origin);
+  const clock = options.clock ?? Date.now;
+  const outreach = createOutreach(db, deliver, origin, clock);
   const funnels = createFunnels({
     db,
     secrets,
@@ -509,6 +511,7 @@ export function createApp(options: {
     outreach,
     getProject,
     generate: callAi,
+    clock,
   });
   const mailbox = createMailbox({
     db,
@@ -835,7 +838,7 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi });
+  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock });
   installArchive(app, { db, getProject });
   installProjectDeletion(app, {
     db,
@@ -1056,7 +1059,8 @@ export function createApp(options: {
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
   );
-  installMailboxes(app, { db, secrets, getProject, deliver, mailbox, mailLimit, single });
+  installSendingPolicy(app, { db });
+  installMailboxes(app, { db, secrets, getProject, deliver, mailbox, mailLimit, single, clock });
   const readUpload = pool(
     3,
     'Your previous document is still being read. Upload the next one when it has finished.',
@@ -3563,5 +3567,5 @@ export function createApp(options: {
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
   if (options.runJobs !== false) signalPulls.resume();
-  return { app, db, secrets, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
+  return { app, db, secrets, errorHandler, outreach, funnels, mailbox, qualificationJobs, signalPulls };
 }

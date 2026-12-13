@@ -14,6 +14,17 @@ import {
 } from './email';
 import { checkedUrl } from './network';
 import type { createMailbox } from './mailbox';
+import {
+  DAILY_CAP_MAX,
+  DAILY_CAP_MIN,
+  effectiveCap,
+  readSendingPolicy,
+  sentToday,
+  sentTodayByMailbox,
+  validateWarmupStartDate,
+  warmupState,
+  type SendingPolicy,
+} from './sending-policy';
 import { emailAddress, HttpError, positiveId, text, webUrl } from './validation';
 import type { MailboxPublic } from '../shared/mailbox';
 import type { Project, User } from '../shared/types';
@@ -33,6 +44,8 @@ const createMailboxSchema = z
     reply_to: emailAddress.default(''),
     copy_to: emailAddress.default(''),
     signature: text(1000).default(''),
+    daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
+    warmup_started_on: z.string().max(10).nullable().optional(),
   })
   .strict();
 
@@ -53,6 +66,8 @@ const updateMailboxSchema = z
     reply_to: emailAddress.optional(),
     copy_to: emailAddress.optional(),
     signature: text(1000).optional(),
+    daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
+    warmup_started_on: z.string().max(10).nullable().optional(),
   })
   .strict();
 
@@ -90,6 +105,8 @@ interface JoinedMailboxRow {
   imap_enabled: number;
   imap_last_sync: string;
   imap_last_error: string;
+  daily_cap: number;
+  warmup_started_on: string;
   revision: number;
 }
 
@@ -101,7 +118,7 @@ const selectMailboxJoined = `
     m.active, m.from_name, m.from_email, m.reply_to, m.copy_to, m.signature,
     m.smtp_host, m.smtp_port, m.smtp_secure, m.smtp_username, m.smtp_password,
     m.imap_host, m.imap_username, m.imap_password, m.imap_folder, m.imap_enabled,
-    m.imap_last_sync, m.imap_last_error, m.revision
+    m.imap_last_sync, m.imap_last_error, m.daily_cap, m.warmup_started_on, m.revision
   FROM mailboxes m
   JOIN projects p ON p.id=m.project_id
   JOIN brands b ON b.id=m.brand_id
@@ -118,11 +135,30 @@ export function installMailboxes(
     mailbox: ReturnType<typeof createMailbox>;
     mailLimit: RequestHandler;
     single: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
+    clock?: () => number;
   },
 ) {
   const { db, secrets, getProject, deliver, mailbox, mailLimit, single } = deps;
+  const clock = deps.clock ?? Date.now;
 
-  function serialize(row: JoinedMailboxRow, includeProjectName = false): MailboxPublic {
+  function serialize(
+    row: JoinedMailboxRow,
+    includeProjectName = false,
+    ctx?: { policy: SendingPolicy; nowMs: number; sentCounts?: Map<number, number> },
+  ): MailboxPublic {
+    const policy = ctx?.policy ?? readSendingPolicy(db);
+    const nowMs = ctx?.nowMs ?? clock();
+    const sent = ctx?.sentCounts
+      ? (ctx.sentCounts.get(row.id) ?? 0)
+      : sentToday(db, row.id, nowMs, policy.timezone);
+    const dailyCap = Number(row.daily_cap || policy.default_daily_cap);
+    const warmupStartedOn = row.warmup_started_on || '';
+    const effCap = effectiveCap(
+      { daily_cap: dailyCap, warmup_started_on: warmupStartedOn },
+      policy,
+      nowMs,
+    );
+    const warmup = warmupState(warmupStartedOn, policy, nowMs);
     const shared_with = row.imap_host
       ? mailbox.sharedWith(row.id, row.project_id, row.imap_host, row.imap_username)
       : [];
@@ -146,6 +182,11 @@ export function installMailboxes(
       username: row.smtp_username,
       has_password: Boolean(row.smtp_password),
       configured: Boolean(row.smtp_host && row.from_email && row.smtp_password),
+      daily_cap: dailyCap,
+      effective_cap: effCap,
+      sent_today: sent,
+      warmup_started_on: warmupStartedOn || null,
+      warmup,
       ...(hasPostalAddress(row.signature) ? {} : { warning: missingPostalAddressWarning }),
       incoming: {
         host: row.imap_host,
@@ -215,6 +256,8 @@ export function installMailboxes(
           smtp_secure: number;
           smtp_username: string;
           smtp_password: string;
+          daily_cap: number;
+          warmup_started_on: string;
           revision: number;
         }
       | undefined;
@@ -224,10 +267,15 @@ export function installMailboxes(
 
   // Workspace-wide mailbox list (feeds Settings, Mailboxes). Manager only.
   app.get('/api/mailboxes', adminOnly, (_req, res) => {
+    const policy = readSendingPolicy(db);
+    const nowMs = clock();
+    const sentCounts = sentTodayByMailbox(db, nowMs, policy.timezone);
     const rows = db
       .prepare(selectMailboxJoined + ' ORDER BY m.project_id ASC, m.id ASC')
       .all() as JoinedMailboxRow[];
-    res.json({ items: rows.map((row) => serialize(row, true)) });
+    res.json({
+      items: rows.map((row) => serialize(row, true, { policy, nowMs, sentCounts })),
+    });
   });
 
   // Project-scoped mailbox routes: resolve membership BEFORE adminOnly so an unreachable project
@@ -240,15 +288,23 @@ export function installMailboxes(
 
   app.get(base, adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const policy = readSendingPolicy(db);
+    const nowMs = clock();
+    const sentCounts = sentTodayByMailbox(db, nowMs, policy.timezone);
     const rows = db
       .prepare(selectMailboxJoined + ' WHERE m.project_id=? ORDER BY m.id ASC')
       .all(project.id) as JoinedMailboxRow[];
-    res.json({ items: rows.map((row) => serialize(row)) });
+    res.json({
+      items: rows.map((row) => serialize(row, false, { policy, nowMs, sentCounts })),
+    });
   });
 
   app.post(base, adminOnly, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = createMailboxSchema.parse(req.body);
+    const policy = readSendingPolicy(db);
+    const dailyCap = input.daily_cap ?? policy.default_daily_cap;
+    const warmupStartedOn = validateWarmupStartDate(input.warmup_started_on, policy, clock());
     assertBrand(input.brand_id);
     assertOwner(project.id, input.owner_id);
     if (input.host) await assertMailHost(input.host, input.port);
@@ -279,8 +335,9 @@ export function installMailboxes(
               project_id, brand_id, owner_id, active,
               from_name, from_email, reply_to, copy_to, signature,
               smtp_host, smtp_port, smtp_secure, smtp_username, smtp_password,
+              daily_cap, warmup_started_on,
               revision, created_at, created_by
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
           )
           .run(
             project.id,
@@ -297,6 +354,8 @@ export function installMailboxes(
             input.secure ? 1 : 0,
             input.username,
             encrypted,
+            dailyCap,
+            warmupStartedOn,
             now(),
             req.user.name,
           ).lastInsertRowid,
@@ -321,6 +380,7 @@ export function installMailboxes(
     if (input.revision !== current.revision)
       throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
 
+    const policy = readSendingPolicy(db);
     const nextBrandId = input.brand_id ?? current.brand_id;
     const nextOwnerId = input.owner_id !== undefined ? input.owner_id : current.owner_id;
     const nextActive = input.active !== undefined ? input.active : Boolean(current.active);
@@ -334,6 +394,14 @@ export function installMailboxes(
     const nextReplyToRaw = input.reply_to !== undefined ? input.reply_to : current.reply_to;
     const nextCopyToRaw = input.copy_to !== undefined ? input.copy_to : current.copy_to;
     const nextSignature = input.signature !== undefined ? input.signature : current.signature;
+    const nextDailyCap =
+      input.daily_cap !== undefined
+        ? input.daily_cap
+        : Number(current.daily_cap || policy.default_daily_cap);
+    const nextWarmupStartedOn =
+      input.warmup_started_on !== undefined
+        ? validateWarmupStartDate(input.warmup_started_on, policy, clock())
+        : current.warmup_started_on || '';
 
     assertBrand(nextBrandId, current.brand_id);
     if (nextOwnerId !== current.owner_id) assertOwner(project.id, nextOwnerId);
@@ -384,6 +452,7 @@ export function installMailboxes(
          SET brand_id=?, owner_id=?, active=?,
              from_name=?, from_email=?, reply_to=?, copy_to=?, signature=?,
              smtp_host=?, smtp_port=?, smtp_secure=?, smtp_username=?, smtp_password=?,
+             daily_cap=?, warmup_started_on=?,
              revision=revision+1
          WHERE id=? AND project_id=?`,
       ).run(
@@ -400,6 +469,8 @@ export function installMailboxes(
         nextSecure ? 1 : 0,
         nextUsername,
         nextPassword,
+        nextDailyCap,
+        nextWarmupStartedOn,
         mailboxId,
         project.id,
       );
