@@ -2,6 +2,12 @@
 
 **13 December 2026.** The exercised journeys passed after the fixes below. Chrome checks used real application sessions and separate role profiles. The release also has checks that need a person or an external service. See [remaining checks](#remaining-checks) before acceptance.
 
+## Sandbox release
+
+[Build 16](https://github.com/sageershaggy/SinterIQ/actions/runs/49139428637) deployed commit `a8d2c82` on 13 December. The local suite passed all 1,048 tests. The GitHub and Jenkins checks passed and the live database was connected. The first deployment attempt had stopped at a connection reset in the concurrent audit test. Keeping the test listener open until all twelve responses arrived fixed it. Three focused runs and the full suite passed.
+
+**62 live checks passed in Chrome.** Separate Manager, BDA and Sales sessions opened the isolated QA project and each loaded the guide index and all ten user and test guides. All three saw the weekly counter and a ten-audit limit. Only the Manager could read video and audit settings. Today fit a 390 px viewport for all three roles. The run detected no browser exceptions or server errors. All three signed out. [Phase 4 screenshots](phase-4/user-guide.md) show the live configuration. No setting was changed during this walkthrough.
+
 ## Defects found and retested
 
 | Area | Reproduction and impact | Fix and evidence |

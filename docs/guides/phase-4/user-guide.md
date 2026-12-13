@@ -4,7 +4,7 @@
 
 Check a company's website evidence before making an image or a video script. A video email sent at **Replied** counts toward the team's weekly audit limit. WhatsApp requires permission for each number.
 
-This draft describes the integration build. Confirm the new controls on [Sandbox](https://imt.sb.zengineeringapp.com) before using it for training. The [test guide](test-guide.md) tracks the remaining checks.
+The controls are live on [Sandbox](https://imt.sb.zengineeringapp.com). The screenshots below show build 16 unless labelled local. The [test guide](test-guide.md) tracks the remaining checks.
 
 ## Manager
 
@@ -35,6 +35,12 @@ This draft describes the integration build. Confirm the new controls on [Sandbox
 1. On **Outreach → WhatsApp**, choose **Record opt-in**. Enter the number with country code, how and when they agreed and their exact words. Choose **Save opt-in**.
 2. Choose **Write a draft**, review the text and select **Open in WhatsApp**. The person using WhatsApp decides whether to send. **Opened in WhatsApp** records a link opening only.
 3. If permission is withdrawn, choose **They asked us to stop**. Enter the words they used and choose **Record opt-out**. This blocks the number throughout the workspace.
+
+### Sandbox settings and weekly count
+
+![Video hosts and the minimum score on Sandbox](img/video-hosts.png)
+
+![Weekly count on Today in Sandbox](img/weekly-counter.png)
 
 ![Local preview with source and date](img/company-preview.png)
 
