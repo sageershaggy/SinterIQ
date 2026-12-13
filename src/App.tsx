@@ -834,6 +834,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 <Training
                   key={activeProject.id}
                   project={activeProject}
+                  user={user}
                   onChange={reload}
                   onEditProject={() => setEditProject(true)}
                   notify={setNotice}
@@ -1117,6 +1118,8 @@ const activityLabels: Record<string, string> = {
   'training.rubric_saved': 'Draft rules saved',
   'training.analyzed': 'Training sources analyzed',
   'training.feedback_added': 'Training feedback added',
+  'training.suggestions_refreshed': 'Rule suggestions refreshed',
+  'training.suggestion_dismissed': 'Rule suggestion dismissed',
   'source.added': 'Source added',
   'source.removed': 'Source removed',
   'source.capture_pending': 'Website capture queued',

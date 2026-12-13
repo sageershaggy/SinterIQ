@@ -1,0 +1,198 @@
+.suggested-rules-panel {
+  margin-top: 22px;
+}
+
+.suggested-rules-head {
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.suggested-rules-intro {
+  margin: 0 0 16px;
+}
+
+.suggested-rules-bases {
+  display: grid;
+  gap: 20px;
+}
+
+.suggested-basis-block {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--canvas);
+}
+
+.suggested-basis-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.suggested-basis-header h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.suggested-basis-counts {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.suggested-not-ready {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.suggested-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
+.suggested-card-list {
+  display: grid;
+  gap: 12px;
+}
+
+.suggested-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+}
+
+.suggested-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.suggested-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.suggested-kind-pill.is-criterion {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.suggested-kind-pill.is-exclusion {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.suggested-rule-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.suggested-evidence {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.suggested-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.suggested-companies-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.suggested-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.suggested-card-actions .button {
+  min-height: 32px;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.suggested-edit-form {
+  display: grid;
+  gap: 8px;
+}
+
+.suggested-edit-form input {
+  width: 100%;
+  margin: 0;
+}
+
+.suggested-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.suggested-edit-actions .button {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.suggested-companies-box {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: 12px;
+}
+
+.suggested-companies-box strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink);
+}
+
+.suggested-companies-box ul {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+  color: var(--ink-secondary);
+}
+
+.suggested-companies-box p {
+  margin: 0;
+}
+
+.suggested-basis-note {
+  margin: 12px 0 0;
+}
