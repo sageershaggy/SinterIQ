@@ -1157,7 +1157,7 @@ export default function Training({
                 {impact.past_qualified > 0 && (
                   <>
                     {' '}
-                    <strong>{impact.past_qualified.toLocaleString()}</strong> of these{' '}
+                    <strong>{impact.past_qualified.toLocaleString()}</strong>{' '}
                     {impact.past_qualified === 1 ? 'company is' : 'companies are'} already past
                     Qualified and {impact.past_qualified === 1 ? 'stays' : 'stay'} where{' '}
                     {impact.past_qualified === 1 ? 'it is' : 'they are'}.
