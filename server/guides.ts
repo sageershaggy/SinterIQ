@@ -728,10 +728,12 @@ body {
   gap: 16px;
 }
 .phase-card {
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 20px 22px;
+  overflow-wrap: anywhere;
 }
 .phase-card-head {
   display: flex;
@@ -755,6 +757,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 28px 32px;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 680px) {
   .guide-prose { padding: 20px 16px; }
@@ -798,6 +801,7 @@ body {
   margin: 0 0 16px;
   padding: 14px 16px;
   overflow-x: auto;
+  overflow-wrap: normal;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel-2);
@@ -819,6 +823,7 @@ body {
 .table-wrap {
   margin: 0 0 18px;
   overflow-x: auto;
+  overflow-wrap: normal;
   border: 1px solid var(--line);
   border-radius: 10px;
 }
