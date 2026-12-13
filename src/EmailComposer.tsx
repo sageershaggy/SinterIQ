@@ -31,6 +31,7 @@ import { api, date, json, label } from './api';
 import { Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
+import { CompanyImage } from './CompanyImage';
 import { CampaignPicker } from './CampaignPicker';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import type { FirstEmailProblem } from '../shared/first-email-guards';
@@ -169,6 +170,7 @@ export function EmailComposer({
     [warnings, setWarnings] = useState<string[]>([]),
     [missing, setMissing] = useState<string[]>([]),
     [firstEmail, setFirstEmail] = useState<boolean | null>(null),
+    [imageRecipient, setImageRecipient] = useState(''),
     [wordCount, setWordCount] = useState(0),
     [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
     [previewPending, setPreviewPending] = useState(false);
@@ -346,11 +348,13 @@ export function EmailComposer({
         warnings: string[];
         missing_merge_fields: string[];
         first_email: boolean;
+        recipient_has_sent: boolean;
         word_count: number;
         guard_problems: FirstEmailProblem[];
       }>(base + '/email/preview', {
         method: 'POST',
         body: json({
+          to: doc.to,
           subject: doc.subject,
           preview_text: doc.preview_text,
           html: doc.html,
@@ -363,11 +367,15 @@ export function EmailComposer({
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
           setFirstEmail(Boolean(result.first_email));
+          setImageRecipient(result.recipient_has_sent ? doc.to : '');
           setWordCount(result.word_count ?? 0);
           setGuardProblems(result.guard_problems || []);
         })
         .catch((e) => {
-          if (!cancelled) setError((e as Error).message);
+          if (!cancelled) {
+            setImageRecipient('');
+            setError((e as Error).message);
+          }
         })
         .finally(() => {
           if (!cancelled) setPreviewPending(false);
@@ -377,7 +385,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
+  }, [doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -810,6 +818,17 @@ export function EmailComposer({
               missingMergeFields={missing}
             />
           )}
+          <CompanyImage
+            key={base}
+            base={base}
+            projectId={projectId}
+            html={doc.html}
+            disabled={readOnly || sending || conflict}
+            canInsert={firstEmail === false && !!doc.to && imageRecipient === doc.to}
+            onInsert={(markup) =>
+              setDoc((current) => ({ ...current, html: current.html + markup }))
+            }
+          />
           <div className="compose-attachments">
             <button
               type="button"

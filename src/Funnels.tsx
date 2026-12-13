@@ -149,6 +149,8 @@ const stepHtml = (step: FunnelStep) =>
   isCallStep(step)
     ? ''
     : step.html || (step.blocks?.length ? blocksToHtml(step.blocks) : textToHtml(step.body || ''));
+const imageToken = '{{company_image}}';
+const imageParagraph = '<p>' + imageToken + '</p>';
 const stepHtmlB = (step: FunnelStep) =>
   isCallStep(step) ? '' : step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
 /** The lead data a funnel relies on: every merge field its messages and recipients use. */
@@ -159,7 +161,7 @@ const funnelFields = (funnel: Pick<Funnel, 'steps'>) =>
       .flatMap((step) => [
         step.to || '{{contact_email}}',
         step.subject || '',
-        stepHtml(step),
+        stepHtml(step).replaceAll(imageToken, ''),
         ...(step.subject_b ? [step.subject_b] : []),
         ...(step.html_b || step.body_b ? [stepHtmlB(step)] : []),
       ]),
@@ -790,6 +792,7 @@ function FunnelSummary({
                     {!call && step.attachment_ids?.length
                       ? ' · ' + step.attachment_ids.length + ' file(s)'
                       : ''}
+                    {step.attach_company_image ? ' · Company image' : ''}
                     {stepHasVariantB(step) ? ' · A/B test' : ''}
                   </small>
                 </li>
@@ -1437,7 +1440,7 @@ function FunnelEditor({
                   stop_on_reply: stopOnReply,
                   skip_weekends: skipWeekends,
                   track_opens: trackOpens,
-                  steps: steps.map((step) => {
+                  steps: steps.map((step, index) => {
                     if (step.channel === 'call') {
                       return {
                         channel: 'call' as const,
@@ -1447,7 +1450,27 @@ function FunnelEditor({
                         note: step.note.trim(),
                       };
                     }
+                    const companyImage = step.html.includes(imageToken);
+                    if (
+                      companyImage &&
+                      (index === 0 ||
+                        step.html.split(imageToken).length !== 2 ||
+                        !/>\s*{{company_image}}\s*</.test(step.html))
+                    ) {
+                      throw new Error(
+                        'Step ' +
+                          (index + 1) +
+                          ' - Place one company image on its own line in a follow-up email.',
+                      );
+                    }
                     const textB = htmlToText(step.html_b).trim();
+                    if (companyImage && step.ab_enabled && textB) {
+                      throw new Error(
+                        'Step ' +
+                          (index + 1) +
+                          ' - Clear the Variant B message before attaching a company image.',
+                      );
+                    }
                     const subjectB = step.subject_b.trim();
                     return {
                       channel: 'email' as const,
@@ -1456,7 +1479,8 @@ function FunnelEditor({
                       to: step.to?.trim() || '{{contact_email}}',
                       subject: step.subject,
                       // The plain-text alternative travels with the rich text it came from.
-                      body: htmlToText(step.html).slice(0, 10000),
+                      body: htmlToText(step.html.replace(imageToken, '')).slice(0, 10000),
+                      ...(companyImage ? { attach_company_image: true } : {}),
                       html: step.html,
                       attachment_ids: step.attachments.map((file) => file.id),
                       ...(step.ab_enabled && subjectB ? { subject_b: subjectB } : {}),
@@ -1572,7 +1596,9 @@ function FunnelEditor({
           </button>
         </div>
         {steps.map((step, i) => {
-          const canRemove = steps.length > 1 && (i > 0 || steps[1]?.channel !== 'call');
+          const canRemove =
+            steps.length > 1 &&
+            (i > 0 || (steps[1]?.channel !== 'call' && !steps[1]?.html.includes(imageToken)));
           if (step.channel === 'call') {
             return (
               <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
@@ -1650,6 +1676,8 @@ function FunnelEditor({
               </fieldset>
             );
           }
+          const companyImage = step.html.includes(imageToken);
+          const hasBodyB = step.ab_enabled && !!htmlToText(step.html_b).trim();
           const step1Guard =
             i === 0
               ? (() => {
@@ -1827,6 +1855,30 @@ function FunnelEditor({
                   problems={step1Guard.problems}
                 />
               )}
+              {i > 0 && (
+                <div className="funnel-ab-section">
+                  <label className="funnel-ab-toggle">
+                    <input
+                      type="checkbox"
+                      checked={companyImage}
+                      disabled={!companyImage && hasBodyB}
+                      onChange={(e) =>
+                        update(i, {
+                          html: e.target.checked
+                            ? step.html + imageParagraph
+                            : step.html.replaceAll(imageParagraph, '').replaceAll(imageToken, ''),
+                        })
+                      }
+                    />
+                    Attach company image
+                  </label>
+                  <small className="funnel-ab-hint">
+                    {hasBodyB
+                      ? 'Clear the Variant B message to use a company image. You can keep its subject.'
+                      : 'Each company gets its own image. If it cannot be made, this email waits.'}
+                  </small>
+                </div>
+              )}
               <div className="funnel-ab-section">
                 <label className="funnel-ab-toggle">
                   <input
@@ -1853,14 +1905,20 @@ function FunnelEditor({
                         onChange={(e) => update(i, { subject_b: e.target.value })}
                       />
                     </label>
-                    <RichEmailEditor
-                      label={'Message ' + (i + 1) + ' — Variant B (optional)'}
-                      value={step.html_b}
-                      onChange={(html_b) => update(i, { html_b })}
-                      projectId={projectId}
-                      mergeFields={mergeFields}
-                      onError={setError}
-                    />
+                    {companyImage && !hasBodyB ? (
+                      <small className="funnel-ab-hint">
+                        Variant B uses the same message and company image.
+                      </small>
+                    ) : (
+                      <RichEmailEditor
+                        label={'Message ' + (i + 1) + ' — Variant B (optional)'}
+                        value={step.html_b}
+                        onChange={(html_b) => update(i, { html_b })}
+                        projectId={projectId}
+                        mergeFields={mergeFields}
+                        onError={setError}
+                      />
+                    )}
                     {step1BGuard && (
                       <FirstEmailChecklist
                         firstEmail={true}

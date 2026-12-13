@@ -1,0 +1,37 @@
+.company-image {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.company-image-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.company-image img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.company-image details {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.company-image summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.company-image blockquote {
+  margin: 8px 0 4px;
+  border-left: 3px solid var(--green);
+  padding-left: 10px;
+}
+.company-image details small {
+  color: var(--muted);
+}
+.company-image details p {
+  margin: 6px 0 0;
+}
