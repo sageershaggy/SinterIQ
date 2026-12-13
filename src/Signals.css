@@ -1,6 +1,7 @@
 .signals-layout,
 .signals-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 .signals-filters,
@@ -12,11 +13,17 @@
 }
 .signals-filters label {
   flex: 1 1 10rem;
+  min-width: 0;
 }
 .signals-form label,
 .signals-filters label {
   display: grid;
   gap: 0.35rem;
+}
+.signals-form label > :is(input, textarea),
+.signals-filters select {
+  min-width: 0;
+  width: 100%;
 }
 .signals-list {
   list-style: none;
@@ -208,4 +215,16 @@
   gap: 0.5rem;
   padding-top: 0.4rem;
   border-top: 1px solid var(--line, #e2e8f0);
+}
+@media (max-width: 600px) {
+  .signals-layout .section-title {
+    flex-wrap: wrap;
+  }
+  .signals-layout .signals-actions,
+  .signals-layout .signals-actions .button {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
