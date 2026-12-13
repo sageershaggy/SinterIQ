@@ -1,11 +1,10 @@
 # IMT Phase 1 Sandbox Test Guide
 
-**Sandbox URL:** https://imt.sb.zengineeringapp.com
-Sandbox build **10** (`3c5a236`) covers 1.1?1.14, 1.16 and 1.17. All three test roles signed in on 13 December 2026.
-**Walkthrough status:** **Pending** — live reviewer walkthrough on the sandbox has not been executed yet.
-**Sandbox prerequisites pending:** An **AI provider key**, a **published training rubric** on **Sandbox test project**, and a **TEST/sink SMTP mailbox** are needed on the sandbox for the full live walkthrough (Step 3 live Company DNA + AI checks and Step 5 live email send / brand-lock tests).
+[Open IMT Sandbox](https://imt.sb.zengineeringapp.com). After signing in, choose **Testing guides** in the account menu. Find **View as** at the top right as Manager. The company tabs are **Profile**, **Outreach**, **Qualification** and **Activity**. Company DNA is under **Profile**. Older screenshots in the team guide show build 10 (`3c5a236`).
 
-> **Do not send real mail from live mailboxes:** All companies in `test-companies.csv` use `example.com`, `example.org`, and `example.net` domains and `555` phone numbers. Never send to them through a real production SMTP mailbox. Use only a TEST/sink SMTP server for send tests, or run the automated test suite where SMTP, IMAP, DNS, and AI are mocked. Never write personal names, passwords, API keys, or real prospect data into bug reports or notes.
+**13 December 2026, Sandbox build 15** (`df3cda2`). Manager, BDA and Sales exercised all seven steps in a separate QA project. Both live AI checks left contacts locked. The BDA unlocked one company by qualifying it. One fictional company reached Sales through a simulated call, then a booked call, an offer and a lost deal. Editing the second company invalidated its earlier check. No email or real call went out. First-send brand locking and human sign-off are still pending.
+
+The [full QA report](qa-report.md) is in the repository only. For live checks, use a test project with a provider key and published training. Use only fictional data and a test mailbox that captures all mail without external delivery. Never send email or place real calls to the CSV contacts. Keep credentials and personal information out of notes and screenshots.
 
 ---
 
@@ -18,8 +17,8 @@ Passwords are shared separately with the testing team. Never write passwords int
 | Role (on screen) | Account username | What to test with this account |
 |---|---|---|
 | **Manager** | `sb-manager` | **Today** (stage strip, **No person yet**, **Assign all**, **Business development today**, **Sales today**), **Add companies** (upload, inquiry, assign on upload, **Share evenly**), **Settings** (invite/change roles, **Brands**, **DNA questions**, **Qualification** threshold, **Working hours**, **Team activity**), **More → Overview** (**Not a fit this week**, **Reopen**), **Sales leads** (owner assignment, calls, deals), **Training** (edit/publish), and **View as** at the **top right** (`Manager \| BDA \| Sales`). |
-| **BDA** | `sb-bda` | **Today** (4 day cells, **My tasks**: **Interested: give to Sales**, **Check these companies**, **Ready for first email**), **Companies** (upload to **No person yet**, inquiry with self-assign, **Take it**, release own), **DNA** tab (**Run the DNA check**, **See sources**, **LinkedIn not added yet**), **Check the company** → **Mark as qualified** / **Qualify anyway** / **Not a fit**, **Brand** panel, Step 5 outreach & calls, **Give to Sales**, **Training** (edit/publish per D13), and confirming Sales/Manager routes answer `403`. |
-| **Sales** | `sb-sales` | **Today** (**New leads**, **Calls to schedule**, **Calls due today**, **Offers waiting**), **Sales leads** (6 tabs, **All of Sales** / **Mine**, **Take**, **Schedule call** inside working hours, **Move call**, **Call result**, **Deal**, **Later**), read-only **DNA** tab and **With Sales** panel, **Calls**, **Companies** (add one company / inquiry without assignment), **Pipeline** (manual move to `Proposal` at `Replied`+ only), and confirming every non-allowlisted project route answers `403`. |
+| **BDA** | `sb-bda` | **Today** (4 day cells, **My tasks**: **Interested: give to Sales**, **Check these companies**, **Ready for first email**), **Companies** (upload to **No person yet**, inquiry with self-assign, **Take it**, release own), **Profile** tab (**Run the DNA check**, **See sources**, **LinkedIn not added yet**), **Check the company** → **Mark as qualified** / **Qualify anyway** / **Not a fit**, **Brand** panel, Step 5 outreach & calls, **Give to Sales**, **Training** (edit/publish per D13), and confirming Sales/Manager routes answer `403`. |
+| **Sales** | `sb-sales` | **Today** (**New leads**, **Calls to schedule**, **Calls due today**, **Offers waiting**), **Sales leads** (6 tabs, **All of Sales** / **Mine**, **Take**, **Schedule call** inside working hours, **Move call**, **Call result**, **Deal**, **Later**), read-only **Profile** tab and **With Sales** panel, **Calls**, **Companies** (add one company / inquiry without assignment), **Pipeline** (manual move to `Proposal` at `Replied`+ only), and confirming every non-allowlisted project route answers `403`. |
 
 ### Browser setup
 
@@ -28,7 +27,7 @@ Passwords are shared separately with the testing team. Never write passwords int
 3. For multi-BDA tests (**Share evenly** tie-breaking, non-owner BDA refusals) and multi-Sales tests (first-come-first-served **Take** race, acting on another Sales person's lead), have `sb-manager` invite temporary second test accounts (for example `BDA B` and `Sales B`) and assign them to the same test project.
 4. Note that **View as** (at the **top right** of the Manager top bar) is **read-only**. Always use the real `sb-bda` and `sb-sales` browser profiles to test writes and role actions.
 
-### Where to find Phase 1 screens in the 1.16–1.17 shell
+### Where to find Phase 1 screens (1.16–1.17 shell & build 15 company tabs)
 
 - **Home page after sign-in:** **Today** (`#projects/<id>/today`, title `IMT — Today`).
 - **Workspace links (top of left sidebar, every role):** **Today** · **Projects** (project library) · **Settings**.
@@ -37,9 +36,9 @@ Passwords are shared separately with the testing team. Never write passwords int
   - **Manager:** **Companies** · **Campaigns** · **Signals** · **Pipeline** · **Sequences** · **Inbox** · **Calls** · **Sales leads** · **Training** · **More** (**Overview**, **Review queue**, **Mailbox**, **Research log**).
   - **BDA:** **Companies** · **Campaigns** · **Signals** · **Pipeline** · **Sequences** · **Inbox** · **Calls** · **Training** · **More** (**Overview**, **Review queue**, **Research log**).
   - **Sales:** **Sales leads** · **Calls** · **Companies** · **Pipeline** · **More** (**Overview**, **Campaigns**).
-- **Bottom left of sidebar:** **Search or jump to…** (`Ctrl K` / `⌘ K`) and the Account card (opens **Light / Dark / System** theme switcher, **Settings**, and **Sign out**).
+- **Bottom left of sidebar:** **Search or jump to…** (`Ctrl K` / `⌘ K`) and the Account card (opens **Light / Dark / System** theme switcher, **Testing guides** (`/api/guides`, authenticated users only), **Settings**, and **Sign out**).
 - **Manager View as switch:** **Top right** of the top bar (`View as` · `Manager | BDA | Sales`) and inside the Account menu.
-- **Company page default tab:** Opens on **DNA** first, with the `Step n of 7` banner directly below the company header.
+- **Company page tabs (build 15 / Phase 3 layout):** Four tabs — **Profile**, **Outreach**, **Qualification**, and **Activity** — with the `Step n of 7` banner directly below the company header. The page opens on **Profile** first (where Company DNA and **See sources** live; legacy `#projects/<id>/leads/<leadId>/overview` and `/dna` links land on **Profile**). **Outreach** holds Email, Sequences, and Calls; **Qualification** holds Check & Qualify, reasoning, evidence, history, and feedback; **Activity** holds comments and stage history.
 
 ### Test CSV file
 
@@ -78,7 +77,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.1-A4 | Sales & QA | 1.1, acceptance 4 | Signed in as `sb-sales`, attempt composer send, bulk AI draft, and funnel enrollment; also run `tests/sales-role.test.ts` tests 15–16 (BDA enrolls a lead / starts a qualification job, then Manager changes that BDA to Sales). | Direct calls answer `403`; a funnel started before role change becomes `BLOCKED` (`The person who started this sequence can no longer send outreach.`) with zero sends; qualification job stops itself. | | |
 | 1.1-A5 | Manager, BDA, Sales | 1.1, acceptance 5 | Check role labels in Account menu, Settings team list, invite picker, and lead assignment across all three roles; sign in as `sb-sales` and inspect sidebar and a company page with browser DevTools Network tab open. | Labels read **Manager**, **BDA**, and **Sales** everywhere (no old "Administrator"/"Researcher" labels); Sales sees only Sales-allowed items (**Sales leads**, **Calls**, **Companies**, **Pipeline**, plus **Overview**/**Campaigns** under **More** in 1.16) and no controls that fire `403` on load. | | Updated for 1.16 nav |
 | 1.1-A6 | QA / Dev | 1.1, acceptance 6 | Inspect `AGENTS.md` Required invariants for the three roles (`admin` Manager, `researcher` BDA, `sales` Sales). | `AGENTS.md` documents the three roles, `salesGuard` deny-by-default allowlist (`server/roles.ts`), `403` before project read, and last-Manager demotion protection. | | Doc check |
-| 1.1-A7 | QA / Dev | 1.1, acceptance 7 | Run `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/sales-role.test.ts`, the full test suite, and `npm run build` on the release commit. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.1-A7 | QA / Dev | 1.1, acceptance 7 | Run `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/sales-role.test.ts`, the full test suite, and `npm run build` on the release commit. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.2 — Stages, automatic moves and the one-time migration
 
@@ -91,7 +90,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.2-A5 | BDA & QA | 1.2, acceptance 5 | Run an AI qualification check (or `tests/stages.test.ts` tests 11, 11a, 11e) that scores `QUALIFIED`, then have `sb-bda` click **Mark as qualified** (or record a human review/decision). | AI run alone leaves stage at `New` or `Assigned` (gate stays closed); only a person's decision moves stage to `Qualified` with `cause='person'` and the person's name; static scan confirms no AI/job module calls `markQualified`. | | Live AI run needs sandbox AI key & training |
 | 1.2-A6 | Manager & BDA | 1.2, acceptance 6 | Try moving an `Assigned` company straight to `Contacted` via stage menu / `PUT .../pipeline-status`; then move a `Contacted` company back to `Qualified` with a reason; try moving to `Won`, `Lost`, `Call booked`, or `Later` on the general route. | Skipping the check is refused (`409 Check and qualify this company first.`); Sales-leads stages are refused on the general route (`409`); moving back prompts `Move <company> back to Qualified?` and records the person's name and reason in history. | | |
 | 1.2-A7 | QA / Dev | 1.2, acceptance 7 | Run `tests/stages.test.ts` test 3 on a pre-v2 fixture database with existing `lead_status_events` and `leads` rows. | Every prior `lead_status_events` row and every `leads` column (`status`, `score`, `revision`, `outreach_status`, `assigned_to`) is byte-identical after migration; migration only appends new `cause='migration'` rows. | | Automated verification |
-| 1.2-A8 | QA / Dev | 1.2, acceptance 8 | Run `tests/stages.test.ts`, the full test suite, and `npm run build` on the release commit. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.2-A8 | QA / Dev | 1.2, acceptance 8 | Run `tests/stages.test.ts`, the full test suite, and `npm run build` on the release commit. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.3 — The qualified gate on the server
 
@@ -101,9 +100,9 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.3-A2 | BDA & Manager | 1.3, acceptance 2 | Call `POST .../leads/:id/calls` and `POST .../leads/:id/call-status` on companies at `New`, `Assigned`, and `Not a fit`, then on a `Qualified` company. | Locked stages answer HTTP `409` with no `call_logs` row created; `Qualified` succeeds (`201`) and advances stage to `Contacted`. | | |
 | 1.3-A3 | BDA & QA | 1.3, acceptance 3 | Inspect `GET .../leads/:id`, `GET .../leads`, `GET .../leads/:id/contacts`, `GET .../leads/export` (and `?mode=contacts`), and `GET .../calls` for an `Assigned` company with email and phone; run `tests/qualified-gate.test.ts` router-walk test (test 21). | `contact_email` and `contact_phone` are `''`, `contact_locked` is `true`, `has_contact_email` / `has_contact_phone` reflect stored flags, `contact_name` stays visible; stored email/phone strings appear in zero GET responses or CSV cells; values open once marked `Qualified`. | | |
 | 1.3-A4 | BDA or Manager | 1.3, acceptance 4 | Edit a locked (`Assigned`) company's industry or notes (`PUT .../leads/:id`) leaving the blank/hidden email and phone inputs empty; then mark the company `Qualified` and inspect its contact details; also test typing a replacement email and using `DELETE .../contact`. | Blank inputs during edit keep the stored email and phone intact (revealed once Qualified); typing a new value replaces it; explicit contact erasure removes it. | | |
-| 1.3-A5 | BDA & Manager | 1.3, acceptance 5 | Open a locked (`New` or `Assigned`) company page and check its Contact card, Outreach tab, Calls tab, and edit form. | Contact card shows `Email and phone open when the company is qualified` with `Email on file` / `Phone on file` chips; Outreach shows `Contact is locked` with `Open the check` (not a red error banner); edit inputs show placeholder `Hidden until qualified`. | | |
+| 1.3-A5 | BDA & Manager | 1.3, acceptance 5 | Open a locked (`New` or `Assigned`) company page and check its Contact card, Outreach tab, Calls tab, and edit form. | Contact card shows `Email and phone open when the company is qualified` with `Email on file` / `Phone on file` chips; Outreach shows `Contact is locked` with `Open the check` (not a red error banner); edit inputs show placeholder `Hidden until qualified`. | | On build 15, Calls sits under **Outreach** (4 tabs: Profile, Outreach, Qualification, Activity) |
 | 1.3-A6 | QA / Dev | 1.3, acceptance 6 | Inspect `AGENTS.md` Required invariants for `server/gate.ts`. | `AGENTS.md` documents the qualified gate on `outreach.send`, `recordCall`, funnel eligibility, composer lead routes, payload redaction (`contact_locked`), and edit preservation. | | Doc check |
-| 1.3-A7 | QA / Dev | 1.3, acceptance 7 | Run `tests/qualified-gate.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.3-A7 | QA / Dev | 1.3, acceptance 7 | Run `tests/qualified-gate.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.4 — Step 1: add companies (upload, inquiry, assign on upload)
 
@@ -113,7 +112,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.4-A2 | Manager | 1.4, acceptance 2 | Upload a CSV twice as `sb-manager`: first with **Who checks these companies?** set to `sb-bda`, then a second list set to **Decide later**. Confirm `sb-bda` does not see assignment cards on upload. | Assigned upload sets `assigned_to = sb-bda`, moves each new company to stage **Assigned**, and toasts `<n> companies added. <BDA>: <n>`; **Decide later** leaves them at **New** under **No person yet** (`No person yet: <n>`). | | |
 | 1.4-A3 | Manager, BDA, Sales | 1.4, acceptance 3 | Click **Add companies → Add an inquiry** as each role: try saving with neither phone nor email; then choose **Phone call**, enter a fictional company, a `555` phone, and `What they want` text, and save. | Missing both phone and email shows `Write a phone number or an email address.` (`400`); valid inquiry creates a lead (`201`) with `created_via='inquiry'`, saves **What they want** as its first comment (absent from audit), and lets Manager pick any BDA, BDA pick self/later, and Sales leave it unassigned (`New`). | | |
 | 1.4-A4 | Manager or BDA | 1.4, acceptance 4 | Open one company created from `test-companies.csv` and one created via **Add an inquiry**, and inspect the company facts panel. | Uploaded company shows `Came in: Database · Phase 1 Sandbox Test`; inquiry company shows `Came in: Inquiry · Phone call` (or `Email` / `By hand`). | | |
-| 1.4-A5 | QA / Dev | 1.4, acceptance 5 | Run `tests/add-companies.test.ts` (and `tests/import-screen.test.ts`), the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.4-A5 | QA / Dev | 1.4, acceptance 5 | Run `tests/add-companies.test.ts` (and `tests/import-screen.test.ts`), the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.5 — Step 2: the "No person yet" list, Assign, Assign all, Share evenly
 
@@ -126,7 +125,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.5-A5 | Sales | 1.5, acceptance 5 | Signed in as `sb-sales`, inspect **Today**, **Companies**, and a company page; also call `GET .../no-person-yet`, `PUT .../leads/:id/assignment`, and `POST .../leads/assign`. | Sales sees no **No person yet** panel, no **Assign**, and no **Take it** buttons; every assignment route returns HTTP `403` (`Sales cannot do this.`). | | |
 | 1.5-A6 | Manager & BDA | 1.5, acceptance 6 | Assign a `New` company to `sb-bda`, check its stage and history, then release its owner and check **No person yet** and its stage again. | Assigning moves stage `New → Assigned` (`IMT (automatic)`); releasing keeps stage `Assigned` (never moves backward automatically) and puts the company back in **No person yet** because `assigned_to IS NULL`. | | |
 | 1.5-A7 | QA / Dev | 1.5, acceptance 7 | Inspect `AGENTS.md` Required invariants after the Lead ownership bullet. | `AGENTS.md` documents the even-sharing rule (oldest first, fewest waiting for a check, ties by name, excluding Managers and Sales) and that Sales never assigns, takes, or holds lead ownership. | | Doc check |
-| 1.5-A8 | QA / Dev | 1.5, acceptance 8 | Run `tests/assign-even.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.5-A8 | QA / Dev | 1.5, acceptance 8 | Run `tests/assign-even.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.6 — Step 3: Check the company, then Qualified or Not a fit
 
@@ -139,7 +138,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.6-A5 | Manager | 1.6, acceptance 5 | After marking a company **Not a fit**, sign in as `sb-manager`, open **More → Overview**, find **Not a fit this week**, and click **Reopen** on that row (and test `GET .../not-a-fit` / `POST .../reopen` as `sb-bda`). | Company appears with reason, decider, date, and score; clicking **Reopen** moves stage back to `Assigned` (if owned) or `New` (if unowned) and toasts `<company> reopened.`; BDA and Sales get `403`. | | |
 | 1.6-A6 | QA / Dev | 1.6, acceptance 6 | Record a `check-decision` (`QUALIFIED` and `NOT_A_FIT`) and inspect `qualification_runs`, `reviews`, and `leads.score` / `leads.revision` before and after (also `tests/check-decision.test.ts` test 2). | `leads.status` and `reviewed` update and a stage event is appended, while `latest_run_id`, `score`, `revision`, and `reviews` remain untouched. | | |
 | 1.6-A7 | QA / Dev | 1.6, acceptance 7 | Inspect `AGENTS.md` Required invariants for `POST .../check-decision` and `settings.qualify_threshold`. | `AGENTS.md` documents that Qualified is only a person's decision on a current check, Not a fit needs a reason, only a Manager reopens it, and `qualify_threshold` guides the decision without changing the server's AI floor. | | Doc check |
-| 1.6-A8 | QA / Dev | 1.6, acceptance 8 | Run `tests/check-decision.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.6-A8 | QA / Dev | 1.6, acceptance 8 | Run `tests/check-decision.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.7 — Step 4: brands in Settings, and the brand on the company
 
@@ -151,7 +150,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.7-A4 | BDA or Manager | 1.7, acceptance 4 | *(TEST mailbox only or `tests/brands.test.ts` test 6)* Send a first email attempt to a `Qualified` company, then reload the **Brand** panel and call `PUT .../leads/:id/brand` with another brand ID. | `brand_fixed_at` is set inside the send reservation; **Brand** panel shows `Brand is fixed after the first email, so replies stay in one thread.` with no switch buttons; API answers HTTP `409` `The brand is fixed after the first email, so replies stay in one thread.` | | Live send needs TEST mailbox |
 | 1.7-A5 | Ops / QA | 1.7, acceptance 5 | Run `tests/brands.test.ts` test 9 (D7 dry run and apply on a fixture DB with SENT emails, contacted-without-email leads, and untouched leads). | Dry run prints exact per-project `{fixed, default_not_fixed, untouched}` counts; apply sets `brand_fixed_at` to earliest SENT timestamp for emailed leads, sets default brand unfixed for contacted-without-email leads, and is idempotent on re-run. | | Automated / ops check |
 | 1.7-A6 | QA / Dev | 1.7, acceptance 6 | Inspect `AGENTS.md` Required invariants for `server/brands.ts`. | `AGENTS.md` documents workspace brands (Manager-only, archived never deleted) and `leads.brand_id` / `leads.brand_fixed_at` fixed inside the first send reservation and refused (`409`) afterwards. | | Doc check |
-| 1.7-A7 | QA / Dev | 1.7, acceptance 7 | Run `tests/brands.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.7-A7 | QA / Dev | 1.7, acceptance 7 | Run `tests/brands.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.8 — Step 6: Give to Sales, and the hand-off record
 
@@ -163,7 +162,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.8-A4 | Sales, BDA, Manager | 1.8, acceptance 4 | Attempt `POST .../handoff` as: (1) `sb-sales`, (2) `sb-bda` on an `Assigned` (unchecked) company, (3) `sb-bda` a second time on a company already given to Sales. | Sales answers `403` (and never sees the button); unchecked company answers `409 Check and qualify this company first.`; second hand-off answers `409 <company> is already with Sales.` | | |
 | 1.8-A5 | QA / Dev | 1.8, acceptance 5 | Run `tests/handoff.test.ts` test 14 (migration backfill for pre-v2 `INTERESTED` leads). | Every lead marked `cause='migration'` and `reason='Given to Sales before IMT v2'` receives a `BEFORE_V2` hand-off with note `Given before IMT v2` and `owner_id = NULL`; other `Replied` leads get none; running twice adds nothing. | | Automated / ops check |
 | 1.8-A6 | QA / Dev | 1.8, acceptance 6 | Inspect `AGENTS.md` Required invariants for `server/handoff.ts`. | `AGENTS.md` documents one `sales_handoffs` row per company, owning BDA or Manager from Qualified onwards, required note kept out of audit, project+lead scoping of cited reply/call, stage move to `Replied`, and stopping sequences. | | Doc check |
-| 1.8-A7 | QA / Dev | 1.8, acceptance 7 | Run `tests/handoff.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.8-A7 | QA / Dev | 1.8, acceptance 7 | Run `tests/handoff.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.9 — Step 7: Sales leads (take, schedule, call result, deal, lost reason, later)
 
@@ -177,7 +176,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.9-A6 | Sales & Manager | 1.9, acceptance 6 | Inspect a company in **Sales leads → New** and run `tests/sales-leads.test.ts` tests 15–16 (working-hours wait calculation across evenings/weekends). | Waiting chip displays working-hours age (`Waiting <h>h <m>m`), switches to warning style at 75% (`90m` of `120m`), shows `Over 2 working hours` at `120m+`, excludes non-working hours, and stops once taken. | | |
 | 1.9-A7 | QA / Dev | 1.9, acceptance 7 | After running Take, Schedule call, Call result, Deal, and Later on a company, compare `leads.status`, `leads.score`, `leads.revision`, and `leads.reviewed` before and after (`tests/sales-leads.test.ts` test 9). | Every qualification field and lead revision is completely unchanged by all Sales routes. | | |
 | 1.9-A8 | QA / Dev | 1.9, acceptance 8 | Inspect `AGENTS.md` Product scope and Required invariants for `server/sales.ts` and `shared/sales.ts`. | `AGENTS.md` documents one hand-off per company, atomic conditional Take, one booked call partial unique index, Manager-only Sales owner assignment, `recordCall` logging, working-hours booking, stale-checked deals, and request-time Later return. | | Doc check |
-| 1.9-A9 | QA / Dev | 1.9, acceptance 9 | Run `tests/sales-leads.test.ts`, `tests/sales-hours.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.9-A9 | QA / Dev | 1.9, acceptance 9 | Run `tests/sales-leads.test.ts`, `tests/sales-hours.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.10 — Today for each role, and the Manager's per-person table
 
@@ -188,7 +187,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.10-A3 | Manager, BDA, Sales | 1.10, acceptance 3 | Click non-zero counts on the Manager stage strip, **To check**, **Checked**, **Given to Sales**, Sales counts, BDA day cells (`Calls today`, `Companies checked`, `Ready for first email`), and Sales day cells. | Each clickable count navigates to the matching filtered **Companies**, **Calls**, or **Sales leads** tab/view showing the counted items. | | |
 | 1.10-A4 | BDA & Sales | 1.10, acceptance 4 | Signed in as `sb-bda` (and `sb-sales`), call `GET /api/projects/:id/today?person=<otherAccountId>`. | Server answers HTTP `403` `You can only see your own day.` (only Managers may pass `person`, and only for an account that reaches that project — otherwise `400`). | | |
 | 1.10-A5 | Manager, BDA, Sales | 1.10, acceptance 5 | Inspect **Today** across all three roles for any empty or placeholder Phase 2/3 widgets (e.g. empty email target bar, empty "Replies waiting", empty "What changed", or "Log LinkedIn activity"). | No out-of-scope empty placeholder panels appear on **Today**. | | Note: in combined branches, Phase 2 target card sits on Overview |
-| 1.10-A6 | QA / Dev | 1.10, acceptance 6 | Run `tests/today.test.ts` (and `tests/team-activity.test.ts`), the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.10-A6 | QA / Dev | 1.10, acceptance 6 | Run `tests/today.test.ts` (and `tests/team-activity.test.ts`), the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.11 — The company page header: "Step n of 7" and one next action
 
@@ -198,7 +197,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.11-A2 | Manager, BDA, Sales | 1.11, acceptance 2 | Inspect the company page header buttons across roles on companies owned by self, owned by someone else, and handed to Sales. | Header displays at most **one** primary action button matching the viewer's role (`Assign`, `Take it`, `Check the company`, `Qualify or not`, `Choose the brand`, `Send first email`, `Contact again`, `Give to Sales`, `Take`, `Schedule call`, `Call result`, `Won, lost or later`, `Open deal`, `Reopen`), or a status chip (`With <owner>`, `With business development`, `With Sales: <name>`). | | |
 | 1.11-A3 | BDA & Manager | 1.11, acceptance 3 | Compare the action button label on a company row in **Today → My tasks** (`Check these companies`, `Ready for first email`, `Interested: give to Sales`) with the primary button on that same company's page header. | Both places compute their label from `shared/flow.ts` and display the exact same action wording. | | |
 | 1.11-A4 | Sales & BDA | 1.11, acceptance 4 | Open a `New`, `Assigned`, `Qualified`, and `Contacted` company as `sb-sales`, and open a `Replied` (with hand-off), `Call booked`, and `Proposal` company as `sb-bda`; also run `tests/flow-guide.test.ts`. | Sales never sees `Assign`, `Check the company`, `Qualify or not`, `Choose the brand`, `Send first email`, `Contact again`, or `Give to Sales` (sees chip `With business development`); BDA never sees `Take`, `Schedule call`, `Call result`, `Won, lost or later`, or `Open deal` (sees `With Sales: …` chip). | | |
-| 1.11-A5 | QA / Dev | 1.11, acceptance 5 | Run `tests/flow-guide.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.11-A5 | QA / Dev | 1.11, acceptance 5 | Run `tests/flow-guide.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.12 — "View as" for the Manager (read-only, logged)
 
@@ -210,7 +209,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.12-A4 | QA / Dev | 1.12, acceptance 4 | Run `tests/view-as.test.ts` tests 5–6: verify `GET /api/projects` while viewing still uses Manager auth, and send forged `X-View-As` header / `?view_as=` query from BDA and Manager sessions. | Server never swaps `req.user` and ignores all identity headers, cookies, queries, and body fields; BDA with `X-View-As: <managerId>` still gets `403` on `POST /api/projects`. | | Automated / security verification |
 | 1.12-A5 | Manager & QA | 1.12, acceptance 5 | Start **View as** as BDA, switch to Sales, click **Back to my view**; also test sign-out while viewing and run `tests/view-as.test.ts` tests 8, 10, 11, 14 (viewed account removed; Manager demoted). | `audit_events` records `view_as.started` and `view_as.ended` for every transition, including `(signed out)`, `(account removed)`, and `(role changed)`. | | |
 | 1.12-A6 | QA / Dev | 1.12, acceptance 6 | Inspect `AGENTS.md` Required invariants for `View as (server/auth.ts)`. | `AGENTS.md` documents Manager-only read-only session flag (`sessions.view_as_account_id`), unchanged `req.user`, `403` on non-GET writes, audit logging, and automatic end on sign-out, demotion, or removal. | | Doc check |
-| 1.12-A7 | QA / Dev | 1.12, acceptance 7 | Run `tests/view-as.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.12-A7 | QA / Dev | 1.12, acceptance 7 | Run `tests/view-as.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.13 — Company DNA: collect every source, answer questions with AI, Manager-editable questions
 
@@ -222,17 +221,17 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.13-A4 | Manager, BDA, Sales | 1.13, acceptance 4 | Open **Settings → DNA questions** as `sb-manager`: confirm 5 built-in questions; reword and toggle one built-in (confirm no Delete on built-in); add a custom question (workspace and project-scoped), reorder, and delete it; try `POST /api/dna-questions` as `sb-bda` and `sb-sales`. | Manager manages questions cleanly (`15` active limit enforced with `400` on 16th); project-only questions apply only to that project; BDA and Sales get `403`. | | Restore built-in wording after test |
 | 1.13-A5 | QA / Dev | 1.13, acceptance 5 | Run **Check the company** (`POST .../leads/:id/check`) and verify `tests/dna.test.ts` test 13. | DNA collection + analysis runs first, then qualification reuses the freshly stored pages (< 7 days old) without fetching the company website a second time; token usage is logged under feature `dna`. | | |
 | 1.13-A6 | QA / Dev | 1.13, acceptance 6 | Inspect `AGENTS.md` Required invariants for Company DNA (`server/dna-sources.ts`, `server/dna.ts`). | `AGENTS.md` documents same-site public fetching via `server/network.ts`, robots.txt/size/time caps, never fetching profile sites, gzip HTML never returned/rendered, verified quotes, and Manager-only DNA questions. | | Doc check |
-| 1.13-A7 | QA / Dev | 1.13, acceptance 7 | Run `tests/dna.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.13-A7 | QA / Dev | 1.13, acceptance 7 | Run `tests/dna.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.14 — The DNA view on the company page, with "LinkedIn not added yet"
 
 | ID | Role | Task & acceptance | Steps | Expected result | Pass / Fail | Notes |
 |---|---|---|---|---|---|---|
-| 1.14-A1 | Manager, BDA, Sales | 1.14, acceptance 1 | Open any company page from **Companies**, **Today**, or **Sales leads** (and test an older `#projects/<id>/leads/<leadId>/overview` URL). | Company page opens on the **DNA** tab by default (first tab); before a run it shows `Check this company before contacting it.`; after a run it shows `Based on <n> pages and <m> notes · checked <date>`, **See sources** drawer, and one card per active question in configured order with `<title> · <date>` evidence chips (`rel="noopener noreferrer"`) or `Not found in what we have`; old `/overview` links still open cleanly. | | |
-| 1.14-A2 | BDA & Manager | 1.14, acceptance 2 | Open a company that has a LinkedIn company URL with no capture yet, then open one with no profile URLs (`tests/company-dna-view.test.tsx` test 6). | Company with uncaptured LinkedIn link shows **LinkedIn not added yet**, the instruction `Open it, then use Save to company DNA in the IMT extension. Then run the check again.`, and button **Open LinkedIn page** (new tab, `rel="noopener noreferrer"`); company with no profile links shows no nudge. | | |
-| 1.14-A3 | Sales, BDA, Manager | 1.14, acceptance 3 | Open the **DNA** tab on a company as `sb-sales`, as a non-owning BDA, as the owning `sb-bda`, as `sb-manager`, and as `sb-manager` in **View as** mode. | Sales and non-owning BDA can read all DNA cards and **See sources**, with no **Run the DNA check** / **Run again** button; owning BDA and Manager see and can click the Run buttons; in **View as** mode, Run buttons are disabled. | | |
-| 1.14-A4 | QA / Dev | 1.14, acceptance 4 | Run `tests/company-dna-view.test.tsx` test 5 (answer and evidence quote containing `<script>` and `<img onerror=…>` payloads). | Payloads render strictly as escaped plain text in the DOM — zero injected HTML elements or executed scripts; no contact email or phone appears in the DNA view. | | Automated / XSS check |
-| 1.14-A5 | QA / Dev | 1.14, acceptance 5 | Run `tests/company-dna-view.test.tsx`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.14-A1 | Manager, BDA, Sales | 1.14, acceptance 1 | Open any company page from **Companies**, **Today**, or **Sales leads** (and test an older `#projects/<id>/leads/<leadId>/overview` URL). | Company page opens on the **Profile** tab with Company DNA by default; before a run it shows `Check this company before contacting it.`; after a run it shows `Based on <n> pages and <m> notes · checked <date>`, **See sources** drawer, and one card per active question in configured order with `<title> · <date>` evidence chips (`rel="noopener noreferrer"`) or `Not found in what we have`; old `/overview` links still open cleanly. | | On build 15 (Phase 3 tabs), Company DNA renders inside the default **Profile** tab (legacy `/dna` and `/overview` land on **Profile**) |
+| 1.14-A2 | BDA & Manager | 1.14, acceptance 2 | Open a company that has a LinkedIn company URL with no capture yet, then open one with no profile URLs (`tests/company-dna-view.test.ts` test 6). | Company with uncaptured LinkedIn link shows **LinkedIn not added yet**, the instruction `Open it, then use Save to company DNA in the IMT extension. Then run the check again.`, and button **Open LinkedIn page** (new tab, `rel="noopener noreferrer"`); company with no profile links shows no nudge. | | |
+| 1.14-A3 | Sales, BDA, Manager | 1.14, acceptance 3 | Open the **Profile** tab on a company as `sb-sales`, as a non-owning BDA, as the owning `sb-bda`, as `sb-manager`, and as `sb-manager` in **View as** mode. | Sales and non-owning BDA can read all DNA cards and **See sources**, with no **Run the DNA check** / **Run again** button; owning BDA and Manager see and can click the Run buttons; in **View as** mode, Run buttons are disabled. | | On build 15, Company DNA sits inside the **Profile** tab |
+| 1.14-A4 | QA / Dev | 1.14, acceptance 4 | Run `tests/company-dna-view.test.ts` test 5 (answer and evidence quote containing `<script>` and `<img onerror=…>` payloads). | Payloads render strictly as escaped plain text in the DOM — zero injected HTML elements or executed scripts; no contact email or phone appears in the DNA view. | | Automated / XSS check |
+| 1.14-A5 | QA / Dev | 1.14, acceptance 5 | Run `tests/company-dna-view.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.16 — App shell and navigation from the v2 mock-up (per role)
 
@@ -242,7 +241,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.16-A2 | Manager, BDA, Sales | 1.16, acceptance 2 | Sign in fresh as each role (and click the IMT brand mark in the top-left of the sidebar), then click **Projects** in the sidebar. | Sign-in and brand mark land on **Today** (`#projects/<id>/today`); **Projects** opens the project library (`Your research projects.`) where clicking a project opens its **Today** page. | | |
 | 1.16-A3 | Manager, BDA, Sales | 1.16, acceptance 3 | Click **More** at the bottom of the project sidebar for each role and open each item inside; also switch projects via the sidebar project picker while on a role-restricted page. | **More** reveals **Overview**, **Review queue**, **Mailbox** (Manager only), and **Research log** (Manager/BDA), and **Overview**, **Campaigns** (Sales); every page opens cleanly and nothing was deleted; switching projects preserves the current view if allowed or falls back to the role's first project item. | | |
 | 1.16-A4 | QA / Reviewer | 1.16, acceptance 4 | Review side-by-side comparison screenshots (v2 mock-up vs app) for Manager, BDA, and Sales in task 1.16's `REPORT.md` and verify zero console errors and no horizontal overflow at `1440px`, `1024px`, and `390px`. | All three roles match the mock-up navigation structure cleanly across desktop, tablet, and mobile viewports with zero console errors and independent sidebar scrolling. | | Browser / visual check |
-| 1.16-A5 | QA / Dev | 1.16, acceptance 5 | Run `npm run lint`, `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts`, and `npm run build`. | Lint, full test suite, and production build all pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.16-A5 | QA / Dev | 1.16, acceptance 5 | Run `npm run lint`, `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts`, and `npm run build`. | Lint, full test suite, and production build all pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.17 — The v2 mock-up's visual style (tokens, fonts, components)
 
@@ -251,7 +250,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | 1.17-A1 | QA / Reviewer | 1.17, acceptance 1 | Compare **Today**, a **Company page** (`Step n of 7` banner + DNA cards), and **Sales leads** against the v2 mock-up (and run the token check test verifying every `:root` token in `src/index.css`). | Mineral & saffron tokens (`--ground` `#EEF1EE`, `--rail` `#E6EBE7`, `--panel` `#FBFCFB`, `--ink` `#17211E`, `--action` `#0F6E6A`, `--signal` `#E0A526`, `--deep` `#17211E`), Schibsted Grotesk headings, IBM Plex Sans body, buttons, chips, panels, tables, dialogs, and hero band match the mock-up. | | Visual + token test |
 | 1.17-A2 | Manager, BDA, Sales | 1.17, acceptance 2 | Open the Account menu (top right or bottom left of sidebar) and switch theme between **Light**, **Dark**, and **System** on **Today**, **Companies**, a company page, **Sales leads**, and **Settings**; check WCAG AA contrast script. | Both Light and Dark themes render cleanly with readable contrast across all panels, tables, inputs, dialogs, and banners, with no unreadable text or broken borders. | | |
 | 1.17-A3 | QA / Dev | 1.17, acceptance 3 | Open browser DevTools Network tab (filter `Font` and `All`) on a hard reload, and inspect built `dist/` assets and CSS. | **Schibsted Grotesk** and **IBM Plex Sans** load from self-hosted `/fonts/*.woff2`; zero requests go to `fonts.googleapis.com` or `fonts.gstatic.com`. | | |
-| 1.17-A4 | QA / Dev | 1.17, acceptance 4 | Run `npm run lint`, `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts`, and `npm run build`. | Lint, full test suite, and production build all pass with zero errors. | | Build 10 passed lint, build and the 934-test suite |
+| 1.17-A4 | QA / Dev | 1.17, acceptance 4 | Run `npm run lint`, `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/*.test.ts`, and `npm run build`. | Lint, full test suite, and production build all pass with zero errors. | | Automated check — run on the current release commit |
 
 ---
 
@@ -293,7 +292,7 @@ Run these checks to confirm the server enforces every boundary even when someone
 
 Run this end-to-end walkthrough on **Cedar Smile Dental Clinic** from `test-companies.csv` across `sb-manager`, `sb-bda`, and `sb-sales`.
 
-> **Sandbox status for this walkthrough:** **Pending.** Requires the next verified Phase 1 (1.17) sandbox build plus sandbox prerequisites: an **AI provider key**, a **published training rubric** on the test project (for Step 3 live DNA + AI check), and a **TEST/sink SMTP mailbox** (for Step 5 live email send and brand lock).
+> Use a simulated call for Step 5. To verify first-send brand locking, use only a separate mailbox confirmed to capture all outgoing mail without delivery.
 
 ### Step 1 — Find: upload `test-companies.csv` (`sb-manager`)
 
@@ -313,10 +312,10 @@ Run this end-to-end walkthrough on **Cedar Smile Dental Clinic** from `test-comp
 
 ### Step 3 — Check: Company DNA and Qualify (`sb-bda`)
 
-1. On **Cedar Smile Dental Clinic**, confirm the page opens on the **DNA** tab and shows `Came in: Database · Phase 1 Sandbox Test`.
+1. On **Cedar Smile Dental Clinic**, confirm the page opens on the **DNA** view (inside the default **Profile** tab on build 15's four-tab layout: **Profile**, **Outreach**, **Qualification**, **Activity**) and shows `Came in: Database · Phase 1 Sandbox Test`.
 2. Click **Check the company** *(requires sandbox AI key and published training)*.
 3. **Expected result:**
-   - **DNA** tab shows `Based on <n> pages and <m> notes · checked <date>`, **See sources** drawer lists stored sources with dates, and each active DNA question shows a quoted answer (or `Not found in what we have`).
+   - **Profile** tab shows `Based on <n> pages and <m> notes · checked <date>`, **See sources** drawer lists stored sources with dates, and each active DNA question shows a quoted answer (or `Not found in what we have`).
    - Stage stays **Assigned** after the AI run (contact remains locked until a person decides).
    - Header banner reads `Step 3 of 7: Check` with `The score is <score>. Decide: qualified, or not a fit.` and primary button **Qualify or not**.
 4. Open the **Do we contact Cedar Smile Dental Clinic?** decision card and click **Mark as qualified** (or **Qualify anyway** if the score is below `60`).
@@ -351,7 +350,7 @@ Run this end-to-end walkthrough on **Cedar Smile Dental Clinic** from `test-comp
 1. Switch to `sb-sales`. Confirm **Today** shows `1` in **New leads** and the sidebar **Sales leads** badge shows `1`.
 2. Open **Sales leads → New**. Confirm **Cedar Smile Dental Clinic** shows the waiting chip, brand chip, and the hand-off note from `sb-bda`.
 3. Click **Take**. Confirm toast `You have Cedar Smile Dental Clinic. Next: schedule the call.` and the company moves to **Call to schedule**.
-4. Open **Cedar Smile Dental Clinic**: confirm it opens on the **DNA** tab (read-only, no Run button), shows **With Sales**, and header primary button reads **Schedule call**.
+4. Open **Cedar Smile Dental Clinic**: confirm it opens on the **DNA** view (default **Profile** tab on build 15; read-only, no Run button), shows **With Sales**, and header primary button reads **Schedule call**.
 5. Click **Schedule call**, pick a half-hour slot inside `09:00`–`18:00` Mon–Fri Dubai time, choose **Video meeting**, and click **Book the call**.
 6. **Expected result:** Stage moves to **Call booked**; company moves to **Sales leads → Call booked**.
 7. Click **Call result**, select **Send an offer**, enter a short note, and click **Save result**.
@@ -372,14 +371,14 @@ Run this end-to-end walkthrough on **Cedar Smile Dental Clinic** from `test-comp
 
 Do **not** file bugs for these items while testing Phase 1:
 
-1. Build 10 was verified with all three sandbox accounts. Check the build number in the sidebar before reporting a problem.
-2. **Live sandbox walkthrough pending:** Section 4 has not yet been walked through end to end on the live sandbox.
-3. **Sandbox prerequisites pending:** Live Step 3 AI + DNA checks require an **AI provider key** and a **published training rubric** on **Sandbox test project**; live Step 5 sending and brand-lock checks require a **TEST/sink SMTP mailbox**.
+1. Check `/api/health` before recording results. The [QA report](qa-report.md) distinguishes automated checks from outstanding walkthroughs.
+2. Leave the QA mailbox inactive. A successful SMTP login does not confirm that a mailbox captures mail without delivering it externally.
+3. Use a separate disposable project for tests that change project data. Get permission before changing workspace settings or inviting other accounts.
 4. **D13 training permissions:** Managers and assigned BDAs may edit and publish training rules in **Training**; Sales cannot open Training (`403`). Batch approval of rule suggestions, impact estimates, and project-wide requalification remain Manager-only (Phase 5).
 5. **D14 Company DNA captures:** LinkedIn and other profile sites are never fetched by the server and enter DNA only through the IMT Chrome extension's **Save to company DNA**, restricted to **company pages only** (personal `/in/` profiles are refused).
-6. **Out of scope in Phase 1:**
+6. **Out of scope in Phase 1 (covered in separate phase guides):**
    - Multiple mailboxes per project per brand, warm-up ramps, daily caps, DNS health, 4-step contact rhythm, first-email guards, per-BDA daily email targets, and owner Inbox (Phase 2).
-   - Online campaigns, public campaign forms, "They came to us" queue priority, rearranged company tabs (Outreach / Qualification / Activity), scheduled DNA refresh, and weekly scorecard (Phase 3).
+   - Online campaigns, public campaign forms, "They came to us" queue priority, four-tab company layout (**Profile**, **Outreach**, **Qualification**, **Activity** — already live on sandbox build 15), scheduled DNA refresh, and weekly scorecard (Phase 3).
    - Generated company images, audit video scripts, `Audit sent` weekly cap, and WhatsApp click-to-chat (Phase 4).
    - Suggested rules, batch rule approval, and revenue scorecard (Phase 5).
    - Multi-customer workspace profiles, onboarding wizard, and platform administration (Phase 6).
@@ -393,7 +392,7 @@ File one report per failed test case using the template below. **Never include p
 
 ```text
 Test case ID: (for example 1.3-A1 or N1-09)
-Build:        Phase 1 (1.17) — include build hash from sidebar footer once deployed
+Build:        Sandbox build 15 (df3cda2) — include current build number and commit from /api/health
 Page / URL:   (for example https://imt.sb.zengineeringapp.com/#projects/2/today)
 Account:      (sb-manager / sb-bda / sb-sales)
 Steps:
