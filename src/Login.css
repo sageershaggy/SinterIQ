@@ -6,15 +6,15 @@
    form itself reads left-aligned. */
 
 .login-page {
-  background: var(--surface, #ffffff);
+  background: var(--panel);
 }
 
 .login-page .login-story {
   justify-content: flex-start;
   gap: 40px;
-  background: linear-gradient(160deg, #f0fdfa 0%, #f8fafc 60%, #eef2ff 100%);
-  border-right: 1px solid var(--line, #e2e8f0);
-  color: var(--ink, #0f172a);
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  color: var(--ink);
 }
 
 .login-page .login-story .brand strong {
@@ -134,14 +134,14 @@
   gap: 8px;
   min-height: 40px;
   padding: 8px 10px;
-  border-radius: 7px;
-  font-size: 13px;
+  border-radius: var(--r-tag);
+  font-size: var(--fs-13);
   font-weight: 600;
-  color: #475569;
+  color: var(--ink-2);
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    background 120ms var(--ease-out),
+    color 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out);
 }
 
 .login-portals [role='tab']:hover {

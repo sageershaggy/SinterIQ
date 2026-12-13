@@ -21,6 +21,7 @@ import {
   type FlowGuide,
 } from '../shared/flow';
 import { defaultQualifyThreshold } from '../shared/qualify';
+import { defaultStage, type Stage } from '../shared/stages';
 import {
   qualifiedFloor,
   type CriterionResult,
@@ -42,6 +43,7 @@ import { ContactLockedInfo } from './CompanyFacts';
 import { isLeadLocked, lockMessageFor } from './GateLock';
 import { Badge, ExternalLink, Spinner } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
+import { stageProgressItems } from './theme';
 import './LeadInsight.css';
 
 /** One sentence for a title attribute wherever a fit score appears without room for more. */
@@ -503,6 +505,34 @@ export function LeadHeader({
         </div>
         {lead && <FitScore lead={lead} />}
       </div>
+      {lead && (() => {
+        const currentStage: Stage = lead.stage || lead.pipeline_status || defaultStage;
+        const steps = stageProgressItems(currentStage);
+        return (
+          <ol className="lead-stage-bar" aria-label="Company stage">
+            {steps.map((item) => (
+              <li
+                key={item.stage}
+                className={
+                  'lead-stage-step' +
+                  (item.state === 'done'
+                    ? ' is-done'
+                    : item.state === 'current'
+                      ? ' is-current'
+                      : item.state === 'current-bad'
+                        ? ' is-current-lost'
+                        : item.state === 'current-warn'
+                          ? ' is-current-later'
+                          : '')
+                }
+                aria-current={item.state !== 'done' && item.state !== 'upcoming' ? 'step' : undefined}
+              >
+                {item.label}
+              </li>
+            ))}
+          </ol>
+        );
+      })()}
     </header>
   );
 }
