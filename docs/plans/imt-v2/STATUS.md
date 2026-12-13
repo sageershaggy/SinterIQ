@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Project archive and updated guide books merged into sandbox** at cfb0e15. Combined phase checks passed all 1018 tests. Sandbox docs/guides is the testing reference, including the interim pointer, four phase guides and the partial Phase 4 checks. Build 11 is the verified screenshot baseline. Verify the newer mobile layout and IMT health response after deploy. Existing projects were left active.
+
 - **0.4, mobile guide fix and nine live screenshots merged into phase-2** at c92bdfb. Build 11 (573160e) verified on all three roles, guides and downloads available. Anonymous guide access returned 401. The Phase 5 mobile overflow was reproduced and fixed. All 32 local layout checks passed. Archive passed 1008 on task, guides passed 1006. See docs/guides/README.md. Live AI and email walkthroughs still require setup.
 
 - **Sandbox guide index and phase integration merged** at 16cb88b. Combined phase suite passed 1006 before the sandbox merge. See docs/guides/README.md for the build matrix and links. All four guide sets cover 198 items. Verify health and the three roles after deployment. Project archive remains on its own branch with 48 targeted tests passed.
