@@ -1,7 +1,7 @@
 # IMT Phase 3 Team Guide
 
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build covered:** **Pending** — all Phase 3 screens (3.1 through 3.6) are built in code; sandbox deployment, build details, live screenshots, and the live walkthrough are pending.
+**Build covered:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
 **Roles:** Manager (`sb-manager`), BDA (`sb-bda`), and Sales (`sb-sales`).
 
 > **Safety note:** Never share passwords or API keys in chat or documents. Every example in this guide uses fictional test data only. Do not send emails or messages to real prospects from the sandbox.
@@ -35,7 +35,7 @@ Phase 3 adds online campaign forms as a new way for companies to reach you, puts
 
 ## Manager guide
 
-> *[Screenshot pending — capture after Phase 3 sandbox deploy: `img/manager-campaigns.png` — Campaigns page with status chips, 14-day Form activity strip, and New from campaigns]*
+![Manager Campaigns toolbar with New campaign](img/manager-campaigns.png)
 
 ### What you see in Phase 3
 
@@ -104,8 +104,6 @@ Open any company to see four tabs:
 - **Qualification:** Quick decision card on top, then collapsible **Reasoning**, **Evidence**, **History**, and **Training feedback** sections.
 - **Activity:** Comments and stage history on top, followed by the unified chronological **Activity timeline** and **Pages read during research**.
 
-> *[Screenshot pending — capture after Phase 3 sandbox deploy: `img/company-four-tabs.png` — Company page showing the 4-tab bar, Lane/Channel chips, Profile DNA cards, and Where it came from]*
-
 #### 6. Manage Company refresh and "What changed"
 
 1. Open **Settings** from the left sidebar and scroll to **Company refresh**.
@@ -136,7 +134,7 @@ Open any company to see four tabs:
 1. Open **Pipeline** (or **Companies**) and check the weekly strip at the top: **Contacts this week**, **Positive replies**, **Calls held**, and **Proposals out**, each with its `Target <n>`.
 2. Click **Open scorecard** (or click **Open scorecard** on the **This week** line at the top of **Today**, which opens **Companies** with the scorecard expanded).
 
-> *[Screenshot pending — capture after Phase 3 sandbox deploy: `img/monday-scorecard.png` — Monday review scorecard showing 6 weeks, targets, and By lane / By brand / By channel breakdown]*
+![Six weeks on the Manager scorecard](img/monday-scorecard.png)
 
 3. Read the **Monday review scorecard** table (last 6 Monday-to-Monday weeks):
    - Columns: **Week**, **New contacts**, **Reply rate**, **Positive replies**, **Audits sent**, **Calls booked**, **Proposals**, **Wins**, **Bounce rate**.
@@ -148,7 +146,7 @@ Open any company to see four tabs:
 
 ## BDA guide
 
-> *[Screenshot pending — capture after Phase 3 sandbox deploy: `img/bda-came-to-us-queue.png` — BDA Check queue with They came to us chip, waiting time, and company words]*
+![BDA Campaigns toolbar without the creation button](img/bda-campaigns.png)
 
 ### What you see in Phase 3
 
@@ -209,7 +207,7 @@ Open any company to see four tabs:
 
 ## Sales guide
 
-> *[Screenshot pending — capture after Phase 3 sandbox deploy: `img/sales-company-tabs.png` — Sales view of the 4 company tabs and Monday review scorecard]*
+![Sales scorecard with monthly revenue](img/sales-scorecard.png)
 
 ### What you see in Phase 3
 
