@@ -5,6 +5,12 @@ import { audit, type DB } from './database';
 import { HttpError } from './validation';
 import { parseTimeZone } from '../shared/lead-filters';
 import {
+  BOUNCE_MIN_SAMPLE_MAX,
+  BOUNCE_MIN_SAMPLE_MIN,
+  BOUNCE_PAUSE_PERCENT_MAX,
+  BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_WINDOW_DAYS_MAX,
+  BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
@@ -24,6 +30,12 @@ import {
 } from '../shared/sending-policy';
 
 export {
+  BOUNCE_MIN_SAMPLE_MAX,
+  BOUNCE_MIN_SAMPLE_MIN,
+  BOUNCE_PAUSE_PERCENT_MAX,
+  BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_WINDOW_DAYS_MAX,
+  BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
@@ -131,12 +143,37 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     }
   }
 
+  const bounce_pause_percent =
+    typeof stored.bounce_pause_percent === 'number' &&
+    Number.isFinite(stored.bounce_pause_percent) &&
+    stored.bounce_pause_percent >= BOUNCE_PAUSE_PERCENT_MIN &&
+    stored.bounce_pause_percent <= BOUNCE_PAUSE_PERCENT_MAX
+      ? stored.bounce_pause_percent
+      : DEFAULT_SENDING_POLICY.bounce_pause_percent;
+  const bounce_min_sample =
+    typeof stored.bounce_min_sample === 'number' &&
+    Number.isInteger(stored.bounce_min_sample) &&
+    stored.bounce_min_sample >= BOUNCE_MIN_SAMPLE_MIN &&
+    stored.bounce_min_sample <= BOUNCE_MIN_SAMPLE_MAX
+      ? stored.bounce_min_sample
+      : DEFAULT_SENDING_POLICY.bounce_min_sample;
+  const bounce_window_days =
+    typeof stored.bounce_window_days === 'number' &&
+    Number.isInteger(stored.bounce_window_days) &&
+    stored.bounce_window_days >= BOUNCE_WINDOW_DAYS_MIN &&
+    stored.bounce_window_days <= BOUNCE_WINDOW_DAYS_MAX
+      ? stored.bounce_window_days
+      : DEFAULT_SENDING_POLICY.bounce_window_days;
+
   return {
     revision,
     timezone,
     warmup_days,
     warmup_ramp,
     default_daily_cap,
+    bounce_pause_percent,
+    bounce_min_sample,
+    bounce_window_days,
   };
 }
 
@@ -206,6 +243,24 @@ const updateSendingPolicySchema = z
     warmup_days: z.number().int().min(WARMUP_DAYS_MIN).max(WARMUP_DAYS_MAX).optional(),
     warmup_ramp: z.array(rampStepSchema).min(1).max(13).optional(),
     default_daily_cap: z.number().int().min(DAILY_CAP_MIN).max(DAILY_CAP_MAX).optional(),
+    bounce_pause_percent: z
+      .number()
+      .finite()
+      .min(BOUNCE_PAUSE_PERCENT_MIN)
+      .max(BOUNCE_PAUSE_PERCENT_MAX)
+      .optional(),
+    bounce_min_sample: z
+      .number()
+      .int()
+      .min(BOUNCE_MIN_SAMPLE_MIN)
+      .max(BOUNCE_MIN_SAMPLE_MAX)
+      .optional(),
+    bounce_window_days: z
+      .number()
+      .int()
+      .min(BOUNCE_WINDOW_DAYS_MIN)
+      .max(BOUNCE_WINDOW_DAYS_MAX)
+      .optional(),
   })
   .strict();
 
@@ -255,6 +310,9 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
           ? input.warmup_ramp.map((s) => ({ week: s.week, cap: s.cap }))
           : current.warmup_ramp,
         default_daily_cap: input.default_daily_cap ?? current.default_daily_cap,
+        bounce_pause_percent: input.bounce_pause_percent ?? current.bounce_pause_percent,
+        bounce_min_sample: input.bounce_min_sample ?? current.bounce_min_sample,
+        bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
       };
       db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
         SENDING_POLICY_KEY,
@@ -265,7 +323,7 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         null,
         req.user.name,
         'settings.sending_updated',
-        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}.`,
+        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}.`,
       );
       return next;
     })();

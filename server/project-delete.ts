@@ -242,9 +242,9 @@ export function installProjectDeletion(
       db.prepare(
         'UPDATE email_deliveries SET message_id=NULL,mailbox_id=NULL,lead_id=0,project_id=0 WHERE project_id=?',
       ).run(id);
-      db.prepare('UPDATE email_bounces SET project_id=NULL,lead_id=NULL WHERE project_id=?').run(
-        id,
-      );
+      db.prepare(
+        'UPDATE email_bounces SET project_id=NULL,lead_id=NULL,mailbox_id=NULL WHERE project_id=? OR mailbox_id IN (SELECT id FROM mailboxes WHERE project_id=?)',
+      ).run(id, id);
 
       // 2. Collect every row that goes, by table and rowid.
       db.exec(`CREATE TEMP TABLE IF NOT EXISTS doomed_rows (

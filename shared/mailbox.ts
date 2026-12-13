@@ -25,6 +25,28 @@ export interface MailboxIncomingPublic {
   last_error: string;
   shared_with: string[];
 }
+export type DnsState = 'pass' | 'fail' | 'unknown';
+export interface MailboxDnsPublic {
+  spf: DnsState;
+  dkim: DnsState;
+  dmarc: DnsState;
+  dmarc_policy: string;
+  dkim_selector: string;
+  checked_at: string;
+}
+export interface MailboxBouncePublic {
+  sent: number;
+  bounced: number;
+  rate_percent: number;
+  window_days: number;
+  min_sample: number;
+  enough_sample: boolean;
+}
+export interface MailboxPausedPublic {
+  at: string;
+  reason: string;
+  detail: string;
+}
 export interface MailboxPublic {
   id: number;
   project_id: number;
@@ -50,6 +72,9 @@ export interface MailboxPublic {
   sent_today: number;
   warmup_started_on: string | null;
   warmup: MailboxWarmup;
+  dns: MailboxDnsPublic;
+  bounce: MailboxBouncePublic;
+  paused: MailboxPausedPublic | null;
   warning?: string;
   incoming: MailboxIncomingPublic;
   revision: number;

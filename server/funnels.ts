@@ -1697,7 +1697,9 @@ export function createFunnels(options: {
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.next_send_at<=?
             AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
               AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''
-              AND NOT (m.imap_enabled=1 AND m.imap_last_error<>''))`,
+              AND NOT (m.imap_enabled=1 AND m.imap_last_error<>'')
+              AND m.paused_at IS NULL
+              AND m.spf_status<>'fail' AND m.dkim_status<>'fail' AND m.dmarc_status<>'fail')`,
           )
           .all(time) as Array<{ project_id: number }>;
         const ready = due

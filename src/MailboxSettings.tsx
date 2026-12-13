@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Mail, Power, Send, Trash2, Users } from 'lucide-react';
+import { Check, Mail, Power, Send, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import type { Brand } from '../shared/brands';
-import type { MailboxPublic } from '../shared/mailbox';
+import type { DnsState, MailboxDnsPublic, MailboxPublic } from '../shared/mailbox';
 import { sendingGaps } from '../shared/mailbox-status';
 import {
   DAILY_CAP_MAX,
@@ -39,6 +39,7 @@ interface MailboxFormState {
   copy_to: string;
   signature: string;
   daily_cap: number;
+  dkim_selector: string;
   has_password: boolean;
   configured: boolean;
   revision: number;
@@ -60,6 +61,7 @@ function emptyForm(defaultBrandId: number, defaultDailyCap: number): MailboxForm
     copy_to: '',
     signature: '',
     daily_cap: defaultDailyCap,
+    dkim_selector: '',
     has_password: false,
     configured: false,
     revision: 0,
@@ -81,11 +83,32 @@ function fromMailbox(mb: MailboxPublic): MailboxFormState {
     copy_to: mb.copy_to,
     signature: mb.signature,
     daily_cap: mb.daily_cap,
+    dkim_selector: mb.dns.dkim_selector,
     has_password: mb.has_password,
     configured: mb.configured,
     revision: mb.revision,
     warning: mb.warning,
   };
+}
+
+function dnsRowBadge(state: DnsState) {
+  if (state === 'pass') {
+    return (
+      <span className="dns-pill is-ok">
+        <Check size={12} />
+        Passed
+      </span>
+    );
+  }
+  if (state === 'fail') {
+    return (
+      <span className="dns-pill is-bad">
+        <X size={12} />
+        Not found
+      </span>
+    );
+  }
+  return <span className="dns-pill is-unknown">Could not check</span>;
 }
 
 /**
@@ -116,6 +139,7 @@ export function MailboxSettings({
   const [password, setPassword] = useState('');
   const [clearPassword, setClearPassword] = useState(false);
   const [test, setTest] = useState('');
+  const [dnsCheck, setDnsCheck] = useState<MailboxDnsPublic | null>(null);
   const [sharedWith, setSharedWith] = useState<string[]>([]);
   const [incomingRefresh, setIncomingRefresh] = useState(0);
   const [busy, setBusy] = useState('');
@@ -132,6 +156,7 @@ export function MailboxSettings({
     if (found) {
       setStored(found);
       setForm(fromMailbox(found));
+      setDnsCheck(found.dns.checked_at ? found.dns : null);
       setSharedWith(found.incoming.shared_with);
     }
   }
@@ -159,6 +184,7 @@ export function MailboxSettings({
             setStored(found);
             setForm(fromMailbox(found));
             setWarmupMode(found.warmup_started_on ? 'keep' : 'warmed');
+            setDnsCheck(found.dns.checked_at ? found.dns : null);
             setSharedWith(found.incoming.shared_with);
           } else {
             setError('Mailbox not found.');
@@ -167,6 +193,7 @@ export function MailboxSettings({
           setStored(null);
           setForm(emptyForm(brandList[0]?.id ?? 1, sendingPolicy.default_daily_cap));
           setWarmupMode('today');
+          setDnsCheck(null);
           setSharedWith([]);
         }
       })
@@ -197,6 +224,42 @@ export function MailboxSettings({
       setIncomingRefresh((n) => n + 1);
       onSaved?.(saved);
       notify(saved.active ? 'Mailbox switched on.' : 'Mailbox switched off.');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function checkDns() {
+    if (!form) return;
+    setBusy('dns');
+    setError('');
+    try {
+      let result: MailboxDnsPublic;
+      if (isEditing && activeMailboxId !== null) {
+        result = await api<MailboxDnsPublic>(
+          `/projects/${project.id}/mailboxes/${activeMailboxId}/check-dns`,
+          {
+            method: 'POST',
+            body: json({ dkim_selector: form.dkim_selector }),
+          },
+        );
+        await reloadMailbox(activeMailboxId);
+        onSaved?.();
+      } else {
+        result = await api<MailboxDnsPublic>(`/projects/${project.id}/mailboxes/check-dns`, {
+          method: 'POST',
+          body: json({
+            from_email: form.from_email,
+            dkim_selector: form.dkim_selector,
+          }),
+        });
+      }
+      setDnsCheck(result);
+      if (result.dkim_selector && !form.dkim_selector.trim()) {
+        setForm((cur) => (cur ? { ...cur, dkim_selector: result.dkim_selector } : cur));
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -283,6 +346,7 @@ export function MailboxSettings({
                         copy_to: form.copy_to,
                         signature: form.signature,
                         daily_cap: form.daily_cap,
+                        dkim_selector: form.dkim_selector,
                         ...warmupPayload,
                       }),
                     },
@@ -305,6 +369,7 @@ export function MailboxSettings({
                       copy_to: form.copy_to,
                       signature: form.signature,
                       daily_cap: form.daily_cap,
+                      dkim_selector: form.dkim_selector,
                       ...warmupPayload,
                     }),
                   });
@@ -312,6 +377,7 @@ export function MailboxSettings({
                 }
                 setStored(saved);
                 setForm(fromMailbox(saved));
+                setDnsCheck(saved.dns.checked_at ? saved.dns : null);
                 setWarmupMode(saved.warmup_started_on ? 'keep' : 'warmed');
                 setPassword('');
                 setClearPassword(false);
@@ -510,6 +576,71 @@ export function MailboxSettings({
                 <span>Already warmed outside the app</span>
               </label>
             </fieldset>
+            <label>
+              DKIM selector
+              <input
+                value={form.dkim_selector}
+                onChange={(e) => setForm({ ...form, dkim_selector: e.target.value })}
+                maxLength={63}
+                placeholder="google"
+              />
+              <small>
+                Your email provider gives you this. Leave empty and we will try the common ones.
+              </small>
+            </label>
+            <div className="dns-check-box">
+              <div className="dns-check-head">
+                <strong>Domain DNS</strong>
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={!!busy || !form.from_email.trim()}
+                  onClick={() => void checkDns()}
+                >
+                  {busy === 'dns' ? (
+                    <Spinner text="Checking…" />
+                  ) : (
+                    <>
+                      <ShieldCheck size={14} />
+                      Check domain DNS
+                    </>
+                  )}
+                </button>
+              </div>
+              {dnsCheck && (
+                <div className="dns-check-rows">
+                  <div className="dns-check-row">
+                    <span>SPF record</span>
+                    {dnsRowBadge(dnsCheck.spf)}
+                  </div>
+                  <div className="dns-check-row">
+                    <span>DKIM signing key</span>
+                    <div className="dns-check-row-meta">
+                      {dnsCheck.dkim === 'unknown' && !dnsCheck.dkim_selector && (
+                        <small className="muted">Enter your DKIM selector</small>
+                      )}
+                      {dnsRowBadge(dnsCheck.dkim)}
+                    </div>
+                  </div>
+                  <div className="dns-check-row">
+                    <span>DMARC policy</span>
+                    <div className="dns-check-row-meta">
+                      {dnsCheck.dmarc === 'pass' && dnsCheck.dmarc_policy === 'none' && (
+                        <small className="muted">Monitoring only</small>
+                      )}
+                      {dnsRowBadge(dnsCheck.dmarc)}
+                    </div>
+                  </div>
+                  {(dnsCheck.spf === 'fail' ||
+                    dnsCheck.dkim === 'fail' ||
+                    dnsCheck.dmarc === 'fail') && (
+                    <small className="dns-pill-note is-bad">
+                      Fix the record at your domain host, then check again.
+                    </small>
+                  )}
+                </div>
+              )}
+            </div>
             <label>
               Signature
               <textarea

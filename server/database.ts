@@ -9,6 +9,7 @@ import { installOutreachSchema } from './outreach-schema';
 import { installWorkspaceSchema } from './workspace-schema';
 import {
   adoptWorkspaceMailbox,
+  backfillBounceMailboxes,
   installMailboxesSchema,
   installMailboxSchema,
   migrateToMailboxes,
@@ -224,6 +225,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     preserveLegacyResearch(db, legacyPath);
     adoptWorkspaceMailbox(db);
     migrateToMailboxes(db, dataDir);
+    backfillBounceMailboxes(db);
     return { db, secrets };
   } catch (error) {
     if (db.open) db.close();
