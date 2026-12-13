@@ -3,7 +3,20 @@
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
 Updated after every merge. Last update: 13 Dec 2026.
 
-> **Who is orchestrating now: Claude (resumed 13 Dec 2026).** Codex: do not start or merge tasks while this line says Claude. When Claude stops near its usage limit it changes this line to "Codex" and updates the handoff below.
+> **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
+
+## Latest handoff (13 Dec 2026, read this before the older section below)
+
+- **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.12 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
+- **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
+- **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Jenkins `imt-sandbox` build 5 was deploying when Claude stopped. Check https://imt.sb.zengineeringapp.com/api/health shows sha 962e5f8; if the GitHub action did not trigger Jenkins, start job `imt-sandbox` by hand.
+- **In flight:**
+  - **1.13 DNA restarted** in `SinterIQ-p1-t13b` (branch `feat/imt-v2-p1-t13b`, from current phase-1). The old attempt (`SinterIQ-p1-t13`, old base) hung; its draft is copied into `.dna-draft/`. When agy finishes: review (security points in the older section) and merge into phase-1, then into phase-2. Delete the old `SinterIQ-p1-t13` worktree after.
+  - **5.2 batch approval** in `SinterIQ-p5-t02` (merges into phase-2). Makes publish Manager-only (D13).
+  - **3.6 scorecard** in `SinterIQ-p3-t06`: agy hung; its work is UNCOMMITTED in the worktree (scorecard server/UI + tests/scorecard.test.ts). Run `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/scorecard.test.ts` in the foreground; if it passes and review is fine, commit there and merge into phase-2; otherwise re-run agy with a "finish 3.6" brief.
+- **agy hang:** agy sometimes starts tests as a background job and then waits forever. Every brief must say: "Run every test command in the FOREGROUND and wait for it to finish. Never start tests as a background job." If a build's log stops moving for over an hour and its CPU stays flat, stop the agy process and finish or restart the task.
+- **Next after that:** 2.9 guide books (from the sandbox build), then cleanup worktrees in sandbox (`bash docs/plans/imt-v2/cleanup-worktrees.sh <ids>`), 1.14 → 1.16 → 1.17 → 1.15, 3.4/3.5 after DNA, 5.3. 4.1 waits for the user's D15 decision (dna-brand-plan.md).
+- **User items:** revoke the Jenkins API token pasted in chat; fix the production `dockerhub-yasin` credential; sandbox needs an AI key and published training for step 3 tests.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
