@@ -89,16 +89,18 @@ read `REPORT.md`, review, then merge:
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
 | 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
-| 2.3 Sending health | building | p2-t03 | |
-| 2.5 Contact rhythm | building | p2-t05 | |
-| 2.6, 2.7 | to do | — | next free slots (2.6 after 2.5: same send code) |
-| 2.8 Inbox for owners | to do | — | last in Phase 2 |
+| 2.3 Sending health | merged into phase-2 | p2-t03 | |
+| 2.5 Contact rhythm | merged into phase-2 | p2-t05 | 4 steps, call tasks never send |
+| 2.6 First-email guards | building | p2-t06 | |
+| 2.7 Daily target per BDA | merged into phase-2 | p2-t07 | counts by sent_by_account_id |
+| 2.8 Inbox for owners | building | p2-t08 | |
 | 3.1 Campaigns | merged into phase-2 | p3-t01 | |
-| 3.2 Public campaign form | building | p3-t02 | security-critical |
+| 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
+| 3.3 They came to us priority | building | p3-t03 | |
 | 3.6 Weekly scorecard | building | p3-t06 | |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` after "merge: IMT v2 task 1.12" (686 tests pass). Phase 2 head: `feat/imt-v2-phase-2` after "merge: IMT v2 task 2.2" (Phase 1 up to 1.11 + 2.1, 2.2, 2.4, 3.1, 4.5). Sandbox: Phase 1 up to 1.11 (build 4).
+Phase 1 merged head: `feat/imt-v2-phase-1` after 1.12 + interim test guide (686 tests). Phase 2 head: `feat/imt-v2-phase-2` after 2.7 (Phase 1 up to 1.11 + 2.1–2.5, 2.7, 3.1, 3.2, 4.5; 779 tests). Sandbox: Phase 1 up to 1.11 (build 4). Interim test guide: docs/guides/phase-1/test-guide-interim.md.
 
 ## Sandbox
 
