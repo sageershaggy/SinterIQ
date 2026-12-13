@@ -5,9 +5,11 @@ import {
   type CaptureProject,
   type CaptureResult,
   type ContactCaptureFields,
+  type DnaCompanyMatch,
   type DuplicateLeadInfo,
 } from './extensionCaptureForm';
 import type { CapturedPost } from '../shared/extension-capture';
+import { isPersonProfileUrl, profileSiteInfo } from '../shared/dna';
 import { sourceFromUrl } from '../shared/signals';
 import { api, json } from './api';
 import { Alert, Brand, Spinner } from './ui';
@@ -26,6 +28,7 @@ const SIGNAL_BOARD_SOURCES = new Set([
 
 function defaultModeForUrl(url: string): CaptureMode {
   if (/linkedin\.com\/in\//i.test(url)) return 'contact';
+  if (profileSiteInfo(url) && !isPersonProfileUrl(url)) return 'dna';
   return SIGNAL_BOARD_SOURCES.has(sourceFromUrl(url)) ? 'signal' : 'lead';
 }
 
@@ -128,6 +131,12 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
   });
   const [duplicateLead, setDuplicateLead] = useState<DuplicateLeadInfo | null>(null);
   const [checkingDup, setCheckingDup] = useState(false);
+  const [dnaMatch, setDnaMatch] = useState<DnaCompanyMatch | null>(null);
+  const [dnaMatching, setDnaMatching] = useState(false);
+  const [dnaSelectedLead, setDnaSelectedLead] = useState<DnaCompanyMatch | null>(null);
+  const [dnaSearchQuery, setDnaSearchQuery] = useState('');
+  const [dnaSearchResults, setDnaSearchResults] = useState<DnaCompanyMatch[]>([]);
+  const [dnaSearching, setDnaSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -207,6 +216,66 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     };
   }, [mode, projectId, companyName, companyWebsite, contact.companyName, contact.companyWebsite]);
 
+  // Auto-match existing company for "Save to company DNA" by website domain or stored LinkedIn URL.
+  useEffect(() => {
+    if (mode !== 'dna' || !projectId || !post) {
+      setDnaMatch(null);
+      setDnaMatching(false);
+      return;
+    }
+    let active = true;
+    setDnaMatching(true);
+    setDnaSelectedLead(null);
+    setDnaSearchQuery('');
+    setDnaSearchResults([]);
+    const qs = new URLSearchParams({ url: post.url });
+    api<{ lead: DnaCompanyMatch | null }>(`/projects/${projectId}/dna/match?${qs}`)
+      .then((res) => {
+        if (!active) return;
+        setDnaMatch(res.lead);
+        setDnaSelectedLead(res.lead);
+      })
+      .catch(() => {
+        if (!active) return;
+        setDnaMatch(null);
+        setDnaSelectedLead(null);
+      })
+      .finally(() => {
+        if (active) setDnaMatching(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, projectId, post]);
+
+  // Company search fallback when nothing auto-matched for DNA capture.
+  useEffect(() => {
+    if (mode !== 'dna' || !projectId || dnaSelectedLead || !dnaSearchQuery.trim()) {
+      setDnaSearchResults([]);
+      setDnaSearching(false);
+      return;
+    }
+    let active = true;
+    setDnaSearching(true);
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ q: dnaSearchQuery.trim(), limit: '10' });
+      api<{ leads: DnaCompanyMatch[] }>(`/projects/${projectId}/leads?${qs}`)
+        .then((res) => {
+          if (active) setDnaSearchResults(res.leads ?? []);
+        })
+        .catch(() => {
+          if (active) setDnaSearchResults([]);
+        })
+        .finally(() => {
+          if (active) setDnaSearching(false);
+        });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [mode, projectId, dnaSelectedLead, dnaSearchQuery]);
+
   function handleProjectChange(nextId: string) {
     setProjectId(nextId);
     const num = Number(nextId);
@@ -230,6 +299,38 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
       setPost(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The post could not be saved. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveDna(data: { url: string; title: string; text: string }) {
+    if (busy || !dnaSelectedLead) return;
+    const project = projects.find(({ id }) => String(id) === projectId);
+    if (!project) return;
+    storeProjectId(project.id);
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api<{ duplicate?: boolean }>(
+        `/projects/${project.id}/leads/${dnaSelectedLead.id}/dna/capture`,
+        {
+          method: 'POST',
+          headers: { 'X-Innovista-Capture': 'chrome' },
+          body: json(data),
+        },
+      );
+      setResult({
+        kind: 'dna',
+        project,
+        duplicate: saved.duplicate === true,
+        leadId: dnaSelectedLead.id,
+      });
+      setPost(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'The page could not be saved to company DNA.',
+      );
     } finally {
       setBusy(false);
     }
@@ -341,11 +442,13 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
       <Brand />
       <section className="panel">
         <h1>
-          {mode === 'lead'
-            ? 'Save company as lead'
-            : mode === 'contact'
-              ? 'Save decision-maker contact'
-              : 'Review captured post'}
+          {mode === 'dna'
+            ? 'Save to company DNA'
+            : mode === 'lead'
+              ? 'Save company as lead'
+              : mode === 'contact'
+                ? 'Save decision-maker contact'
+                : 'Review captured post'}
         </h1>
         {error && <Alert>{error}</Alert>}
         {loading ? (
@@ -375,11 +478,20 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
             onCompanyWebsiteChange={setCompanyWebsite}
             duplicateLead={duplicateLead}
             checkingDup={checkingDup}
+            dnaMatch={dnaMatch}
+            dnaMatching={dnaMatching}
+            dnaSelectedLead={dnaSelectedLead}
+            dnaSearchQuery={dnaSearchQuery}
+            dnaSearchResults={dnaSearchResults}
+            dnaSearching={dnaSearching}
+            onDnaSearchChange={setDnaSearchQuery}
+            onDnaSelectLead={setDnaSelectedLead}
             contact={contact}
             onContactChange={(patch) => setContact((prev) => ({ ...prev, ...patch }))}
             result={result}
             busy={busy}
             onSaveSignal={saveSignal}
+            onSaveDna={saveDna}
             onSaveLead={saveLead}
             onSaveContact={saveContact}
           />

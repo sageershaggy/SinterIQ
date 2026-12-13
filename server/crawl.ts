@@ -1,4 +1,7 @@
+import zlib from 'node:zlib';
 import type { WebsitePage } from './network';
+import type { DB } from './database';
+import { siteHealthMeasurements } from './site-health';
 import { crawlCategories, type CrawlCategory, type PageRead } from '../shared/research';
 
 /**
@@ -76,6 +79,222 @@ export function categorize(url: string): CrawlCategory | 'other' {
 }
 
 /**
+ * Parses a robots.txt body (RFC 9309 subset) and returns an allow predicate for URLs on that site.
+ * Matches a group naming `userAgent` (default InnovistaResearchAI) first, falling back to `*`.
+ * Longest matching path rule wins; ties go to Allow.
+ */
+export function parseRobotsTxt(
+  text: string,
+  userAgent = 'InnovistaResearchAI',
+): (url: string) => boolean {
+  interface Rule {
+    allow: boolean;
+    pattern: string;
+    length: number;
+  }
+  const agentToken = userAgent.toLowerCase().split('/')[0];
+  const specific: Rule[] = [];
+  const wildcard: Rule[] = [];
+
+  let activeAgents: string[] = [];
+  let seenRuleInGroup = false;
+
+  const lines = text.split(/\r?\n/).slice(0, 2000);
+  for (const rawLine of lines) {
+    const clean = rawLine.replace(/#.*$/, '').trim();
+    if (!clean) continue;
+    const colon = clean.indexOf(':');
+    if (colon <= 0) continue;
+    const field = clean.slice(0, colon).trim().toLowerCase();
+    const value = clean.slice(colon + 1).trim();
+
+    if (field === 'user-agent') {
+      if (seenRuleInGroup) {
+        activeAgents = [];
+        seenRuleInGroup = false;
+      }
+      if (value) activeAgents.push(value.toLowerCase());
+      continue;
+    }
+
+    if (field !== 'allow' && field !== 'disallow') continue;
+    seenRuleInGroup = true;
+    if (!activeAgents.length) continue;
+    if (!value) continue;
+
+    const rule: Rule = {
+      allow: field === 'allow',
+      pattern: value.slice(0, 500),
+      length: value.length,
+    };
+    const matchesSpecific = activeAgents.some(
+      (a) => a !== '*' && (agentToken.startsWith(a) || a.startsWith(agentToken)),
+    );
+    const matchesWildcard = activeAgents.includes('*');
+    if (matchesSpecific && specific.length < 500) specific.push(rule);
+    if (matchesWildcard && wildcard.length < 500) wildcard.push(rule);
+  }
+
+  const rules = specific.length ? specific : wildcard;
+  if (!rules.length) return () => true;
+
+  const matchesRule = (target: string, pattern: string): boolean => {
+    const collapsed = pattern.replace(/\*+/g, '*');
+    const anchoredEnd = collapsed.endsWith('$');
+    const body = anchoredEnd ? collapsed.slice(0, -1) : collapsed;
+    if (!body.includes('*')) {
+      return anchoredEnd ? target === body : target.startsWith(body);
+    }
+    const parts = body.split('*');
+    let pos = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      if (i === 0) {
+        if (!target.startsWith(part)) return false;
+        pos = part.length;
+      } else {
+        const idx = target.indexOf(part, pos);
+        if (idx < 0) return false;
+        pos = idx + part.length;
+      }
+    }
+    return anchoredEnd ? pos === target.length || body.endsWith('*') : true;
+  };
+
+  return (rawUrl: string) => {
+    let target: string;
+    try {
+      const parsed = new URL(rawUrl);
+      target = parsed.pathname + parsed.search;
+    } catch {
+      return false;
+    }
+    let best: Rule | null = null;
+    for (const rule of rules) {
+      if (!matchesRule(target, rule.pattern)) continue;
+      if (
+        !best ||
+        rule.length > best.length ||
+        (rule.length === best.length && rule.allow && !best.allow)
+      ) {
+        best = rule;
+      }
+    }
+    return best ? best.allow : true;
+  };
+}
+
+export interface ReuseStoredPagesOptions {
+  db: DB;
+  projectId: number;
+  leadId: number;
+  /** Reuse stored website pages fetched within this many days (default 7). */
+  maxAgeDays?: number;
+  /** Measure website health from stored gzipped HTML on the home page when available. */
+  measureHealth?: boolean;
+}
+
+export function loadFreshStoredPages(
+  startUrl: string,
+  opts: ReuseStoredPagesOptions,
+  limit = crawlLimit,
+  ensure: CrawlCategory[] = [],
+): CrawledPage[] {
+  const site = hostOf(startUrl);
+  if (!site) return [];
+  const maxAgeDays = opts.maxAgeDays ?? 7;
+  const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+  const rows = opts.db
+    .prepare(
+      `SELECT url, title, page_kind, html_gz, text, http_status
+       FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND kind = 'website'
+         AND superseded_at IS NULL AND fetched_at >= ?
+       ORDER BY id ASC`,
+    )
+    .all(opts.projectId, opts.leadId, cutoff) as Array<{
+    url: string;
+    title: string;
+    page_kind: string;
+    html_gz: Buffer | null;
+    text: string;
+    http_status: number | null;
+  }>;
+  const matching = rows.filter((row) => hostOf(row.url) === site && row.text.trim().length > 0);
+  if (!matching.length) return [];
+
+  const startKey = pageKey(startUrl);
+  const rank = (category: string) => {
+    if (category === 'home') return -1;
+    const index = crawlCategories.indexOf(category as CrawlCategory);
+    return index < 0 ? crawlCategories.length : index;
+  };
+  const categorized = matching.map((row) => {
+    const isHome = row.page_kind === 'home' || pageKey(row.url) === startKey;
+    const category: CrawledPage['category'] = isHome
+      ? 'home'
+      : crawlCategories.includes(row.page_kind as CrawlCategory)
+        ? (row.page_kind as CrawlCategory)
+        : categorize(row.url);
+    return { row, category };
+  });
+  categorized.sort((a, b) => rank(a.category) - rank(b.category));
+
+  const homes = categorized.filter((item) => item.category === 'home');
+  const rest = categorized.filter((item) => item.category !== 'home');
+  const first: typeof rest = [];
+  const more: typeof rest = [];
+  const covered = new Set<string>();
+  for (const item of rest) {
+    if (item.category !== 'other' && !covered.has(item.category)) {
+      covered.add(item.category);
+      first.push(item);
+    } else {
+      more.push(item);
+    }
+  }
+  const subPlan = [...first, ...more].slice(0, Math.max(0, limit));
+  for (const category of ensure) {
+    if (!subPlan.length || subPlan.some((item) => item.category === category)) continue;
+    const kept = first.find((item) => item.category === category);
+    if (kept) subPlan[subPlan.length - 1] = kept;
+  }
+  const chosen = [...homes.slice(0, 1), ...subPlan];
+  if (!chosen.length) chosen.push(categorized[0]);
+
+  const pages: CrawledPage[] = [];
+  const maxPages = Math.max(1, 1 + limit);
+  for (const { row, category } of chosen) {
+    if (pages.length >= maxPages) break;
+    if (pages.some((known) => known.page.content === row.text)) continue;
+    let health: WebsitePage['health'];
+    if (opts.measureHealth && category === 'home' && row.html_gz) {
+      try {
+        const html = zlib.gunzipSync(row.html_gz).toString('utf8');
+        health = siteHealthMeasurements(html, row.url, Buffer.byteLength(html), 0, row.text);
+      } catch {
+        // ignore corrupted gzip
+      }
+    }
+    pages.push({
+      category,
+      page: {
+        url: row.url,
+        content: row.text,
+        truncated: false,
+        title: row.title || undefined,
+        status: row.http_status ?? undefined,
+        links: [],
+        contact_links: [],
+        ...(health ? { health } : {}),
+      },
+    });
+  }
+  return pages;
+}
+
+/**
  * The same-site pages to read after the home page, in reading order: one per category in
  * priority order, then second pages of a category, then links of no known category (a test or
  * an unusual site may offer only those). `ensure` keeps a category in the plan even past the
@@ -83,7 +302,7 @@ export function categorize(url: string): CrawlCategory | 'other' {
  */
 export function crawlPlan(
   home: Pick<WebsitePage, 'url' | 'links' | 'contact_links'>,
-  options: { limit?: number; ensure?: CrawlCategory[] } = {},
+  options: { limit?: number; ensure?: CrawlCategory[]; isAllowed?: (url: string) => boolean } = {},
 ): PageRead[] {
   const limit = options.limit ?? crawlLimit;
   const site = hostOf(home.url);
@@ -91,6 +310,7 @@ export function crawlPlan(
   const candidates: PageRead[] = [];
   for (const url of [...(home.links || []), ...(home.contact_links || [])]) {
     if (!url || hostOf(url) !== site || notAPage.test(url.split(/[?#]/)[0])) continue;
+    if (options.isAllowed && !options.isAllowed(url)) continue;
     const key = pageKey(url);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -149,21 +369,51 @@ async function readAll<T>(items: T[], read: (item: T) => Promise<void>) {
 export async function readSite(
   start: string | WebsitePage,
   fetchPage: (url: string) => Promise<WebsitePage>,
-  options: { limit?: number; ensure?: CrawlCategory[] } = {},
+  options: {
+    limit?: number;
+    ensure?: CrawlCategory[];
+    isAllowed?: (url: string) => boolean;
+    /** Optional reuse of stored DNA website pages younger than 7 days (default off). */
+    reuseStored?: ReuseStoredPagesOptions;
+  } = {},
 ): Promise<SiteReading> {
   const reading: SiteReading = { pages: [], failures: [], notes: [] };
+  const startUrl = typeof start === 'string' ? start : start.url;
+  if (options.reuseStored) {
+    const stored = loadFreshStoredPages(
+      startUrl,
+      options.reuseStored,
+      options.limit ?? crawlLimit,
+      options.ensure ?? [],
+    );
+    if (stored.length) {
+      reading.pages.push(...stored);
+      return reading;
+    }
+  }
   let home: WebsitePage;
-  if (typeof start === 'string')
+  if (typeof start === 'string') {
+    if (options.isAllowed && !options.isAllowed(start)) {
+      reading.notes.push(start + ' is disallowed by robots.txt, so it was not read.');
+      return reading;
+    }
     try {
       home = await fetchPage(start);
     } catch {
       reading.failures.push(start);
       return reading;
     }
-  else home = start;
+  } else home = start;
   reading.pages.push({ page: home, category: 'home' });
-  const plan = crawlPlan(home, options);
   const site = hostOf(home.url);
+  if (options.isAllowed) {
+    for (const url of [...(home.links || []), ...(home.contact_links || [])]) {
+      if (url && hostOf(url) === site && !options.isAllowed(url)) {
+        reading.notes.push(url + ' is disallowed by robots.txt, so it was not read.');
+      }
+    }
+  }
+  const plan = crawlPlan(home, options);
   const results: Array<CrawledPage | null> = plan.map(() => null);
   await readAll(
     plan.map((item, index) => ({ ...item, index })),
@@ -172,6 +422,10 @@ export async function readSite(
         const page = await fetchPage(item.url);
         if (hostOf(page.url) !== site) {
           reading.notes.push(item.url + ' redirected off the company site, so it was not read.');
+          return;
+        }
+        if (options.isAllowed && !options.isAllowed(page.url)) {
+          reading.notes.push(page.url + ' is disallowed by robots.txt, so it was not read.');
           return;
         }
         results[item.index] = { page, category: item.category as CrawlCategory | 'other' };

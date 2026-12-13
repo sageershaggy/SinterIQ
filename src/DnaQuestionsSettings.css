@@ -1,0 +1,108 @@
+.dna-q-counter {
+  font-size: 12px;
+}
+
+.dna-q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.dna-q-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: border-color 120ms ease, opacity 120ms ease;
+}
+
+.dna-q-card.is-inactive {
+  opacity: 0.72;
+  background: var(--surface-subtle);
+}
+
+.dna-q-card.is-drag-over {
+  border-color: var(--accent);
+}
+
+.dna-q-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dna-q-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dna-q-grip {
+  display: inline-flex;
+  color: var(--muted);
+  cursor: grab;
+}
+
+.dna-q-pos {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.dna-q-order {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dna-q-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dna-q-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.dna-q-scope {
+  max-width: 260px;
+}
+
+.dna-q-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.dna-q-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dna-q-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
