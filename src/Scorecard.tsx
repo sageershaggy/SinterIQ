@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Target } from 'lucide-react';
+import { revenueDealsUrl, type RevenueDealsResponse } from '../shared/revenue';
 import {
   DEFAULT_SCORECARD_TARGETS,
   type ScorecardBy,
@@ -11,14 +12,23 @@ import type { Role } from '../shared/roles';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
 import {
+  RevenueDealsDrawerView,
   ScorecardStrip,
   ScorecardTable,
   ScorecardTodayLineView,
   scorecardQueryUrl,
+  type RevenueDrawerRequest,
 } from './ScorecardView';
 import './Scorecard.css';
 
-export { ScorecardStrip, ScorecardTable, ScorecardTodayLineView, scorecardQueryUrl };
+export {
+  RevenueDealsDrawerView,
+  ScorecardStrip,
+  ScorecardTable,
+  ScorecardTodayLineView,
+  scorecardQueryUrl,
+  type RevenueDrawerRequest,
+};
 
 export function ProjectScorecard({
   projectId,
@@ -38,10 +48,23 @@ export function ProjectScorecard({
   const [data, setData] = useState<ScorecardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [drawerReq, setDrawerReq] = useState<RevenueDrawerRequest | null>(null);
+  const [drawerData, setDrawerData] = useState<RevenueDealsResponse | null>(null);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [drawerError, setDrawerError] = useState('');
+
+  const canSeeRevenue = userRole === 'admin' || userRole === 'sales';
+  const showRevenue = canSeeRevenue && Boolean(data?.month);
 
   useEffect(() => {
     if (initialOpen) setOpen(true);
   }, [initialOpen]);
+
+  useEffect(() => {
+    setDrawerReq(null);
+    setDrawerData(null);
+    setDrawerError('');
+  }, [projectId, canSeeRevenue]);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,14 +87,57 @@ export function ProjectScorecard({
     };
   }, [projectId, by, refresh]);
 
+  useEffect(() => {
+    if (!drawerReq || !canSeeRevenue) return;
+    let cancelled = false;
+    setDrawerLoading(true);
+    setDrawerError('');
+    setDrawerData(null);
+    api<RevenueDealsResponse>(
+      revenueDealsUrl(projectId, drawerReq.from, drawerReq.to, drawerReq.outcome, data?.tz),
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setDrawerData(res);
+          setDrawerError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setDrawerError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setDrawerLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, drawerReq, canSeeRevenue, data?.tz]);
+
+  useEffect(() => {
+    if (!drawerReq) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerReq(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerReq]);
+
+  const handleOpenDeals = canSeeRevenue
+    ? (req: RevenueDrawerRequest) => setDrawerReq(req)
+    : undefined;
+
   return (
     <div className="scorecard-wrap">
       {error && <Alert>{error}</Alert>}
       <ScorecardStrip
         week={data?.weeks[0]}
         targets={data?.targets ?? DEFAULT_SCORECARD_TARGETS}
+        month={showRevenue ? data?.month : undefined}
+        recurringNow={showRevenue ? data?.recurring_now : undefined}
+        showRevenue={showRevenue}
         open={open}
         onToggle={() => setOpen((prev) => !prev)}
+        onOpenDeals={handleOpenDeals}
       />
       {open &&
         (loading && !data ? (
@@ -84,10 +150,25 @@ export function ProjectScorecard({
             by={by}
             onChangeBy={setBy}
             isAdmin={userRole === 'admin'}
+            showRevenue={showRevenue}
+            onOpenDeals={handleOpenDeals}
             onEditTargets={onEditTargets}
             onClose={() => setOpen(false)}
           />
         ) : null)}
+      {drawerReq && canSeeRevenue && (
+        <RevenueDealsDrawerView
+          projectId={projectId}
+          title={drawerReq.title}
+          from={drawerReq.from}
+          to={drawerReq.to}
+          tz={data?.tz ?? 'Asia/Dubai'}
+          loading={drawerLoading}
+          error={drawerError}
+          data={drawerData}
+          onClose={() => setDrawerReq(null)}
+        />
+      )}
     </div>
   );
 }
