@@ -1,16 +1,16 @@
 .brand-chip {
-  --brand-colour: #2f6f4e;
+  --brand-colour: var(--action);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  border-radius: var(--r-tag);
+  background: var(--panel);
   color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -29,10 +29,11 @@
 }
 
 .brand-panel {
-  padding: 16px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 
 .brand-panel-header {
@@ -121,23 +122,23 @@
   gap: 4px;
   padding: 2px 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  border-radius: var(--r-tag);
+  background: var(--panel);
   font-size: 11px;
   font-weight: 600;
-  color: var(--ink-secondary);
+  color: var(--ink-2);
 }
 
 .brand-meta-chip.is-active {
-  border-color: var(--success-border);
-  background: var(--success-bg);
-  color: var(--success);
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
 }
 
 .brand-meta-chip.is-weak {
-  border-color: var(--warn-border, #e7c78e);
-  background: var(--warn-bg, #fdf5e6);
-  color: var(--warn, #9a6700);
+  border-color: transparent;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 
 .brand-fixed-note {

@@ -13,8 +13,9 @@
   gap: 12px;
   padding: 20px 22px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 
 .dna-gate-head h3 {
@@ -135,8 +136,9 @@
   gap: 10px;
   padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
 }
 
 .dna-card-title {
@@ -256,7 +258,7 @@
   z-index: 60;
   display: flex;
   justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.35);
+  background: var(--scrim);
 }
 
 .dna-drawer {
@@ -332,12 +334,12 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
+  border-radius: var(--r-tag);
+  background: var(--panel-2);
   border: 1px solid var(--line);
   font-size: 11px;
   font-weight: 600;
-  color: var(--ink-secondary);
+  color: var(--ink-2);
 }
 
 .dna-source-date {
