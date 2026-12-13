@@ -1,0 +1,74 @@
+Scenario,Observation,Check,Result,HTTP status or count
+sequence,1,Manager session,Pass,201
+sequence,2,Owner BDA session,Pass,200
+sequence,3,Sales session,Pass,200
+sequence,4,Other BDA session,Pass,200
+sequence,5,Only the two follow-up emails have image controls,Pass,
+sequence,6,First message lacks image token,Pass,
+sequence,7,Second message has one image token,Pass,
+sequence,8,Unticking clears token,Pass,
+sequence,9,Saved Day 4 uses an image and a three-day delay,Pass,
+sequence,10,Manager queues the qualified company,Pass,201
+sequence,11,Manager activates over local TLS,Pass,200
+sequence,12,First message has no inline attachment,Pass,
+sequence,13,Follow-up waits until scheduled time,Pass,
+sequence,14,Worker captured image follow-up,Pass,
+sequence,15,One valid full-size PNG,Pass,
+sequence,16,Plain-text part omits token,Pass,
+sequence,17,Sent message ledger records company image as inline,Pass,
+sequence,18,Inline PNG linked by CID,Pass,
+sequence,19,Company image stored once,Pass,
+sequence,20,Mailbox receives using IMAP fixture,Pass,200
+sequence,21,Manager polls fixture inbox,Pass,200
+sequence,22,Both fixture messages ingested,Pass,
+sequence,23,Manager sees reply from matching sender only,Pass,
+sequence,24,Manager sees only permitted matches,Pass,1
+sequence,25,Owner BDA sees reply from matching sender only,Pass,
+sequence,26,Owner BDA sees only permitted matches,Pass,1
+sequence,27,Other BDA sees only permitted matches,Pass,0
+sequence,28,Sales cannot open inbox,Pass,403
+sequence,29,Reply stops third step,Pass,
+sequence,30,BDA marks handled and Manager sees zero waiting,Pass,
+sequence,31,No uncaught browser errors,Pass,0
+missing,1,Manager session,Pass,201
+missing,2,Owner BDA session,Pass,200
+missing,3,Sales session,Pass,200
+missing,4,Other BDA session,Pass,200
+missing,5,Only the two follow-up emails have image controls,Pass,
+missing,6,First message lacks image token,Pass,
+missing,7,Second message has one image token,Pass,
+missing,8,Unticking clears token,Pass,
+missing,9,Saved Day 4 uses an image and a three-day delay,Pass,
+missing,10,Manager queues the qualified company,Pass,201
+missing,11,Manager activates over local TLS,Pass,200
+missing,12,First message has no inline attachment,Pass,
+missing,13,Follow-up waits until scheduled time,Pass,
+missing,14,No verified fact blocks follow-up,Pass,
+missing,15,Blocked follow-up sends nothing,Pass,
+missing,16,No image persisted,Pass,
+missing,17,No uncaught browser errors,Pass,0
+dna,1,Manager session,Pass,201
+dna,2,Owner BDA session,Pass,200
+dna,3,Sales session,Pass,200
+dna,4,Other BDA session,Pass,200
+dna,5,Disabled schedule performs no fetch,Pass,
+dna,6,Manager enables schedule on disposable data,Pass,200
+dna,7,Dubai afternoon skips scheduled work,Pass,
+dna,8,First overnight run stores a baseline,Pass,
+dna,9,Weekly interval blocks early reread,Pass,
+dna,10,Material update stored,Pass,
+dna,11,Owner gets a requalification suggestion,Pass,
+dna,12,No automatic qualification run,Pass,
+dna,13,No automatic qualification job,Pass,
+dna,14,Stage-independent qualification fields untouched,Pass,
+dna,15,Owner BDA material change notice permissions,Pass,
+dna,16,Owner BDA requalify action visibility,Pass,
+dna,17,Manager material change notice permissions,Pass,
+dna,18,Manager requalify action visibility,Pass,
+dna,19,Other BDA material change notice permissions,Pass,
+dna,20,Other BDA requalify action visibility,Pass,
+dna,21,Sales material change notice permissions,Pass,
+dna,22,Sales requalify action visibility,Pass,
+dna,23,Unchanged follow-up does not call model again,Pass,
+dna,24,No email triggered by schedule,Pass,
+dna,25,No uncaught browser errors,Pass,0

@@ -7,6 +7,8 @@
 | [Phase 2](phase-2/test-guide.md) | 41 of 41 | Mailbox setup, limits, permissions, empty Inbox and a four-step sequence draft |
 | [Phase 3](phase-3/test-guide.md) | 64 of 64 | Campaign lifecycle, public submissions, inbound priority, company tabs, refresh settings and scorecard permissions |
 
+A [supplemental integration run](#scheduled-delivery-replies-and-dna-refresh) covers Day 4 delivery, reply matching and scheduled DNA checks with simulated services.
+
 The [results ledger](phase-2-3-evidence/checks.csv) includes session setup, expected refusals and browser error checks. The counts are individual assertions. They do not indicate completion of the 38 Phase 2 and 42 Phase 3 acceptance items.
 
 ## How we tested
@@ -42,3 +44,33 @@ BDA and Sales could read campaign counts but could neither retrieve nor rotate t
 Scheduled DNA refresh was disabled with a 25-company daily limit, two million monthly tokens and a 22:00 to 06:00 window. A negative daily limit was rejected. Zero was accepted as designed and the job stayed disabled. Only the Manager could read refresh settings or edit scorecard targets.
 
 **Still to verify** are production consent approval, spam and rate-limit behavior, the assigned check queue, mobile layouts, a scheduled refresh with material changes, and weekly scorecard totals against a populated history. Keep live campaigns off during the walkthrough.
+
+## Scheduled delivery, replies and DNA refresh
+
+**13 December 2026, local integration worktree `bcc4018`**. Three follow-up runs passed all 73 [recorded assertions](phase-2-3-evidence/worker-checks.csv), including repeated setup checks. No new product defect was reproduced. This run used the existing local build with real authenticated sessions, a separate database per scenario and a loopback HTTPS server with a temporary certificate.
+
+| Scenario | Passed | Result |
+|---|---:|---|
+| Day 4 image and reply | 31/31 | The worker sent the follow-up into memory at its deadline. An incoming reply stopped the remaining step. |
+| No verified fact | 17/17 | The worker blocked the follow-up, stored no picture and sent no second message. |
+| Scheduled DNA refresh | 25/25 | A material change prompted human review and left qualification untouched. |
+
+### From sequence editor to Inbox
+
+In Chrome, the Manager opened a three-email draft. Only the two follow-ups offered **Attach company image**. Ticking the second message added a single image marker, unticking removed it and saving with it selected preserved a three-day delay.
+
+![Chrome editor showing the second message with its image marker and attachment option](phase-2-3-evidence/day-four.png)
+
+The Manager enrolled one qualified fixture company and activated the sequence through the API. The first captured email carried no inline attachment. The next worker check, one millisecond before the follow-up was due, produced nothing. At the deadline, the second message contained one 1,120 by 630 PNG linked from the HTML by content ID. Neither HTML nor plain text exposed the marker. The message ledger recorded the generated file as inline. Repeating the scenario without qualifying evidence stopped delivery with `No verified fact to show yet. Run the DNA check.`
+
+The incoming mailbox fixture supplied two messages referencing the second email. Only the original recipient's reply matched. The Manager and owning BDA each saw one waiting reply. The other assigned BDA saw none and Sales received HTTP 403. The enrollment became `REPLIED` and the next scheduled tick sent nothing. In Chrome, the owner clicked **Mark as handled**. The Manager's waiting count dropped to zero.
+
+### Scheduled company checks
+
+The worker fetched no pages while disabled or at 14:00 Dubai time. At 23:00 it saved a baseline for a company scoring 85. It skipped day six, found a new sentence on day eight and recorded a material change. On day sixteen the page was unchanged and the model fixture was not called again. An initial test expected the wrong status name. The rerun verified the application's `NO_CHANGE` result.
+
+All four profiles could read the change. Only the Manager and owning BDA saw **Material change detected** and **Requalify**. The score, qualification status, run ID and lead revision stayed unchanged. No qualification job, new qualification run or outreach email was created. Dates in the screenshot reflect the simulated clock.
+
+![Owning BDA sees an optional requalification prompt and unchanged score](phase-2-3-evidence/material-change.png)
+
+**Limits.** The test seeded fictional training, qualification, evidence and ownership directly in disposable tables. It invoked the delivery and refresh workers at chosen times using local website, model, SMTP, IMAP and DNS fixtures. This covers the editor, scheduled worker decisions, captured messages and role-specific screens. It leaves production timer operation, external delivery, live provider behavior and real mail client rendering unverified. No external credentials or live mail were used.
