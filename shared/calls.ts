@@ -108,6 +108,7 @@ export interface CallQueueRow {
   /** The latest logged status, or null when nobody has called yet. */
   call_status: CallOutcome | null;
   call_stage: CallStage;
+  last_call_id?: number | null;
   last_call_at: string | null;
   last_call_by: string | null;
   last_call_notes: string;

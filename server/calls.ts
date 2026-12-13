@@ -94,7 +94,7 @@ export function recordCall(
 const queueColumns = `l.id lead_id,l.name,l.contact_name,l.contact_role,l.contact_phone,l.contact_email,
   l.city,l.country,l.assigned_to,a.name assigned_to_name,l.assigned_at,
   (${stageSql}) stage,
-  c.outcome call_status,c.created_at last_call_at,c.created_by last_call_by,
+  c.id last_call_id,c.outcome call_status,c.created_at last_call_at,c.created_by last_call_by,
   COALESCE(c.notes,'') last_call_notes,c.next_action_at,
   (SELECT COUNT(*) FROM call_logs n WHERE n.lead_id=l.id AND n.project_id=l.project_id) call_count
   FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to

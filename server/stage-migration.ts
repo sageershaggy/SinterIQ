@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { now, type DB } from './database';
 import { applyBrandAdoption, BRAND_ADOPTION_META_KEY } from './brand-schema';
+import { adoptLegacyHandoffs, LEGACY_HANDOFF_REASON } from './handoff-schema';
 import { snapshotDatabase } from './snapshot';
 import { defaultStage, stages, type Stage } from '../shared/stages';
 
@@ -53,6 +54,7 @@ export interface StageMigrationEntry {
 export interface StageMigrationCounts {
   total: number;
   written: number;
+  handoffs: number;
   by_rule: Record<StageMigrationRule, number>;
   by_stage: Record<Stage, number>;
 }
@@ -141,12 +143,16 @@ export function summarizeStageMigration(plan: readonly StageMigrationEntry[]): S
   >;
   const by_stage = Object.fromEntries(stages.map((s) => [s, 0])) as Record<Stage, number>;
   let written = 0;
+  let handoffs = 0;
   for (const row of plan) {
     by_rule[row.rule]++;
     by_stage[row.to]++;
-    if (row.to !== row.from) written++;
+    if (row.to !== row.from) {
+      written++;
+      if (row.reason === LEGACY_HANDOFF_REASON) handoffs++;
+    }
   }
-  return { total: plan.length, written, by_rule, by_stage };
+  return { total: plan.length, written, handoffs, by_rule, by_stage };
 }
 
 /**
@@ -170,6 +176,8 @@ export function applyStageMigration(
       if (row.to === row.from) continue;
       insert.run(row.projectId, row.leadId, row.from, row.to, stamp, row.reason);
     }
+    const adoptedHandoffs = adoptLegacyHandoffs(db);
+    counts.handoffs = adoptedHandoffs;
     db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run(
       STAGE_MIGRATION_META_KEY,
       JSON.stringify(counts),
@@ -198,15 +206,18 @@ export function assertStageMigrationAllowed(db: DB) {
  */
 export function runStageMigration(db: DB, dataDir: string): StageMigrationCounts | null {
   if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY)) {
-    if (
-      process.env.IMT_STAGE_MIGRATION === 'apply' &&
-      !db.prepare('SELECT 1 FROM meta WHERE key=?').get(BRAND_ADOPTION_META_KEY)
-    ) {
-      const adopted = applyBrandAdoption(db);
-      if (adopted.applied) {
-        console.log(
-          `[brands] Applied D7 brand adoption: fixed=${adopted.fixed} default_not_fixed=${adopted.default_not_fixed} untouched=${adopted.untouched}`,
-        );
+    if (process.env.IMT_STAGE_MIGRATION === 'apply') {
+      const adoptedHandoffs = adoptLegacyHandoffs(db);
+      if (adoptedHandoffs > 0) {
+        console.log(`[handoff] Adopted legacy Sales hand-offs (BEFORE_V2): ${adoptedHandoffs}`);
+      }
+      if (!db.prepare('SELECT 1 FROM meta WHERE key=?').get(BRAND_ADOPTION_META_KEY)) {
+        const adopted = applyBrandAdoption(db);
+        if (adopted.applied) {
+          console.log(
+            `[brands] Applied D7 brand adoption: fixed=${adopted.fixed} default_not_fixed=${adopted.default_not_fixed} untouched=${adopted.untouched}`,
+          );
+        }
       }
     }
     return null;

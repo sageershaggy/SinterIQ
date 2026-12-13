@@ -66,6 +66,11 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/leads/:leadId/incoming',
     pattern: new RegExp(`^/leads/${id}/incoming$`, 'i'),
   },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/handoff',
+    pattern: new RegExp(`^/leads/${id}/handoff$`, 'i'),
+  },
   { method: 'GET', path: '/assignees', pattern: /^\/assignees$/i },
 ];
 
