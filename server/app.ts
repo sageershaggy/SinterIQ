@@ -93,6 +93,8 @@ import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, installCheckDecision } from './check-decision';
 import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
+import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
+import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
 import type { IntakeHow, LeadIntakeSummary } from '../shared/intake';
 import {
   advanceStage,
@@ -741,6 +743,7 @@ export function createApp(options: {
   installHandoff(app, db, getProject);
   installCheckDecision(app, { db, getProject, getLead });
   installIntakeRoutes(app, { db, getProject, getLead });
+  installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
@@ -3366,6 +3369,14 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM whatsapp_chats WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
+        db.prepare('DELETE FROM whatsapp_consents WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
         db.prepare('DELETE FROM call_logs WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,
@@ -3433,6 +3444,9 @@ export function createApp(options: {
   app.delete('/api/projects/:projectId/leads/:leadId/contact', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
+    const hadWhatsApp = hasWhatsAppConsentsForContact(db, project.id, lead.id, [
+      lead.contact_phone,
+    ]);
     const stamp = now();
     db.transaction(() => {
       db.prepare(
@@ -3455,7 +3469,13 @@ export function createApp(options: {
       );
       audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
     })();
-    res.json(getLead(db, project, lead.id));
+    const freshLead = getLead(db, project, lead.id);
+    if (hadWhatsApp) {
+      res.setHeader('X-WhatsApp-Notice', WHATSAPP_REMAINS_NOTICE);
+      res.json({ ...freshLead, whatsapp_notice: WHATSAPP_REMAINS_NOTICE });
+      return;
+    }
+    res.json(freshLead);
   });
   app.get('/api/projects/:projectId/activity', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);

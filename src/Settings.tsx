@@ -35,6 +35,7 @@ import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
+import { WhatsAppSettings } from './WhatsAppSettings';
 import { TeamActivity } from './TeamActivity';
 import { useViewAs } from './ViewAs';
 
@@ -535,6 +536,7 @@ export default function Settings({
           {user.role === 'admin' && <AlertSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <SystemEmailSettings notify={notify} />}
           {user.role === 'admin' && <SignupDomains notify={notify} />}
+          {user.role === 'admin' && <WhatsAppSettings notify={notify} />}
           <ExtensionSettings />
           <section className="panel">
             <div className="section-title">
