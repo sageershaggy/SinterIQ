@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import type { Lead } from '../shared/types';
+import { api } from './api';
+import { AssignDialog } from './AssignDialog';
+import { Alert, Spinner } from './ui';
+import './AssignDialog.css';
+
+interface NoPersonResponse {
+  leads: Lead[];
+  count: number;
+}
+
+const viaLabels: Record<NonNullable<Lead['created_via']>, string> = {
+  import: 'Uploaded list',
+  extension: 'Chrome capture',
+  discovery: 'Discovery',
+  manual: 'Added by hand',
+};
+
+function sourceLine(lead: Lead): string {
+  const parts: string[] = [];
+  if (lead.created_via && lead.created_via in viaLabels) {
+    parts.push(viaLabels[lead.created_via]);
+  }
+  if (lead.industry) parts.push(lead.industry);
+  else if (lead.city || lead.country) {
+    parts.push([lead.city, lead.country].filter(Boolean).join(', '));
+  }
+  return parts.join(' · ') || 'New company';
+}
+
+/**
+ * Manager panel listing every unowned company in the project at New or Assigned, with "Assign all"
+ * and per-row "Assign". Shown on the project Overview until Today takes it over.
+ */
+export function NoPersonYet({
+  projectId,
+  refresh,
+  onAssigned,
+  notify,
+}: {
+  projectId: number;
+  refresh: number;
+  onAssigned: () => void;
+  notify: (text: string) => void;
+}) {
+  const [data, setData] = useState<NoPersonResponse | null>(null);
+  const [error, setError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const [assigning, setAssigning] = useState<{ ids: number[]; leadName?: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
+    api<NoPersonResponse>('/projects/' + projectId + '/no-person-yet')
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, refresh, localRefresh]);
+
+  const leads = data?.leads ?? [];
+
+  return (
+    <section className="panel no-person-panel" aria-labelledby="no-person-yet-heading">
+      <div className="no-person-head">
+        <h2 id="no-person-yet-heading">No person yet</h2>
+        {leads.length > 0 && (
+          <button
+            type="button"
+            className="button small primary"
+            onClick={() => setAssigning({ ids: leads.map((lead) => lead.id) })}
+          >
+            Assign all {leads.length}
+          </button>
+        )}
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {!data && !error && <Spinner text="Loading…" />}
+      {data && leads.length === 0 && (
+        <p className="muted no-person-empty">Every company has a person.</p>
+      )}
+      {data && leads.length > 0 && (
+        <ul className="no-person-list">
+          {leads.map((lead) => (
+            <li key={lead.id} className="no-person-row">
+              <div className="no-person-info">
+                <a
+                  className="no-person-link"
+                  href={'#projects/' + projectId + '/leads/' + lead.id + '/overview'}
+                >
+                  {lead.name}
+                </a>
+                <span className="no-person-source">{sourceLine(lead)}</span>
+              </div>
+              <button
+                type="button"
+                className="button small secondary"
+                onClick={() => setAssigning({ ids: [lead.id], leadName: lead.name })}
+              >
+                Assign
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {assigning && (
+        <AssignDialog
+          projectId={projectId}
+          leadIds={assigning.ids}
+          leadName={assigning.leadName}
+          onClose={() => setAssigning(null)}
+          onAssigned={(toast) => {
+            setAssigning(null);
+            setLocalRefresh((n) => n + 1);
+            onAssigned();
+            notify(toast);
+          }}
+        />
+      )}
+    </section>
+  );
+}

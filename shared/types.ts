@@ -37,6 +37,9 @@ export interface User {
   name: string;
   role: Role;
 }
+export interface Assignee extends User {
+  open_count: number;
+}
 export type AccountStatus = 'invited' | 'active' | 'revoked' | 'removed';
 export interface Account extends User {
   email: string | null;

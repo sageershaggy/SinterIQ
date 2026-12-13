@@ -9,6 +9,7 @@ import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './
 import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
 import { salesGuard } from './roles';
+import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
@@ -335,7 +336,7 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   } else if (input.status === 'ASSIGNED') {
     where += ' AND l.assigned_to IS NOT NULL';
   } else if (input.status === 'UNASSIGNED') {
-    where += " AND l.assigned_to IS NULL AND l.status='QUALIFIED'";
+    where += " AND l.assigned_to IS NULL AND (" + stageSql + ") IN ('NEW','ASSIGNED')";
   } else if (
     input.status === 'CALL_READY' ||
     input.status === 'SEND_EMAIL' ||
@@ -2612,48 +2613,65 @@ export function createApp(options: {
     );
   });
   /**
-   * Assignment hands a lead to one researcher for calling. Only accounts that can already
+   * Assignment hands a lead to one person in the project. Only accounts that can already
    * reach the project may be assigned, so assignment never widens access.
    */
-  function assign(project: Project, ids: number[], accountId: number | null, user: User) {
+  function applyAssignment(
+    project: Project,
+    ids: number[],
+    accountId: number | null,
+    user: User,
+    opts?: { skipAudit?: boolean; requireAll?: boolean },
+  ) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
     if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
       throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    if (accountId !== null) assertAssignee(project, accountId);
-    return db.transaction(() => {
-      const found = db
-        .prepare(
-          'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
-            ids.map(() => '?').join(',') +
-            ')',
-        )
-        .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
-      if (found.length > 0 && user.role !== 'admin') {
-        const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
-        const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
-        if (!taking && !releasing)
-          throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-      }
-      const update = db.prepare(
-        'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+    const targetAccount = accountId !== null ? assertAssignee(project, accountId) : null;
+    const found = db
+      .prepare(
+        'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
+          ids.map(() => '?').join(',') +
+          ')',
+      )
+      .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
+    if (opts?.requireAll && found.length !== ids.length)
+      throw new HttpError(409, 'A company changed during assignment. Try again.');
+    if (found.length > 0 && user.role !== 'admin') {
+      const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
+      const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
+      if (!taking && !releasing)
+        throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
+    }
+    const update = db.prepare(
+      'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+    );
+    for (const lead of found) {
+      const info = update.run(
+        accountId,
+        accountId === null ? null : now(),
+        now(),
+        lead.id,
+        project.id,
       );
-      for (const lead of found) {
-        update.run(accountId, accountId === null ? null : now(), now(), lead.id, project.id);
-        if (accountId !== null) {
-          advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
-        }
+      if (info.changes !== 1)
+        throw new HttpError(409, 'A company changed during assignment. Try again.');
+      if (accountId !== null) {
+        advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
       }
-      if (accountId !== null && found.length > 0 && accountId !== user.id) {
-        if (found.length === 1)
-          notifyLead(
-            db,
-            project.id,
-            found[0].id,
-            'assignment',
-            found[0].name + ' was assigned to you for calling.',
-            accountId,
-          );
-        else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
-      }
+    }
+    if (accountId !== null && found.length > 0 && accountId !== user.id) {
+      if (found.length === 1)
+        notifyLead(
+          db,
+          project.id,
+          found[0].id,
+          'assignment',
+          found[0].name + ' was assigned to you for calling.',
+          accountId,
+        );
+      else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
+    }
+    if (!opts?.skipAudit) {
       audit(
         db,
         project.id,
@@ -2661,9 +2679,84 @@ export function createApp(options: {
         accountId === null ? 'leads.unassigned' : 'leads.assigned',
         found.length + ' lead(s)' + (accountId === null ? ' returned to the pool.' : ' assigned.'),
       );
-      return found.length;
+    }
+    return { count: found.length, name: targetAccount?.name ?? null };
+  }
+  function assign(project: Project, ids: number[], accountId: number | null, user: User) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
+    if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
+      throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
+    if (accountId !== null) assertAssignee(project, accountId);
+    return db.transaction(() => applyAssignment(project, ids, accountId, user))();
+  }
+  function assignEvenly(project: Project, ids: number[], user: User) {
+    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
+    if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can share companies evenly.');
+    return db.transaction(() => {
+      const foundRows = db
+        .prepare(
+          'SELECT id FROM leads WHERE project_id=? AND id IN (' +
+            ids.map(() => '?').join(',') +
+            ')',
+        )
+        .all(project.id, ...ids) as Array<{ id: number }>;
+      if (!foundRows.length) throw new HttpError(404, 'No matching leads in this project.');
+      const plan = shareEvenly(
+        db,
+        project.id,
+        foundRows.map((row) => row.id),
+      );
+      const groups = new Map<number, number[]>();
+      for (const step of plan) {
+        const list = groups.get(step.accountId);
+        if (list) list.push(step.leadId);
+        else groups.set(step.accountId, [step.leadId]);
+      }
+      const byPerson: Array<{ account_id: number; name: string; count: number }> = [];
+      for (const [accountId, groupIds] of groups) {
+        const { count, name } = applyAssignment(project, groupIds, accountId, user, {
+          skipAudit: true,
+          requireAll: true,
+        });
+        byPerson.push({ account_id: accountId, name: name ?? '', count });
+      }
+      const total = byPerson.reduce((sum, item) => sum + item.count, 0);
+      audit(
+        db,
+        project.id,
+        user.name,
+        'leads.assigned',
+        total +
+          ' lead(s) shared evenly: ' +
+          byPerson.map((item) => item.name + ' ' + item.count).join(', ') +
+          '.',
+      );
+      return { assigned: total, by_person: byPerson };
     })();
   }
+  app.get('/api/projects/:projectId/no-person-yet', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const where =
+      "l.project_id=? AND l.assigned_to IS NULL AND l.archived_at IS NULL AND (" +
+      stageSql +
+      ") IN ('NEW','ASSIGNED')";
+    const { count } = db
+      .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
+      .get(project.id) as { count: number };
+    const rows = db
+      .prepare(
+        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
+          stageSql +
+          ') stage,' +
+          quickSummarySql +
+          ' quick_raw' +
+          ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
+          where +
+          ' ORDER BY julianday(l.created_at) DESC,l.id DESC LIMIT 500',
+      )
+      .all(project.id) as Lead[];
+    res.json({ leads: rows.map((row) => serializeLead(row, project)), count });
+  });
   app.put('/api/projects/:projectId/leads/:leadId/assignment', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
@@ -2677,15 +2770,35 @@ export function createApp(options: {
   app.post('/api/projects/:projectId/leads/assign', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = z
-      .object({
-        ids: z.array(z.number().int().positive()).min(1).max(500),
-        account_id: z.number().int().positive().nullable(),
-      })
-      .strict()
+      .union([
+        z
+          .object({
+            ids: z.array(z.number().int().positive()).min(1).max(500),
+            account_id: z.number().int().positive().nullable(),
+          })
+          .strict(),
+        z
+          .object({
+            ids: z.array(z.number().int().positive()).min(1).max(500),
+            mode: z.literal('even'),
+          })
+          .strict(),
+      ])
       .parse(req.body);
-    const count = assign(project, [...new Set(input.ids)], input.account_id, req.user);
+    const uniqueIds = [...new Set(input.ids)];
+    if ('mode' in input) {
+      res.json(assignEvenly(project, uniqueIds, req.user));
+      return;
+    }
+    const { count, name } = assign(project, uniqueIds, input.account_id, req.user);
     if (!count) throw new HttpError(404, 'No matching leads in this project.');
-    res.json({ assigned: count });
+    res.json({
+      assigned: count,
+      by_person:
+        input.account_id !== null && name
+          ? [{ account_id: input.account_id, name, count }]
+          : [],
+    });
   });
   /**
    * Moves leads to a decision a person made: Qualified, or Disqualified for one they have
@@ -2768,16 +2881,16 @@ export function createApp(options: {
     })();
     res.json({ moved });
   });
-  /** Researchers who may hold an assignment in this project. */
+  /** Team members who may hold an assignment in this project, with open check load. */
   app.get('/api/projects/:projectId/assignees', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(
-      db
-        .prepare(
-          "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND a.role<>'sales' AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
-        )
-        .all(project.id),
-    );
+    const counts = openCheckCounts(db, project.id);
+    const rows = db
+      .prepare(
+        "SELECT DISTINCT a.id,a.name,a.username,a.role FROM accounts a LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=? WHERE a.active=1 AND a.removed_at IS NULL AND a.role<>'sales' AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name",
+      )
+      .all(project.id) as Array<{ id: number; name: string; username: string; role: User['role'] }>;
+    res.json(rows.map((row) => ({ ...row, open_count: counts.get(row.id) ?? 0 })));
   });
   /** Append-only call log. Calling never changes the qualification or the decision. */
   app.post('/api/projects/:projectId/leads/:leadId/calls', (req, res) => {
