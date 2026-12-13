@@ -9,24 +9,12 @@ import { createApp } from '../server/app';
 test('Video from verified facts, approval, reply restrictions and accepted delivery', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-video-'));
   const prompts: string[] = [];
-  const audit: string[] = [];
+  let smtpCalls=0;
   let delivery = 'ok';
   const { app, db, secrets } = createApp({
     dataDir,
     origin: 'https://video.example.com',
     runJobs: false,
-    videoAudit: {
-      reserve: () => {
-        audit.push('reserve');
-        return 1;
-      },
-      finish: () => {
-        audit.push('finish');
-      },
-      release: () => {
-        audit.push('release');
-      },
-    },
     generate: async (_, system, input) => {
       prompts.push(system + JSON.stringify(input));
       return {
@@ -37,6 +25,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     },
     sendMail: async (_, msg) => {
       msg.beforeSend?.();
+      smtpCalls++;
       if (delivery === 'unknown') throw Error('unconfirmed');
     },
   });
@@ -205,16 +194,23 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     html: prefill.html + '<p>More content</p>',
   }).expect(403);
   const salesReply = (await sales('get', v + '/prefill').expect(200)).body;
+  const usage = async () => (await sales('get','/audits/week').expect(200)).body.used;
+  await admin('put','/settings/audits',{weekly_cap:0,stage_enabled:true}).expect(200);
+  const before=smtpCalls;
+  await sales('post',base+'/email',salesReply).expect(409);
+  assert.equal(smtpCalls,before);
+  await admin('put','/settings/audits',{weekly_cap:10,stage_enabled:true}).expect(200);
   db.prepare("INSERT INTO email_suppressions VALUES (?,'Opted out',?)").run(email, stamp);
   await sales('post', base + '/email', salesReply).expect(409);
-  assert.deepEqual(audit.splice(0), ['reserve', 'release']);
+  assert.equal(await usage(),0);
   const refused = (await admin('get', v).expect(200)).body.video;
   assert.equal(refused.status, 'READY');
   assert.equal(refused.pending, false);
   db.prepare('DELETE FROM email_suppressions WHERE recipient=?').run(email);
   const accepted = await sales('post', base + '/email', salesReply);
   assert.equal(accepted.status, 201, accepted.text);
-  assert.deepEqual(audit, ['reserve', 'finish']);
+  assert.equal(await usage(),1);
+  assert.equal((await admin('get',base)).body.stage,'AUDIT_SENT');
   const sent = (await admin('get', v)).body.video;
   assert.equal(sent.status, 'SENT');
   assert.equal(sent.sent_message_id, accepted.body.id);
@@ -224,7 +220,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   const next = (await admin('get', v + '/prefill').expect(200)).body;
   delivery = 'unknown';
   await admin('post', base + '/email', next).expect(502);
-  assert.deepEqual(audit, ['reserve', 'finish', 'reserve']);
+  assert.equal(await usage(),1);
   await admin('post', base + '/email', next).expect(409);
   await admin('delete', base).expect(200);
   await admin('delete', p, { confirm_name: 'Video test' }).expect(200);

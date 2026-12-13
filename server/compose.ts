@@ -275,7 +275,7 @@ export function installCompose(
     getProject: (db: DB, id: number, user?: User) => Project;
     getLead: (db: DB, project: Project, id: number) => Lead;
     outreach: ReturnType<typeof createOutreach>;
-    videoAudit?: VideoAudit;
+    videoAudit: VideoAudit;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
     clock?: () => number;

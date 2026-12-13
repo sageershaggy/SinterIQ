@@ -233,7 +233,7 @@ export function videoDelivery(
   lead: Lead,
   user: User,
   input: VideoPrefill,
-  hooks?: VideoAudit,
+  hooks: VideoAudit,
 ) {
   const p = lead.project_id,
     l = lead.id,
@@ -276,7 +276,7 @@ export function videoDelivery(
             .run(key, p, l, id, link).changes
         )
           throw new HttpError(409, 'Video delivery already started.');
-        reservation = hooks?.reserve(p, l, id, user.id) ?? null;
+        reservation = hooks.reserve(p, l, id, user.id) ?? null;
       })();
     },
     fail() {
@@ -293,7 +293,7 @@ export function videoDelivery(
         db.prepare(
           'UPDATE lead_videos SET delivery_key=NULL WHERE project_id=? AND lead_id=? AND id=? AND delivery_key=?',
         ).run(p, l, id, key);
-        if (reservation !== null) hooks?.release(reservation, p, l);
+        if (reservation !== null) hooks.release(reservation, p, l);
       })();
     },
     finish(messageId: number) {
@@ -307,7 +307,7 @@ export function videoDelivery(
             .run(stamp, messageId, stamp, p, l, id, key).changes
         )
           throw new HttpError(409, 'The mailbox accepted this video. Check its history.');
-        if (reservation !== null) hooks?.finish(reservation, messageId, p, l);
+        if (reservation !== null) hooks.finish(reservation, messageId, p, l);
         audit(db, p, user.name, 'video.sent', 'Video sent for company #' + l);
       })();
     },
