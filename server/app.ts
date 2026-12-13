@@ -92,6 +92,7 @@ import {
   versionRulesByVersion,
   versionRulesForVersion,
 } from './rule-suggestions';
+import { installScorecard } from './scorecard';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
@@ -770,6 +771,7 @@ export function createApp(options: {
     getProject,
     getAiModel: () => getAiConfig(db, secrets).model,
   });
+  installScorecard(app, { db, getProject, clock: options.clock });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),

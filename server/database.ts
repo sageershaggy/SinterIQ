@@ -49,6 +49,7 @@ import { installContactRhythmSchema } from './contact-rhythm';
 import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
+import { installScorecardSchema } from './scorecard-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -232,6 +233,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installDnaSchema(db);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
+    installScorecardSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);

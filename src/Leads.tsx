@@ -67,6 +67,7 @@ import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { IncomingReplies } from './IncomingReplies';
 import { QualificationJob } from './QualificationJob';
+import { ProjectScorecard } from './Scorecard';
 import {
   analysisChanged,
   startBrowserAnalysis,
@@ -730,6 +731,17 @@ export default function Leads({
               <ArrowRight size={15} />
             </button>
           </div>
+        )}
+        {!queue && (
+          <ProjectScorecard
+            projectId={project.id}
+            userRole={user.role}
+            initialOpen={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
+            refresh={refresh}
+            onEditTargets={() => {
+              window.location.hash = '#settings';
+            }}
+          />
         )}
         <LeadCounts
           summary={summary}
