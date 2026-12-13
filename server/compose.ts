@@ -656,6 +656,7 @@ export function installCompose(
     assertStageOpen(db, project.id, lead.id);
     const input = z
       .object({
+        to: text(320).optional(),
         subject: text(200).default(''),
         preview_text: text(200).default(''),
         html: z.string().max(maxEmailHtml).optional(),
@@ -679,6 +680,9 @@ export function installCompose(
       ? applyMerge(input.preview_text, context).merged
       : '';
     const firstEmail = isFirstEmail(db, project.id, lead.id);
+    const address=(input.to??lead.contact_email).trim().toLowerCase();
+    const known=address===lead.contact_email.trim().toLowerCase()||db.prepare("SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?").get(project.id,lead.id,address);
+    const recipient_has_sent=!!(address&&known&&db.prepare("SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1").get(address));
     const guardsFor = (
       bodyText: string,
       bodyHtml: string | null,
@@ -734,7 +738,7 @@ export function installCompose(
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
         warnings: checkHtml(rendered, subject.merged),
         block_problems: [],
-        first_email: firstEmail,
+        first_email: firstEmail, recipient_has_sent,
         word_count: countWords(bodyText),
         guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
       });
@@ -774,7 +778,7 @@ export function installCompose(
         missing_merge_fields: missing,
         warnings,
         block_problems: [],
-        first_email: firstEmail,
+        first_email: firstEmail, recipient_has_sent,
         word_count: countWords(body.merged),
         guard_problems: guardsFor(body.merged, null, 0, false),
       });
@@ -787,7 +791,7 @@ export function installCompose(
         text: '',
         warnings: [],
         block_problems: problems,
-        first_email: firstEmail,
+        first_email: firstEmail, recipient_has_sent,
         word_count: 0,
         guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
       });
@@ -798,7 +802,7 @@ export function installCompose(
       missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
       warnings: checkBlocks(blocks, rendered, subject.merged),
       block_problems: problems,
-      first_email: firstEmail,
+      first_email: firstEmail, recipient_has_sent,
       word_count: countWords(rendered.bodyText),
       guard_problems: guardsFor(rendered.bodyText, null, 0, true),
     });

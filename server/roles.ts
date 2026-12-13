@@ -13,6 +13,7 @@ export const salesAllowlist: ReadonlyArray<{
   path: string;
   pattern: RegExp;
 }> = [
+  {method:'GET',path:'/leads/:leadId/image',pattern:new RegExp(`^/leads/${id}/image$`,'i')},
   { method: 'GET', path: '', pattern: /^$/i },
   { method: 'GET', path: '/leads', pattern: /^\/leads$/i },
   { method: 'GET', path: '/leads/check-duplicate', pattern: /^\/leads\/check-duplicate$/i },

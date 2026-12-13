@@ -911,3 +911,39 @@ test('10. draftFor omits booking link when first:true, keeps it when first:false
     f.dispose();
   }
 });
+test('Day 4 image is scoped, uses verified DNA, and reaches only the captured second message',async()=>{
+ const f=await fixture()
+ try{
+ const lead=await f.lead('day4@pumps.example')
+ const path=f.base+'/leads/'+lead.id+'/image'
+ const run=f.db.prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?').pluck().get(f.project.id,lead.id)
+ const evidence=(lines:string[])=>f.db.prepare('UPDATE qualification_runs SET evidence_json=? WHERE project_id=? AND lead_id=? AND id=?').run(JSON.stringify(lines.map(content=>({id:'E1',kind:'site_health',title:'Site health',url:'https://day4.example',content,captured_at:new Date().toISOString()}))),f.project.id,lead.id,run)
+ evidence([])
+ await f.req('post',path,{}).expect(409)
+ evidence(['Page takes five seconds to open.'])
+ const first=await f.req('post',path,{})
+ assert.equal(first.status,201,first.text)
+ const second=await f.req('post',path,{}).expect(200)
+ assert.equal(first.body.file_id,second.body.file_id)
+ const file=f.db.prepare('SELECT width,height,generated FROM email_files WHERE project_id=? AND id=?').get(f.project.id,first.body.file_id)
+ assert.deepEqual(file,{width:1120,height:630,generated:1})
+ const intro={delay_days:0,subject:'Pump enquiries',body:'Hello, could we ask about your quoting process?'}
+ const follow={delay_days:2,subject:'Checking in',html:'<p>Here is our observation for your site.</p><p>{{company_image}}</p>',attach_company_image:true}
+ assert.equal((await f.funnel([{...follow,delay_days:0}])).status,400)
+ const created=await f.funnel([intro,follow])
+ assert.equal(created.status,201,created.text)
+ const funnel=created.body as Funnel
+ const enrolled=await f.req('post',f.base+'/funnels/'+funnel.id+'/enrollments',{lead_ids:[lead.id]})
+ assert.equal(enrolled.status,201,enrolled.text)
+ await f.activate(funnel)
+ const [job]=await f.queue(funnel)
+ await f.worker.tick(job.next_send_at+60000)
+ assert.equal(f.messages.length,1)
+ assert.doesNotMatch(String(f.messages[0].html),/cid:/)
+ const [next]=await f.queue(funnel)
+ await f.worker.tick(next.next_send_at+60000)
+ assert.equal(f.messages.length,2,JSON.stringify(await f.queue(funnel)))
+ assert.match(String(f.messages[1].html),/cid:/)
+ assert.doesNotMatch(String(f.messages[1].html),/company_image|\/api\/projects/)
+ }finally{f.dispose()}
+})

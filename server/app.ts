@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
+import {createCompanyImage,imageHistory} from './company-image';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
@@ -43,7 +44,7 @@ import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
-import { installBrands } from './brands';
+import { installBrands, leadEffectiveBrandId } from './brands';
 import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
 import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
 import { installCampaigns } from './campaigns';
@@ -734,6 +735,19 @@ export function createApp(options: {
     next();
   });
   installWorkspace(app, db, getProject);
+  const imageRoute='/api/projects/:projectId/leads/:leadId/image';
+  app.get(imageRoute,(req,res)=>{
+    const project=getProject(db,positiveId(req.params.projectId),req.user);
+    const lead=getLead(db,project,positiveId(req.params.leadId));
+    const {current,history}=imageHistory(db,project.id,lead.id);
+    res.json({current:current?{...current,stale:current.revision!==lead.revision||lead.stale||current.facts.brand_id!==leadEffectiveBrandId(db,lead)}:null,history});
+  });
+  app.post(imageRoute,rateLimit({windowMs:900000,limit:30,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
+    const project=getProject(db,positiveId(req.params.projectId),req.user);
+    const lead=getLead(db,project,positiveId(req.params.leadId));
+    const {created,image}=await createCompanyImage(db,project,lead,req.user);
+    res.status(created?201:200).json(image);
+  });
   installLeadFilters(app, {
     db,
     getProject,
@@ -3597,6 +3611,7 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM company_images WHERE project_id=? AND lead_id=?').run(project.id,lead.id);
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,
