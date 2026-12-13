@@ -1,0 +1,632 @@
+import type {
+  AiCostFeatureRow,
+  AiCostProjectRow,
+  AiCostSource,
+  AiCostSummary,
+  AiFeature,
+  AiPriceTable,
+  AiUsageEventItem,
+  LeadAiCost,
+} from '../shared/ai-cost';
+import type { Generate } from './ai';
+import { currentUsageMonth } from './api-usage';
+import { now, type DB } from './database';
+
+export const AI_PRICE_TABLE_KEY = 'ai_price_table';
+
+export interface RecordAiUsageInput {
+  feature: AiFeature;
+  projectId: number | null;
+  leadId?: number | null;
+  provider?: string;
+  model?: string;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  units?: number;
+  /** Explicit cost in millionths of USD (e.g. manual video entry or 0 for local resvg work). */
+  costMicros?: number | null;
+  costSource?: AiCostSource;
+  actor?: string;
+  createdAt?: string;
+  month?: string;
+}
+
+export interface MeteredGenerateContext {
+  feature: AiFeature;
+  projectId: number | null;
+  leadId?: number | null;
+  actor?: string;
+  units?: number;
+}
+
+export function installAiCostSchema(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_usage_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      month TEXT NOT NULL,
+      feature TEXT NOT NULL CHECK(feature IN (
+        'qualification',
+        'research',
+        'drafts',
+        'reply_classification',
+        'training_analysis',
+        'dna',
+        'video_script',
+        'company_image',
+        'video',
+        'other'
+      )),
+      project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+      lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+      provider TEXT NOT NULL DEFAULT '',
+      model TEXT NOT NULL DEFAULT '',
+      input_tokens INTEGER,
+      output_tokens INTEGER,
+      units INTEGER NOT NULL DEFAULT 1,
+      cost_micros INTEGER,
+      cost_source TEXT NOT NULL DEFAULT 'none'
+        CHECK(cost_source IN ('none','price_table','manual')),
+      actor TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ai_usage_project_month
+      ON ai_usage_events(project_id, month, feature);
+    CREATE INDEX IF NOT EXISTS ai_usage_lead
+      ON ai_usage_events(project_id, lead_id);
+  `);
+}
+
+function microsToUsd(micros: number): number {
+  return Number((micros / 1_000_000).toFixed(6));
+}
+
+export function getAiPriceTable(db: DB): AiPriceTable {
+  const row = db
+    .prepare('SELECT value FROM settings WHERE key=?')
+    .get(AI_PRICE_TABLE_KEY) as { value: string } | undefined;
+  if (!row?.value) return {};
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: AiPriceTable = {};
+    for (const [model, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const inVal = (entry as { in_per_m?: unknown }).in_per_m;
+      const outVal = (entry as { out_per_m?: unknown }).out_per_m;
+      if (
+        typeof inVal === 'number' &&
+        Number.isFinite(inVal) &&
+        inVal >= 0 &&
+        typeof outVal === 'number' &&
+        Number.isFinite(outVal) &&
+        outVal >= 0
+      ) {
+        out[model] = { in_per_m: inVal, out_per_m: outVal };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveAiPriceTable(db: DB, prices: AiPriceTable): void {
+  db.prepare(
+    'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+  ).run(AI_PRICE_TABLE_KEY, JSON.stringify(prices));
+}
+
+export function computeCostMicros(
+  inputTokens: number | null,
+  outputTokens: number | null,
+  model: string,
+  prices: AiPriceTable,
+): number | null {
+  if (
+    inputTokens === null ||
+    outputTokens === null ||
+    !Number.isFinite(inputTokens) ||
+    !Number.isFinite(outputTokens) ||
+    inputTokens < 0 ||
+    outputTokens < 0
+  ) {
+    return null;
+  }
+  const price = prices[model];
+  if (!price) return null;
+  return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
+}
+
+function normalizeTokenCount(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.round(value);
+}
+
+/**
+ * Records one AI usage event in ai_usage_events. Never stores prompt or output text.
+ * Shared recorder for all features, including DNA (feature: 'dna'), Phase 4.1 local image
+ * rendering (provider: '', model: 'resvg', costMicros: 0, costSource: 'none'), and Phase 4.2
+ * video scripts and manual video costs.
+ */
+export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
+  const createdAt = event.createdAt || now();
+  const month =
+    event.month ||
+    (/^\d{4}-\d{2}/.test(createdAt) ? createdAt.slice(0, 7) : currentUsageMonth());
+  const provider = (event.provider || '').slice(0, 80);
+  const model = (event.model || '').slice(0, 120);
+  const inputTokens = normalizeTokenCount(event.inputTokens);
+  const outputTokens = normalizeTokenCount(event.outputTokens);
+  const units = Math.max(1, Math.round(event.units ?? 1));
+  const actor = (event.actor || '').slice(0, 120);
+
+  let costMicros: number | null;
+  let costSource: AiCostSource;
+  if (event.costMicros !== undefined) {
+    costMicros = event.costMicros === null ? null : Math.round(event.costMicros);
+    costSource = event.costSource ?? (costMicros !== null ? 'manual' : 'none');
+  } else {
+    const prices = getAiPriceTable(db);
+    costMicros = computeCostMicros(inputTokens, outputTokens, model, prices);
+    costSource = costMicros !== null ? 'price_table' : 'none';
+  }
+
+  const res = db
+    .prepare(
+      `INSERT INTO ai_usage_events
+        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      month,
+      event.feature,
+      event.projectId ?? null,
+      event.leadId ?? null,
+      provider,
+      model,
+      inputTokens,
+      outputTokens,
+      units,
+      costMicros,
+      costSource,
+      actor,
+      createdAt,
+    );
+  return Number(res.lastInsertRowid);
+}
+
+/**
+ * Wraps a Generate function, summing any repeated onUsage calls in one invocation and recording
+ * a single ai_usage_events row on both success and failure. Never records prompt or output text.
+ */
+export function meteredGenerate(
+  db: DB,
+  base: Generate,
+  ctx: MeteredGenerateContext,
+): Generate {
+  return async (config, system, input, options) => {
+    let inputTokens: number | null = null;
+    let outputTokens: number | null = null;
+    try {
+      return await base(config, system, input, {
+        ...options,
+        onUsage: (usage) => {
+          inputTokens = (inputTokens ?? 0) + usage.input_tokens;
+          outputTokens = (outputTokens ?? 0) + usage.output_tokens;
+          options?.onUsage?.(usage);
+        },
+      });
+    } finally {
+      recordAiUsage(db, {
+        feature: ctx.feature,
+        projectId: ctx.projectId,
+        leadId: ctx.leadId ?? null,
+        provider: config.provider,
+        model: config.model,
+        inputTokens,
+        outputTokens,
+        units: ctx.units ?? 1,
+        actor: ctx.actor ?? '',
+      });
+    }
+  };
+}
+
+interface RawFeatureAgg {
+  feature: AiFeature;
+  events: number;
+  units: number;
+  input_tokens: number;
+  output_tokens: number;
+  priced_count: number;
+  total_micros: number;
+}
+
+interface QualRunRow {
+  id: number;
+  project_id: number;
+  provider: string;
+  model: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  created_at: string;
+  created_by: string;
+}
+
+function toFeatureRow(agg: RawFeatureAgg): AiCostFeatureRow {
+  return {
+    feature: agg.feature,
+    events: agg.events,
+    units: agg.units,
+    input_tokens: agg.input_tokens,
+    output_tokens: agg.output_tokens,
+    cost_usd: agg.priced_count > 0 ? microsToUsd(agg.total_micros) : null,
+  };
+}
+
+/**
+ * Aggregates AI usage by feature for a month across the workspace (projectId = null) or one
+ * project. Includes a 'qualification' row synthesized from qualification_runs so qualification
+ * runs are counted once and never duplicated into ai_usage_events.
+ */
+export function costByFeature(
+  db: DB,
+  projectId: number | null,
+  month: string,
+): AiCostFeatureRow[] {
+  const rows = (
+    projectId === null
+      ? db
+          .prepare(
+            `SELECT feature,
+                    COUNT(*) AS events,
+                    COALESCE(SUM(units), 0) AS units,
+                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                    COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                    COUNT(cost_micros) AS priced_count,
+                    COALESCE(SUM(cost_micros), 0) AS total_micros
+             FROM ai_usage_events
+             WHERE month=?
+             GROUP BY feature
+             ORDER BY feature ASC`,
+          )
+          .all(month)
+      : db
+          .prepare(
+            `SELECT feature,
+                    COUNT(*) AS events,
+                    COALESCE(SUM(units), 0) AS units,
+                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                    COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                    COUNT(cost_micros) AS priced_count,
+                    COALESCE(SUM(cost_micros), 0) AS total_micros
+             FROM ai_usage_events
+             WHERE month=? AND project_id=?
+             GROUP BY feature
+             ORDER BY feature ASC`,
+          )
+          .all(month, projectId)
+  ) as RawFeatureAgg[];
+
+  const map = new Map<AiFeature, RawFeatureAgg>();
+  for (const row of rows) map.set(row.feature, { ...row });
+
+  const qualRuns = (
+    projectId === null
+      ? db
+          .prepare(
+            `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
+             FROM qualification_runs
+             WHERE substr(created_at, 1, 7) = ?`,
+          )
+          .all(month)
+      : db
+          .prepare(
+            `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
+             FROM qualification_runs
+             WHERE substr(created_at, 1, 7) = ? AND project_id = ?`,
+          )
+          .all(month, projectId)
+  ) as QualRunRow[];
+
+  if (qualRuns.length > 0) {
+    const prices = getAiPriceTable(db);
+    const existing = map.get('qualification') ?? {
+      feature: 'qualification' as AiFeature,
+      events: 0,
+      units: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      priced_count: 0,
+      total_micros: 0,
+    };
+    for (const run of qualRuns) {
+      existing.events += 1;
+      existing.units += 1;
+      existing.input_tokens += run.input_tokens ?? 0;
+      existing.output_tokens += run.output_tokens ?? 0;
+      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
+      if (micros !== null) {
+        existing.priced_count += 1;
+        existing.total_micros += micros;
+      }
+    }
+    map.set('qualification', existing);
+  }
+
+  return [...map.values()]
+    .sort((a, b) => a.feature.localeCompare(b.feature))
+    .map(toFeatureRow);
+}
+
+/**
+ * Feature breakdown from ai_usage_events alone since an ISO cutoff, used by
+ * GET /api/projects/:projectId/usage alongside its qualification_runs totals.
+ */
+export function costByFeatureSince(
+  db: DB,
+  projectId: number,
+  cutoffIso: string,
+): AiCostFeatureRow[] {
+  const rows = db
+    .prepare(
+      `SELECT feature,
+              COUNT(*) AS events,
+              COALESCE(SUM(units), 0) AS units,
+              COALESCE(SUM(input_tokens), 0) AS input_tokens,
+              COALESCE(SUM(output_tokens), 0) AS output_tokens,
+              COUNT(cost_micros) AS priced_count,
+              COALESCE(SUM(cost_micros), 0) AS total_micros
+       FROM ai_usage_events
+       WHERE project_id=? AND created_at>=?
+       GROUP BY feature
+       ORDER BY feature ASC`,
+    )
+    .all(projectId, cutoffIso) as RawFeatureAgg[];
+  return rows.map(toFeatureRow);
+}
+
+export function costByProject(db: DB, month: string): AiCostProjectRow[] {
+  const projectNames = new Map<number, string>();
+  for (const row of db.prepare('SELECT id, name FROM projects').all() as Array<{
+    id: number;
+    name: string;
+  }>) {
+    projectNames.set(row.id, row.name);
+  }
+
+  const map = new Map<
+    number | null,
+    {
+      project_id: number | null;
+      events: number;
+      units: number;
+      input_tokens: number;
+      output_tokens: number;
+      priced_count: number;
+      total_micros: number;
+    }
+  >();
+
+  const touch = (pid: number | null) => {
+    let entry = map.get(pid);
+    if (!entry) {
+      entry = {
+        project_id: pid,
+        events: 0,
+        units: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        priced_count: 0,
+        total_micros: 0,
+      };
+      map.set(pid, entry);
+    }
+    return entry;
+  };
+
+  const eventRows = db
+    .prepare(
+      `SELECT project_id,
+              COUNT(*) AS events,
+              COALESCE(SUM(units), 0) AS units,
+              COALESCE(SUM(input_tokens), 0) AS input_tokens,
+              COALESCE(SUM(output_tokens), 0) AS output_tokens,
+              COUNT(cost_micros) AS priced_count,
+              COALESCE(SUM(cost_micros), 0) AS total_micros
+       FROM ai_usage_events
+       WHERE month=?
+       GROUP BY project_id`,
+    )
+    .all(month) as Array<{
+    project_id: number | null;
+    events: number;
+    units: number;
+    input_tokens: number;
+    output_tokens: number;
+    priced_count: number;
+    total_micros: number;
+  }>;
+
+  for (const row of eventRows) {
+    const entry = touch(row.project_id);
+    entry.events += row.events;
+    entry.units += row.units;
+    entry.input_tokens += row.input_tokens;
+    entry.output_tokens += row.output_tokens;
+    entry.priced_count += row.priced_count;
+    entry.total_micros += row.total_micros;
+  }
+
+  const qualRuns = db
+    .prepare(
+      `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
+       FROM qualification_runs
+       WHERE substr(created_at, 1, 7) = ?`,
+    )
+    .all(month) as QualRunRow[];
+
+  if (qualRuns.length > 0) {
+    const prices = getAiPriceTable(db);
+    for (const run of qualRuns) {
+      const entry = touch(run.project_id);
+      entry.events += 1;
+      entry.units += 1;
+      entry.input_tokens += run.input_tokens ?? 0;
+      entry.output_tokens += run.output_tokens ?? 0;
+      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
+      if (micros !== null) {
+        entry.priced_count += 1;
+        entry.total_micros += micros;
+      }
+    }
+  }
+
+  return [...map.values()]
+    .map((entry) => ({
+      project_id: entry.project_id,
+      project_name:
+        entry.project_id !== null
+          ? projectNames.get(entry.project_id) ?? `Project #${entry.project_id}`
+          : 'Workspace',
+      events: entry.events,
+      units: entry.units,
+      input_tokens: entry.input_tokens,
+      output_tokens: entry.output_tokens,
+      cost_usd: entry.priced_count > 0 ? microsToUsd(entry.total_micros) : null,
+    }))
+    .sort((a, b) => (b.cost_usd ?? -1) - (a.cost_usd ?? -1) || b.events - a.events);
+}
+
+export function modelsSeen(db: DB): string[] {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT model FROM ai_usage_events WHERE model<>''
+       UNION
+       SELECT DISTINCT model FROM qualification_runs WHERE model<>''
+       ORDER BY model ASC`,
+    )
+    .all() as Array<{ model: string }>;
+  return rows.map((r) => r.model);
+}
+
+export function aiCostSummary(db: DB, month: string): AiCostSummary {
+  return {
+    month,
+    by_feature: costByFeature(db, null, month),
+    by_project: costByProject(db, month),
+    models_seen: modelsSeen(db),
+  };
+}
+
+export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCost {
+  const rawEvents = db
+    .prepare(
+      `SELECT id, feature, provider, model, input_tokens, output_tokens, units, cost_micros, cost_source, actor, created_at
+       FROM ai_usage_events
+       WHERE project_id=? AND lead_id=?
+       ORDER BY id DESC`,
+    )
+    .all(projectId, leadId) as Array<{
+    id: number;
+    feature: AiFeature;
+    provider: string;
+    model: string;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    units: number;
+    cost_micros: number | null;
+    cost_source: AiCostSource;
+    actor: string;
+    created_at: string;
+  }>;
+
+  const qualRuns = db
+    .prepare(
+      `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
+       FROM qualification_runs
+       WHERE project_id=? AND lead_id=?
+       ORDER BY id DESC`,
+    )
+    .all(projectId, leadId) as QualRunRow[];
+
+  const prices = qualRuns.length > 0 ? getAiPriceTable(db) : {};
+
+  const events: AiUsageEventItem[] = [
+    ...rawEvents.map((row) => ({
+      id: row.id,
+      feature: row.feature,
+      provider: row.provider,
+      model: row.model,
+      input_tokens: row.input_tokens,
+      output_tokens: row.output_tokens,
+      units: row.units,
+      cost_micros: row.cost_micros,
+      cost_usd: row.cost_micros !== null ? microsToUsd(row.cost_micros) : null,
+      cost_source: row.cost_source,
+      actor: row.actor,
+      created_at: row.created_at,
+    })),
+    ...qualRuns.map((run) => {
+      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
+      return {
+        id: -run.id,
+        feature: 'qualification' as AiFeature,
+        provider: run.provider,
+        model: run.model,
+        input_tokens: run.input_tokens,
+        output_tokens: run.output_tokens,
+        units: 1,
+        cost_micros: micros,
+        cost_usd: micros !== null ? microsToUsd(micros) : null,
+        cost_source: (micros !== null ? 'price_table' : 'none') as AiCostSource,
+        actor: run.created_by,
+        created_at: run.created_at,
+      };
+    }),
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+
+  const featureMap = new Map<AiFeature, RawFeatureAgg>();
+  let totalInput = 0;
+  let totalOutput = 0;
+  let pricedCount = 0;
+  let totalMicros = 0;
+
+  for (const ev of events) {
+    totalInput += ev.input_tokens ?? 0;
+    totalOutput += ev.output_tokens ?? 0;
+    if (ev.cost_micros !== null) {
+      pricedCount += 1;
+      totalMicros += ev.cost_micros;
+    }
+    const agg = featureMap.get(ev.feature) ?? {
+      feature: ev.feature,
+      events: 0,
+      units: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      priced_count: 0,
+      total_micros: 0,
+    };
+    agg.events += 1;
+    agg.units += ev.units;
+    agg.input_tokens += ev.input_tokens ?? 0;
+    agg.output_tokens += ev.output_tokens ?? 0;
+    if (ev.cost_micros !== null) {
+      agg.priced_count += 1;
+      agg.total_micros += ev.cost_micros;
+    }
+    featureMap.set(ev.feature, agg);
+  }
+
+  return {
+    events,
+    by_feature: [...featureMap.values()]
+      .sort((a, b) => a.feature.localeCompare(b.feature))
+      .map(toFeatureRow),
+    input_tokens: totalInput,
+    output_tokens: totalOutput,
+    cost_usd: pricedCount > 0 ? microsToUsd(totalMicros) : null,
+  };
+}

@@ -6,6 +6,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronLeft,
+  CircleAlert,
   CircleCheck,
   CircleSlash,
   CircleStop,
@@ -46,15 +47,28 @@ import type {
   LeadStatusFilter,
 } from '../shared/types';
 import { api, date, json, label } from './api';
-import { Alert, Badge, Empty, ExternalLink, Modal, Spinner } from './ui';
+import {
+  Alert,
+  Badge,
+  CameToUsChip,
+  CameToUsRowMeta,
+  Empty,
+  ExternalLink,
+  Modal,
+  Spinner,
+} from './ui';
+import type { WorkingHours } from '../shared/sales';
 import { ContactLockedInfo } from './CompanyFacts';
 import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
 import { EmailComposer } from './EmailComposer';
 import { EmailHistory } from './EmailHistory';
+import { CompanyWhatsApp } from './CompanyWhatsApp';
+import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { IncomingReplies } from './IncomingReplies';
 import { QualificationJob } from './QualificationJob';
+import { ProjectScorecard } from './Scorecard';
 import {
   analysisChanged,
   startBrowserAnalysis,
@@ -77,6 +91,8 @@ import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip, BrandPanel } from './BrandPanel';
+import { ContactPlan } from './ContactPlan';
+import { LaneChannelChips } from './LaneChannelChips';
 import { CheckCompany, ContactLockedCard } from './CheckCompany';
 import { FlowLine } from './FlowLine';
 import type { Brand } from '../shared/brands';
@@ -108,7 +124,7 @@ import {
   type HandoffOrigin,
 } from './GiveToSales';
 import { LeadSales } from './LeadSales';
-import type { Stage } from '../shared/stages';
+import { stageLabel, type Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -151,6 +167,7 @@ export default function Leads({
   const isSales = user.role === 'sales';
   const [leads, setLeads] = useState<Lead[]>([]),
     [brands, setBrands] = useState<Brand[]>([]),
+    [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1);
   useEffect(() => {
@@ -158,6 +175,11 @@ export default function Leads({
     api<Brand[]>(isAdmin ? '/brands?archived=1' : '/brands')
       .then((data) => {
         if (!cancelled) setBrands(data);
+      })
+      .catch(() => {});
+    api<WorkingHours>('/settings/working-hours')
+      .then((hours) => {
+        if (!cancelled) setWorkingHours(hours);
       })
       .catch(() => {});
     return () => {
@@ -713,6 +735,17 @@ export default function Leads({
             </button>
           </div>
         )}
+        {!queue && (
+          <ProjectScorecard
+            projectId={project.id}
+            userRole={user.role}
+            initialOpen={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
+            refresh={refresh}
+            onEditTargets={() => {
+              window.location.hash = '#settings';
+            }}
+          />
+        )}
         <LeadCounts
           summary={summary}
           active={countView(facets, !query && status === 'ALL')}
@@ -1225,6 +1258,7 @@ export default function Leads({
                               {lead.name}
                             </button>
                             <ExternalLink url={lead.website} />
+                            <CameToUsRowMeta lead={lead} workingHours={workingHours} />
                           </div>
                         </div>
                       </td>
@@ -1963,9 +1997,15 @@ function LeadDetail({
   async function eraseContact() {
     setError('');
     try {
-      await api(base + '/contact', { method: 'DELETE' });
+      const updated = await api<Lead & { whatsapp_notice?: string }>(base + '/contact', {
+        method: 'DELETE',
+      });
       setRefresh((n) => n + 1);
-      notify('Contact removed from this lead.');
+      notify(
+        updated.whatsapp_notice
+          ? 'Contact removed from this lead. ' + updated.whatsapp_notice
+          : 'Contact removed from this lead.',
+      );
     } catch (e) {
       setError((e as Error).message);
     }
@@ -2051,7 +2091,20 @@ function LeadDetail({
             }}
           />
         )}
+        {lead && <CameToUsChip lead={lead} />}
         {lead && <BrandChip lead={lead} brands={brands} />}
+        {lead && (
+          <LaneChannelChips
+            base={base}
+            lead={lead}
+            user={user}
+            onSaved={(updated) => {
+              setLead((current) => (current ? { ...current, ...updated } : updated));
+              onChange();
+            }}
+            notify={notify}
+          />
+        )}
         {lead && !isSales && (
           <AssignForCalling
             projectId={project.id}
@@ -2097,6 +2150,26 @@ function LeadDetail({
         ) : (
           <>
             <ArchivedNotice lead={lead} />
+            {lead.result_changed_after_retraining && (
+              <div className="inline-notice" role="status">
+                <CircleAlert size={18} />
+                <span>
+                  <strong>Result changed after retraining.</strong> The latest check returned{' '}
+                  {label(lead.status)}, while this company stays at{' '}
+                  {stageLabel(lead.stage || 'NEW')}. Review the new result to resolve.
+                </span>
+                {!isSales && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setTab('reasoning')}
+                  >
+                    Review result
+                    <ArrowRight size={15} />
+                  </button>
+                )}
+              </div>
+            )}
             {lead.legacy_json && <PreviousResearch lead={lead} projectName={project.name} />}
             <>
               <div className="result-tabs" role="tablist" aria-label="Lead details">
@@ -2224,12 +2297,17 @@ function LeadDetail({
                       }}
                     />
                   </div>
+                  <ContactPlan base={base} lead={lead} refresh={refresh} />
                   <CompanyOverview
                     base={base}
                     lead={lead}
+                    user={user}
                     onTab={setTab}
                     notify={notify}
-                    onChanged={() => setRefresh((n) => n + 1)}
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
                     readOnly={isSales || readOnly}
                     research={{
                       missing: missingDetails(lead),
@@ -2540,6 +2618,7 @@ function LeadDetail({
               )}
               {activeTab === 'email' && (
                 <div className="feedback-tab" ref={emailPanelRef}>
+                  <LeadAiCostLine base={base} refresh={refresh} />
                   {!isSales && (
                     <>
                       {isLeadLocked(lead) ? (
@@ -2555,6 +2634,13 @@ function LeadDetail({
                           startEditing={composeReady}
                           onCampaign={() => setTab('campaigns')}
                           onOpenCheck={() => setTab('reasoning')}
+                          onChangeBrand={
+                            !lead.brand_fixed_at &&
+                            (user.role === 'admin' ||
+                              (user.role === 'researcher' && lead.assigned_to === user.id))
+                              ? () => setTab('overview')
+                              : undefined
+                          }
                           onSent={() => {
                             setRefresh((n) => n + 1);
                             onChange();
@@ -2589,6 +2675,13 @@ function LeadDetail({
                       setRefresh((n) => n + 1);
                       onChange();
                     }}
+                  />
+                  <CompanyWhatsApp
+                    base={base}
+                    lead={lead}
+                    user={user}
+                    refresh={refresh}
+                    notify={notify}
                   />
                   <EmailHistory
                     base={base}

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getAiConfig, type AiConfig, type Generate } from './ai';
-import { recordAiUsage } from './ai-usage-schema';
+import { recordAiUsage } from './ai-cost';
 import { fetchWebsite } from './network';
 import { recordExtensionCapture } from './extension-usage';
 import {

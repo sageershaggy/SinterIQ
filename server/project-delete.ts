@@ -162,7 +162,9 @@ export function installProjectDeletion(
           id,
         ),
       },
-      mailbox: Boolean(db.prepare('SELECT 1 FROM project_mailboxes WHERE project_id=?').get(id)),
+      mailbox:
+        inProject('mailboxes') > 0 ||
+        Boolean(db.prepare('SELECT 1 FROM project_mailboxes WHERE project_id=?').get(id)),
     };
   }
 
@@ -238,11 +240,11 @@ export function installProjectDeletion(
         AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)`,
       ).run(id);
       db.prepare(
-        'UPDATE email_deliveries SET message_id=NULL,lead_id=0,project_id=0 WHERE project_id=?',
+        'UPDATE email_deliveries SET message_id=NULL,mailbox_id=NULL,lead_id=0,project_id=0 WHERE project_id=?',
       ).run(id);
-      db.prepare('UPDATE email_bounces SET project_id=NULL,lead_id=NULL WHERE project_id=?').run(
-        id,
-      );
+      db.prepare(
+        'UPDATE email_bounces SET project_id=NULL,lead_id=NULL,mailbox_id=NULL WHERE project_id=? OR mailbox_id IN (SELECT id FROM mailboxes WHERE project_id=?)',
+      ).run(id, id);
 
       // 2. Collect every row that goes, by table and rowid.
       db.exec(`CREATE TEMP TABLE IF NOT EXISTS doomed_rows (

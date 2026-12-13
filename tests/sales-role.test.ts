@@ -1035,6 +1035,8 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/dna/sources',
       'GET /leads/:leadId/incoming',
       'GET /leads/:leadId/handoff',
+      'GET /leads/:leadId/brand-suggestion',
+      'GET /leads/:leadId/contact-plan',
       'GET /sales',
       'GET /leads/:leadId/sales',
       'POST /leads/:leadId/sales/take',
@@ -1042,8 +1044,19 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'POST /leads/:leadId/sales/calls/:callId/result',
       'PUT /leads/:leadId/sales/deal',
       'POST /leads/:leadId/sales/later',
+      'GET /leads/:leadId/ai-cost',
+      'GET /leads/:leadId/whatsapp',
+      'POST /leads/:leadId/whatsapp/opt-in',
+      'POST /leads/:leadId/whatsapp/opt-out',
+      'POST /leads/:leadId/whatsapp/draft',
+      'POST /leads/:leadId/whatsapp/link',
       'GET /assignees',
+      'GET /campaigns',
+      'GET /campaigns/:id/leads',
+      'GET /campaigns/:id/form-stats',
+      'GET /leads/:leadId/intake',
       'GET /today',
+      'GET /scorecard',
     ]);
 
     type StackLayer = {

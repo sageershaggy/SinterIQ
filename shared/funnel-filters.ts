@@ -147,7 +147,7 @@ function matches(funnel: Funnel, filters: FunnelFilters) {
       funnel.name,
       funnel.audience,
       fitBandLabels[funnel.fit_band || 'ANY'],
-      ...funnel.steps.map((step) => step.subject),
+      ...funnel.steps.map((step) => step.subject || step.title || ''),
     ]
       .join('\n')
       .toLowerCase();

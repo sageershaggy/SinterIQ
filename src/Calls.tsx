@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from 'react';
-import { CalendarClock, Flame, Mail, Phone, PhoneCall, Search, UserPlus } from 'lucide-react';
-import type { Project, User } from '../shared/types';
+import { CalendarClock, Flame, Mail, Phone, PhoneCall, Search, SkipForward, UserPlus } from 'lucide-react';
+import type { CallOutcome, Project, User } from '../shared/types';
 import type { CallQueue, CallQueueRow, CallStage, WarmEmailLead } from '../shared/calls';
+import type { SequenceTask } from '../shared/contact-rhythm';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
 import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } from './GateLock';
@@ -29,6 +30,14 @@ const focusOrder = [
   'COMPLETED',
 ] as const satisfies readonly Focus[];
 
+interface CallTarget {
+  lead_id: number;
+  name: string;
+  contact_name: string;
+  contact_phone: string;
+  call_status: CallOutcome | null;
+}
+
 /**
  * Every lead assigned for calling in a project (Suggestions 2, lines 26–27). Assigning a lead is
  * what puts it here. Researchers start from their own calls, administrators from the whole
@@ -51,6 +60,8 @@ export default function Calls({
     user.role === 'admin' || user.role === 'sales' ? 'all' : meValue,
   );
   const [queue, setQueue] = useState<CallQueue | null>(null),
+    [dueTasks, setDueTasks] = useState<SequenceTask[]>([]),
+    [skippingId, setSkippingId] = useState<number | null>(null),
     [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
     [assigningId, setAssigningId] = useState<number | null>(null),
     [loading, setLoading] = useState(true),
@@ -62,7 +73,7 @@ export default function Calls({
     // entered back to front is read the way round it was meant.
     [calledFrom, setCalledFrom] = useState(''),
     [calledTo, setCalledTo] = useState(''),
-    [updating, setUpdating] = useState<CallQueueRow | null>(null);
+    [updating, setUpdating] = useState<CallTarget | null>(null);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -83,6 +94,42 @@ export default function Calls({
       cancelled = true;
     };
   }, [project.id, assignee, refresh]);
+
+  useEffect(() => {
+    if (user.role === 'sales') {
+      setDueTasks([]);
+      return;
+    }
+    let cancelled = false;
+    const taskAssignee = user.role === 'researcher' ? 'me' : assignee;
+    api<{ items: SequenceTask[] }>(
+      '/projects/' + project.id + '/tasks?assignee=' + encodeURIComponent(taskAssignee) + '&status=open',
+    )
+      .then((data) => {
+        if (!cancelled) setDueTasks(data.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setDueTasks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, assignee, refresh, user.role]);
+
+  async function skipTask(task: SequenceTask) {
+    setSkippingId(task.id);
+    setError('');
+    try {
+      await api('/projects/' + project.id + '/tasks/' + task.id + '/skip', { method: 'POST' });
+      setDueTasks((current) => current.filter((item) => item.id !== task.id));
+      notify('Skipped ' + task.step_label + ' for ' + task.company + '.');
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSkippingId(null);
+    }
+  }
 
   useEffect(() => {
     if (user.role === 'sales') {
@@ -187,6 +234,124 @@ export default function Calls({
           ),
         )}
       </div>
+      {dueTasks.length > 0 && (
+        <section className="calls-due-strip" aria-labelledby="calls-due-heading">
+          <div className="calls-due-head">
+            <div className="calls-due-title">
+              <PhoneCall size={17} aria-hidden="true" />
+              <div>
+                <h2 id="calls-due-heading">
+                  Calls due
+                  <span className="warm-leads-count">{dueTasks.length}</span>
+                </h2>
+                <p>
+                  Call steps due from your contact sequences. Logging the call closes the task.
+                </p>
+              </div>
+            </div>
+          </div>
+          <ul className="calls-due-list">
+            {dueTasks.map((task) => {
+              const queueRow = rows.find((item) => item.lead_id === task.lead_id);
+              return (
+                <li className="calls-due-card" key={task.id}>
+                  <div className="calls-due-main">
+                    <div className="calls-due-top">
+                      <a
+                        className="calls-company"
+                        href={leadLink(project.id, task.lead_id, 'calls')}
+                      >
+                        {task.company}
+                      </a>
+                      <span className="calls-due-step">{task.step_label}</span>
+                      {task.title && <span className="calls-due-task-title">{task.title}</span>}
+                    </div>
+                    {(task.call_script || task.note) && (
+                      <div className="calls-due-scripts">
+                        {task.note && (
+                          <p className="calls-due-note">
+                            <strong>Hint:</strong> {task.note}
+                          </p>
+                        )}
+                        {task.call_script && (
+                          <p className="calls-due-script">
+                            <strong>Call opener:</strong> {task.call_script}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <div className="warm-lead-meta">
+                      {task.contact_name && <span>{task.contact_name}</span>}
+                      {task.contact_locked ? (
+                        <ContactLockedInfo
+                          hasEmail={false}
+                          hasPhone={task.has_contact_phone}
+                        />
+                      ) : task.contact_phone ? (
+                        <a
+                          className="calls-channel"
+                          href={'tel:' + task.contact_phone.replace(/[^+\d]/g, '')}
+                        >
+                          <Phone size={12} />
+                          {task.contact_phone}
+                        </a>
+                      ) : (
+                        <span className="calls-missing">No phone yet</span>
+                      )}
+                      {user.role === 'admin' && task.assignee_name && (
+                        <span>{task.assignee_name}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="calls-due-actions">
+                    {task.contact_locked ? (
+                      <GateLock
+                        compact
+                        message={
+                          task.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE
+                        }
+                        href={leadLink(project.id, task.lead_id, 'reasoning')}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="button primary small"
+                        onClick={() =>
+                          setUpdating({
+                            lead_id: task.lead_id,
+                            name: task.company,
+                            contact_name: task.contact_name,
+                            contact_phone: task.contact_phone,
+                            call_status: queueRow?.call_status ?? null,
+                          })
+                        }
+                      >
+                        <Phone size={13} />
+                        Log the call
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={skippingId === task.id}
+                      onClick={() => void skipTask(task)}
+                    >
+                      {skippingId === task.id ? (
+                        <Spinner text="Skipping…" />
+                      ) : (
+                        <>
+                          <SkipForward size={13} />
+                          Skip
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {warmLeads.length > 0 && (
         <section className="warm-leads-strip" aria-labelledby="warm-email-leads-heading">
           <div className="warm-leads-head">

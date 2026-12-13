@@ -22,6 +22,11 @@ import {
   filterFunnels,
   funnelAudiences,
 } from '../shared/funnel-filters';
+import {
+  calendarDayPartsInTimeZone,
+  dayStartIsoInTimeZone,
+  parseTimeZone,
+} from '../shared/lead-filters';
 
 delete process.env.INNOVISTA_SETUP_TOKEN;
 const day = 86_400_000;
@@ -296,8 +301,8 @@ test('lead drafts and project templates persist before qualification without ove
     const restored = await f.req('get', url);
     assert.equal(restored.body.saved.revision, 1);
     assert.deepEqual(restored.body.saved.document.blocks, draft.blocks);
-    assert.equal(restored.body.mailbox.host, undefined);
-    assert.equal(restored.body.mailbox.username, undefined);
+    assert.equal(restored.body.mailbox?.host, undefined);
+    assert.equal(restored.body.mailbox?.username, undefined);
     assert.equal((await f.req('get', f.base + '/leads/' + lead.id)).body.status, 'UNREVIEWED');
     const template = {
       name: 'Project introduction',
@@ -529,7 +534,7 @@ test('activation validates setup, funnel edits use revisions, and enrollment is 
     await f.mailbox();
     const invalid = await f.req('post', f.base + '/funnels', {
       name: 'Too many',
-      steps: [...steps, steps[0]],
+      steps: [...steps, { ...steps[1], delay_days: 7 }, { ...steps[2], delay_days: 10 }],
     });
     assert.equal(invalid.status, 400);
     assert.equal(
@@ -1226,8 +1231,9 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
     assert.match(silent.text, /Write the message, or design it with blocks/);
 
     const designed = await f.funnel([
+      steps[0],
       {
-        delay_days: 0,
+        delay_days: 1,
         subject: 'Bearings for {{company}}',
         body: '',
         blocks: [
@@ -1250,7 +1256,7 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
     const preview = await f.req(
       'post',
       `/projects/${f.project.id}/funnels/${designed.id}/preview`,
-      { lead_id: lead.id, step: 0 },
+      { lead_id: lead.id, step: 1 },
     );
     assert.equal(preview.status, 200, preview.text);
     assert.match(preview.body.html, /<table/);
@@ -1263,7 +1269,10 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
 
     assert.equal((await f.status(designed, 'ACTIVE')).status, 200);
     assert.equal((await f.enroll(designed, lead)).status, 201);
-    await f.worker.tick(Date.now() + 10);
+    const t0 = Date.now() + 10;
+    await f.worker.tick(t0);
+    const [afterStep0] = await f.queue(designed);
+    await f.worker.tick(afterStep0.next_send_at + 60_000);
     const sent = f.messages.at(-1)!;
     assert.match(String(sent.html), /<table/);
     assert.doesNotMatch(String(sent.html), /\{\{/);
@@ -1272,8 +1281,9 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
 
     // A designed step is held to the same merge-field rule as a written one.
     const unresolved = await f.funnel([
+      steps[0],
       {
-        delay_days: 0,
+        delay_days: 1,
         subject: 'A note for {{company}}',
         body: '',
         blocks: [{ type: 'text', text: 'Hello {{contact_first_name}},', align: 'left' }],
@@ -1440,25 +1450,28 @@ test('funnel counts follow each sequence once through sent, opened, replied, fol
       sent.map((message) => message.to),
       ['opener@pumps.example', 'replier@pumps.example', 'quiet@pumps.example'],
     );
+    // Step 0 is the first email and carries no open pixel.
+    assert.equal(openToken(sent[0].html), undefined);
+    const replied = await f.req('post', `${f.base}/leads/${replier.id}/outreach-events`, {
+      outcome: 'REPLIED',
+      notes: 'They asked for a call next week.',
+    });
+    assert.equal(replied.status, 201, replied.text);
+    // The opener's follow-up is due first and carries the open pixel.
+    const due = (await f.queue(funnel)).find((row) => row.lead_id === opener.id)!.next_send_at;
+    await f.worker.tick(Math.max(due, start + 4 * 60_000));
+    assert.equal(sent.length, 4);
+    assert.equal(sent[3].to, 'opener@pumps.example');
+    assert.equal(sent[3].subject, 'Following up');
     // Opened twice is still one sequence opened.
-    const token = openToken(sent[0].html)!;
+    const token = openToken(sent[3].html)!;
+    assert.ok(token);
     for (let i = 0; i < 2; i++) {
       const image = await request(f.app)
         .get('/e/o/' + token + '.gif')
         .set('Host', f.host);
       assert.equal(image.status, 200);
     }
-    const replied = await f.req('post', `${f.base}/leads/${replier.id}/outreach-events`, {
-      outcome: 'REPLIED',
-      notes: 'They asked for a call next week.',
-    });
-    assert.equal(replied.status, 201, replied.text);
-    // The opener's follow-up is due first.
-    const due = (await f.queue(funnel)).find((row) => row.lead_id === opener.id)!.next_send_at;
-    await f.worker.tick(Math.max(due, start + 4 * 60_000));
-    assert.equal(sent.length, 4);
-    assert.equal(sent[3].to, 'opener@pumps.example');
-    assert.equal(sent[3].subject, 'Following up');
     // In the funnel, nothing sent yet.
     const late = await f.lead('late@pumps.example');
     assert.equal((await f.enroll(funnel, late)).status, 201);
@@ -1477,7 +1490,7 @@ test('funnel counts follow each sequence once through sent, opened, replied, fol
     assert.equal(report.progress!.total, 5);
     assert.equal(report.progress!.bounced, 1);
     assert.equal(report.progress!.replied, 1);
-    assert.deepEqual(report.progress!.waiting, [1, 1, 1]);
+    assert.deepEqual(report.progress!.waiting, [1, 1, 1, 0]);
   } finally {
     f.dispose();
   }
@@ -1535,7 +1548,7 @@ test('a reply still counts on a funnel that keeps going, and so does a bounce re
     const keeping = await listed(f, keeps);
     assert.equal(keeping.counts!.replied, 1);
     assert.equal(keeping.counts!.reply_rate, 1);
-    assert.deepEqual(keeping.progress!.waiting, [0, 1, 0]);
+    assert.deepEqual(keeping.progress!.waiting, [0, 1, 0, 0]);
     // A one-message sequence is finished; a delivery report arriving afterwards has nothing
     // left to stop, and the funnel still counts the bounce.
     assert.equal((await f.queue(once))[0].status, 'COMPLETED');
@@ -1565,17 +1578,29 @@ test('the open image answers every request alike, needs no session and counts on
     const funnel = await f.funnel();
     await f.enroll(funnel, lead);
     await f.status(funnel, 'ACTIVE');
-    await f.worker.tick(Date.now() + 100);
+    const start = Date.now() + 100;
+    await f.worker.tick(start);
     const other = await f.prepare('Valve Research');
     await f.mailbox('owner@example.com', other);
     const buyer = await f.lead('buyer@valves.example', other);
     const otherFunnel = await f.funnel(steps, other);
     await f.enroll(otherFunnel, buyer);
     await f.status(otherFunnel, 'ACTIVE');
-    await f.worker.tick(Date.now() + 200);
+    const otherDue = (await f.queue(otherFunnel))[0].next_send_at;
+    await f.worker.tick(Math.max(otherDue, start + 100));
     assert.equal(f.messages.length, 2);
-    const token = openToken(f.messages[0].html)!;
-    const otherToken = openToken(f.messages[1].html)!;
+    // First emails carry no open pixel; follow-up steps do.
+    assert.equal(openToken(f.messages[0].html), undefined);
+    assert.equal(openToken(f.messages[1].html), undefined);
+    const followUpDue = Math.max(
+      (await f.queue(funnel))[0].next_send_at,
+      (await f.queue(otherFunnel))[0].next_send_at,
+    );
+    await f.worker.tick(followUpDue + 60_000);
+    await f.worker.tick(followUpDue + 120_000);
+    assert.equal(f.messages.length, 4);
+    const token = openToken(f.messages.find((m) => m.to === lead.contact_email && m.subject === 'Following up')!.html)!;
+    const otherToken = openToken(f.messages.find((m) => m.to === 'buyer@valves.example' && m.subject === 'Following up')!.html)!;
     assert.ok(token && otherToken && token !== otherToken);
     // Only the token's hash is kept, and nothing about whoever loads the image.
     const columns = (
@@ -1667,7 +1692,10 @@ test('the open image is rate-limited per address and still answers the same way'
     await f.enroll(funnel, lead);
     await f.status(funnel, 'ACTIVE');
     await f.worker.tick(Date.now() + 100);
-    const token = openToken(f.messages[0].html)!;
+    assert.equal(openToken(f.messages[0].html), undefined);
+    const due = (await f.queue(funnel))[0].next_send_at;
+    await f.worker.tick(due + 60_000);
+    const token = openToken(f.messages[1].html)!;
     for (let i = 0; i < 125; i++) {
       const answer = await request(f.app)
         .get('/e/o/' + token + '.gif')
@@ -1709,8 +1737,22 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     const start = Date.now() + 100;
     await f.worker.tick(start);
     await f.worker.tick(start + 60_000);
-    const toA = f.messages.find((message) => message.to === 'a@pumps.example')!;
-    const toB = f.messages.find((message) => message.to === 'b@pumps.example')!;
+    const firstA = f.messages.find((message) => message.to === 'a@pumps.example')!;
+    const firstB = f.messages.find((message) => message.to === 'b@pumps.example')!;
+    // First emails never carry the open pixel, even when track_opens is on.
+    assert.doesNotMatch(String(firstA.html), /\/e\/o\//);
+    assert.doesNotMatch(String(firstB.html), /\/e\/o\//);
+    const tokens = () =>
+      (f.db.prepare('SELECT COUNT(*) n FROM funnel_message_opens').get() as { n: number }).n;
+    assert.equal(tokens(), 0);
+    // Follow-up step 1 carries the pixel when track_opens is on, and omits it when off.
+    const dueA = (await f.queue(counted))[0].next_send_at;
+    const dueB = (await f.queue(uncounted))[0].next_send_at;
+    const step1Time = Math.max(dueA, dueB) + 60_000;
+    await f.worker.tick(step1Time);
+    await f.worker.tick(step1Time + 60_000);
+    const toA = f.messages.filter((message) => message.to === 'a@pumps.example')[1]!;
+    const toB = f.messages.filter((message) => message.to === 'b@pumps.example')[1]!;
     const html = String(toA.html);
     assert.equal(html.match(/\/e\/o\//g)?.length, 1);
     assert.match(
@@ -1720,8 +1762,6 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     assert.ok(html.indexOf('/e/o/') < html.lastIndexOf('</body>'));
     assert.doesNotMatch(String(toA.text), /\/e\/o\/|<img/);
     assert.doesNotMatch(String(toB.html), /\/e\/o\//);
-    const tokens = () =>
-      (f.db.prepare('SELECT COUNT(*) n FROM funnel_message_opens').get() as { n: number }).n;
     assert.equal(tokens(), 1);
     // The switch works on a running funnel and changes only the messages still to come.
     const latest = await listed(f, uncounted);
@@ -1737,10 +1777,10 @@ test('"Count opens" puts one image in the HTML part of funnel messages only, and
     });
     assert.equal(nothing.status, 400);
     const due = (await f.queue(uncounted))[0].next_send_at;
-    await f.worker.tick(due);
     await f.worker.tick(due + 60_000);
-    const followUp = f.messages.filter((message) => message.to === 'b@pumps.example')[1];
-    assert.equal(followUp.subject, 'Following up');
+    await f.worker.tick(due + 120_000);
+    const followUp = f.messages.filter((message) => message.to === 'b@pumps.example')[2]!;
+    assert.equal(followUp.subject, 'Final introduction');
     assert.match(String(followUp.html), /\/e\/o\/[a-f0-9]{64}\.gif/);
     assert.doesNotMatch(String(followUp.text), /\/e\/o\//);
     // Individual mail never carries the image.
@@ -2103,6 +2143,221 @@ test('a funnel send fixes the lead brand and refuses later brand changes with 40
       change.body.error,
       'The brand is fixed after the first email, so replies stay in one thread.',
     );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('worker skips mailboxes at daily cap, leaves capped jobs QUEUED untouched, and sends after midnight', async () => {
+  const f = await fixture();
+  try {
+    const brands = (await f.req('get', '/brands')).body as Array<{ id: number; name: string }>;
+    const mbARes = await f.req('post', `${f.base}/mailboxes`, {
+      brand_id: brands[0].id,
+      owner_id: null,
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'box-a@example.com',
+      password: 'fake-mail-password',
+      from_name: 'Box A',
+      from_email: 'box-a@example.com',
+      copy_to: 'owner@example.com',
+      signature: 'Box A\nOffice 1, Dubai',
+      daily_cap: 10,
+    });
+    assert.equal(mbARes.status, 201, mbARes.text);
+    const mbA = mbARes.body as { id: number };
+    const mbBRes = await f.req('post', `${f.base}/mailboxes`, {
+      brand_id: brands[0].id,
+      owner_id: null,
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'box-b@example.com',
+      password: 'fake-mail-password',
+      from_name: 'Box B',
+      from_email: 'box-b@example.com',
+      copy_to: 'owner@example.com',
+      signature: 'Box B\nOffice 1, Dubai',
+      daily_cap: 10,
+    });
+    assert.equal(mbBRes.status, 201, mbBRes.text);
+    const mbB = mbBRes.body as { id: number };
+
+    const funnel = await f.funnel([steps[0]]);
+    const lead1 = await f.lead('cap1@pumps.example');
+    const lead2 = await f.lead('cap2@pumps.example');
+    const lead3 = await f.lead('cap3@pumps.example');
+    assert.equal((await f.enroll(funnel, lead1, lead2, lead3)).status, 201);
+    assert.equal((await f.status(funnel, 'ACTIVE')).status, 200);
+
+    // Pick 22:00 Dubai on a day strictly after enrollment so all 3 jobs are due.
+    const dubai = parseTimeZone('Asia/Dubai')!;
+    const p = calendarDayPartsInTimeZone(Date.now() + 2 * day, dubai);
+    const dayStart = Date.parse(dayStartIsoInTimeZone(p.year, p.month, p.day, dubai, 0));
+    const nextDayStart = Date.parse(dayStartIsoInTimeZone(p.year, p.month, p.day, dubai, 1));
+    const day1 = dayStart + 22 * 3_600_000; // 22:00 Dubai
+    const day2 = nextDayStart + 30 * 60_000; // 00:30 Dubai next day
+
+    const seedDelivery = f.db.prepare(
+      `INSERT INTO email_deliveries
+        (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id)
+       VALUES (?,?,?,?,'SENT',?,?)`,
+    );
+    // Mailbox A at cap (10/10); Mailbox B has 1 slot remaining (9/10).
+    for (let i = 0; i < 10; i++) {
+      seedDelivery.run(`cap-a:${i}`, f.project.id, lead1.id, `a${i}@example.test`, day1 - 10_000, mbA.id);
+    }
+    for (let i = 0; i < 9; i++) {
+      seedDelivery.run(`cap-b:${i}`, f.project.id, lead1.id, `b${i}@example.test`, day1 - 10_000, mbB.id);
+    }
+
+    // First tick runs the first job on mailbox B (the only one with room).
+    await f.worker.tick(day1);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.senders[0].mailbox_id, mbB.id);
+
+    // Now both A and B are at cap (10/10). Snapshot remaining QUEUED rows and their next_send_at.
+    const beforeCap = (await f.queue(funnel))
+      .filter((e) => e.status === 'QUEUED')
+      .map((e) => ({ id: e.id, next_send_at: e.next_send_at }));
+    assert.equal(beforeCap.length, 2);
+
+    await f.worker.tick(day1 + 60_000);
+    await f.worker.tick(day1 + 120_000);
+    assert.equal(f.messages.length, 1);
+    const duringCap = (await f.queue(funnel))
+      .filter((e) => e.status === 'QUEUED')
+      .map((e) => ({ id: e.id, next_send_at: e.next_send_at }));
+    assert.deepEqual(duringCap, beforeCap);
+
+    // Advance past Dubai midnight: both remaining jobs send.
+    await f.worker.tick(day2);
+    assert.equal(f.messages.length, 2);
+    await f.worker.tick(day2 + 60_000);
+    assert.equal(f.messages.length, 3);
+    assert.ok((await f.queue(funnel)).every((e) => e.status === 'COMPLETED'));
+  } finally {
+    f.dispose();
+  }
+});
+
+test('enrollment pins its mailbox on first send and step 2 waits if that mailbox is at cap rather than switching', async () => {
+  const f = await fixture();
+  try {
+    const brands = (await f.req('get', '/brands')).body as Array<{ id: number; name: string }>;
+    const mbARes = await f.req('post', `${f.base}/mailboxes`, {
+      brand_id: brands[0].id,
+      owner_id: null,
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'pin-a@example.com',
+      password: 'fake-mail-password',
+      from_name: 'Pin A',
+      from_email: 'pin-a@example.com',
+      copy_to: 'owner@example.com',
+      signature: 'Pin A\nOffice 1, Dubai',
+      daily_cap: 10,
+    });
+    assert.equal(mbARes.status, 201, mbARes.text);
+    const mbA = mbARes.body as { id: number };
+    const mbBRes = await f.req('post', `${f.base}/mailboxes`, {
+      brand_id: brands[0].id,
+      owner_id: null,
+      host: '8.8.8.8',
+      port: 587,
+      secure: false,
+      username: 'pin-b@example.com',
+      password: 'fake-mail-password',
+      from_name: 'Pin B',
+      from_email: 'pin-b@example.com',
+      copy_to: 'owner@example.com',
+      signature: 'Pin B\nOffice 1, Dubai',
+      daily_cap: 10,
+    });
+    assert.equal(mbBRes.status, 201, mbBRes.text);
+    const mbB = mbBRes.body as { id: number };
+    assert.ok(mbA.id < mbB.id);
+
+    const twoSteps: FunnelStep[] = [
+      steps[0],
+      {
+        delay_days: 1,
+        subject: 'Second step for {{company}}',
+        body: 'Following up on our earlier message to {{company}}. Would a brief call help?',
+      },
+    ];
+    const funnel = await f.funnel(twoSteps);
+    const lead = await f.lead('pinned@pumps.example');
+    assert.equal((await f.enroll(funnel, lead)).status, 201);
+    assert.equal((await f.status(funnel, 'ACTIVE')).status, 200);
+
+    const dubai = parseTimeZone('Asia/Dubai')!;
+    const p1 = calendarDayPartsInTimeZone(Date.now() + 2 * day, dubai);
+    const day1 = Date.parse(dayStartIsoInTimeZone(p1.year, p1.month, p1.day, dubai, 0)) + 10 * 3_600_000;
+
+    // Step 1 picks mbA (both 0/10, tie broken by lowest id) and pins mailbox_id on enrollment.
+    await f.worker.tick(day1);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.senders[0].mailbox_id, mbA.id);
+
+    const afterStep1 = f.db
+      .prepare('SELECT id, status, next_step, next_send_at, mailbox_id FROM funnel_enrollments WHERE lead_id=?')
+      .get(lead.id) as {
+      id: number;
+      status: string;
+      next_step: number;
+      next_send_at: number;
+      mailbox_id: number | null;
+    };
+    assert.equal(afterStep1.status, 'QUEUED');
+    assert.equal(afterStep1.next_step, 1);
+    assert.equal(afterStep1.mailbox_id, mbA.id);
+
+    // Move to the Dubai day when step 2 is due, fill mbA to cap (10/10) while mbB has 0/10.
+    const dueParts = calendarDayPartsInTimeZone(afterStep1.next_send_at + 3_600_000, dubai);
+    const dueDayStart = Date.parse(
+      dayStartIsoInTimeZone(dueParts.year, dueParts.month, dueParts.day, dubai, 0),
+    );
+    const afterDueDayStart = Date.parse(
+      dayStartIsoInTimeZone(dueParts.year, dueParts.month, dueParts.day, dubai, 1),
+    );
+    const step2Time = Math.max(afterStep1.next_send_at + 60_000, dueDayStart + 10 * 3_600_000);
+    // Ensure step2Time is inside [dueDayStart, afterDueDayStart)
+    assert.ok(step2Time >= dueDayStart && step2Time < afterDueDayStart);
+
+    const seedDelivery = f.db.prepare(
+      `INSERT INTO email_deliveries
+        (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id)
+       VALUES (?,?,?,?,'SENT',?,?)`,
+    );
+    for (let i = 0; i < 10; i++) {
+      seedDelivery.run(`pin-full:${i}`, f.project.id, lead.id, `pf${i}@example.test`, dueDayStart + 1000 + i, mbA.id);
+    }
+
+    // Step 2 MUST wait rather than switching to free mailbox B.
+    await f.worker.tick(step2Time);
+    assert.equal(f.messages.length, 1);
+    const waiting = f.db
+      .prepare('SELECT status, next_step, next_send_at, mailbox_id FROM funnel_enrollments WHERE id=?')
+      .get(afterStep1.id) as {
+      status: string;
+      next_step: number;
+      next_send_at: number;
+      mailbox_id: number | null;
+    };
+    assert.equal(waiting.status, 'QUEUED');
+    assert.equal(waiting.next_step, 1);
+    assert.equal(waiting.next_send_at, afterStep1.next_send_at);
+    assert.equal(waiting.mailbox_id, mbA.id);
+
+    // After midnight on the next Dubai day, step 2 sends from the pinned mailbox A.
+    await f.worker.tick(afterDueDayStart + 30 * 60_000);
+    assert.equal(f.messages.length, 2);
+    assert.equal(f.senders[1].mailbox_id, mbA.id);
+    assert.equal((await f.queue(funnel))[0].status, 'COMPLETED');
   } finally {
     f.dispose();
   }

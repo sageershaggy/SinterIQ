@@ -6,6 +6,7 @@ import {
   isStage,
   legacyStatusToStage,
   lockedStages,
+  normalizeStageParam,
   settledStages,
   stageLabels,
   stageRank,
@@ -392,4 +393,141 @@ export function moveSalesStage(
     lead.name + ': ' + stageLabels[current] + ' → ' + stageLabels[to],
   );
   return { from: current, to };
+}
+
+const retrainingFlagStages: ReadonlySet<Stage> = new Set([
+  'QUALIFIED',
+  'CONTACTED',
+  'REPLIED',
+  'AUDIT_SENT',
+  'CALL_BOOKED',
+  'PROPOSAL',
+  'LATER',
+]);
+
+/**
+ * Returns the IDs of leads at QUALIFIED or an active later stage whose latest qualification run
+ * (from a newer training version) disagrees with the decision in effect when the company became
+ * QUALIFIED, and has not been reviewed since. Computed from runs and stage history — no DB column.
+ */
+export function retrainingChangedByLead(
+  db: DB,
+  projectId: number,
+  leads: ReadonlyArray<{
+    id: number;
+    latest_run_id: number | null;
+    reviewed?: boolean | number;
+    stage?: string | null;
+  }>,
+): Set<number> {
+  const candidates: Array<{ id: number; latest_run_id: number }> = [];
+  for (const lead of leads) {
+    if (lead.latest_run_id === null || Boolean(lead.reviewed)) continue;
+    const stage = normalizeStageParam(lead.stage ?? '') ?? defaultStage;
+    if (!retrainingFlagStages.has(stage)) continue;
+    candidates.push({ id: lead.id, latest_run_id: lead.latest_run_id });
+  }
+  const flagged = new Set<number>();
+  if (candidates.length === 0) return flagged;
+
+  const ids = [...new Set(candidates.map((c) => c.id))];
+  const runsByLead = new Map<
+    number,
+    Array<{
+      id: number;
+      training_version: number;
+      decision: string | null;
+      created_at: string;
+    }>
+  >();
+  const qualifiedAtByLead = new Map<number, string>();
+
+  const chunkSize = 400;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(',');
+    const runRows = db
+      .prepare(
+        `SELECT id, lead_id, training_version, json_extract(result_json, '$.decision') AS decision, created_at
+         FROM qualification_runs
+         WHERE project_id = ? AND lead_id IN (${placeholders})
+         ORDER BY id DESC`,
+      )
+      .all(projectId, ...chunk) as Array<{
+      id: number;
+      lead_id: number;
+      training_version: number;
+      decision: string | null;
+      created_at: string;
+    }>;
+    for (const row of runRows) {
+      let list = runsByLead.get(row.lead_id);
+      if (!list) {
+        list = [];
+        runsByLead.set(row.lead_id, list);
+      }
+      list.push(row);
+    }
+
+    const stageRows = db
+      .prepare(
+        `SELECT lead_id, created_at
+         FROM lead_status_events
+         WHERE project_id = ? AND lead_id IN (${placeholders}) AND to_status = 'QUALIFIED'
+         ORDER BY id ASC`,
+      )
+      .all(projectId, ...chunk) as Array<{ lead_id: number; created_at: string }>;
+    for (const row of stageRows) {
+      qualifiedAtByLead.set(row.lead_id, row.created_at);
+    }
+  }
+
+  for (const candidate of candidates) {
+    const runs = runsByLead.get(candidate.id);
+    if (!runs || runs.length < 2) continue;
+    const latest = runs.find((r) => r.id === candidate.latest_run_id) ?? runs[0];
+    if (!latest?.decision) continue;
+
+    const qualifiedAt = qualifiedAtByLead.get(candidate.id);
+    if (qualifiedAt) {
+      // If the latest run was recorded strictly before the company became QUALIFIED,
+      // no retraining happened after it was qualified.
+      if (latest.created_at < qualifiedAt) continue;
+      // Same-millisecond tie: if the latest run itself says QUALIFIED, moving to QUALIFIED
+      // could have happened on this run rather than before it.
+      if (latest.created_at === qualifiedAt && latest.decision === 'QUALIFIED') continue;
+    }
+
+    const earlier = runs.filter(
+      (r) =>
+        r.id < latest.id &&
+        r.training_version < latest.training_version &&
+        Boolean(r.decision),
+    );
+    if (earlier.length === 0) continue;
+
+    const baseline = qualifiedAt
+      ? earlier.find((r) => r.created_at <= qualifiedAt)
+      : earlier[0];
+    if (!baseline?.decision) continue;
+
+    if (latest.decision !== baseline.decision) {
+      flagged.add(candidate.id);
+    }
+  }
+
+  return flagged;
+}
+
+export function retrainingChangedForLead(
+  db: DB,
+  projectId: number,
+  lead: {
+    id: number;
+    latest_run_id: number | null;
+    reviewed?: boolean | number;
+    stage?: string | null;
+  },
+): boolean {
+  return retrainingChangedByLead(db, projectId, [lead]).has(lead.id);
 }

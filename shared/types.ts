@@ -267,13 +267,22 @@ export interface Lead {
   assigned_at: string | null;
   assigned_to_name?: string | null;
   created_by?: number | null;
-  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | null;
+  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | 'campaign' | null;
   intake_channel?: 'database' | 'inquiry' | 'campaign' | '';
   intake_detail?: string;
+  /** Earliest inbound inquiry / campaign submission timestamp (NULL = found by us). */
+  came_to_us_at?: string | null;
+  /** Most recent intake record summary for list rows (optional). */
+  latest_intake?: import('./intake').LeadIntakeSummary | null;
+  campaign_id?: number | null;
+  lane?: string | null;
+  channel?: string | null;
   call_count?: number;
   next_step: NextStep;
   stale: boolean;
   reviewed: boolean;
+  /** True when a post-Qualified company's latest run after retraining differs from its Qualified-time decision. */
+  result_changed_after_retraining?: boolean;
   /** The services the latest result rates GOOD or POSSIBLE; superseded with it when stale. */
   service_fit?: LeadServiceFit;
   /** The chosen or fixed brand id (NULL until chosen or first email). */

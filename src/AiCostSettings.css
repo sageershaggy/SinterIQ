@@ -1,0 +1,79 @@
+.ai-cost-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ai-cost-month {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ai-cost-month input {
+  width: auto;
+}
+.ai-cost-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.ai-cost-table th,
+.ai-cost-table td {
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.ai-cost-table td.num,
+.ai-cost-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ai-cost-subhead {
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+.ai-cost-prices {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ai-cost-price-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+.ai-cost-price-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-cost-seen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 10px;
+  font-size: 12px;
+}
+.ai-cost-lead-line {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.ai-cost-lead-line strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

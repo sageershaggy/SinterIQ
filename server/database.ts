@@ -7,7 +7,13 @@ import { decryptWithKey, secretStore } from './secrets';
 import { preserveLegacyResearch } from './legacy';
 import { installOutreachSchema } from './outreach-schema';
 import { installWorkspaceSchema } from './workspace-schema';
-import { adoptWorkspaceMailbox, installMailboxSchema } from './mailbox-schema';
+import {
+  adoptWorkspaceMailbox,
+  backfillBounceMailboxes,
+  installMailboxesSchema,
+  installMailboxSchema,
+  migrateToMailboxes,
+} from './mailbox-schema';
 import { installResearchSchema } from './research-schema';
 import { installResearchSearchSchema } from './research-search-schema';
 import { installQuickDecisionSchema } from './quick-decision-schema';
@@ -22,11 +28,13 @@ import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
 import { installQualificationJobSchema } from './qualification-job-schema';
 import { installServiceFitSchema } from './service-fit-schema';
+import { installRuleSuggestionsSchema } from './rule-suggestions-schema';
 import { installBrandSchema } from './brand-schema';
 import { installListDataSchema } from './list-data-schema';
 import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
 import { installAiUsageSchema } from './ai-usage-schema';
+import { installAiCostSchema } from './ai-cost';
 import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
 import { installExtensionUsageSchema } from './extension-usage';
@@ -35,8 +43,13 @@ import { installSignalPullsSchema } from './signal-pulls-schema';
 import { installAlertsSchema } from './alerts-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
-import { installIntakeSchema } from './intake-schema';
+import { applyCameToUsBackfill, installIntakeSchema } from './intake-schema';
+import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
+import { installContactRhythmSchema } from './contact-rhythm';
+import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
+import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
+import { installScorecardSchema } from './scorecard-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -189,12 +202,16 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installFunnelTrackingSchema(db);
   installQualificationJobSchema(db);
   installServiceFitSchema(db);
+  installRuleSuggestionsSchema(db);
   installBrandSchema(db);
+  installMailboxesSchema(db);
+  installInboxSchema(db);
   installListDataSchema(db);
   installDedupeSchema(db);
   installResearchSearchSchema(db);
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
+  installAiCostSchema(db);
   installSignalsSchema(db);
   installSiteHealthSchema(db);
   installExtensionUsageSchema(db);
@@ -202,16 +219,29 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAlertsSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
-    installIntakeSchema(db);
     installAccountSchema(db, dataDir);
+    installCampaignSchema(db);
+    installContactRhythmSchema(db);
+    installIntakeSchema(db);
+    installWhatsAppSchema(db);
+    if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
+      applyLaneChannelBackfill(db);
+    }
+    if ((db.prepare('SELECT COUNT(*) n FROM campaign_submissions').get() as { n: number }).n > 0) {
+      applyCameToUsBackfill(db);
+    }
     installDnaSchema(db);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
+    installScorecardSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);
     preserveLegacyResearch(db, legacyPath);
     adoptWorkspaceMailbox(db);
+    migrateToMailboxes(db, dataDir);
+    backfillBounceMailboxes(db);
+    backfillIncomingHandled(db);
     return { db, secrets };
   } catch (error) {
     if (db.open) db.close();

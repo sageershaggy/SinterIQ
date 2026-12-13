@@ -86,6 +86,23 @@
 .brand-row-services {
   grid-column: 1 / -1;
   margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.brand-row-reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.brand-weak-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
   font-size: 13px;
   color: var(--ink-secondary);
 }
@@ -115,6 +132,12 @@
   border-color: var(--success-border);
   background: var(--success-bg);
   color: var(--success);
+}
+
+.brand-meta-chip.is-weak {
+  border-color: var(--warn-border, #e7c78e);
+  background: var(--warn-bg, #fdf5e6);
+  color: var(--warn, #9a6700);
 }
 
 .brand-fixed-note {

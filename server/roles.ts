@@ -19,6 +19,11 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'POST', path: '/leads', pattern: /^\/leads$/i },
   { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
   { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/intake',
+    pattern: new RegExp(`^/leads/${id}/intake$`, 'i'),
+  },
   { method: 'GET', path: '/leads/:leadId/crm', pattern: new RegExp(`^/leads/${id}/crm$`, 'i') },
   {
     method: 'PUT',
@@ -81,6 +86,16 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/leads/:leadId/handoff',
     pattern: new RegExp(`^/leads/${id}/handoff$`, 'i'),
   },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/brand-suggestion',
+    pattern: new RegExp(`^/leads/${id}/brand-suggestion$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/contact-plan',
+    pattern: new RegExp(`^/leads/${id}/contact-plan$`, 'i'),
+  },
   { method: 'GET', path: '/sales', pattern: /^\/sales$/i },
   {
     method: 'GET',
@@ -112,8 +127,50 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/leads/:leadId/sales/later',
     pattern: new RegExp(`^/leads/${id}/sales/later$`, 'i'),
   },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/ai-cost',
+    pattern: new RegExp(`^/leads/${id}/ai-cost$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/whatsapp',
+    pattern: new RegExp(`^/leads/${id}/whatsapp$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/opt-in',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/opt-in$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/opt-out',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/opt-out$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/draft',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/draft$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/whatsapp/link',
+    pattern: new RegExp(`^/leads/${id}/whatsapp/link$`, 'i'),
+  },
   { method: 'GET', path: '/assignees', pattern: /^\/assignees$/i },
+  { method: 'GET', path: '/campaigns', pattern: /^\/campaigns$/i },
+  {
+    method: 'GET',
+    path: '/campaigns/:id/leads',
+    pattern: new RegExp(`^/campaigns/${id}/leads$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/campaigns/:id/form-stats',
+    pattern: new RegExp(`^/campaigns/${id}/form-stats$`, 'i'),
+  },
   { method: 'GET', path: '/today', pattern: /^\/today$/i },
+  { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
 ];
 
 /**

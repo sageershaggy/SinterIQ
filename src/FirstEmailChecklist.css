@@ -1,0 +1,80 @@
+.first-email-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 12px;
+}
+
+.guard-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  line-height: 1.45;
+}
+
+.guard-check-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  margin-top: 1px;
+}
+
+.guard-check.is-ok .guard-check-icon {
+  background: var(--brand-soft);
+  color: var(--green);
+}
+
+.guard-check.is-ok strong {
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.guard-check.is-warning .guard-check-icon {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+
+.guard-check.is-warning strong {
+  color: #7c4d00;
+  font-weight: 600;
+}
+
+.guard-check.is-error .guard-check-icon {
+  background: #fdecec;
+  color: #9e2a2b;
+}
+
+.guard-check.is-error strong {
+  color: #9e2a2b;
+  font-weight: 600;
+}
+
+.guard-check-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.guard-check-message {
+  color: var(--ink-secondary);
+}
+
+.guard-check.is-error .guard-check-message {
+  color: #9e2a2b;
+}
+
+.guard-check.is-warning .guard-check-message {
+  color: #7c4d00;
+}

@@ -24,13 +24,15 @@ test('visibleNavGroups exposes mailbox only to admins without mutating base grou
   const adminOutreach = adminGroups.find((g) => g.id === 'outreach');
   const researcherOutreach = researcherGroups.find((g) => g.id === 'outreach');
 
+  assert.ok(adminOutreach?.items.some((item) => item.id === 'inbox'));
   assert.ok(adminOutreach?.items.some((item) => item.id === 'mailbox'));
   assert.ok(adminOutreach?.items.some((item) => item.id === 'sales'));
+  assert.ok(researcherOutreach?.items.some((item) => item.id === 'inbox'));
   assert.ok(!researcherOutreach?.items.some((item) => item.id === 'mailbox'));
   assert.ok(!researcherOutreach?.items.some((item) => item.id === 'sales'));
   assert.deepEqual(
     researcherOutreach?.items.map((item) => item.id),
-    ['calls', 'funnels'],
+    ['calls', 'funnels', 'inbox'],
   );
   // Base definition remains untouched
   assert.ok(
@@ -42,11 +44,13 @@ test('visibleNavGroups exposes mailbox only to admins without mutating base grou
 
 test('groupForView maps child views and returns null for top-level views', () => {
   assert.equal(groupForView('leads'), 'prospecting');
+  assert.equal(groupForView('campaigns'), 'prospecting');
   assert.equal(groupForView('review'), 'prospecting');
   assert.equal(groupForView('signals'), 'prospecting');
   assert.equal(groupForView('calls'), 'outreach');
   assert.equal(groupForView('sales'), 'outreach');
   assert.equal(groupForView('funnels'), 'outreach');
+  assert.equal(groupForView('inbox'), 'outreach');
   assert.equal(groupForView('mailbox'), 'outreach');
   assert.equal(groupForView('training'), 'knowledge');
   assert.equal(groupForView('activity'), 'knowledge');
@@ -88,21 +92,27 @@ test('switchProjectHash preserves section, clears leadId, and enforces role rule
   assert.equal(switchProjectHash(7, 'mailbox', 'admin'), 'projects/7/mailbox');
   assert.equal(switchProjectHash(7, 'mailbox', 'researcher'), 'projects/7/overview');
 
+  // Inbox stays inbox for admins and researchers, redirects to leads for sales
+  assert.equal(switchProjectHash(7, 'inbox', 'admin'), 'projects/7/inbox');
+  assert.equal(switchProjectHash(7, 'inbox', 'researcher'), 'projects/7/inbox');
+  assert.equal(switchProjectHash(7, 'inbox', 'sales'), 'projects/7/leads');
+
   // Sales leads is visible to Manager and Sales, hidden from BDA
   assert.equal(switchProjectHash(7, 'sales', 'admin'), 'projects/7/sales');
   assert.equal(switchProjectHash(7, 'sales', 'sales'), 'projects/7/sales');
   assert.equal(switchProjectHash(7, 'sales', 'researcher'), 'projects/7/overview');
 
-  // Sales keeps leads/calls/sales/overview, and redirects hidden views to leads
+  // Sales keeps leads/campaigns/calls/sales/overview, and redirects hidden views to leads
   assert.equal(switchProjectHash(7, 'leads', 'sales'), 'projects/7/leads');
+  assert.equal(switchProjectHash(7, 'campaigns', 'sales'), 'projects/7/campaigns');
   assert.equal(switchProjectHash(7, 'calls', 'sales'), 'projects/7/calls');
   assert.equal(switchProjectHash(7, 'overview', 'sales'), 'projects/7/overview');
-  for (const hidden of ['review', 'signals', 'funnels', 'mailbox', 'training', 'activity'] as const) {
+  for (const hidden of ['review', 'signals', 'funnels', 'inbox', 'mailbox', 'training', 'activity'] as const) {
     assert.equal(switchProjectHash(7, hidden, 'sales'), 'projects/7/leads');
   }
 });
 
-test('visibleNavGroups exposes Lead research, Calls and Sales leads for Sales', () => {
+test('visibleNavGroups exposes Lead research, Campaigns, Calls and Sales leads for Sales', () => {
   const salesGroups = visibleNavGroups('sales');
   assert.deepEqual(
     salesGroups.map((g) => g.id),
@@ -110,7 +120,7 @@ test('visibleNavGroups exposes Lead research, Calls and Sales leads for Sales', 
   );
   assert.deepEqual(
     salesGroups.flatMap((g) => g.items.map((item) => item.id)),
-    ['leads', 'calls', 'sales'],
+    ['leads', 'campaigns', 'calls', 'sales'],
   );
 });
 

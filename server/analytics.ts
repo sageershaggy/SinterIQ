@@ -107,7 +107,7 @@ function computeTopFunnelsFallback(db: DB, projectId: number): TopFunnelRow[] {
     .prepare(
       `SELECT e.funnel_id,
         e.schedule_json<>'' OR EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
-          AND d.delivery_key IN ('funnel:'||e.id||':0','funnel:'||e.id||':1','funnel:'||e.id||':2')) sent,
+          AND d.delivery_key LIKE 'funnel:'||e.id||':%') sent,
         EXISTS (SELECT 1 FROM funnel_message_opens o
           WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened,
         e.status IN ('REPLIED','INTERESTED','CONVERTED') OR EXISTS (SELECT 1 FROM incoming_messages i

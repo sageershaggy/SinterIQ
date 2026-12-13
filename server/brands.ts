@@ -9,12 +9,32 @@ import {
 } from './brand-schema';
 import { HttpError, positiveId } from './validation';
 import {
+  brandScores,
   defaultBrandColour,
+  effectiveBrand,
   hexColourPattern,
+  leadBrandInfo,
   suggestedBrand,
   type Brand,
 } from '../shared/brands';
-import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
+import {
+  installBrandSuggestion,
+  resolveBrand,
+  scoreBrands,
+  suggestBrandsForLead,
+  type BrandSuggestionLeadRow,
+} from './brand-suggestion';
+import type { Lead, Project, User } from '../shared/types';
+
+export {
+  brandScores,
+  effectiveBrand,
+  leadBrandInfo,
+  resolveBrand,
+  scoreBrands,
+  suggestBrandsForLead,
+  suggestedBrand,
+};
 
 const brandNameSchema = z
   .string()
@@ -99,51 +119,71 @@ function readBrandById(db: DB, id: number): Brand | null {
   return row ? serializeBrandRow(row) : null;
 }
 
-function storedServiceFit(value: unknown): LeadServiceFit {
-  try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item): item is LeadServiceFit[number] =>
-            typeof item?.category === 'string' &&
-            (item.fit === 'GOOD' || item.fit === 'POSSIBLE'),
-        )
-      : [];
-  } catch {
-    return [];
-  }
+export function readBrandName(db: DB, id: number): string {
+  return readBrandById(db, id)?.name || 'this brand';
 }
 
 /**
- * Checks Phase 1 mailbox availability and fixes the company's brand at the first email attempt.
- * Must be called inside `server/outreach.ts`'s reservation transaction right after pre-send checks:
- * - Refuses with 409 "There is no mailbox for <brand> yet." when the brand in use is not the
- *   default brand (Phase 1 has one mailbox per project, belonging to the default brand).
- * - Sets `leads.brand_id = COALESCE(brand_id, inUse)` and `leads.brand_fixed_at = now()` once
- *   when `brand_fixed_at IS NULL`.
+ * Effective brand id for a company: chosen/fixed `brand_id` if set, otherwise the highest-scoring
+ * suggestion (falling back to the default brand).
  */
-export function assertBrandMailboxAndFix(db: DB, projectId: number, leadId: number) {
+export function leadEffectiveBrandId(
+  db: DB,
+  lead: { id: number; project_id: number; brand_id?: number | null },
+): number {
+  if (lead.brand_id != null) return lead.brand_id;
+  // One rule for "which brand is this company on": task 2.4's scored suggestion.
+  const suggested = resolveBrand(db, { id: lead.id, project_id: lead.project_id });
+  if (suggested !== null) return suggested;
+  const def = getDefaultBrand(db);
+  if (!def) throw new HttpError(409, 'Create an active brand before sending.');
+  return def.id;
+}
+
+/**
+ * Checks brand/mailbox alignment and fixes the company's brand at the first email attempt.
+ * Must be called inside `server/outreach.ts`'s reservation transaction right after pre-send checks:
+ * - For outreach sends, refuses with 409 if the company's brand differs from the mailbox's brand
+ *   ("There is no mailbox for <brand> yet." when the project truly has none for that brand).
+ * - Sets `leads.brand_id = COALESCE(brand_id, brand)` and `leads.brand_fixed_at = now()` once
+ *   when `brand_fixed_at IS NULL`.
+ * - Never changes a brand that is already fixed (`brand_fixed_at` set).
+ */
+export function assertBrandMailboxAndFix(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  mailboxBrandId?: number,
+  kind: 'outreach' | 'reply' = 'outreach',
+) {
   const lead = db
-    .prepare('SELECT brand_id, brand_fixed_at, service_fit FROM leads WHERE id=? AND project_id=?')
-    .get(leadId, projectId) as
-    | { brand_id: number | null; brand_fixed_at: string | null; service_fit: string }
-    | undefined;
+    .prepare(
+      `SELECT id, project_id, brand_id, brand_fixed_at, latest_run_id, revision,
+              qualified_revision, training_version, score, service_fit
+       FROM leads WHERE id=? AND project_id=?`,
+    )
+    .get(leadId, projectId) as BrandSuggestionLeadRow | undefined;
   if (!lead) return;
 
-  const activeBrands = listActiveBrands(db);
   const def = getDefaultBrand(db);
-  const inUse =
-    lead.brand_id !== null
-      ? lead.brand_id
-      : suggestedBrand(storedServiceFit(lead.service_fit), activeBrands);
+  const inUse = lead.brand_fixed_at ? (lead.brand_id ?? null) : resolveBrand(db, lead);
 
-  if (inUse !== null && def !== null && inUse !== def.id) {
-    const brand = readBrandById(db, inUse);
-    const brandName = brand?.name || 'this brand';
-    throw new HttpError(409, 'There is no mailbox for ' + brandName + ' yet.');
+  if (kind === 'outreach' && inUse !== null && mailboxBrandId !== undefined && inUse !== mailboxBrandId) {
+    const brandName = readBrandName(db, inUse);
+    const hasForBrand = db
+      .prepare('SELECT 1 FROM mailboxes WHERE project_id=? AND brand_id=? LIMIT 1')
+      .get(projectId, inUse);
+    throw new HttpError(
+      409,
+      hasForBrand
+        ? 'No mailbox for ' +
+            brandName +
+            ' is ready to send. An administrator can add or resume one under Settings, Mailboxes.'
+        : 'There is no mailbox for ' + brandName + ' yet.',
+    );
   }
 
-  fixBrand(db, projectId, leadId, inUse);
+  fixBrand(db, projectId, leadId, lead.brand_id ?? mailboxBrandId ?? inUse);
 }
 
 /**
@@ -154,13 +194,14 @@ export function fixBrand(db: DB, projectId: number, leadId: number, inUseOverrid
   let inUse = inUseOverride;
   if (inUse === undefined) {
     const lead = db
-      .prepare('SELECT brand_id, service_fit FROM leads WHERE id=? AND project_id=?')
-      .get(leadId, projectId) as { brand_id: number | null; service_fit: string } | undefined;
-    if (!lead) return;
-    inUse =
-      lead.brand_id !== null
-        ? lead.brand_id
-        : suggestedBrand(storedServiceFit(lead.service_fit), listActiveBrands(db));
+      .prepare(
+        `SELECT id, project_id, brand_id, brand_fixed_at, latest_run_id, revision,
+                qualified_revision, training_version, score, service_fit
+         FROM leads WHERE id=? AND project_id=?`,
+      )
+      .get(leadId, projectId) as BrandSuggestionLeadRow | undefined;
+    if (!lead || lead.brand_fixed_at) return;
+    inUse = resolveBrand(db, lead);
   }
   db.prepare(
     `UPDATE leads SET brand_id=COALESCE(brand_id, ?), brand_fixed_at=?
@@ -326,6 +367,8 @@ export function installBrands(
     })();
     res.json(archived);
   });
+
+  installBrandSuggestion(app, deps);
 
   // Sales is blocked before this handler by salesGuard (not on salesAllowlist).
   app.put('/api/projects/:projectId/leads/:leadId/brand', (req, res) => {

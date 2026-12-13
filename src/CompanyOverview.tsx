@@ -18,6 +18,7 @@ import type {
   Lead,
   ResearchOutcome,
   ResearchableField,
+  User,
 } from '../shared/types';
 import type { LeadContact, ResearchProfile } from '../shared/research';
 import type { LeadTab } from './navigation';
@@ -28,6 +29,7 @@ import { Alert, Badge, ExternalLink, Spinner } from './ui';
 import { callOutcomeLabels } from '../shared/calls';
 import { crmEvents } from './LeadComments';
 import { QuickDecisionCard } from './QuickDecision';
+import { IntakePanel } from './IntakePanel';
 import { ActivityLog, ContactsCard, RunFindings, type LogEvent } from './LeadInsight';
 import { ResearchTrail } from './ResearchTrail';
 
@@ -334,6 +336,7 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
 export function CompanyOverview({
   base,
   lead,
+  user,
   onTab,
   research,
   onChanged,
@@ -343,6 +346,7 @@ export function CompanyOverview({
   /** The lead's API path, for the research profile and contact erasure. */
   base: string;
   lead: Lead;
+  user?: User;
   onTab: (tab: LeadTab) => void;
   research: ResearchControls;
   onChanged?: () => void;
@@ -375,9 +379,13 @@ export function CompanyOverview({
     setErasing(true);
     setError('');
     try {
-      const contacts = await api<LeadContact[]>(base + path, { method: 'DELETE' });
+      const result = await api<
+        LeadContact[] | { contacts: LeadContact[]; whatsapp_notice?: string }
+      >(base + path, { method: 'DELETE' });
+      const contacts = Array.isArray(result) ? result : result.contacts;
+      const notice = Array.isArray(result) ? undefined : result.whatsapp_notice;
       setProfile((current) => (current ? { ...current, contacts } : current));
-      notify?.(message);
+      notify?.(notice ? message + ' ' + notice : message);
       onChanged?.();
     } catch (e) {
       setError((e as Error).message);
@@ -772,6 +780,13 @@ export function CompanyOverview({
           )}
         </section>
       </div>
+      <IntakePanel
+        base={base}
+        lead={lead}
+        user={user}
+        onChanged={onChanged}
+        notify={notify}
+      />
       <ContactsCard
         lead={lead}
         profile={profile}

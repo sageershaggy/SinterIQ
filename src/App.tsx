@@ -18,7 +18,9 @@ import {
   X,
   Menu,
   GitBranch,
+  Inbox as InboxIcon,
   Mail,
+  Megaphone,
   PhoneCall,
   Trash2,
 } from 'lucide-react';
@@ -52,7 +54,9 @@ import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
 import { NoPersonYet } from './NoPersonYet';
+import { CheckTheseCompanies } from './CheckTheseCompanies';
 import { NotFitWeek } from './NotFitWeek';
+import { BusinessDevelopmentToday, DailyEmailProgressCell } from './DailyProgress';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
@@ -63,10 +67,12 @@ const Leads = lazy(() => import('./Leads'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
+const Inbox = lazy(() => import('./Inbox'));
 const Calls = lazy(() => import('./Calls'));
 const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
+const Campaigns = lazy(() => import('./Campaigns'));
 
 let buildRequest: Promise<BuildInfo | undefined> | undefined;
 
@@ -137,11 +143,13 @@ function writeNavGroupState(state: Record<NavGroupId, boolean>) {
 
 const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   leads: ScanLine,
+  campaigns: Megaphone,
   review: ShieldCheck,
   signals: Radio,
   calls: PhoneCall,
   sales: Briefcase,
   funnels: GitBranch,
+  inbox: InboxIcon,
   mailbox: Mail,
   training: BookOpen,
   activity: History,
@@ -414,11 +422,13 @@ export default function App({
     overview: 'Project overview',
     training: 'Training library',
     leads: 'Lead research',
+    campaigns: 'Campaigns',
     signals: 'Signals',
     review: 'Review queue',
     funnels: 'Email funnels',
     activity: 'Research history',
     settings: 'Workspace settings',
+    inbox: 'Inbox',
     mailbox: 'Project mailbox',
     calls: 'Calls',
     sales: 'Sales leads',
@@ -763,7 +773,14 @@ export default function App({
                       </p>
                     </div>
                     <div className="heading-actions">
-                      {!readOnly && effectiveUser.role !== 'sales' && (
+                  {effectiveUser.role === 'researcher' && (
+                    <CheckTheseCompanies
+                      key={'ctc-' + activeProject.id}
+                      projectId={activeProject.id}
+                      refresh={refresh}
+                    />
+                  )}
+                  {!readOnly && effectiveUser.role !== 'sales' && (
                         <button className="button secondary" onClick={() => setEditProject(true)}>
                           <SettingsIcon size={16} />
                           Project settings
@@ -837,8 +854,10 @@ export default function App({
                       icon={<BookOpen />}
                     />
                   </div>
+                  {!readOnly && user.role !== 'sales' && <DailyEmailProgressCell refresh={refresh} />}
                   {effectiveUser.role === 'admin' && (
                     <>
+                      <BusinessDevelopmentToday refresh={refresh} />
                       <NoPersonYet
                         key={'npy-' + activeProject.id}
                         projectId={activeProject.id}
@@ -854,6 +873,13 @@ export default function App({
                         notify={setNotice}
                       />
                     </>
+                  )}
+                  {effectiveUser.role === 'researcher' && (
+                    <CheckTheseCompanies
+                      key={'ctc-' + activeProject.id}
+                      projectId={activeProject.id}
+                      refresh={refresh}
+                    />
                   )}
                   {effectiveUser.role !== 'sales' && (
                     <>
@@ -899,6 +925,15 @@ export default function App({
                     </button>
                   </Alert>
                 )}
+              {activeProject && view === 'inbox' && isProjectViewVisible('inbox', user.role) && (
+                <Inbox
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  onChange={reload}
+                  notify={setNotice}
+                />
+              )}
               {activeProject &&
                 view === 'mailbox' &&
                 (effectiveUser.role === 'admin' ? (
@@ -916,6 +951,16 @@ export default function App({
                     key={activeProject.id}
                     project={activeProject}
                     admin={effectiveUser.role === 'admin'}
+                  />
+                )}
+              {activeProject &&
+                view === 'campaigns' &&
+                isProjectViewVisible('campaigns', effectiveUser.role) && (
+                  <Campaigns
+                    key={activeProject.id}
+                    project={activeProject}
+                    user={effectiveUser}
+                    notify={setNotice}
                   />
                 )}
               {activeProject && view === 'calls' && (
@@ -955,6 +1000,7 @@ export default function App({
                   <Training
                     key={activeProject.id}
                     project={activeProject}
+                    user={effectiveUser}
                     onChange={reload}
                     onEditProject={() => setEditProject(true)}
                     notify={setNotice}
@@ -1246,6 +1292,8 @@ const activityLabels: Record<string, string> = {
   'training.rubric_saved': 'Draft rules saved',
   'training.analyzed': 'Training sources analyzed',
   'training.feedback_added': 'Training feedback added',
+  'training.suggestions_refreshed': 'Rule suggestions refreshed',
+  'training.suggestion_dismissed': 'Rule suggestion dismissed',
   'source.added': 'Source added',
   'source.removed': 'Source removed',
   'source.capture_pending': 'Website capture queued',

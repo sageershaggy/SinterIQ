@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -15,6 +16,12 @@ import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
+import { installInbox } from './inbox';
+import { installMailboxes } from './mailboxes';
+import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
+import { installSendingPolicy } from './sending-policy';
+import { installContactRhythm } from './contact-rhythm';
+import { installDailyProgress } from './daily-progress';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -36,7 +43,11 @@ import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
 import { installBrands } from './brands';
-import { leadBrandInfo, type Brand } from '../shared/brands';
+import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
+import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
+import { installCampaigns } from './campaigns';
+import { installCampaignForm } from './campaign-form';
+import { readChannels, readLanes } from './workspace-lists';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
 import {
@@ -75,18 +86,31 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
+import {
+  installRuleSuggestions,
+  recordVersionRules,
+  versionRulesByVersion,
+  versionRulesForVersion,
+} from './rule-suggestions';
+import { installScorecard } from './scorecard';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, installCheckDecision } from './check-decision';
+import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
+import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
+import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
+import type { IntakeHow, LeadIntakeSummary } from '../shared/intake';
 import {
   advanceStage,
   currentStage,
   markNotAFit,
   markQualified,
   qualifiesForStage,
+  retrainingChangedByLead,
+  retrainingChangedForLead,
   stageSql,
 } from './stages';
 import { countSalesNew, installSales } from './sales';
@@ -122,6 +146,8 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, recordApiUsage } from './api-usage';
+import { costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
+import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
   getTavilyConfig,
@@ -265,6 +291,9 @@ function serializeLeadBase(
   project: Project,
   activeBrands?: Brand[],
   qualifyThreshold?: number,
+  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
+  latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -281,13 +310,25 @@ function serializeLeadBase(
     stage,
     reviewed: Boolean(row.reviewed),
     stale,
+    result_changed_after_retraining: Boolean(resultChangedAfterRetraining),
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
     service_fit,
     brand_id,
     brand_fixed_at,
+    came_to_us_at: row.came_to_us_at ?? null,
+    ...(latestIntake !== undefined ? { latest_intake: latestIntake } : {}),
+    campaign_id: row.campaign_id ?? null,
+    lane: row.lane ?? null,
+    channel: row.channel ?? null,
     ...(activeBrands
-      ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
+      ? {
+          brand: leadBrandInfo(
+            { brand_id, service_fit: brandContext?.service_fit ?? service_fit },
+            activeBrands,
+            brandContext,
+          ),
+        }
       : {}),
     ...(qualifyThreshold !== undefined ? { qualify_threshold: qualifyThreshold } : {}),
     list_data: storedListData(row.list_data),
@@ -307,8 +348,19 @@ function serializeLead(
   project: Project,
   activeBrands?: Brand[],
   qualifyThreshold?: number,
+  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
+  latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead {
-  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold);
+  const base = serializeLeadBase(
+    row,
+    project,
+    activeBrands,
+    qualifyThreshold,
+    brandContext,
+    latestIntake,
+    resultChangedAfterRetraining,
+  );
   return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
@@ -420,19 +472,27 @@ function getRawLead(db: DB, project: Project, id: number): Lead {
   return row;
 }
 function getInternalLead(db: DB, project: Project, id: number): Lead {
+  const raw = getRawLead(db, project, id);
   return serializeLeadBase(
-    getRawLead(db, project, id),
+    raw,
     project,
     listActiveBrands(db),
     getQualifyThreshold(db),
+    brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 function getLead(db: DB, project: Project, id: number) {
+  const raw = getRawLead(db, project, id);
   return serializeLead(
-    getRawLead(db, project, id),
+    raw,
     project,
     listActiveBrands(db),
     getQualifyThreshold(db),
+    brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 
@@ -457,6 +517,8 @@ export function createApp(options: {
   extractDocument?: typeof extractDocument;
   sendMail?: Send;
   readInbox?: ReadInbox;
+  /** DNS TXT lookup seam for SPF/DKIM/DMARC checks (tests pass a stub). */
+  resolveTxt?: ResolveTxt;
   sendWebhook?: SendWebhook;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
@@ -487,7 +549,8 @@ export function createApp(options: {
     throw new Error('Production requires INNOVISTA_ORIGIN with an HTTPS origin.');
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
-  const outreach = createOutreach(db, deliver, origin);
+  const clock = options.clock ?? Date.now;
+  const outreach = createOutreach(db, deliver, origin, clock);
   const funnels = createFunnels({
     db,
     secrets,
@@ -495,13 +558,24 @@ export function createApp(options: {
     outreach,
     getProject,
     generate: callAi,
+    clock,
   });
+  const mailboxAiCtx = new AsyncLocalStorage<MeteredGenerateContext>();
+  const mailboxGenerate: Generate = (config, system, input, opts) => {
+    const ctx = mailboxAiCtx.getStore() ?? {
+      feature: system.includes('classify inbound') ? 'reply_classification' : 'drafts',
+      projectId: null,
+      leadId: null,
+      actor: '',
+    };
+    return meteredGenerate(db, callAi, ctx)(config, system, input, opts);
+  };
   const mailbox = createMailbox({
     db,
     secrets,
     getProject,
     readInbox: options.readInbox,
-    generate: callAi,
+    generate: mailboxGenerate,
     onReplyAlert: (info) => {
       const subjectPart = info.subject ? ` — "${info.subject}"` : '';
       void dispatchProjectAlert(
@@ -585,9 +659,16 @@ export function createApp(options: {
     }),
   );
   // Chosen import rows can be far above 1 MB; that route parses its own body after sign-in.
+  // Public campaign forms only accept 8 KB urlencoded POSTs and handle their own parsing.
   const parseJson = express.json({ limit: '1mb' });
-  app.use((req, res, next) => (importRowsPath.test(req.path) ? next() : parseJson(req, res, next)));
+  const publicCampaignPath = /^\/c(?:\/|$)/i;
+  app.use((req, res, next) =>
+    importRowsPath.test(req.path) || publicCampaignPath.test(req.path)
+      ? next()
+      : parseJson(req, res, next),
+  );
   installUnsubscribe(app, db);
+  installCampaignForm(app, { db, secrets, origin, clock: options.clock });
   installOpenTracking(app, db, {
     onHotOpen: (event) => {
       if (!db.open) return;
@@ -633,13 +714,64 @@ export function createApp(options: {
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
   funnels.install(app);
+  app.post(
+    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
+    (req, _res, next) => {
+      const p = Number(req.params.projectId);
+      const l = Number(req.params.leadId);
+      mailboxAiCtx.run(
+        {
+          feature: 'reply_classification',
+          projectId: Number.isInteger(p) && p > 0 ? p : null,
+          leadId: Number.isInteger(l) && l > 0 ? l : null,
+          actor: req.user?.name || '',
+        },
+        next,
+      );
+    },
+  );
+  app.post(
+    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/suggest-reply',
+    (req, _res, next) => {
+      const p = Number(req.params.projectId);
+      const l = Number(req.params.leadId);
+      mailboxAiCtx.run(
+        {
+          feature: 'drafts',
+          projectId: Number.isInteger(p) && p > 0 ? p : null,
+          leadId: Number.isInteger(l) && l > 0 ? l : null,
+          actor: req.user?.name || '',
+        },
+        next,
+      );
+    },
+  );
   mailbox.install(app);
+  installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
+  installContactRhythm(app, { db, getProject });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   installCrm(app, db, getProject);
+  installCampaigns(app, {
+    db,
+    secrets,
+    getProject,
+    getLead,
+    assertAssignee,
+    origin,
+    clock: options.clock,
+  });
   installHandoff(app, db, getProject);
+  installIntakeRoutes(app, { db, getProject, getLead });
+  installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
+  installRuleSuggestions(app, {
+    db,
+    getProject,
+    getAiModel: () => getAiConfig(db, secrets).model,
+  });
+  installScorecard(app, { db, getProject, clock: options.clock });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
@@ -663,8 +795,14 @@ export function createApp(options: {
         scopedProject = project.id;
         return project;
       };
+      const signalGenerate: Generate = (config, system, input, opts) =>
+        meteredGenerate(db, callAi, {
+          feature: 'other',
+          projectId: scopedProject,
+          actor: req.user.name,
+        })(config, system, input, opts);
       const result = await handleCreateSignal(
-        { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+        { db, generate: signalGenerate, config: () => getAiConfig(db, secrets) },
         getScopedProject,
         req.user.name,
         req.body,
@@ -748,7 +886,7 @@ export function createApp(options: {
     db,
     getProject,
     getAiConfig: () => getAiConfig(db, secrets),
-    generate: callAi,
+    generate: meteredGenerate(db, callAi, { feature: 'other', projectId: null, actor: 'signal-pull' }),
     fetchJson: options.fetchJson ?? fetchJson,
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
@@ -820,7 +958,7 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi });
+  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock });
   installArchive(app, { db, getProject });
   installProjectDeletion(app, {
     db,
@@ -900,7 +1038,15 @@ export function createApp(options: {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       res.json({
         signal: await generateSignalProposal(
-          { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+          {
+            db,
+            generate: meteredGenerate(db, callAi, {
+              feature: 'drafts',
+              projectId: project.id,
+              actor: req.user.name,
+            }),
+            config: () => getAiConfig(db, secrets),
+          },
           project,
           positiveId(req.params.signalId),
           req.user.name,
@@ -925,6 +1071,14 @@ export function createApp(options: {
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Email send limit reached. Please retry in 15 minutes.' },
+  });
+  const dnsCheckLimit = rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    keyGenerator: (req) => String(req.user.id),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'DNS check limit reached. Please retry in 15 minutes.' },
   });
   const fileLimit = rateLimit({
     windowMs: 15 * 60_000,
@@ -1041,6 +1195,20 @@ export function createApp(options: {
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
   );
+  installSendingPolicy(app, { db });
+  installDailyProgress(app, { db, clock });
+  installMailboxes(app, {
+    db,
+    secrets,
+    getProject,
+    deliver,
+    mailbox,
+    mailLimit,
+    dnsCheckLimit,
+    resolveTxt: options.resolveTxt ?? defaultResolveTxt,
+    single,
+    clock,
+  });
   const readUpload = pool(
     3,
     'Your previous document is still being read. Upload the next one when it has finished.',
@@ -1098,14 +1266,26 @@ export function createApp(options: {
   });
   app.get('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({
-      project,
-      sources: getSources(db, project.id),
-      versions: db
+    const rulesByVersion = versionRulesByVersion(db, project.id);
+    const versions = (
+      db
         .prepare(
           'SELECT version,revision,created_at,created_by FROM training_versions WHERE project_id=? ORDER BY version DESC',
         )
-        .all(project.id),
+        .all(project.id) as Array<{
+        version: number;
+        revision: number;
+        created_at: string;
+        created_by: string;
+      }>
+    ).map((row) => ({
+      ...row,
+      added_rules: rulesByVersion.get(row.version) ?? [],
+    }));
+    res.json({
+      project,
+      sources: getSources(db, project.id),
+      versions,
     });
   });
   app.get('/api/projects/:projectId/usage', (req, res) => {
@@ -1119,7 +1299,7 @@ export function createApp(options: {
           FROM qualification_runs WHERE project_id=? AND created_at>=?`,
       )
       .get(project.id, cutoff) as { runs: number; input_tokens: number; output_tokens: number };
-    res.json({ days, ...totals });
+    res.json({ days, ...totals, by_feature: costByFeatureSince(db, project.id, cutoff) });
   });
   app.put('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1394,7 +1574,17 @@ export function createApp(options: {
     const config = getAiConfig(db, secrets);
     // One Train AI per project: a second request is refused before it can take a remote slot.
     const result = await trainingLibrary.analysisOnce(project.id, req.user.name, () =>
-      single('training:' + project.id, () => analyzeTraining(config, snapshot, callAi)),
+      single('training:' + project.id, () =>
+        analyzeTraining(
+          config,
+          snapshot,
+          meteredGenerate(db, callAi, {
+            feature: 'training_analysis',
+            projectId: project.id,
+            actor: req.user.name,
+          }),
+        ),
+      ),
     );
     assertRevision(getProject(db, project.id).revision, project.revision);
     db.prepare(
@@ -1454,6 +1644,7 @@ export function createApp(options: {
       db.prepare(
         'UPDATE projects SET active_version=?,trained_revision=?,updated_at=? WHERE id=?',
       ).run(version, project.revision, now(), project.id);
+      recordVersionRules(db, project.id, version, project.revision);
       db.prepare(
         'UPDATE lead_feedback SET applied_version=? WHERE project_id=? AND applied_version IS NULL',
       ).run(version, project.id);
@@ -1475,7 +1666,11 @@ export function createApp(options: {
       .get(project.id, positiveId(req.params.version)) as Record<string, unknown> | undefined;
     if (!row) throw new HttpError(404, 'Training version not found.');
     const { snapshot_json, ...rest } = row;
-    res.json({ ...rest, snapshot: JSON.parse(String(snapshot_json)) });
+    res.json({
+      ...rest,
+      snapshot: JSON.parse(String(snapshot_json)),
+      added_rules: versionRulesForVersion(db, project.id, Number(rest.version)),
+    });
   });
 
   app.get('/api/projects/:projectId/leads', (req, res) => {
@@ -1490,6 +1685,11 @@ export function createApp(options: {
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(...params) as { count: number };
+    const { came_to_us } = db
+      .prepare(
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+      )
+      .get(...params) as { came_to_us: number };
     // A page past the end (a filter narrowed the list, or a lead was deleted) shows the last one.
     const pages = Math.max(1, Math.ceil(count / input.page_size));
     const page = Math.min(input.page, pages);
@@ -1509,9 +1709,27 @@ export function createApp(options: {
       .all(...params, input.page_size, (page - 1) * input.page_size) as Lead[];
     const activeBrands = listActiveBrands(db);
     const qualifyThreshold = getQualifyThreshold(db);
+    const brandContexts = brandContextsForLeads(db, project, rows);
+    const latestIntakes = latestIntakeByLead(
+      db,
+      project.id,
+      rows.map((row) => row.id),
+    );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
-      leads: rows.map((row) => serializeLead(row, project, activeBrands, qualifyThreshold)),
+      leads: rows.map((row) =>
+        serializeLead(
+          row,
+          project,
+          activeBrands,
+          qualifyThreshold,
+          brandContexts.get(row.id),
+          latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
+        ),
+      ),
       total: count,
+      came_to_us,
       page,
       pages,
       page_size: input.page_size,
@@ -1544,6 +1762,11 @@ export function createApp(options: {
     email: 'Email',
     hand: 'By hand',
   } as const;
+  const inquiryHowMap: Record<'phone' | 'email' | 'hand', IntakeHow> = {
+    phone: 'PHONE',
+    email: 'EMAIL',
+    hand: 'TYPED',
+  };
   const createLeadSchema = leadSchema
     .extend({
       intake: z
@@ -1590,11 +1813,20 @@ export function createApp(options: {
         });
         if (result.duplicate) return { duplicate: result.duplicate };
         const id = result.id!;
-        if (intake && intake.ask) {
-          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
-          db.prepare(
-            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
-          ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+        if (intake) {
+          recordIntake(db, {
+            projectId: project.id,
+            leadId: id,
+            how: inquiryHowMap[intake.way],
+            detail: intake.ask,
+            actorId: req.user.id,
+          });
+          if (intake.ask) {
+            // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+            db.prepare(
+              'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+            ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
+          }
         }
         if (assignTo !== undefined && assignTo !== null) {
           const stamp = now();
@@ -1732,6 +1964,26 @@ export function createApp(options: {
       if (req.body?.list_name !== undefined && req.body?.list_name !== null && String(req.body.list_name) !== '') {
         listName = listNameSchema.parse(String(req.body.list_name));
       }
+      let lane: string | null | undefined;
+      if (req.body?.lane !== undefined && req.body?.lane !== null && String(req.body.lane).trim() !== '') {
+        const rawLane = String(req.body.lane).trim();
+        if (!readLanes(db).includes(rawLane)) {
+          throw new HttpError(400, 'Choose a lane from the workspace lanes list.');
+        }
+        lane = rawLane;
+      }
+      let channel: string | null | undefined;
+      if (
+        req.body?.channel !== undefined &&
+        req.body?.channel !== null &&
+        String(req.body.channel).trim() !== ''
+      ) {
+        const rawChannel = String(req.body.channel).trim();
+        if (!readChannels(db).includes(rawChannel)) {
+          throw new HttpError(400, 'Choose a channel from the workspace channels list.');
+        }
+        channel = rawChannel;
+      }
       const assignment = resolveImportAssign(
         project,
         req.user,
@@ -1758,6 +2010,8 @@ export function createApp(options: {
           assignTo: assignment.assignTo,
           assignMode: assignment.assignMode,
           reassignExisting: assignment.reassignExisting,
+          lane,
+          channel,
           notes: [
             warnings.length + ' imported without a usable website',
             problems.length + ' rows could not be read',
@@ -2289,7 +2543,19 @@ export function createApp(options: {
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
       // The pass, the gap-only write-back and the research log live in server/lead-research.ts.
-      return leadResearch.run({ project, lead, actor: req.user.name, origin: 'manual', config });
+      return leadResearch.run({
+        project,
+        lead,
+        actor: req.user.name,
+        origin: 'manual',
+        config,
+        generate: meteredGenerate(db, callAi, {
+          feature: 'research',
+          projectId: project.id,
+          leadId: lead.id,
+          actor: req.user.name,
+        }),
+      });
     });
     res.json(outcome);
   });
@@ -2654,6 +2920,7 @@ export function createApp(options: {
   const googlePlacesSearch: GooglePlacesSearchFn =
     options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
   installApiUsageRoutes(app, { db });
+  installAiCostRoutes(app, { db, getProject });
   installTavilySettings(app, {
     db,
     secrets,
@@ -2931,6 +3198,11 @@ export function createApp(options: {
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(project.id) as { count: number };
+    const { came_to_us } = db
+      .prepare(
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+      )
+      .get(project.id) as { came_to_us: number };
     const rows = db
       .prepare(
         'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
@@ -2940,10 +3212,33 @@ export function createApp(options: {
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
-          ' ORDER BY julianday(l.created_at) DESC,l.id DESC LIMIT 500',
+          ' ORDER BY ' +
+          leadOrder('queue') +
+          ' LIMIT 500',
       )
       .all(project.id) as Lead[];
-    res.json({ leads: rows.map((row) => serializeLead(row, project)), count });
+    const latestIntakes = latestIntakeByLead(
+      db,
+      project.id,
+      rows.map((row) => row.id),
+    );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
+    res.json({
+      leads: rows.map((row) =>
+        serializeLead(
+          row,
+          project,
+          undefined,
+          undefined,
+          undefined,
+          latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
+        ),
+      ),
+      count,
+      total: count,
+      came_to_us,
+    });
   });
   app.put('/api/projects/:projectId/leads/:leadId/assignment', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -3171,6 +3466,14 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM whatsapp_chats WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
+        db.prepare('DELETE FROM whatsapp_consents WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
         db.prepare('DELETE FROM call_logs WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,
@@ -3234,21 +3537,42 @@ export function createApp(options: {
     if (!deleted) throw new HttpError(404, 'No matching leads in this project.');
     res.json({ deleted });
   });
-  // Erasure for a contact captured from a public website.
+  // Erasure for a contact captured from a public website or campaign form.
   app.delete('/api/projects/:projectId/leads/:leadId/contact', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    db.prepare(
-      `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
-        updated_at=? WHERE id=? AND project_id=?`,
-    ).run(now(), lead.id, project.id);
-    // The stored citation usually contains the personal detail itself, so removing the
-    // contact removes its provenance rows too rather than leaving the quote behind.
-    db.prepare(
-      "DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field LIKE 'contact_%'",
-    ).run(project.id, lead.id);
-    audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
-    res.json(getLead(db, project, lead.id));
+    const hadWhatsApp = hasWhatsAppConsentsForContact(db, project.id, lead.id, [
+      lead.contact_phone,
+    ]);
+    const stamp = now();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
+          updated_at=? WHERE id=? AND project_id=?`,
+      ).run(stamp, lead.id, project.id);
+      // The stored citation usually contains the personal detail itself, so removing the
+      // contact removes its provenance rows too rather than leaving the quote behind.
+      db.prepare(
+        "DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field LIKE 'contact_%'",
+      ).run(project.id, lead.id);
+      db.prepare(
+        `UPDATE campaign_submissions
+         SET contact_name='',contact_email='',contact_phone='',ask='',erased_at=COALESCE(erased_at,?)
+         WHERE project_id=? AND lead_id=?`,
+      ).run(stamp, project.id, lead.id);
+      db.prepare("UPDATE lead_intake SET detail='' WHERE project_id=? AND lead_id=?").run(
+        project.id,
+        lead.id,
+      );
+      audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
+    })();
+    const freshLead = getLead(db, project, lead.id);
+    if (hadWhatsApp) {
+      res.setHeader('X-WhatsApp-Notice', WHATSAPP_REMAINS_NOTICE);
+      res.json({ ...freshLead, whatsapp_notice: WHATSAPP_REMAINS_NOTICE });
+      return;
+    }
+    res.json(freshLead);
   });
   app.get('/api/projects/:projectId/activity', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -3453,11 +3777,12 @@ export function createApp(options: {
       status: savedSetup ? readStatus(db, current) : null,
     });
   });
-  /** Every project sends from its own mailbox, so these routes are project-scoped. */
+  // Deprecated aliases for the project's primary mailbox (lowest id); remove in Phase 6.
   app.get('/api/projects/:projectId/mailbox/email', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json(publicEmailSettings(getEmailConfig(db, secrets, project.id)));
   });
+  // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
   app.put('/api/projects/:projectId/mailbox/email', adminOnly, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = emailSettingsSchema.parse(req.body);
@@ -3485,30 +3810,35 @@ export function createApp(options: {
     if (input.host && !input.from_email)
       throw new HttpError(400, 'A sender address is required — recipients must see who sent it.');
     db.transaction(() => {
-      saveEmailConfig(db, project.id, {
-        host: input.host,
-        port: input.port,
-        secure: input.secure,
-        username: input.username,
-        from_name: input.from_name,
-        from_email: input.from_email,
-        reply_to: input.reply_to,
-        copy_to: input.copy_to,
-        signature: input.signature,
-        booking_link: input.booking_link,
-        outreach_proof: input.outreach_proof,
-        // Undefined keeps the stored secret; null clears it.
-        password: input.clear_password
-          ? null
-          : input.password
-            ? secrets.encrypt(input.password)
-            : undefined,
-      });
+      saveEmailConfig(
+        db,
+        project.id,
+        {
+          host: input.host,
+          port: input.port,
+          secure: input.secure,
+          username: input.username,
+          from_name: input.from_name,
+          from_email: input.from_email,
+          reply_to: input.reply_to,
+          copy_to: input.copy_to,
+          signature: input.signature,
+          booking_link: input.booking_link,
+          outreach_proof: input.outreach_proof,
+          // Undefined keeps the stored secret; null clears it.
+          password: input.clear_password
+            ? null
+            : input.password
+              ? secrets.encrypt(input.password)
+              : undefined,
+        },
+        req.user.name,
+      );
       audit(db, project.id, req.user.name, 'settings.email_updated', 'Project mailbox updated.');
     })();
     res.json(publicEmailSettings(getEmailConfig(db, secrets, project.id)));
   });
-  /** Sends to the project's own sender address, so setup is proven before any lead is mailed. */
+  // Deprecated alias for the project's primary mailbox (lowest id); remove in Phase 6.
   app.post(
     '/api/projects/:projectId/mailbox/email/test',
     adminOnly,
@@ -3571,5 +3901,5 @@ export function createApp(options: {
     }, 24 * 60 * 60_000);
     dnaRetentionTimer.unref?.();
   }
-  return { app, db, secrets, errorHandler, funnels, mailbox, qualificationJobs, signalPulls };
+  return { app, db, secrets, errorHandler, outreach, funnels, mailbox, qualificationJobs, signalPulls };
 }

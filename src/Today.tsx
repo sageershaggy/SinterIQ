@@ -1,3 +1,4 @@
+import { ScorecardTodayLine } from './Scorecard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -68,6 +69,7 @@ const viaLabels: Record<NonNullable<Lead['created_via']>, string> = {
   extension: 'Chrome capture',
   discovery: 'Discovery',
   manual: 'Added by hand',
+  campaign: 'Campaign form',
   inquiry: 'Inquiry',
 };
 
@@ -122,7 +124,9 @@ function greetingForNow(tz: ParsedTimeZone): string {
   return 'Good morning';
 }
 
-function sourceLine(row: Pick<TodayNoPersonRow, 'created_via' | 'industry' | 'city' | 'country'>): string {
+function sourceLine(
+  row: Pick<TodayNoPersonRow, 'created_via' | 'industry' | 'city' | 'country'>,
+): string {
   const parts: string[] = [];
   if (row.created_via && row.created_via in viaLabels) {
     parts.push(viaLabels[row.created_via]);
@@ -261,7 +265,9 @@ export default function Today({
     let cancelled = false;
     setLoading(true);
     const personParam = viewAs ? `&person=${viewAs.id}` : '';
-    api<TodayData>(`/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`)
+    api<TodayData>(
+      `/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`,
+    )
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -421,6 +427,7 @@ export default function Today({
         </div>
       </div>
 
+      <ScorecardTodayLine projectId={project.id} />
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (
@@ -573,7 +580,8 @@ function ManagerView({
             key={stage}
             href={stageLink(stage)}
             className={
-              'today-strip-btn' + (stage === 'NEW' && data.no_person.total > 0 ? ' is-needs-you' : '')
+              'today-strip-btn' +
+              (stage === 'NEW' && data.no_person.total > 0 ? ' is-needs-you' : '')
             }
           >
             <b>{data.strip[stage] ?? 0}</b>
@@ -654,7 +662,11 @@ function ManagerView({
                     const personLink = activityHref(row.account_id);
                     const toCheckLink = leadsFilterLink(
                       project.id,
-                      { ...emptyFacets, assignee: [String(row.account_id)], lead_status: ['ASSIGNED'] },
+                      {
+                        ...emptyFacets,
+                        assignee: [String(row.account_id)],
+                        lead_status: ['ASSIGNED'],
+                      },
                       tz,
                     );
                     const checkedLink = leadsFilterLink(
@@ -887,7 +899,11 @@ function BdaView({
                     title={readOnly ? readOnlyTip : undefined}
                     onClick={() => onGiveToSales(row)}
                   >
-                    {loadingHandoffId === row.lead_id ? <Spinner text="Opening…" /> : 'Give to Sales'}
+                    {loadingHandoffId === row.lead_id ? (
+                      <Spinner text="Opening…" />
+                    ) : (
+                      'Give to Sales'
+                    )}
                   </button>
                 </div>
               ))}
@@ -1035,8 +1051,7 @@ function SalesView({
   };
 
   const renderActions = (row: SalesLeadRow, mode: 'new' | 'call' | 'schedule' | 'offer') => {
-    const ownedByOther =
-      user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
+    const ownedByOther = user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
     const disabledReason = readOnly
       ? readOnlyTip
       : ownedByOther
@@ -1290,10 +1305,7 @@ function SalesTodayDialogs({
   onSaved: (toast: string) => void;
 }) {
   const busyIsos = useMemo(
-    () =>
-      data.calls_today
-        .filter((r) => r.open_call)
-        .map((r) => r.open_call!.scheduled_at),
+    () => data.calls_today.filter((r) => r.open_call).map((r) => r.open_call!.scheduled_at),
     [data.calls_today],
   );
 

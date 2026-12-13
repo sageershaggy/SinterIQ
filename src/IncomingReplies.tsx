@@ -33,12 +33,16 @@ export function ReplyForm({
   base,
   message,
   onSent,
+  defaultOpen = false,
+  draftLabel = 'Draft reply (AI)',
 }: {
   base: string;
   message: { id: number; from_email: string; subject: string };
   onSent: () => void;
+  defaultOpen?: boolean;
+  draftLabel?: string;
 }) {
-  const [opened, setOpened] = useState(false),
+  const [opened, setOpened] = useState(defaultOpen),
     [body, setBody] = useState(''),
     [aiNotes, setAiNotes] = useState('');
   const [busy, setBusy] = useState(false),
@@ -80,7 +84,7 @@ export function ReplyForm({
         }),
       });
       setSent(true);
-      setOpened(false);
+      if (!defaultOpen) setOpened(false);
       setBody('');
       setAiNotes('');
       onSent();
@@ -117,7 +121,7 @@ export function ReplyForm({
               <Spinner text="Drafting…" />
             ) : (
               <>
-                <Sparkles size={15} /> Draft reply (AI)
+                <Sparkles size={15} /> {draftLabel}
               </>
             )}
           </button>
@@ -155,18 +159,20 @@ export function ReplyForm({
                 <Spinner text="Drafting…" />
               ) : (
                 <>
-                  <Sparkles size={14} /> Draft reply (AI)
+                  <Sparkles size={14} /> {draftLabel}
                 </>
               )}
             </button>
-            <button
-              className="button secondary"
-              type="button"
-              disabled={busy || drafting}
-              onClick={() => setOpened(false)}
-            >
-              Close reply
-            </button>
+            {!defaultOpen && (
+              <button
+                className="button secondary"
+                type="button"
+                disabled={busy || drafting}
+                onClick={() => setOpened(false)}
+              >
+                Close reply
+              </button>
+            )}
             <button className="button primary" disabled={busy || drafting || body.trim().length < 20}>
               <Send size={15} />
               {busy ? 'Sending…' : 'Send reply'}

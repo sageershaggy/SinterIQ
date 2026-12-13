@@ -7,15 +7,31 @@ import { Alert, Badge, Spinner } from './ui';
 
 export function IncomingSettings({
   project,
+  mailboxId,
+  refreshKey = 0,
   notify,
   onLoaded,
+  onSaved,
 }: {
   project: Project;
+  /** When given, reads and updates that mailbox's IMAP settings; otherwise falls back to legacy primary alias. */
+  mailboxId?: number;
+  /** Increment to re-fetch revision after the SMTP form updates the same mailbox row. */
+  refreshKey?: number;
   notify: (message: string) => void;
   /** Lets the surrounding editor react to what the server knows, such as a shared inbox. */
   onLoaded?: (settings: Settings) => void;
+  /** Notifies parent when settings or sync changed the mailbox revision/status. */
+  onSaved?: () => void;
 }) {
-  const base = '/projects/' + project.id + '/mailbox';
+  const settingsUrl =
+    mailboxId !== undefined
+      ? `/projects/${project.id}/mailboxes/${mailboxId}/incoming`
+      : `/projects/${project.id}/mailbox/settings`;
+  const syncUrl =
+    mailboxId !== undefined
+      ? `/projects/${project.id}/mailboxes/${mailboxId}/sync`
+      : `/projects/${project.id}/mailbox/sync`;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [password, setPassword] = useState(''),
     [clear, setClear] = useState(false);
@@ -24,7 +40,7 @@ export function IncomingSettings({
   const [saved, setSaved] = useState('');
   useEffect(() => {
     let cancelled = false;
-    api<Settings>(base + '/settings')
+    api<Settings>(settingsUrl)
       .then((value) => {
         if (!cancelled) {
           setSettings(value);
@@ -38,16 +54,14 @@ export function IncomingSettings({
     return () => {
       cancelled = true;
     };
-    // Only the project drives a reload: onLoaded reports outwards, so treating it as an
-    // input would refetch on every parent render and discard an in-progress edit.
-  }, [base]);
+  }, [settingsUrl, refreshKey]);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!settings) return;
     setBusy(true);
     setError('');
     try {
-      const result = await api<Settings>(base + '/settings', {
+      const result = await api<Settings>(settingsUrl, {
         method: 'PUT',
         body: json({
           revision: settings.revision,
@@ -64,6 +78,7 @@ export function IncomingSettings({
       setPassword('');
       setClear(false);
       onLoaded?.(result);
+      onSaved?.();
       notify(
         result.enabled
           ? 'Incoming mail enabled for ' + project.name + '. Sync now to verify the connection.'
@@ -86,8 +101,8 @@ export function IncomingSettings({
         </Badge>
       </div>
       <p className="muted">
-        Connect the inbox that receives replies to email sent from {project.name}. Messages appear
-        in this project’s mailbox and matched replies appear on their lead.
+        Connect the inbox that receives replies to email sent from this mailbox. Messages appear in{' '}
+        {project.name}’s mailbox and matched replies appear on their lead.
       </p>
       {error && <Alert>{error}</Alert>}
       {!settings ? (
@@ -190,13 +205,14 @@ export function IncomingSettings({
                   setBusy(true);
                   setError('');
                   try {
-                    const result = await api<{ received: number }>(base + '/sync', {
+                    const result = await api<{ received: number }>(syncUrl, {
                       method: 'POST',
                     });
-                    const current = await api<Settings>(base + '/settings');
+                    const current = await api<Settings>(settingsUrl);
                     setSettings(current);
                     setSaved(JSON.stringify(current));
                     onLoaded?.(current);
+                    onSaved?.();
                     notify(`Connection verified. ${result.received} new messages received.`);
                   } catch (e) {
                     setError((e as Error).message);

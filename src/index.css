@@ -2709,6 +2709,61 @@ input::file-selector-button {
 .versions-toggle {
   margin-top: 12px;
 }
+.training-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.training-draft-hint {
+  font-size: 12px;
+}
+.training-requalify-prompt {
+  margin-bottom: 18px;
+  justify-content: space-between;
+}
+.training-requalify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.publish-impact-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+.version-entry {
+  border-top: 1px solid var(--line);
+}
+.version-entry > .version-row {
+  border-top: 0;
+}
+.version-added-summary {
+  color: var(--brand);
+  font-weight: 550;
+}
+.version-added-rules {
+  margin: 0 0 10px 44px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+.version-added-rules li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.version-rule-kind {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  flex-shrink: 0;
+}
 .publish-box .button {
   width: 100%;
   font-size: 11px;
@@ -5576,4 +5631,47 @@ label {
   font-size: 12px;
   line-height: 1.5;
   color: #8d372f;
+}
+.came-to-us-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  white-space: nowrap;
+}
+.came-to-us-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+.came-to-us-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.came-to-us-way {
+  font-size: 12px;
+  color: var(--muted);
+}
+.came-to-us-wait {
+  font-size: 12px;
+  color: var(--muted);
+}
+.came-to-us-wait.is-overdue {
+  color: var(--warning);
+  font-weight: 600;
+}
+.came-to-us-words {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
 }

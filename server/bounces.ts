@@ -1,5 +1,7 @@
 import { audit, now, type DB } from './database';
+import { readSendingPolicy, type SendingPolicy } from './sending-policy';
 import { notifyLead } from './workspace';
+import type { MailboxBouncePublic } from '../shared/mailbox';
 
 /**
  * A delivery-status notification, read from the raw message. Only a permanent failure (a 5.x.x
@@ -102,6 +104,115 @@ export function detectBounce(
 }
 
 /**
+ * Computes a mailbox's rolling-window bounce rate, respecting `health_reset_at` (set on Resume).
+ * An SMTP-refused send is recorded as a `BLOCKED` delivery (not `SENT`), so distinct refused
+ * recipients are added to the denominator: `rate = bounced / (sent + refused)`.
+ */
+export function mailboxBounceRate(
+  db: DB,
+  mailboxId: number,
+  nowMs: number,
+  policy: Pick<SendingPolicy, 'bounce_window_days' | 'bounce_min_sample'>,
+  healthResetAt?: string,
+): MailboxBouncePublic {
+  let resetAt = healthResetAt;
+  if (resetAt === undefined) {
+    const mb = db
+      .prepare('SELECT health_reset_at FROM mailboxes WHERE id=?')
+      .get(mailboxId) as { health_reset_at: string } | undefined;
+    resetAt = mb?.health_reset_at || '';
+  }
+  const windowStartMs = nowMs - policy.bounce_window_days * 86_400_000;
+  const parsedReset = resetAt ? Date.parse(resetAt) : NaN;
+  const fromMs = Number.isFinite(parsedReset) ? Math.max(windowStartMs, parsedReset) : windowStartMs;
+  const fromIso = new Date(fromMs).toISOString();
+  const row = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM email_deliveries d
+           WHERE d.mailbox_id=? AND d.status IN ('SENT','UNKNOWN') AND d.started_at>=?) AS sent,
+        (SELECT COUNT(DISTINCT b.recipient) FROM email_bounces b
+           WHERE b.mailbox_id=? AND b.created_at>=?) AS bounced,
+        (SELECT COUNT(DISTINCT b.recipient) FROM email_bounces b
+           WHERE b.mailbox_id=? AND b.source='SMTP' AND b.created_at>=?) AS refused`,
+    )
+    .get(mailboxId, fromMs, mailboxId, fromIso, mailboxId, fromIso) as {
+    sent: number;
+    bounced: number;
+    refused: number;
+  };
+  const total = row.sent + row.refused;
+  const bounced = row.bounced;
+  const ratePercent = total > 0 ? Math.round((bounced / total) * 1000) / 10 : 0;
+  return {
+    sent: total,
+    bounced,
+    rate_percent: ratePercent,
+    window_days: policy.bounce_window_days,
+    min_sample: policy.bounce_min_sample,
+    enough_sample: total >= policy.bounce_min_sample,
+  };
+}
+
+/**
+ * Evaluates a mailbox's bounce rate and automatically pauses it if it exceeds the workspace's
+ * threshold over its rolling window with at least the minimum sample. Idempotent: calling again
+ * on an already-paused mailbox does not rewrite `paused_at` or write another audit row.
+ */
+export function evaluateMailboxHealth(
+  db: DB,
+  mailboxId: number,
+  nowMs: number,
+): { paused: boolean; detail?: string } {
+  const row = db
+    .prepare(
+      'SELECT id, project_id, from_email, paused_at, health_reset_at FROM mailboxes WHERE id=?',
+    )
+    .get(mailboxId) as
+    | {
+        id: number;
+        project_id: number;
+        from_email: string;
+        paused_at: string | null;
+        health_reset_at: string;
+      }
+    | undefined;
+  if (!row || row.paused_at !== null) return { paused: false };
+
+  const policy = readSendingPolicy(db);
+  const stats = mailboxBounceRate(db, mailboxId, nowMs, policy, row.health_reset_at);
+  if (!stats.enough_sample || stats.sent <= 0) return { paused: false };
+
+  // Strictly above bounce_pause_percent (exact scaled integer comparison to avoid float drift).
+  if (stats.bounced * 10_000 <= Math.round(policy.bounce_pause_percent * 100) * stats.sent) {
+    return { paused: false };
+  }
+
+  const pct = ((stats.bounced / stats.sent) * 100).toFixed(1);
+  const bounceWord = stats.bounced === 1 ? 'bounce' : 'bounces';
+  const dayWord = policy.bounce_window_days === 1 ? 'day' : 'days';
+  const detail = `${stats.bounced} ${bounceWord} in ${stats.sent} emails (${pct}%) over the last ${policy.bounce_window_days} ${dayWord}`;
+  const when = new Date(nowMs).toISOString();
+  const updated = db
+    .prepare(
+      `UPDATE mailboxes SET paused_at=?, pause_reason='BOUNCE_RATE', pause_detail=?
+       WHERE id=? AND paused_at IS NULL`,
+    )
+    .run(when, detail, mailboxId);
+  if (updated.changes > 0) {
+    audit(
+      db,
+      row.project_id,
+      'Mailbox',
+      'mailbox.auto_paused',
+      (row.from_email || 'Mailbox #' + row.id) + ': ' + detail,
+    );
+    return { paused: true, detail };
+  }
+  return { paused: false };
+}
+
+/**
  * Records a permanent bounce. The address is suppressed workspace-wide like an opt-out, every
  * sequence still due to reach it stops, and the lead's outreach shows it bounced. The lead's
  * qualification is untouched, and nothing is deleted.
@@ -112,19 +223,24 @@ export function recordBounce(
     recipient: string;
     projectId: number | null;
     leadId: number | null;
+    mailboxId?: number | null;
     source: 'SMTP' | 'DSN';
     status: string;
   },
+  nowMs?: number,
 ) {
   const recipient = bounce.recipient.trim().toLowerCase();
-  const when = now();
+  const effectiveNowMs = nowMs ?? Date.now();
+  const when = nowMs !== undefined ? new Date(nowMs).toISOString() : now();
+  const mailboxId = bounce.mailboxId ?? null;
   db.transaction(() => {
     db.prepare(
-      'INSERT INTO email_bounces (recipient,project_id,lead_id,source,status_code,created_at) VALUES (?,?,?,?,?,?)',
+      'INSERT INTO email_bounces (recipient,project_id,lead_id,mailbox_id,source,status_code,created_at) VALUES (?,?,?,?,?,?,?)',
     ).run(
       recipient,
       bounce.projectId,
       bounce.leadId,
+      mailboxId,
       bounce.source,
       bounce.status.slice(0, 20),
       when,
@@ -171,6 +287,9 @@ export function recordBounce(
       );
       notifyLead(db, bounce.projectId, bounce.leadId, 'email', 'Email bounced: ' + recipient);
     }
+    if (mailboxId !== null) {
+      evaluateMailboxHealth(db, mailboxId, effectiveNowMs);
+    }
   })();
 }
 
@@ -185,38 +304,58 @@ export function applyIncomingBounce(
   projectId: number,
   incomingId: number,
   mail: { received_at: string; references: string[]; bounce?: BounceReport },
+  nowMs?: number,
 ) {
   const report = mail.bounce;
   if (!report?.permanent) return 0;
   // A standard report names its failed recipients; only a non-standard one falls back to the
   // addresses its explanation mentions.
   const named = new Set(report.recipients.length ? report.recipients : report.mentioned);
-  const matches = new Map<string, number>();
+  const matches = new Map<string, { leadId: number; mailboxId: number | null }>();
   const ids = [...new Set([...report.original_message_ids, ...mail.references])];
   if (ids.length) {
     const rows = db
       .prepare(
-        `SELECT m.lead_id,lower(trim(m.to_email)) recipient FROM email_messages m
+        `SELECT m.lead_id, lower(trim(m.to_email)) recipient, m.mailbox_id FROM email_messages m
         JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
         WHERE m.project_id=? AND m.created_at<=? AND m.internet_message_id IN (${ids.map(() => '?').join(',')})`,
       )
-      .all(projectId, mail.received_at, ...ids) as Array<{ lead_id: number; recipient: string }>;
-    for (const row of rows) if (named.has(row.recipient)) matches.set(row.recipient, row.lead_id);
+      .all(projectId, mail.received_at, ...ids) as Array<{
+      lead_id: number;
+      recipient: string;
+      mailbox_id: number | null;
+    }>;
+    for (const row of rows)
+      if (named.has(row.recipient))
+        matches.set(row.recipient, { leadId: row.lead_id, mailboxId: row.mailbox_id });
   }
   if (!matches.size)
     for (const recipient of report.recipients) {
       const row = db
         .prepare(
-          `SELECT m.lead_id FROM email_messages m JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
+          `SELECT m.lead_id, m.mailbox_id FROM email_messages m JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
           WHERE m.project_id=? AND lower(trim(m.to_email))=? AND m.status='SENT' AND m.created_at<=?
           ORDER BY m.id DESC LIMIT 1`,
         )
-        .get(projectId, recipient, mail.received_at) as { lead_id: number } | undefined;
-      if (row) matches.set(recipient, row.lead_id);
+        .get(projectId, recipient, mail.received_at) as
+        | { lead_id: number; mailbox_id: number | null }
+        | undefined;
+      if (row) matches.set(recipient, { leadId: row.lead_id, mailboxId: row.mailbox_id });
     }
-  for (const [recipient, leadId] of matches)
-    recordBounce(db, { recipient, projectId, leadId, source: 'DSN', status: report.status });
-  const leads = new Set(matches.values());
+  for (const [recipient, match] of matches)
+    recordBounce(
+      db,
+      {
+        recipient,
+        projectId,
+        leadId: match.leadId,
+        mailboxId: match.mailboxId,
+        source: 'DSN',
+        status: report.status,
+      },
+      nowMs,
+    );
+  const leads = new Set([...matches.values()].map((m) => m.leadId));
   // One lead: file the report with it, so the delivery failure shows on its email tab.
   if (leads.size === 1)
     db.prepare(

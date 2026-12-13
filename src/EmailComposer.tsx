@@ -8,6 +8,7 @@ import {
   Mail,
   Monitor,
   Paperclip,
+  Phone,
   RotateCcw,
   Smartphone,
   Sparkles,
@@ -31,6 +32,8 @@ import { Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
 import { CampaignPicker } from './CampaignPicker';
+import { FirstEmailChecklist } from './FirstEmailChecklist';
+import type { FirstEmailProblem } from '../shared/first-email-guards';
 import {
   attachmentAccept,
   emailFileLimits,
@@ -46,7 +49,14 @@ interface Offer {
   body: string;
   to: string;
   saved: { revision: number; document: EmailDraftDocument | null; updated_at: string | null };
-  mailbox: { configured: boolean; from_email: string; from_name: string };
+  mailbox: {
+    mailbox_id: number;
+    from_email: string;
+    from_name: string;
+    brand_name: string;
+  } | null;
+  mailbox_brand?: string;
+  mailbox_error?: string;
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
@@ -119,6 +129,7 @@ export function EmailComposer({
   onSent,
   onCampaign,
   onOpenCheck,
+  onChangeBrand,
 }: {
   base: string;
   lead: Lead;
@@ -126,6 +137,7 @@ export function EmailComposer({
   onSent: () => void;
   onCampaign: () => void;
   onOpenCheck?: () => void;
+  onChangeBrand?: () => void;
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
@@ -156,6 +168,9 @@ export function EmailComposer({
   const [preview, setPreview] = useState(''),
     [warnings, setWarnings] = useState<string[]>([]),
     [missing, setMissing] = useState<string[]>([]),
+    [firstEmail, setFirstEmail] = useState<boolean | null>(null),
+    [wordCount, setWordCount] = useState(0),
+    [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
     [previewPending, setPreviewPending] = useState(false);
   const [device, setDevice] = useState<Device>('desktop');
   const [uploading, setUploading] = useState(false);
@@ -169,9 +184,7 @@ export function EmailComposer({
       html: string;
       notes: string;
       warning?: string;
-    } | null>(
-      null,
-    );
+    } | null>(null);
   const [templateMenu, setTemplateMenu] = useState(false),
     [templateDialog, setTemplateDialog] = useState(false),
     [templateName, setTemplateName] = useState('');
@@ -320,24 +333,38 @@ export function EmailComposer({
     return () => clearTimeout(timer);
   }, [readOnly, documentJson, stage, conflict, offer]);
 
+  const attachmentKey = attachments.map((file) => file.id).join(',');
   // The preview is rendered by the server, so what is shown is what will be delivered.
   useEffect(() => {
     if (readOnly || stage !== 'edit') return;
     let cancelled = false;
     setPreviewPending(true);
+    const attachmentIds = attachmentKey ? attachmentKey.split(',').map(Number) : [];
     const timer = setTimeout(() => {
-      api<{ html: string; warnings: string[]; missing_merge_fields: string[] }>(
-        base + '/email/preview',
-        {
-          method: 'POST',
-          body: json({ subject: doc.subject, preview_text: doc.preview_text, html: doc.html }),
-        },
-      )
+      api<{
+        html: string;
+        warnings: string[];
+        missing_merge_fields: string[];
+        first_email: boolean;
+        word_count: number;
+        guard_problems: FirstEmailProblem[];
+      }>(base + '/email/preview', {
+        method: 'POST',
+        body: json({
+          subject: doc.subject,
+          preview_text: doc.preview_text,
+          html: doc.html,
+          attachment_ids: attachmentIds,
+        }),
+      })
         .then((result) => {
           if (cancelled) return;
           setPreview(result.html);
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
+          setFirstEmail(Boolean(result.first_email));
+          setWordCount(result.word_count ?? 0);
+          setGuardProblems(result.guard_problems || []);
         })
         .catch((e) => {
           if (!cancelled) setError((e as Error).message);
@@ -350,7 +377,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.subject, doc.preview_text, doc.html, stage, base]);
+  }, [doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -359,7 +386,12 @@ export function EmailComposer({
     if (!touched) await seed(id, offer, templates);
     else {
       setCampaignId(id);
-      setFollowups(defaultFollowups(offer.campaigns.find((item) => item.id === id), lead.country));
+      setFollowups(
+        defaultFollowups(
+          offer.campaigns.find((item) => item.id === id),
+          lead.country,
+        ),
+      );
     }
   }
   function applyTemplate(template: EmailTemplate) {
@@ -473,7 +505,13 @@ export function EmailComposer({
       setStage('sent');
       onSent();
     } catch (e) {
-      setSendError((e as Error).message);
+      const msg = (e as Error).message;
+      setSendError(msg);
+      if (/reached today's limit/i.test(msg)) {
+        setOffer((current) =>
+          current ? { ...current, mailbox: null, mailbox_error: msg } : current,
+        );
+      }
     } finally {
       setSending(false);
     }
@@ -505,11 +543,23 @@ export function EmailComposer({
       <Spinner text="Opening the email…" />
     );
   if (!offer) return null;
-  const from = offer.mailbox.from_email
-    ? (offer.mailbox.from_name ? offer.mailbox.from_name + ' <' : '<') +
-      offer.mailbox.from_email +
-      '>'
-    : 'No sender yet — this project’s mailbox is not set up';
+  const brandLabel =
+    offer.mailbox?.brand_name ||
+    offer.mailbox_brand ||
+    brands?.find((b) => b.id === (lead.brand_id ?? lead.brand?.in_use))?.name ||
+    'this brand';
+  const mailboxError = offer.mailbox
+    ? ''
+    : offer.mailbox_error || 'No mailbox for ' + brandLabel + ' is ready. Ask a Manager.';
+  const from = offer.mailbox
+    ? 'Sending as ' +
+      (offer.mailbox.from_name
+        ? offer.mailbox.from_name + ' <' + offer.mailbox.from_email + '>'
+        : '<' + offer.mailbox.from_email + '>') +
+      ' (' +
+      offer.mailbox.brand_name +
+      ')'
+    : mailboxError;
 
   if (stage === 'sent' && sent)
     return (
@@ -524,16 +574,21 @@ export function EmailComposer({
                 {sent.campaign.followups.length
                   ? 'Follow-ups: ' +
                     sent.campaign.followups
-                      .map(
-                        (value, index) =>
-                          'message ' +
+                      .map((value, index) => {
+                        const kind =
+                          campaign?.steps[index + 1]?.channel === 'call' ? 'call task' : 'email';
+                        return (
+                          'step ' +
                           (index + 2) +
-                          ' on ' +
+                          ' (' +
+                          kind +
+                          ') on ' +
                           new Date(value).toLocaleString([], {
                             dateStyle: 'medium',
                             timeStyle: 'short',
-                          }),
-                      )
+                          })
+                        );
+                      })
                       .join(', ') +
                     '.'
                   : 'This campaign has no follow-ups.'}{' '}
@@ -660,12 +715,7 @@ export function EmailComposer({
           </button>
         </div>
       </div>
-      {!offer.mailbox.configured && (
-        <Alert>
-          Your draft is saved. An administrator must connect this project’s mailbox before it can be
-          sent.
-        </Alert>
-      )}
+      {!offer.mailbox && <Alert>{mailboxError}</Alert>}
       {bouncedHere && (
         <Alert>
           Email to {bouncedHere.recipient} bounced on {date(bouncedHere.created_at)}, so it cannot
@@ -703,7 +753,16 @@ export function EmailComposer({
             <div className="compose-from">
               <span>From</span>
               <strong>{from}</strong>
-              {brands && brands.length > 0 && <BrandChip lead={lead} brands={brands} />}
+              {brands && brands.length > 0 && (
+                <div className="compose-from-brand">
+                  <BrandChip lead={lead} brands={brands} />
+                  {!lead.brand_fixed_at && onChangeBrand && (
+                    <button type="button" className="text-button" onClick={onChangeBrand}>
+                      Change brand
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <label>
               To
@@ -743,6 +802,14 @@ export function EmailComposer({
             mergeFields={mergeFields}
             onError={setError}
           />
+          {firstEmail !== null && (
+            <FirstEmailChecklist
+              firstEmail={firstEmail}
+              wordCount={wordCount}
+              problems={guardProblems}
+              missingMergeFields={missing}
+            />
+          )}
           <div className="compose-attachments">
             <button
               type="button"
@@ -907,42 +974,53 @@ export function EmailComposer({
           </div>
           {campaign.steps.length > 1 ? (
             <ol className="compose-followup-list">
-              {campaign.steps.slice(1).map((step, index) => (
-                <li key={index}>
-                  <span>
-                    <strong>Message {index + 2}</strong>
-                    <small>{step.subject}</small>
-                  </span>
-                  <label>
-                    Date
-                    <input
-                      type="date"
-                      value={followups[index]?.date || ''}
-                      onChange={(e) =>
-                        setFollowups((list) =>
-                          list.map((item, n) =>
-                            n === index ? { ...item, date: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    Time
-                    <input
-                      type="time"
-                      value={followups[index]?.time || ''}
-                      onChange={(e) =>
-                        setFollowups((list) =>
-                          list.map((item, n) =>
-                            n === index ? { ...item, time: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                </li>
-              ))}
+              {campaign.steps.slice(1).map((step, index) => {
+                const call = step.channel === 'call';
+                return (
+                  <li key={index}>
+                    <span>
+                      <strong>
+                        {call ? (
+                          <>
+                            <Phone size={12} aria-hidden="true" /> Step {index + 2} · Call
+                          </>
+                        ) : (
+                          'Step ' + (index + 2) + ' · Email'
+                        )}
+                      </strong>
+                      <small>{call ? step.title || 'Call task' : step.subject}</small>
+                    </span>
+                    <label>
+                      Date
+                      <input
+                        type="date"
+                        value={followups[index]?.date || ''}
+                        onChange={(e) =>
+                          setFollowups((list) =>
+                            list.map((item, n) =>
+                              n === index ? { ...item, date: e.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      Time
+                      <input
+                        type="time"
+                        value={followups[index]?.time || ''}
+                        onChange={(e) =>
+                          setFollowups((list) =>
+                            list.map((item, n) =>
+                              n === index ? { ...item, time: e.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <p className="muted">This campaign has a single message, so nothing follows.</p>
@@ -1039,20 +1117,21 @@ export function EmailComposer({
         <button
           type="button"
           className="button primary"
+          title={readOnly ? readOnlyTip : !offer.mailbox ? mailboxError : undefined}
           disabled={
             readOnly ||
             sending ||
             previewPending ||
             !preview ||
             missing.length > 0 ||
-            !offer.mailbox.configured ||
+            guardProblems.some((problem) => problem.severity === 'error') ||
+            !offer.mailbox ||
             !doc.subject.trim() ||
             !doc.to.trim() ||
             Boolean(bouncedHere) ||
             Boolean(blocked) ||
             Boolean(followupProblem)
           }
-          title={readOnly ? readOnlyTip : undefined}
           onClick={() => void send()}
         >
           {sending ? (

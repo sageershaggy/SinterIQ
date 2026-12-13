@@ -6,11 +6,13 @@ export type View =
   | 'overview'
   | 'training'
   | 'leads'
+  | 'campaigns'
   | 'signals'
   | 'review'
   | 'funnels'
   | 'activity'
   | 'settings'
+  | 'inbox'
   | 'mailbox'
   | 'calls'
   | 'sales';
@@ -39,6 +41,7 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Prospecting',
     items: [
       { id: 'leads', label: 'Lead research' },
+      { id: 'campaigns', label: 'Campaigns' },
       { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
       { id: 'signals', label: 'Signals', badge: 'signals-new', roles: ['admin', 'researcher'] },
     ],
@@ -50,6 +53,7 @@ export const projectNavGroups: readonly NavGroup[] = [
       { id: 'calls', label: 'Calls' },
       { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
       { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
+      { id: 'inbox', label: 'Inbox', roles: ['admin', 'researcher'] },
       { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     ],
   },
@@ -132,11 +136,13 @@ const projectScopedViews = new Set<View>([
   'today',
   'overview',
   'leads',
+  'campaigns',
   'review',
   'signals',
   'calls',
   'sales',
   'funnels',
+  'inbox',
   'mailbox',
   'training',
   'activity',
