@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **1.14 merged into phase-1** at 8e04945. 711 passed and local browser checks passed. User decision: merge phase-2 back into phase-1 before implementing 1.16 there. Keep View as at top right.
+
 - **2.6a test clock fix merged into phase-2** at 3421fda. All 921 passed on its task branch. 2.9 has the same intermittent test failure on its older base and no app changes.
 
 - **Sandbox** build 7, `a6af4a2`, verified by health and by signing in as each test role. Manager View as is at the top right. Keep it there through 1.16 and 1.17. The sidebar links scroll above the account footer.
