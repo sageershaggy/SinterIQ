@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **3.4 merged into phase-2** at 1562103. Reviewed 940 tests and three-role Chrome checks. Retesting after merge. Phase 1 and sandbox passed 934 each with the Docker fixture. Sandbox push 3c5a236.
+
 - **3.4 merged into the 3.5 task branch** at 6ebd206. Local dependency only. 3.4 and 3.5 server passed 940 and 963 respectively. Verifying together before UI integration. 0.4 and 1.15 drafts in parallel.
 
 - **1.17a merged into local sandbox** at 3c5a236. Retesting Phase 1 and sandbox before push.
