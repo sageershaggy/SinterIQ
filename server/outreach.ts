@@ -98,6 +98,7 @@ export function createOutreach(
   deliver: Send,
   publicOrigin: string,
   clock: () => number = Date.now,
+  imageSnapshot?: (projectId:number,leadId:number)=>string,
 ) {
   function recover() {
     // SMTP acceptance may have preceded a crash. Never automatically resend that attempt.
@@ -203,10 +204,11 @@ export function createOutreach(
           const stored=db.prepare('SELECT generated FROM email_files WHERE project_id=? AND id=?').get(options.projectId,file.fileId) as {generated:number}|undefined;
           if (!stored) throw new HttpError(409,'File unavailable for this project.');
           if (!stored.generated) continue;
-          if (!db.prepare(`SELECT 1 FROM company_images i JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+          const snapshot=db.prepare(`SELECT i.facts_json FROM company_images i JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
             WHERE i.project_id=? AND i.lead_id=? AND i.file_id=? AND i.superseded_at IS NULL
               AND (l.brand_id IS NULL OR i.brand_id=l.brand_id) AND i.lead_revision=l.revision
-              AND i.brand_id=(SELECT brand_id FROM mailboxes WHERE project_id=i.project_id AND id=?)`).get(options.projectId,options.leadId,file.fileId,mailboxId))
+              AND i.brand_id=(SELECT brand_id FROM mailboxes WHERE project_id=i.project_id AND id=?)`).pluck().get(options.projectId,options.leadId,file.fileId,mailboxId);
+          if (!snapshot || snapshot!==imageSnapshot?.(options.projectId,options.leadId))
             throw new HttpError(409,'That image is outdated or was made for another company.');
           if (!db.prepare("SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1").get(recipient))
             throw new HttpError(409,'The company image goes in the second email. Send the first email first.');

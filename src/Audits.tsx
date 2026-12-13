@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState } from 'react';
+import { useViewAs } from './ViewAs';
 import { api } from './api';
 import { isAtOrAfterReplied, type Stage } from '../shared/stages';
 
@@ -48,6 +49,7 @@ export function CompanyAudit({
   admin: boolean;
   changed: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [data, setData] = useState<RecordResult>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -109,7 +111,12 @@ export function CompanyAudit({
               <>
                 <span>Recorded by {data.audit.sent_by}</span>
                 {admin && (
-                  <button className="text-button" disabled={busy} onClick={save}>
+                  <button
+                    className="text-button"
+                    disabled={busy || readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={save}
+                  >
                     Void audit
                   </button>
                 )}
@@ -130,7 +137,11 @@ export function CompanyAudit({
                 How was the audit delivered? (optional)
                 <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
               </label>
-              <button className="primary" disabled={busy}>
+              <button
+                className="primary"
+                disabled={busy || readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+              >
                 Confirm audit delivered
               </button>
               <button type="button" disabled={busy} onClick={() => setForm(false)}>
@@ -138,7 +149,12 @@ export function CompanyAudit({
               </button>
             </form>
           ) : (
-            <button className="text-button" onClick={() => setForm(true)}>
+            <button
+              className="text-button"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => setForm(true)}
+            >
               Record audit sent
             </button>
           )}
@@ -148,6 +164,7 @@ export function CompanyAudit({
   );
 }
 export function AuditSettings() {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [value, setValue] = useState<Settings>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -198,7 +215,11 @@ export function AuditSettings() {
             />{' '}
             Use the Audit sent stage
           </label>
-          <button className="primary" disabled={busy}>
+          <button
+            className="primary"
+            disabled={busy || readOnly}
+            title={readOnly ? readOnlyTip : undefined}
+          >
             Save audit settings
           </button>
         </form>

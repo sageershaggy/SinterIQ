@@ -140,6 +140,7 @@ export function allowedStageMoves(
 ): Stage[] {
   return stages.filter((candidate) => {
     if (candidate === current) return true;
+    if (candidate === 'AUDIT_SENT') return false;
     // Rule 6: Sales-leads-owned stages are never set via the general status route.
     if (salesLeadsOnlyTargets.has(candidate)) return false;
     // Rule 7: Sales may only set PROPOSAL on a company at REPLIED or later.

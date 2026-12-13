@@ -365,12 +365,17 @@ test('calls, statuses and comments never change the qualification, fit score, de
     for (const [from, status] of [
       ['CONTACTED', 'REPLIED'],
       ['REPLIED', 'PROPOSAL'],
-      ['PROPOSAL', 'AUDIT_SENT'],
+      ['PROPOSAL', 'REPLIED'],
     ])
       assert.equal(
         (await send(f.caller, 'put', leadUrl + '/pipeline-status', { from, status })).status,
         200,
       );
+    const bypass = await send(f.caller, 'put', leadUrl + '/pipeline-status', {
+      from: 'REPLIED', status: 'AUDIT_SENT',
+    });
+    assert.equal(bypass.status, 409);
+    assert.equal((await send(f.caller, 'post', leadUrl + '/audit', {})).status, 201);
     const comment = await send(f.caller, 'post', leadUrl + '/comments', {
       body: 'Not interested this year; the decision stays with the research.',
     });

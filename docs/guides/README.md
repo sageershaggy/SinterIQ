@@ -2,9 +2,20 @@
 
 Start with the [sandbox health check](https://imt.sb.zengineeringapp.com/api/health). Record the build number and commit, then sign in to [IMT](https://imt.sb.zengineeringapp.com) and open **Sandbox test project**. Use the **Test guide** column for checks and the **Team guide** for role instructions.
 
-The guides cover 198 acceptance items. Open **Testing guides** from the account menu after signing in. Use separate browser profiles for Manager, BDA and Sales. Keep credentials and real prospect details out of reports. Live AI tests need a provider key and published training. Use a mailbox that captures all mail without external delivery for send tests.
+The guides cover 224 acceptance items. Open **Testing guides** from the account menu after signing in. Use separate browser profiles for Manager, BDA and Sales. Keep credentials and real prospect details out of reports. Live AI tests need a provider key and published training. Use a mailbox that captures all mail without external delivery for send tests.
 
 See [build notes](../plans/imt-v2/STATUS.md) and the [implementation plan](../plans/imt-v2/plan.md).
+
+## Test reports
+
+| Scope | Evidence |
+|---|---|
+| Phase 1 | [Sandbox QA and 105 acceptance items](phase-1/qa-report.md) and [Additional local Chrome checks](phase-1/local-chrome-qa.md) and [Chrome extension retest](phase-1/extension-qa.md) |
+| Phases 2 and 3 | [Mailboxes, sequences, campaigns and inbound leads](phase-2-3-qa.md) |
+| Phase 4 | [Images, video replies and audit limits](phase-4/qa-report.md) and [57 recorded checks](phase-4/checks.csv) |
+| Phase 5 | [Training, revenue, WhatsApp and AI cost](phase-5/chrome-qa.md) |
+
+Local checks used disposable records and captured mail. Keep the real QA mailbox inactive. The acceptance guides include visual checks and external delivery checks that need separate review.
 
 ## Guides by phase
 
@@ -13,7 +24,7 @@ See [build notes](../plans/imt-v2/STATUS.md) and the [implementation plan](../pl
 | **Phase 1** (Steps 1 to 7, DNA, shell, style) | Live on build 15 (`df3cda2`); isolated Chrome QA run completed (AI + simulated-call path), human sign-off pending | [phase-1/test-guide.md](phase-1/test-guide.md) | [phase-1/user-guide.md](phase-1/user-guide.md) | [phase-1/test-companies.csv](phase-1/test-companies.csv) |
 | **Phase 2** (Brand mailboxes, caps, rhythm, guards, Inbox) | Live, walkthrough pending | [phase-2/test-guide.md](phase-2/test-guide.md) | [phase-2/user-guide.md](phase-2/user-guide.md) | [phase-2/test-companies.csv](phase-2/test-companies.csv) |
 | **Phase 3** (Campaigns, form, queues, tabs, refresh, scorecard) | 3.1 to 3.6 live (build 11 baseline; company tabs retested on build 15), walkthrough pending | [phase-3/test-guide.md](phase-3/test-guide.md) | [phase-3/user-guide.md](phase-3/user-guide.md) | [phase-3/test-companies.csv](phase-3/test-companies.csv) |
-| **Phase 4** (Image, video, Audit sent, WhatsApp, AI cost) | Partial only: `4.4` and `4.5` live on sandbox, `4.1` to `4.3` and `4.6` not complete | See safe smoke checks below | Not written yet (`4.6` pending) | None yet |
+| **Phase 4** (Images, video replies, audits, WhatsApp and AI cost) | Local checks complete on tested paths. Sandbox review pending. | [Test guide](phase-4/test-guide.md) | [Team guide](phase-4/user-guide.md) | [Fictional CSV](phase-4/test-companies.csv) |
 | **Phase 5** (Suggested rules, batch approval, revenue) | 5.1 to 5.3 live (build 11 baseline), walkthrough pending | [phase-5/test-guide.md](phase-5/test-guide.md) | [phase-5/user-guide.md](phase-5/user-guide.md) | [phase-5/test-companies.csv](phase-5/test-companies.csv) |
 | **Phase 6** (Multi-customer IMT) | Not started yet | None yet | None yet | None yet |
 
@@ -27,7 +38,7 @@ Read the [Phase 1 QA report and acceptance coverage](phase-1/qa-report.md) in th
 
 ## Phase 2 and 3 local QA
 
-The [browser QA report](phase-2-3-qa.md) covers 41 Phase 2 and 64 Phase 3 observations on a disposable local database. Both runs passed. Live sandbox walkthroughs and reviewer sign-off remain open.
+The [browser QA report](phase-2-3-qa.md) covers 41 Phase 2 and 64 Phase 3 observations plus 73 scheduled delivery, replies and refresh checks on a disposable local database. Both runs passed. Live sandbox walkthroughs and reviewer sign-off remain open.
 
 ## Project archive checks for releases after build 11
 

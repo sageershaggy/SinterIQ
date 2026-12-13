@@ -925,6 +925,8 @@ test('Day 4 image is scoped, uses verified DNA, and reaches only the captured se
  assert.equal(first.status,201,first.text)
  const second=await f.req('post',path,{}).expect(200)
  assert.equal(first.body.file_id,second.body.file_id)
+ const cost=f.db.prepare("SELECT units,cost_micros FROM ai_usage_events WHERE project_id=? AND lead_id=? AND feature='company_image'").all(f.project.id,lead.id)
+ assert.deepEqual(cost,[{units:1,cost_micros:0}])
  const file=f.db.prepare('SELECT width,height,generated FROM email_files WHERE project_id=? AND id=?').get(f.project.id,first.body.file_id)
  assert.deepEqual(file,{width:1120,height:630,generated:1})
  const intro={delay_days:0,subject:'Pump enquiries',body:'Hello, could we ask about your quoting process?'}

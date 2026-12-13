@@ -20,7 +20,7 @@ This draft describes the integration build. Confirm the new controls on [Sandbox
 
 1. Open **Companies**, choose the company and read **Profile → Company DNA**. Check the quoted weakness and recommended service. Refresh the check if the facts are stale. A person must qualify the company.
 2. Send a short introduction through the correct brand mailbox. Leave out links, images and attachments.
-3. For a later email, choose **Make company image**. Review the company, brand, quoted fact and service. Choose **Insert company image** for a one-off message or **Attach company image** for a follow-up. Check the copy and recipient before sending. These image controls still need a Sandbox walkthrough.
+3. For a later email, choose **Create email**, then **Continue to the email** and **Make company image**. Review the company, brand, quoted fact and service. Choose **Insert company image** for a one-off message or **Attach company image** for a follow-up. Check the copy and recipient before sending. These image controls still need a Sandbox walkthrough.
 
 ### Prepare a short video
 
@@ -35,6 +35,8 @@ This draft describes the integration build. Confirm the new controls on [Sandbox
 1. On **Outreach → WhatsApp**, choose **Record opt-in**. Enter the number with country code, how and when they agreed and their exact words. Choose **Save opt-in**.
 2. Choose **Write a draft**, review the text and select **Open in WhatsApp**. The person using WhatsApp decides whether to send. **Opened in WhatsApp** records a link opening only.
 3. If permission is withdrawn, choose **They asked us to stop**. Enter the words they used and choose **Record opt-out**. This blocks the number throughout the workspace.
+
+![Local preview with source and date](img/company-preview.png)
 
 ## Sales
 

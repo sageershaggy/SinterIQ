@@ -2,7 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
-import {createCompanyImage,imageHistory} from './company-image';
+import {createCompanyImage,imageHistory,imageFacts} from './company-image';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
@@ -45,7 +45,7 @@ import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
-import { installBrands, leadEffectiveBrandId } from './brands';
+import { installBrands } from './brands';
 import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
 import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
 import { installCampaigns } from './campaigns';
@@ -562,7 +562,10 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const clock = options.clock ?? Date.now;
-  const outreach = createOutreach(db, deliver, origin, clock);
+  const outreach = createOutreach(db, deliver, origin, clock, (projectId,leadId)=>{
+    const project=getProject(db,projectId);
+    return JSON.stringify(imageFacts(db,project,getLead(db,project,leadId)));
+  });
   const funnels = createFunnels({
     db,
     secrets,
@@ -742,7 +745,12 @@ export function createApp(options: {
     const project=getProject(db,positiveId(req.params.projectId),req.user);
     const lead=getLead(db,project,positiveId(req.params.leadId));
     const {current,history}=imageHistory(db,project.id,lead.id);
-    res.json({current:current?{...current,stale:current.revision!==lead.revision||lead.stale||current.facts.brand_id!==leadEffectiveBrandId(db,lead)}:null,history});
+    let stale=true;
+    if(current && current.revision===lead.revision) {
+      try { stale=JSON.stringify(current.facts)!==JSON.stringify(imageFacts(db,project,lead)); }
+      catch(error){if(!(error instanceof HttpError && error.status===409)) throw error;}
+    }
+    res.json({current:current?{...current,stale}:null,history});
   });
   app.post(imageRoute,rateLimit({windowMs:900000,limit:30,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
     const project=getProject(db,positiveId(req.params.projectId),req.user);

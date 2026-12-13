@@ -2086,7 +2086,7 @@ export function createFunnels(options: {
           const {image}=await createCompanyImage(db,getProject(db,job.project_id,account),lead,account);
           verify();
           if(!step.html?.includes('{{company_image}}')) throw new HttpError(409,'The image placeholder is missing.');
-          sendStep={...step,html:step.html.replace('{{company_image}}',`<img src="${image.url}" alt="Company image" width="560">`)};
+          sendStep={...step,html:step.html.replace('{{company_image}}',`<img src="${image.url}" alt="${image.facts.headline}" width="560">`)};
         }
         const built = compose(sendStep, lead, config, config.from_name);
         if(step.attach_company_image && !built.inlineCount) throw new HttpError(409,'The company image could not be attached.');
