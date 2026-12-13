@@ -77,6 +77,7 @@ import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
+import { installToday } from './today';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, installCheckDecision } from './check-decision';
@@ -88,6 +89,7 @@ import {
   qualifiesForStage,
   stageSql,
 } from './stages';
+import { countSalesNew, installSales } from './sales';
 import { redactContact, stageOpen } from './gate';
 import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
 import {
@@ -214,7 +216,7 @@ export function getProject(db: DB, id: number, user?: User) {
   const row = db.prepare(projectSelect + ' WHERE p.id=?').get(id) as
     Record<string, unknown> | undefined;
   if (!row || (user && !canReach(db, user, id))) throw new HttpError(404, 'Project not found.');
-  return serializeProject(row);
+  return { ...serializeProject(row), sales_new_count: countSalesNew(db, id) };
 }
 export function canReach(db: DB, user: User, projectId: number) {
   return (
@@ -464,6 +466,8 @@ export function createApp(options: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  /** Optional wall clock override used by the sales module so tests can fix "now". */
+  clock?: () => number;
 }) {
   const production = options.production || false;
   const build = readBuildInfo();
@@ -631,6 +635,7 @@ export function createApp(options: {
   installCrm(app, db, getProject);
   installHandoff(app, db, getProject);
   installCheckDecision(app, { db, getProject, getLead });
+  installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
@@ -642,7 +647,8 @@ export function createApp(options: {
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
     res.json({ rows: extensionUsage(db, req.query) });
   });
-  installTeamActivity(app, db);
+  installTeamActivity(app, db, options.clock);
+  installToday(app, db, getProject, options.clock);
   app.post('/api/projects/:projectId/signals', async (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
@@ -1061,7 +1067,10 @@ export function createApp(options: {
               ' ORDER BY p.id',
           )
           .all(...(req.user.role === 'admin' ? [] : [req.user.id])) as Record<string, unknown>[]
-      ).map(serializeProject),
+      ).map((row) => {
+        const project = serializeProject(row);
+        return { ...project, sales_new_count: countSalesNew(db, project.id, options.clock) };
+      }),
     ),
   );
   app.post('/api/projects', adminOnly, (req, res) => {
@@ -3064,7 +3073,7 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
     const input = callSchema.parse(req.body);
-    const id = recordCall(db, project, lead, input, req.user.name);
+    const id = recordCall(db, project, lead, input, req.user.name, req.user.id);
     res.status(201).json({ id });
   });
   /**

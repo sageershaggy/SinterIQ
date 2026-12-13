@@ -69,3 +69,12 @@
 .team-activity-chip a:focus-visible {
   text-decoration: underline;
 }
+
+.team-activity-highlighted {
+  background: var(--brand-soft);
+}
+
+.team-activity-highlighted th,
+.team-activity-highlighted td {
+  background: var(--brand-soft);
+}

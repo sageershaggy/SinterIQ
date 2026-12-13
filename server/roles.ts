@@ -71,7 +71,39 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/leads/:leadId/handoff',
     pattern: new RegExp(`^/leads/${id}/handoff$`, 'i'),
   },
+  { method: 'GET', path: '/sales', pattern: /^\/sales$/i },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/sales',
+    pattern: new RegExp(`^/leads/${id}/sales$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/sales/take',
+    pattern: new RegExp(`^/leads/${id}/sales/take$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/sales/calls',
+    pattern: new RegExp(`^/leads/${id}/sales/calls$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/sales/calls/:callId/result',
+    pattern: new RegExp(`^/leads/${id}/sales/calls/${id}/result$`, 'i'),
+  },
+  {
+    method: 'PUT',
+    path: '/leads/:leadId/sales/deal',
+    pattern: new RegExp(`^/leads/${id}/sales/deal$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/leads/:leadId/sales/later',
+    pattern: new RegExp(`^/leads/${id}/sales/later$`, 'i'),
+  },
   { method: 'GET', path: '/assignees', pattern: /^\/assignees$/i },
+  { method: 'GET', path: '/today', pattern: /^\/today$/i },
 ];
 
 /**
@@ -87,5 +119,16 @@ export function salesGuard(req: Request, _res: Response, next: NextFunction) {
     (entry) => entry.method === method && entry.pattern.test(rel),
   );
   if (!allowed) throw new HttpError(403, 'Sales cannot do this.');
+  next();
+}
+
+/**
+ * Guard for routes that only Sales and Manager (`admin`) may call.
+ * Checks only `req.user.role` and refuses BDA (`researcher`) with 403 before reading the project.
+ */
+export function salesOrAdmin(req: Request, _res: Response, next: NextFunction) {
+  if (req.user?.role !== 'sales' && req.user?.role !== 'admin') {
+    throw new HttpError(403, 'Sales or Manager access required.');
+  }
   next();
 }

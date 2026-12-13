@@ -2,6 +2,8 @@ import { useEffect, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Briefcase,
+  CalendarDays,
   Check,
   ChevronDown,
   FolderOpen,
@@ -49,11 +51,13 @@ import { ExtensionSettings } from './ExtensionSettings';
 import { readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
+const Today = lazy(() => import('./Today'));
 const Leads = lazy(() => import('./Leads'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
 const Calls = lazy(() => import('./Calls'));
+const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
 
@@ -129,6 +133,7 @@ const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   review: ShieldCheck,
   signals: Radio,
   calls: PhoneCall,
+  sales: Briefcase,
   funnels: GitBranch,
   mailbox: Mail,
   training: BookOpen,
@@ -250,12 +255,12 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     writeStoredProjectId(user.id, null);
     onLogout().catch((e) => setError(e.message));
   }
-  /** Opening a project selects it and jumps to its Overview. */
+  /** Opening a project selects it and jumps to Today. */
   function open(p: Project) {
     setSelected(p.id);
     writeStoredProjectId(user.id, p.id);
-    window.location.hash = `projects/${p.id}/overview`;
-    setView('overview');
+    window.location.hash = `projects/${p.id}/today`;
+    setView('today');
     setMenu(false);
   }
   /** Switching projects from the top-right switcher keeps the active view and clears leadId. */
@@ -298,6 +303,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
   const onProjectView = view !== 'projects' && view !== 'settings';
   const headings: Record<View, string> = {
     projects: 'Your workspace',
+    today: 'Today',
     overview: 'Project overview',
     training: 'Training library',
     leads: 'Lead research',
@@ -308,6 +314,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     settings: 'Workspace settings',
     mailbox: 'Project mailbox',
     calls: 'Calls',
+    sales: 'Sales leads',
   };
   if (user.role !== 'admin' && !loading && projects.length === 0) {
     return (
@@ -342,6 +349,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
               </div>
               <button
                 type="button"
+                className={'nav-item ' + (onProjectView && view === 'today' ? 'active' : '')}
+                aria-current={onProjectView && view === 'today' ? 'page' : undefined}
+                onClick={() => navigate('today')}
+              >
+                <CalendarDays size={17} aria-hidden="true" />
+                Today
+              </button>
+              <button
+                type="button"
                 className={'nav-item ' + (onProjectView && view === 'overview' ? 'active' : '')}
                 aria-current={onProjectView && view === 'overview' ? 'page' : undefined}
                 onClick={() => navigate('overview')}
@@ -356,7 +372,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 const collapsedReviewCount =
                   !isOpen && group.id === 'prospecting' && user.role !== 'sales'
                     ? project.review_count
-                    : 0;
+                    : !isOpen && group.id === 'outreach' && user.role !== 'researcher'
+                      ? (project.sales_new_count ?? 0)
+                      : 0;
                 const collapsedTrainingAlert =
                   !isOpen && group.id === 'knowledge' && !sidebarProjectReady;
                 const panelId = `nav-group-${group.id}`;
@@ -414,6 +432,9 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                             {item.badge === 'signals-new' && <NewBadge feature="signals" />}
                             {item.badge === 'review' && project.review_count > 0 && (
                               <span className="nav-count">{project.review_count}</span>
+                            )}
+                            {item.badge === 'sales-new' && (project.sales_new_count ?? 0) > 0 && (
+                              <span className="nav-count">{project.sales_new_count}</span>
                             )}
                             {item.id === 'training' && !sidebarProjectReady && (
                               <span
@@ -595,6 +616,15 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   )}
                 </>
               )}
+              {activeProject && view === 'today' && (
+                <Today
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  onChange={reload}
+                  notify={setNotice}
+                />
+              )}
               {activeProject && view === 'overview' && (
                 <>
                   <div className="page-heading">
@@ -773,6 +803,16 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   notify={setNotice}
                 />
               )}
+              {activeProject && view === 'sales' && isProjectViewVisible('sales', user.role) && (
+                <SalesLeads
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  query={route.query}
+                  onChange={reload}
+                  notify={setNotice}
+                />
+              )}
               {activeProject && view === 'funnels' && isProjectViewVisible('funnels', user.role) && (
                 <Funnels
                   key={activeProject.id}
@@ -819,6 +859,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                 <Settings
                   user={user}
                   projects={projects}
+                  query={route.query}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
                   onWaitingCount={setWaitingCount}

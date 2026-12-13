@@ -22,6 +22,7 @@ import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { BrandSettings } from './BrandSettings';
 import { QualifySettings } from './QualifySettings';
+import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
@@ -54,12 +55,14 @@ const statusBadge: Record<Account['status'], { value: string; label: string }> =
 export default function Settings({
   user,
   projects,
+  query = '',
   notify,
   onCreateProject,
   onWaitingCount,
 }: {
   user: User;
   projects: Project[];
+  query?: string;
   notify: (message: string) => void;
   onCreateProject: () => void;
   onWaitingCount?: (count: number) => void;
@@ -481,7 +484,7 @@ export default function Settings({
           </div>
         </section>
       )}
-      {user.role === 'admin' && <TeamActivity projects={projects} />}
+      {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (
@@ -522,6 +525,7 @@ export default function Settings({
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
+          {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}

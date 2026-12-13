@@ -1,0 +1,394 @@
+/* Today page (per role: Manager, BDA, Sales). */
+
+.today-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.today-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.today-date {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.today-header h1 {
+  margin: 0;
+}
+
+.today-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Stage strip (Manager) */
+.today-flow-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+  padding: 10px;
+}
+
+.today-strip-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.today-strip-btn:hover,
+.today-strip-btn:focus-visible {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.today-strip-btn.is-needs-you {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.today-strip-btn.is-needs-you b {
+  color: var(--warning);
+}
+
+.today-strip-btn b {
+  font-size: 20px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.today-strip-btn span {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+/* Interested companies today hero band */
+.today-hero-band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: var(--forest);
+  color: #f8fafc;
+}
+
+.today-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.today-hero-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.today-hero-def {
+  margin: 0;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.today-hero-tally {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.today-hero-number {
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #5eead4;
+}
+
+.today-hero-sub {
+  font-size: 14px;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Four day cells (BDA and Sales) */
+.today-day-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.today-day-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.today-day-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.today-day-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.today-day-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+a.today-day-sub {
+  color: var(--brand);
+  font-weight: 500;
+}
+
+a.today-day-sub:hover,
+a.today-day-sub:focus-visible {
+  text-decoration: underline;
+}
+
+/* Panels & tables */
+.today-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.today-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.today-panel-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.today-panel-link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.today-panel-link:hover,
+.today-panel-link:focus-visible {
+  text-decoration: underline;
+}
+
+.today-count-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-team-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+}
+
+.today-team-table th,
+.today-team-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+
+.today-team-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.today-team-table tbody tr:last-child td,
+.today-team-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+.today-person-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.today-person-link:hover,
+.today-person-link:focus-visible {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.today-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.today-num a {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.today-num a:hover,
+.today-num a:focus-visible {
+  text-decoration: underline;
+}
+
+/* Task groups (BDA) */
+.today-task-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.today-task-group:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.today-task-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.today-task-group-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.today-task-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.today-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.today-task-row:first-child {
+  border-top: 0;
+}
+
+.today-task-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.today-task-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.today-company-link {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.today-company-link:hover,
+.today-company-link:focus-visible {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.today-task-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.today-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.today-chip.is-interested {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.today-empty-line {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Sales blocks inside Today reuse .sales-row styling from SalesLeads.css */
+.today-sales-block-rows {
+  margin: 0 -16px -16px;
+  border-top: 1px solid var(--line);
+}

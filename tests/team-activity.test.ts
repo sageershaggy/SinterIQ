@@ -574,3 +574,131 @@ test('facetParams and parseFacetParams round-trip creator, assignee, status, add
   );
   assert.deepEqual(withInvalidTz, { ...facets, tz: '' });
 });
+
+test('includes checked and given_to_sales counts, CSV columns, and matches calls/emails by account id', async () => {
+  const f = await activityFixture();
+  publishTraining(f.db, f.project1Id);
+  const base = `/projects/${f.project1Id}`;
+
+  // Second account with Alice's exact display name to verify account-id attribution.
+  const createdTwin = await f.admin('post', '/users', {
+    name: f.member1.name,
+    username: 'alice-twin',
+    password: 'Disposable-alice-twin-2026',
+    role: 'researcher',
+  });
+  assert.equal(createdTwin.status, 201, createdTwin.text);
+  const twinId = createdTwin.body.id as number;
+  assert.equal(
+    (await f.admin('put', `/users/${twinId}/projects`, { project_ids: [f.project1Id] })).status,
+    200,
+  );
+
+  const l1 = (await f.admin('post', `${base}/leads`, { name: 'Checked Qual Co' })).body.id as number;
+  const l2 = (await f.admin('post', `${base}/leads`, { name: 'Checked NotFit Co' })).body
+    .id as number;
+  const l3 = (await f.admin('post', `${base}/leads`, { name: 'Twin Lead Co' })).body.id as number;
+
+  // Alice checks l1 (QUALIFIED) and l2 (NOT_A_FIT), plus a CONTACTED move that must not count as checked.
+  f.db
+    .prepare(
+      `INSERT INTO lead_status_events
+        (project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at, cause, reason)
+       VALUES (?, ?, 'ASSIGNED', 'QUALIFIED', ?, ?, '2026-12-05T10:00:00.000Z', 'person', ''),
+              (?, ?, 'ASSIGNED', 'NOT_A_FIT', ?, ?, '2026-12-05T10:05:00.000Z', 'person', 'Too small'),
+              (?, ?, 'QUALIFIED', 'CONTACTED', ?, ?, '2026-12-05T10:10:00.000Z', 'person', ''),
+              (?, ?, 'ASSIGNED', 'QUALIFIED', ?, ?, '2026-12-05T10:15:00.000Z', 'person', '')`,
+    )
+    .run(
+      f.project1Id,
+      l1,
+      f.member1.id,
+      f.member1.name,
+      f.project1Id,
+      l2,
+      f.member1.id,
+      f.member1.name,
+      f.project1Id,
+      l1,
+      f.member1.id,
+      f.member1.name,
+      f.project1Id,
+      l3,
+      twinId,
+      f.member1.name,
+    );
+
+  // Alice gives l1 to Sales in range; Bob gives l2 outside range.
+  f.db
+    .prepare(
+      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, given_by_id, given_by, given_at)
+       VALUES (?, ?, 'Interested in demo', 'NOTE', ?, ?, '2026-12-05T11:00:00.000Z'),
+              (?, ?, 'Old handoff', 'NOTE', ?, ?, '2026-11-01T11:00:00.000Z')`,
+    )
+    .run(f.project1Id, l1, f.member1.id, f.member1.name, f.project1Id, l2, f.member2.id, f.member2.name);
+
+  // Calls and emails with created_by_id keep Alice and her same-named twin separate.
+  f.db
+    .prepare(
+      `INSERT INTO call_logs (project_id, lead_id, outcome, notes, created_by_id, created_by, created_at)
+       VALUES (?, ?, 'CONNECTED', 'Alice call', ?, ?, '2026-12-05T12:00:00.000Z'),
+              (?, ?, 'CONNECTED', 'Twin call', ?, ?, '2026-12-05T12:05:00.000Z')`,
+    )
+    .run(f.project1Id, l1, f.member1.id, f.member1.name, f.project1Id, l3, twinId, f.member1.name);
+  f.db
+    .prepare(
+      `INSERT INTO email_messages (project_id, lead_id, to_email, subject, body, status, error, created_by_id, created_by, created_at)
+       VALUES (?, ?, 'one@ex.com', 'A', 'B', 'SENT', '', ?, ?, '2026-12-05T12:10:00.000Z'),
+              (?, ?, 'two@ex.com', 'B', 'B', 'SENT', '', ?, ?, '2026-12-05T12:15:00.000Z'),
+              (?, ?, 'three@ex.com', 'C', 'B', 'SENT', '', ?, ?, '2026-12-05T12:20:00.000Z')`,
+    )
+    .run(
+      f.project1Id,
+      l1,
+      f.member1.id,
+      f.member1.name,
+      f.project1Id,
+      l1,
+      f.member1.id,
+      f.member1.name,
+      f.project1Id,
+      l3,
+      twinId,
+      f.member1.name,
+    );
+
+  const res = await f.admin(
+    'get',
+    `/admin/team-activity?from=2026-12-05&to=2026-12-05&tz=UTC&project_id=${f.project1Id}`,
+  );
+  assert.equal(res.status, 200, res.text);
+  const rows = res.body as TeamActivityRow[];
+  const alice = f.rowFor(rows, f.member1.id);
+  const twin = f.rowFor(rows, twinId);
+  const bob = f.rowFor(rows, f.member2.id);
+
+  assert.equal(alice.checked, 2);
+  assert.equal(alice.given_to_sales, 1);
+  assert.equal(alice.calls, 1);
+  assert.equal(alice.emails_sent, 2);
+
+  assert.equal(twin.checked, 1);
+  assert.equal(twin.given_to_sales, 0);
+  assert.equal(twin.calls, 1);
+  assert.equal(twin.emails_sent, 1);
+
+  assert.equal(bob.checked, 0);
+  assert.equal(bob.given_to_sales, 0);
+
+  const csvRes = await f.admin(
+    'get',
+    `/admin/team-activity.csv?from=2026-12-05&to=2026-12-05&tz=UTC&project_id=${f.project1Id}`,
+  );
+  assert.equal(csvRes.status, 200, csvRes.text);
+  const [headerLine] = csvRes.text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  assert.ok(headerLine.includes('"Checked"'), `Expected Checked column in CSV header: ${headerLine}`);
+  assert.ok(
+    headerLine.includes('"Given to Sales"'),
+    `Expected Given to Sales column in CSV header: ${headerLine}`,
+  );
+});

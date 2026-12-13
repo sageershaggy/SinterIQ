@@ -2,6 +2,7 @@ import type { Role } from './roles';
 
 export type View =
   | 'projects'
+  | 'today'
   | 'overview'
   | 'training'
   | 'leads'
@@ -11,18 +12,19 @@ export type View =
   | 'activity'
   | 'settings'
   | 'mailbox'
-  | 'calls';
+  | 'calls'
+  | 'sales';
 
 export type NavGroupId = 'prospecting' | 'outreach' | 'knowledge';
 
-export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'overview'>;
+export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'overview' | 'today'>;
 
 export interface NavChildItem {
   id: ProjectChildView;
   label: string;
   adminOnly?: boolean;
   roles?: readonly Role[];
-  badge?: 'review' | 'signals-new';
+  badge?: 'review' | 'signals-new' | 'sales-new';
 }
 
 export interface NavGroup {
@@ -46,6 +48,7 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Outreach',
     items: [
       { id: 'calls', label: 'Calls' },
+      { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
       { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
       { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     ],
@@ -78,7 +81,9 @@ export function visibleNavGroups(role: Role): NavGroup[] {
 }
 
 export function isProjectViewVisible(view: View, role: Role): boolean {
-  if (view === 'projects' || view === 'settings' || view === 'overview') return true;
+  if (view === 'projects' || view === 'settings' || view === 'overview' || view === 'today') {
+    return true;
+  }
   return visibleNavGroups(role).some((group) => group.items.some((item) => item.id === view));
 }
 
@@ -124,11 +129,13 @@ export function nextMenuIndex(
 }
 
 const projectScopedViews = new Set<View>([
+  'today',
   'overview',
   'leads',
   'review',
   'signals',
   'calls',
+  'sales',
   'funnels',
   'mailbox',
   'training',

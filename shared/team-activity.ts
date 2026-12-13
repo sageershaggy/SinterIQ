@@ -21,6 +21,8 @@ export interface TeamActivityRow {
   };
   calls: number;
   emails_sent: number;
+  checked: number;
+  given_to_sales: number;
   status_changes: number;
   last_seen_at: string | null;
 }

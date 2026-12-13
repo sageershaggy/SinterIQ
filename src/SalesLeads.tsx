@@ -1,0 +1,600 @@
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Briefcase } from 'lucide-react';
+import type { Brand } from '../shared/brands';
+import {
+  formatMoney,
+  formatShortDay,
+  formatSlotInZone,
+  overdueLabel,
+  SALES_TABS,
+  salesSteps,
+  waitLabel,
+  type DealOutcome,
+  type SalesLeadRow,
+  type SalesLeads as SalesLeadsData,
+  type SalesStep,
+} from '../shared/sales';
+import type { Project, User } from '../shared/types';
+import { initials } from './AccountMenu';
+import { api, json } from './api';
+import { leadLink } from './navigation';
+import {
+  CallResultDialog,
+  DealDialog,
+  LaterDialog,
+  ScheduleCallDialog,
+  type SalesDialogTarget,
+} from './SalesDialogs';
+import { Alert, Empty, Spinner } from './ui';
+import './BrandPanel.css';
+import './SalesLeads.css';
+
+type DialogState =
+  | { kind: 'schedule'; row: SalesLeadRow }
+  | { kind: 'result'; row: SalesLeadRow; callId: number }
+  | { kind: 'deal'; row: SalesLeadRow; outcome?: DealOutcome }
+  | { kind: 'later'; row: SalesLeadRow }
+  | null;
+
+function rowToTarget(row: SalesLeadRow): SalesDialogTarget {
+  return {
+    leadId: row.lead_id,
+    companyName: row.name,
+    contactName: row.contact_name,
+    contactRole: row.contact_role,
+    contactPhone: row.contact_phone,
+    ownerId: row.owner?.id ?? null,
+    openCallId: row.open_call?.id ?? null,
+    deal: row.deal,
+    lostReason: row.lost_reason,
+  };
+}
+
+function parseSalesQuery(
+  query: string,
+  role: User['role'],
+): { tab: SalesStep | null; who: string | null } {
+  if (!query) return { tab: null, who: null };
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  const rawTab = params.get('tab') ?? '';
+  const tab = (salesSteps as readonly string[]).includes(rawTab) ? (rawTab as SalesStep) : null;
+  const rawWho = params.get('who') ?? '';
+  let who: string | null = null;
+  if (rawWho === 'all' || rawWho === 'mine') {
+    who = rawWho;
+  } else if (role === 'admin' && /^[1-9]\d*$/.test(rawWho)) {
+    who = rawWho;
+  }
+  return { tab, who };
+}
+
+export default function SalesLeads({
+  project,
+  user,
+  query = '',
+  onChange,
+  notify,
+}: {
+  project: Project;
+  user: User;
+  query?: string;
+  onChange: () => void;
+  notify: (message: string) => void;
+}) {
+  const initialQuery = parseSalesQuery(query, user.role);
+  const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
+  const [tab, setTab] = useState<SalesStep>(initialQuery.tab ?? 'new');
+  const [data, setData] = useState<SalesLeadsData | null>(null);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [dialog, setDialog] = useState<DialogState>(null);
+
+  useEffect(() => {
+    const parsed = parseSalesQuery(query, user.role);
+    if (parsed.tab) setTab(parsed.tab);
+    if (parsed.who) setWho(parsed.who);
+  }, [query, user.role]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}`)
+      .then((res) => {
+        if (!cancelled) {
+          setData(res);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, who, refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<Brand[]>('/brands')
+      .then((list) => {
+        if (!cancelled) setBrands(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const reload = () => {
+    setRefresh((n) => n + 1);
+    onChange();
+  };
+
+  const tabRows = useMemo(
+    () => (data?.rows ?? []).filter((row) => row.step === tab),
+    [data, tab],
+  );
+
+  const busyIsos = useMemo(
+    () =>
+      (data?.rows ?? [])
+        .filter((r) => r.open_call && (user.role !== 'sales' || r.open_call.caller_id === user.id))
+        .map((r) => r.open_call!.scheduled_at),
+    [data, user.id, user.role],
+  );
+
+  async function takeLead(row: SalesLeadRow) {
+    setBusyKey('take-' + row.lead_id);
+    setError('');
+    try {
+      await api(`/projects/${project.id}/leads/${row.lead_id}/sales/take`, {
+        method: 'POST',
+        body: json({}),
+      });
+      notify(`You have ${row.name}. Next: schedule the call.`);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+      reload();
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  async function changeOwner(row: SalesLeadRow, nextOwnerId: number | null) {
+    setBusyKey('owner-' + row.lead_id);
+    setError('');
+    try {
+      await api(`/projects/${project.id}/leads/${row.lead_id}/sales/owner`, {
+        method: 'PUT',
+        body: json({
+          account_id: nextOwnerId,
+          updated_at: row.updated_at,
+        }),
+      });
+      const targetName =
+        nextOwnerId !== null
+          ? data?.sales_people.find((p) => p.id === nextOwnerId)?.name ?? 'Sales'
+          : 'No one';
+      notify(`${row.name}: owner set to ${targetName}.`);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+      reload();
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  function renderSubline(row: SalesLeadRow): string {
+    if (row.step === 'call' && row.open_call && data) {
+      const slot = formatSlotInZone(row.open_call.scheduled_at, data.working_hours.time_zone, Date.now());
+      return `Call ${slot} · ${row.note}`;
+    }
+    if (row.step === 'closed') {
+      if (row.deal?.outcome === 'WON' && row.deal.monthly_value !== null) {
+        return `${row.deal.plan} · ${formatMoney(row.deal.monthly_value, row.deal.currency)}/mo · ${row.note}`;
+      }
+      if (row.lost_reason) {
+        return `Lost · ${row.lost_reason} · ${row.note}`;
+      }
+    }
+    return row.note;
+  }
+
+  function renderRowActions(row: SalesLeadRow) {
+    const ownedByOther =
+      user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
+    const disabledReason = ownedByOther ? `${row.owner!.name} has this company.` : undefined;
+    const disabled = Boolean(busyKey) || ownedByOther;
+
+    switch (row.step) {
+      case 'new':
+        return (
+          <>
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'schedule', row })}
+            >
+              Schedule call
+            </button>
+            {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
+          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
+            <span className="sales-who-pill" aria-pressed="true">
+              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
+            </span>
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={false}
+              onClick={() => setWho('all')}
+            >
+              All of Sales
+            </button>
+          </div>
+        )}
+        {user.role === 'sales' && (
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled}
+                onClick={() => void takeLead(row)}
+              >
+                {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
+              </button>
+            )}
+          </>
+        );
+      case 'schedule':
+        return (
+          <>
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'later', row })}
+            >
+              Later
+            </button>
+            <button
+              type="button"
+              className="button primary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'schedule', row })}
+            >
+              Schedule call
+            </button>
+          </>
+        );
+      case 'call':
+        return (
+          <>
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'schedule', row })}
+            >
+              Move call
+            </button>
+            {row.open_call && (
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => setDialog({ kind: 'result', row, callId: row.open_call!.id })}
+              >
+                Call result
+              </button>
+            )}
+          </>
+        );
+      case 'offer':
+        return (
+          <>
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'later', row })}
+            >
+              Later
+            </button>
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'deal', row, outcome: 'LOST' })}
+            >
+              Lost
+            </button>
+            <button
+              type="button"
+              className="button primary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'deal', row, outcome: 'WON' })}
+            >
+              Won
+            </button>
+          </>
+        );
+      case 'later':
+        return (
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={disabled}
+            title={disabledReason}
+            onClick={() => setDialog({ kind: 'schedule', row })}
+          >
+            Schedule call
+          </button>
+        );
+      default:
+        return (
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={disabled}
+            title={disabledReason}
+            onClick={() => setDialog({ kind: 'deal', row })}
+          >
+            Open deal
+          </button>
+        );
+    }
+  }
+
+  return (
+    <div className="sales-page">
+      <div className="sales-header">
+        <div>
+          <span className="eyebrow">SALES</span>
+          <div className="sales-header-title">
+            <h1>Sales leads</h1>
+            {data && <span className="sales-open-count">{data.open_count} open</span>}
+          </div>
+        </div>
+        {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
+          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
+            <span className="sales-who-pill" aria-pressed="true">
+              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
+            </span>
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={false}
+              onClick={() => setWho('all')}
+            >
+              All of Sales
+            </button>
+          </div>
+        )}
+        {user.role === 'sales' && (
+          <div className="sales-who-pills" role="group" aria-label="Whose leads">
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={who === 'all'}
+              onClick={() => setWho('all')}
+            >
+              All of Sales
+            </button>
+            <button
+              type="button"
+              className="sales-who-pill"
+              aria-pressed={who === 'mine'}
+              onClick={() => setWho('mine')}
+            >
+              Mine
+            </button>
+          </div>
+        )}
+      </div>
+
+      {error && <Alert>{error}</Alert>}
+
+      <div className="sales-tabs" role="tablist" aria-label="Sales steps">
+        {SALES_TABS.map(([key, tabLabel]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            className="sales-tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+          >
+            {tabLabel}
+            <span className="sales-tab-count">{data?.counts[key] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+
+      <section className="sales-list-panel">
+        {loading && !data ? (
+          <div className="table-loading">
+            <Spinner text="Loading Sales leads…" />
+          </div>
+        ) : tabRows.length === 0 ? (
+          <Empty icon={<Briefcase size={24} />} title="Nothing here now">
+            {tab === 'new'
+              ? 'When business development marks a company as interested, it shows up here.'
+              : 'Leads move here when you mark them.'}
+          </Empty>
+        ) : (
+          tabRows.map((row) => {
+            const contactMeta = [row.contact_name, row.contact_phone, 'from ' + row.given_by]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <div className="sales-row" key={row.lead_id}>
+                <div className="sales-row-main">
+                  <div className="sales-row-top">
+                    {row.step === 'new' && data && (
+                      <span
+                        className={
+                          'sales-chip' +
+                          (row.wait_state === 'overdue'
+                            ? ' is-overdue'
+                            : row.wait_state === 'nearly'
+                              ? ' is-warn'
+                              : '')
+                        }
+                      >
+                        {row.wait_state === 'overdue'
+                          ? overdueLabel(data.working_hours.answer_within_minutes)
+                          : 'Waiting ' + waitLabel(row.waiting_minutes)}
+                      </span>
+                    )}
+                    {row.step === 'later' && row.later_on && (
+                      <span className="sales-chip">Call again {formatShortDay(row.later_on)}</span>
+                    )}
+                    {row.step === 'closed' && (
+                      <span
+                        className={
+                          'sales-chip ' + (row.stage === 'WON' ? 'is-ok' : 'is-bad')
+                        }
+                      >
+                        {row.stage === 'WON' ? 'Won' : 'Lost'}
+                      </span>
+                    )}
+                    <a
+                      className="sales-company-link"
+                      href={leadLink(project.id, row.lead_id, 'overview')}
+                    >
+                      {row.name}
+                    </a>
+                    {row.brand_name && (
+                      <span
+                        className="brand-chip"
+                        style={{ '--brand-colour': row.brand_colour } as CSSProperties}
+                      >
+                        <span className="brand-chip-dot" aria-hidden="true" />
+                        {row.brand_name}
+                      </span>
+                    )}
+                  </div>
+                  <span className="sales-row-note">{renderSubline(row)}</span>
+                  <span className="sales-row-meta">{contactMeta}</span>
+                </div>
+
+                <div className="sales-owner">
+                  {user.role === 'admin' && data ? (
+                    <select
+                      className="sales-owner-select"
+                      aria-label={'Sales owner for ' + row.name}
+                      value={row.owner ? String(row.owner.id) : ''}
+                      disabled={Boolean(busyKey)}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        void changeOwner(row, val);
+                      }}
+                    >
+                      <option value="">No one yet</option>
+                      {data.sales_people.map((person) => (
+                        <option key={person.id} value={String(person.id)}>
+                          {person.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : row.owner ? (
+                    <>
+                      <span className="user-avatar">{initials(row.owner.name)}</span>
+                      <span>{row.owner.name}</span>
+                    </>
+                  ) : (
+                    <span className="muted">No one yet</span>
+                  )}
+                </div>
+
+                <div className="sales-row-actions">{renderRowActions(row)}</div>
+              </div>
+            );
+          })
+        )}
+      </section>
+
+      {dialog?.kind === 'schedule' && data && (
+        <ScheduleCallDialog
+          projectId={project.id}
+          target={rowToTarget(dialog.row)}
+          user={user}
+          workingHours={data.working_hours}
+          salesPeople={data.sales_people}
+          busyIsos={busyIsos}
+          onClose={() => setDialog(null)}
+          onSaved={(_sales, toast) => {
+            setDialog(null);
+            notify(toast);
+            reload();
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'result' && data && (
+        <CallResultDialog
+          projectId={project.id}
+          target={rowToTarget(dialog.row)}
+          callId={dialog.callId}
+          today={data.today}
+          workingHours={data.working_hours}
+          currencies={data.currencies}
+          brands={brands}
+          busyIsos={busyIsos}
+          onClose={() => setDialog(null)}
+          onSaved={(_sales, toast) => {
+            setDialog(null);
+            notify(toast);
+            reload();
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'deal' && data && (
+        <DealDialog
+          projectId={project.id}
+          target={rowToTarget(dialog.row)}
+          initialOutcome={dialog.outcome}
+          currencies={data.currencies}
+          brands={brands}
+          onClose={() => setDialog(null)}
+          onSaved={(_sales, toast) => {
+            setDialog(null);
+            notify(toast);
+            reload();
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'later' && data && (
+        <LaterDialog
+          projectId={project.id}
+          target={rowToTarget(dialog.row)}
+          today={data.today}
+          onClose={() => setDialog(null)}
+          onSaved={(_sales, toast) => {
+            setDialog(null);
+            notify(toast);
+            reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}

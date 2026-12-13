@@ -182,11 +182,12 @@ function releaseAssignments(
   const scope = projectIds
     ? ' AND project_id IN (' + projectIds.map(() => '?').join(',') + ')'
     : '';
+  const stamp = now();
   const released = db
     .prepare(
       'UPDATE leads SET assigned_to=NULL,assigned_at=NULL,updated_at=? WHERE assigned_to=?' + scope,
     )
-    .run(now(), account.id, ...(projectIds || [])).changes;
+    .run(stamp, account.id, ...(projectIds || [])).changes;
   if (released)
     audit(
       db,
@@ -195,7 +196,24 @@ function releaseAssignments(
       'leads.assignments_released',
       account.name + ': ' + released + ' lead(s) returned to the calling pool.',
     );
-  return released;
+  const salesReleased = db
+    .prepare('UPDATE sales_handoffs SET owner_id=NULL,updated_at=? WHERE owner_id=?' + scope)
+    .run(stamp, account.id, ...(projectIds || [])).changes;
+  const callsCancelled = db
+    .prepare(
+      "UPDATE sales_calls SET status='CANCELLED',closed_at=? WHERE caller_id=? AND status='SCHEDULED'" +
+        scope,
+    )
+    .run(stamp, account.id, ...(projectIds || [])).changes;
+  if (salesReleased || callsCancelled)
+    audit(
+      db,
+      null,
+      actor,
+      'sales.assignments_released',
+      `${account.name}: ${salesReleased} sales lead(s) returned to New, ${callsCancelled} booked call(s) cancelled.`,
+    );
+  return released + salesReleased;
 }
 export function installAuth(
   app: Express,
@@ -755,7 +773,7 @@ export function installAuth(
           `${account.name}: ${account.role} -> ${input.role}`,
         );
         if (input.active !== false) {
-          if (input.role === 'sales') {
+          if (input.role === 'sales' || account.role === 'sales') {
             released += releaseAssignments(db, account, null, req.user.name);
           } else if (account.role === 'admin' && input.role !== 'admin') {
             const nonMemberProjects = (
