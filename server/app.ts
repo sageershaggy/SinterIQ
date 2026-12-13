@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -125,6 +126,8 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, recordApiUsage } from './api-usage';
+import { costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
+import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
   getTavilyConfig,
@@ -510,12 +513,22 @@ export function createApp(options: {
     getProject,
     generate: callAi,
   });
+  const mailboxAiCtx = new AsyncLocalStorage<MeteredGenerateContext>();
+  const mailboxGenerate: Generate = (config, system, input, opts) => {
+    const ctx = mailboxAiCtx.getStore() ?? {
+      feature: system.includes('classify inbound') ? 'reply_classification' : 'drafts',
+      projectId: null,
+      leadId: null,
+      actor: '',
+    };
+    return meteredGenerate(db, callAi, ctx)(config, system, input, opts);
+  };
   const mailbox = createMailbox({
     db,
     secrets,
     getProject,
     readInbox: options.readInbox,
-    generate: callAi,
+    generate: mailboxGenerate,
     onReplyAlert: (info) => {
       const subjectPart = info.subject ? ` — "${info.subject}"` : '';
       void dispatchProjectAlert(
@@ -647,6 +660,38 @@ export function createApp(options: {
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
   funnels.install(app);
+  app.post(
+    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
+    (req, _res, next) => {
+      const p = Number(req.params.projectId);
+      const l = Number(req.params.leadId);
+      mailboxAiCtx.run(
+        {
+          feature: 'reply_classification',
+          projectId: Number.isInteger(p) && p > 0 ? p : null,
+          leadId: Number.isInteger(l) && l > 0 ? l : null,
+          actor: req.user?.name || '',
+        },
+        next,
+      );
+    },
+  );
+  app.post(
+    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/suggest-reply',
+    (req, _res, next) => {
+      const p = Number(req.params.projectId);
+      const l = Number(req.params.leadId);
+      mailboxAiCtx.run(
+        {
+          feature: 'drafts',
+          projectId: Number.isInteger(p) && p > 0 ? p : null,
+          leadId: Number.isInteger(l) && l > 0 ? l : null,
+          actor: req.user?.name || '',
+        },
+        next,
+      );
+    },
+  );
   mailbox.install(app);
   installCalls(app, db, getProject);
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
@@ -678,8 +723,14 @@ export function createApp(options: {
         scopedProject = project.id;
         return project;
       };
+      const signalGenerate: Generate = (config, system, input, opts) =>
+        meteredGenerate(db, callAi, {
+          feature: 'other',
+          projectId: scopedProject,
+          actor: req.user.name,
+        })(config, system, input, opts);
       const result = await handleCreateSignal(
-        { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+        { db, generate: signalGenerate, config: () => getAiConfig(db, secrets) },
         getScopedProject,
         req.user.name,
         req.body,
@@ -763,7 +814,7 @@ export function createApp(options: {
     db,
     getProject,
     getAiConfig: () => getAiConfig(db, secrets),
-    generate: callAi,
+    generate: meteredGenerate(db, callAi, { feature: 'other', projectId: null, actor: 'signal-pull' }),
     fetchJson: options.fetchJson ?? fetchJson,
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
@@ -915,7 +966,15 @@ export function createApp(options: {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       res.json({
         signal: await generateSignalProposal(
-          { db, generate: callAi, config: () => getAiConfig(db, secrets) },
+          {
+            db,
+            generate: meteredGenerate(db, callAi, {
+              feature: 'drafts',
+              projectId: project.id,
+              actor: req.user.name,
+            }),
+            config: () => getAiConfig(db, secrets),
+          },
           project,
           positiveId(req.params.signalId),
           req.user.name,
@@ -1135,7 +1194,7 @@ export function createApp(options: {
           FROM qualification_runs WHERE project_id=? AND created_at>=?`,
       )
       .get(project.id, cutoff) as { runs: number; input_tokens: number; output_tokens: number };
-    res.json({ days, ...totals });
+    res.json({ days, ...totals, by_feature: costByFeatureSince(db, project.id, cutoff) });
   });
   app.put('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1410,7 +1469,17 @@ export function createApp(options: {
     const config = getAiConfig(db, secrets);
     // One Train AI per project: a second request is refused before it can take a remote slot.
     const result = await trainingLibrary.analysisOnce(project.id, req.user.name, () =>
-      single('training:' + project.id, () => analyzeTraining(config, snapshot, callAi)),
+      single('training:' + project.id, () =>
+        analyzeTraining(
+          config,
+          snapshot,
+          meteredGenerate(db, callAi, {
+            feature: 'training_analysis',
+            projectId: project.id,
+            actor: req.user.name,
+          }),
+        ),
+      ),
     );
     assertRevision(getProject(db, project.id).revision, project.revision);
     db.prepare(
@@ -2330,7 +2399,19 @@ export function createApp(options: {
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
       // The pass, the gap-only write-back and the research log live in server/lead-research.ts.
-      return leadResearch.run({ project, lead, actor: req.user.name, origin: 'manual', config });
+      return leadResearch.run({
+        project,
+        lead,
+        actor: req.user.name,
+        origin: 'manual',
+        config,
+        generate: meteredGenerate(db, callAi, {
+          feature: 'research',
+          projectId: project.id,
+          leadId: lead.id,
+          actor: req.user.name,
+        }),
+      });
     });
     res.json(outcome);
   });
@@ -2652,6 +2733,7 @@ export function createApp(options: {
   const googlePlacesSearch: GooglePlacesSearchFn =
     options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
   installApiUsageRoutes(app, { db });
+  installAiCostRoutes(app, { db, getProject });
   installTavilySettings(app, {
     db,
     secrets,

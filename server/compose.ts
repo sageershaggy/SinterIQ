@@ -5,6 +5,7 @@ import { now, type DB, type Secrets } from './database';
 import { assertStageOpen, gateMessage, stageOpen } from './gate';
 import { currentStage } from './stages';
 import { getAiConfig, type Generate } from './ai';
+import { meteredGenerate } from './ai-cost';
 import {
   applyMerge,
   checkBlocks,
@@ -684,7 +685,12 @@ export function installCompose(
     if (!emailText(nodes).trim())
       throw new HttpError(400, 'Write a first version; the AI improves what is already there.');
     const evidence = leadEmailEvidence(db, project, lead);
-    const raw = await options.generate(getAiConfig(db, secrets), improvePrompt, {
+    const raw = await meteredGenerate(db, options.generate, {
+      feature: 'drafts',
+      projectId: project.id,
+      leadId: lead.id,
+      actor: req.user.name,
+    })(getAiConfig(db, secrets), improvePrompt, {
       subject: input.subject,
       html: serializeEmailHtml(nodes),
       ...evidence,
@@ -728,7 +734,12 @@ export function installCompose(
     assertStageOpen(db, project.id, lead.id);
     const input = draftAiSchema.parse(req.body ?? {});
     const evidence = leadEmailEvidence(db, project, lead);
-    const raw = await options.generate(getAiConfig(db, secrets), draftAiPrompt, {
+    const raw = await meteredGenerate(db, options.generate, {
+      feature: 'drafts',
+      projectId: project.id,
+      leadId: lead.id,
+      actor: req.user.name,
+    })(getAiConfig(db, secrets), draftAiPrompt, {
       angle: input.angle,
       ...evidence,
       merge_fields: mergeFields,
@@ -887,7 +898,12 @@ export function installCompose(
 
       try {
         const leadEvidence = leadEmailEvidence(db, project, leadRow);
-        const raw = await options.generate(aiConfig, batchDraftAiPrompt, {
+        const raw = await meteredGenerate(db, options.generate, {
+          feature: 'drafts',
+          projectId: project.id,
+          leadId: leadRow.id,
+          actor: req.user.name,
+        })(aiConfig, batchDraftAiPrompt, {
           angle: input.angle,
           ...(baseTemplate ? { base_template: baseTemplate } : {}),
           ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),

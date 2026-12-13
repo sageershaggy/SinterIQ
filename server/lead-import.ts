@@ -6,6 +6,7 @@ import { shareEvenly } from './assign-even';
 import { advanceStage, currentStage } from './stages';
 import { readChannels, readLanes } from './workspace-lists';
 import { getAiConfig, type Generate } from './ai';
+import { meteredGenerate } from './ai-cost';
 import { notifyProject } from './notifications';
 import { notifyLeadAssignment } from './workspace';
 import { checkedUrl } from './network';
@@ -1071,7 +1072,17 @@ export function installLeadImport(
       if (!fast && !options.aiReady())
         throw new HttpError(409, 'Configure an AI provider or a Jev key in Settings first.');
       const results =
-        fast ?? (await screenRows(getAiConfig(db, options.secrets), snapshot.rubric, rows, options.generate));
+        fast ??
+        (await screenRows(
+          getAiConfig(db, options.secrets),
+          snapshot.rubric,
+          rows,
+          meteredGenerate(db, options.generate, {
+            feature: 'other',
+            projectId: project.id,
+            actor: req.user.name,
+          }),
+        ));
       const answers = screenCache.write(
         project.id,
         trainingVersion,

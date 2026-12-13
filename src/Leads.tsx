@@ -51,6 +51,7 @@ import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
 import { EmailComposer } from './EmailComposer';
 import { EmailHistory } from './EmailHistory';
+import { LeadAiCostLine } from './LeadAiCostLine';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { IncomingReplies } from './IncomingReplies';
 import { QualificationJob } from './QualificationJob';
@@ -2473,6 +2474,7 @@ function LeadDetail({
               )}
               {activeTab === 'email' && (
                 <div className="feedback-tab" ref={emailPanelRef}>
+                  <LeadAiCostLine base={base} refresh={refresh} />
                   {!isSales && (
                     <>
                       {isLeadLocked(lead) ? (

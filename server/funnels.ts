@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { getAiConfig, type Generate } from './ai';
+import { meteredGenerate } from './ai-cost';
 import { audit, now, type DB, type Secrets } from './database';
 import { assertStageOpen, stageOpen } from './gate';
 import { advanceStage, currentStage } from './stages';
@@ -1231,7 +1232,11 @@ export function createFunnels(options: {
       ];
       const allowedSet = new Set(allowedMergeFields);
 
-      const raw = await generate(getAiConfig(db, secrets), generateFunnelPrompt, {
+      const raw = await meteredGenerate(db, generate, {
+        feature: 'drafts',
+        projectId: p.id,
+        actor: req.user.name,
+      })(getAiConfig(db, secrets), generateFunnelPrompt, {
         project: {
           name: p.name,
           description: p.description,
