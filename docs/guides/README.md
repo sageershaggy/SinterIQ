@@ -8,6 +8,8 @@ See [build notes](../plans/imt-v2/STATUS.md) and the [implementation plan](../pl
 
 ## Test reports
 
+Start with the [browser QA and defect report](browser-qa.md) for the fixes, retest results, mobile screenshots and remaining checks.
+
 | Scope | Evidence |
 |---|---|
 | Phase 1 | [Sandbox QA and 105 acceptance items](phase-1/qa-report.md) and [Additional local Chrome checks](phase-1/local-chrome-qa.md) and [Chrome extension retest](phase-1/extension-qa.md) |

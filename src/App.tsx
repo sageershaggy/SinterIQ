@@ -855,14 +855,7 @@ export default function App({
                       </p>
                     </div>
                     <div className="heading-actions">
-                  {effectiveUser.role === 'researcher' && (
-                    <CheckTheseCompanies
-                      key={'ctc-' + activeProject.id}
-                      projectId={activeProject.id}
-                      refresh={refresh}
-                    />
-                  )}
-                  {!readOnly && effectiveUser.role !== 'sales' && (
+                      {!readOnly && effectiveUser.role !== 'sales' && (
                         <button className="button secondary" onClick={() => setEditProject(true)}>
                           <SettingsIcon size={16} />
                           Project settings
