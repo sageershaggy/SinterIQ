@@ -1,3 +1,4 @@
+import { AuditSettings } from './Audits';
 import { useEffect, useState } from 'react';
 import {
   Archive,
@@ -612,6 +613,7 @@ export default function Settings({
               readOnlyTip={readOnlyTip}
             />
           )}
+          {user.role === 'admin' && <AuditSettings />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <VideoSettings notify={notify} />}

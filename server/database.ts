@@ -23,6 +23,7 @@ import { installSalesSchema } from './sales-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
+import { installAuditSchema } from './audit-schema';
 import { installEmailSchema } from './email-schema';
 import { installVideoSchema } from './video-schema';
 import { installContactOutreachSchema } from './contact-outreach-schema';
@@ -202,6 +203,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installIntelSchema(db);
   installEmailSchema(db);
   installVideoSchema(db);
+  installAuditSchema(db);
   installContactOutreachSchema(db);
   installFunnelTrackingSchema(db);
   installQualificationJobSchema(db);

@@ -8,6 +8,7 @@ import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
+import { createVideoAudit, installAudits } from './audit-routes';
 import { installAuth, adminOnly } from './auth';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -735,6 +736,7 @@ export function createApp(options: {
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
+  installAudits(app, db, canReach);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -988,7 +990,7 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: options.videoAudit });
+  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: options.videoAudit ?? createVideoAudit(db) });
   installArchive(app, { db, getProject });
   installProjectDeletion(app, {
     db,
@@ -3599,6 +3601,7 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM lead_audits WHERE lead_id=? AND project_id=?').run(lead.id,project.id);
         db.prepare('DELETE FROM lead_videos WHERE lead_id=? AND project_id=?').run(lead.id, project.id);
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,

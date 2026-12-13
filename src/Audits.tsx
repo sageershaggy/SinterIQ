@@ -1,0 +1,209 @@
+﻿import { useEffect, useState } from 'react';
+import { api } from './api';
+import { isAtOrAfterReplied, type Stage } from '../shared/stages';
+
+type Usage = { used: number; cap: number; week_start: string; stage_enabled: boolean };
+type RecordResult = {
+  usage: Usage;
+  stage_enabled: boolean;
+  audit: null | { id: number; status: 'RESERVED' | 'SENT'; sent_by: string; sent_at: string };
+};
+type Settings = { weekly_cap: number; stage_enabled: boolean };
+
+export function useAuditWeek() {
+  const [week, setWeek] = useState<Usage>();
+  useEffect(() => {
+    let active = true;
+    api<Usage>('/audits/week?summary=1').then(
+      (v) => {
+        if (active) setWeek(v);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  return week;
+}
+export function AuditWeek() {
+  const week = useAuditWeek();
+  return week ? (
+    <p>
+      Audits this week ({week.week_start}) ·{' '}
+      <strong>
+        {week.used} of {week.cap}
+      </strong>
+    </p>
+  ) : null;
+}
+export function CompanyAudit({
+  base,
+  stage,
+  admin,
+  changed,
+}: {
+  base: string;
+  stage: Stage;
+  admin: boolean;
+  changed: () => void;
+}) {
+  const [data, setData] = useState<RecordResult>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [form, setForm] = useState(false);
+  const url = base + '/audit';
+  useEffect(() => {
+    if (!isAtOrAfterReplied(stage)) return;
+    let active = true;
+    api<RecordResult>(url).then(
+      (v) => {
+        if (active) setData(v);
+      },
+      (e) => {
+        if (active) setError(e.message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [url, stage]);
+  if (!isAtOrAfterReplied(stage) || data?.stage_enabled === false) return null;
+  async function save() {
+    const voiding = !!data?.audit;
+    if (
+      voiding &&
+      !window.confirm('Void this audit and release its slot? The company stage will stay the same.')
+    )
+      return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(url + (voiding ? '/void' : ''), {
+        method: 'POST',
+        body: JSON.stringify(voiding ? { audit_id: data?.audit?.id } : { note }),
+      });
+      setForm(false);
+      setNote('');
+      changed();
+      setData(await api<RecordResult>(url));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {data && (
+        <section className="panel" aria-label="Company audit">
+          <strong>
+            {data.usage.used} of {data.usage.cap} audits this week
+          </strong>{' '}
+          {data.audit ? (
+            data.audit.status === 'RESERVED' ? (
+              <span>Delivery pending</span>
+            ) : (
+              <>
+                <span>Recorded by {data.audit.sent_by}</span>
+                {admin && (
+                  <button className="text-button" disabled={busy} onClick={save}>
+                    Void audit
+                  </button>
+                )}
+              </>
+            )
+          ) : data.usage.used >= data.usage.cap ? (
+            <span>
+              {data.usage.cap ? 'The next audit can go out on Monday.' : 'Audits are switched off.'}
+            </span>
+          ) : form ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <label>
+                How was the audit delivered? (optional)
+                <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+              </label>
+              <button className="primary" disabled={busy}>
+                Confirm audit delivered
+              </button>
+              <button type="button" disabled={busy} onClick={() => setForm(false)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <button className="text-button" onClick={() => setForm(true)}>
+              Record audit sent
+            </button>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+export function AuditSettings() {
+  const [value, setValue] = useState<Settings>();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<Settings>('/settings/audits').then(setValue, (e) => setMessage(e.message));
+  }, []);
+  return (
+    <section className="panel">
+      <h2>Weekly audits</h2>
+      {value && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await api('/settings/audits', {
+                method: 'PUT',
+                body: JSON.stringify({
+                  weekly_cap: value.weekly_cap,
+                  stage_enabled: value.stage_enabled,
+                }),
+              });
+              setMessage('Audit settings saved.');
+            } catch (e) {
+              setMessage((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            Audits per week
+            <input
+              required
+              type="number"
+              min="0"
+              max="100"
+              value={value.weekly_cap}
+              onChange={(e) => setValue({ ...value, weekly_cap: Number(e.target.value) })}
+            />
+          </label>
+          <p>Shared across projects. Set to zero to switch off audits.</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={value.stage_enabled}
+              onChange={(e) => setValue({ ...value, stage_enabled: e.target.checked })}
+            />{' '}
+            Use the Audit sent stage
+          </label>
+          <button className="primary" disabled={busy}>
+            Save audit settings
+          </button>
+        </form>
+      )}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}

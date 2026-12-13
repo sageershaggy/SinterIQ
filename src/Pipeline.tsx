@@ -1,3 +1,4 @@
+import { useAuditWeek } from './Audits';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Columns3 } from 'lucide-react';
 import {
@@ -48,6 +49,7 @@ export default function Pipeline({
   query?: string;
   refresh: number;
 }) {
+  const week=useAuditWeek()
   const [facets, setFacets] = useState<LeadFacetOptions | null>(null);
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [assignee, setAssignee] = useState<string>('');
@@ -209,7 +211,7 @@ export default function Pipeline({
           <Spinner text="Loading stages…" />
         ) : (
           <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
-            {PIPELINE_STAGES.map((stage) => {
+            {PIPELINE_STAGES.filter(st=>st!=="AUDIT_SENT"||week?.stage_enabled!==false).map((stage) => {
               const count = stageCounts[stage] ?? 0;
               const active = selectedStage === stage;
               return (
