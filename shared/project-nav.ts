@@ -5,6 +5,7 @@ export type View =
   | 'overview'
   | 'training'
   | 'leads'
+  | 'campaigns'
   | 'signals'
   | 'review'
   | 'funnels'
@@ -38,6 +39,7 @@ export const projectNavGroups: readonly NavGroup[] = [
     label: 'Prospecting',
     items: [
       { id: 'leads', label: 'Lead research' },
+      { id: 'campaigns', label: 'Campaigns' },
       { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
       { id: 'signals', label: 'Signals', badge: 'signals-new', roles: ['admin', 'researcher'] },
     ],
@@ -128,6 +130,7 @@ export function nextMenuIndex(
 const projectScopedViews = new Set<View>([
   'overview',
   'leads',
+  'campaigns',
   'review',
   'signals',
   'calls',

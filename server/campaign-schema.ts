@@ -1,0 +1,149 @@
+import type Database from 'better-sqlite3';
+import type { DB } from './database';
+
+export const LANE_CHANNEL_META_KEY = 'lane_channel_v1';
+
+const hasColumn = (db: DB, table: string, column: string) =>
+  (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
+    (c) => c.name === column,
+  );
+
+export interface LaneChannelBackfillPlan {
+  total: number;
+  to_database: number;
+  to_online_search: number;
+  untouched: number;
+}
+
+export interface LaneChannelBackfillResult extends LaneChannelBackfillPlan {
+  applied: boolean;
+  dry_run: boolean;
+}
+
+/**
+ * Installs the `campaigns` table and additive `leads.campaign_id`, `leads.lane`, `leads.channel`
+ * columns with their indexes. Idempotent.
+ */
+export function installCampaignSchema(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS campaigns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      brand_id INTEGER NOT NULL REFERENCES brands(id),
+      service TEXT NOT NULL,
+      lane TEXT NOT NULL,
+      headline TEXT NOT NULL DEFAULT '',
+      intro TEXT NOT NULL DEFAULT '',
+      consent_text TEXT NOT NULL,
+      privacy_url TEXT NOT NULL DEFAULT '',
+      assign_to INTEGER REFERENCES accounts(id),
+      status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','LIVE','PAUSED')),
+      daily_cap INTEGER NOT NULL DEFAULT 200 CHECK(daily_cap BETWEEN 1 AND 2000),
+      token_hash TEXT NOT NULL UNIQUE,
+      token_enc TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_by_id INTEGER NOT NULL REFERENCES accounts(id),
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS campaigns_project_name
+      ON campaigns(project_id, lower(name));
+    CREATE INDEX IF NOT EXISTS campaigns_project ON campaigns(project_id, id DESC);
+  `);
+
+  for (const [column, definition] of [
+    ['campaign_id', 'INTEGER REFERENCES campaigns(id)'],
+    ['lane', 'TEXT'],
+    ['channel', 'TEXT'],
+  ] as const) {
+    if (!hasColumn(db, 'leads', column)) {
+      db.exec(`ALTER TABLE leads ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS leads_project_lane ON leads(project_id, lane);
+    CREATE INDEX IF NOT EXISTS leads_project_channel ON leads(project_id, channel);
+    CREATE INDEX IF NOT EXISTS leads_campaign ON leads(campaign_id) WHERE campaign_id IS NOT NULL;
+  `);
+}
+
+/** Read-only planner for the one-time lane/channel backfill. Never guesses a lane. */
+export function planLaneChannelBackfill(db: Database.Database): LaneChannelBackfillPlan {
+  const row = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         COALESCE(SUM(CASE WHEN channel IS NULL AND created_via = 'import' THEN 1 ELSE 0 END), 0) AS to_database,
+         COALESCE(SUM(CASE WHEN channel IS NULL AND created_via = 'discovery' THEN 1 ELSE 0 END), 0) AS to_online_search
+       FROM leads`,
+    )
+    .get() as { total: number; to_database: number; to_online_search: number };
+  return {
+    total: row.total,
+    to_database: row.to_database,
+    to_online_search: row.to_online_search,
+    untouched: row.total - row.to_database - row.to_online_search,
+  };
+}
+
+/**
+ * One-time backfill of `leads.channel` from `created_via` (`import` -> Database,
+ * `discovery` -> Online search), leaving all other channels and every `lane` NULL.
+ * Prints counts per row, then applies in one transaction guarded by `meta.lane_channel_v1`.
+ */
+export function applyLaneChannelBackfill(
+  db: DB,
+  options?: { dryRun?: boolean; log?: (line: string) => void },
+): LaneChannelBackfillResult {
+  const log = options?.log ?? console.log;
+  const dryRun = Boolean(options?.dryRun);
+
+  if (!dryRun && db.prepare('SELECT 1 FROM meta WHERE key=?').get(LANE_CHANNEL_META_KEY)) {
+    return {
+      applied: false,
+      dry_run: false,
+      total: 0,
+      to_database: 0,
+      to_online_search: 0,
+      untouched: 0,
+    };
+  }
+
+  const plan = planLaneChannelBackfill(db);
+  const mode = dryRun ? 'dry-run' : 'apply';
+  log(
+    `[lane-channel:${mode}] total=${plan.total} import->Database=${plan.to_database} discovery->Online search=${plan.to_online_search} untouched=${plan.untouched} (lane left NULL for all)`,
+  );
+
+  if (dryRun) {
+    return { applied: false, dry_run: true, ...plan };
+  }
+
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(LANE_CHANNEL_META_KEY)) {
+      return {
+        applied: false,
+        dry_run: false,
+        total: 0,
+        to_database: 0,
+        to_online_search: 0,
+        untouched: 0,
+      };
+    }
+    db.prepare(
+      "UPDATE leads SET channel='Database' WHERE channel IS NULL AND created_via='import'",
+    ).run();
+    db.prepare(
+      "UPDATE leads SET channel='Online search' WHERE channel IS NULL AND created_via='discovery'",
+    ).run();
+    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(
+      LANE_CHANNEL_META_KEY,
+      JSON.stringify(plan),
+    );
+    return { applied: true, dry_run: false, ...plan };
+  })();
+}

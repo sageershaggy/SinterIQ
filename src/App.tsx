@@ -18,6 +18,7 @@ import {
   Menu,
   GitBranch,
   Mail,
+  Megaphone,
   PhoneCall,
   Trash2,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ const Calls = lazy(() => import('./Calls'));
 const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
+const Campaigns = lazy(() => import('./Campaigns'));
 
 let buildRequest: Promise<BuildInfo | undefined> | undefined;
 
@@ -128,6 +130,7 @@ function writeNavGroupState(state: Record<NavGroupId, boolean>) {
 
 const navIcons: Record<ProjectChildView, typeof ScanLine> = {
   leads: ScanLine,
+  campaigns: Megaphone,
   review: ShieldCheck,
   signals: Radio,
   calls: PhoneCall,
@@ -304,6 +307,7 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
     overview: 'Project overview',
     training: 'Training library',
     leads: 'Lead research',
+    campaigns: 'Campaigns',
     signals: 'Signals',
     review: 'Review queue',
     funnels: 'Email funnels',
@@ -772,6 +776,14 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                   key={activeProject.id}
                   project={activeProject}
                   admin={user.role === 'admin'}
+                />
+              )}
+              {activeProject && view === 'campaigns' && isProjectViewVisible('campaigns', user.role) && (
+                <Campaigns
+                  key={activeProject.id}
+                  project={activeProject}
+                  user={user}
+                  notify={setNotice}
                 />
               )}
               {activeProject && view === 'calls' && (

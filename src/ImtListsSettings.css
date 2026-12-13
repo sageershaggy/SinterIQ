@@ -1,0 +1,58 @@
+.imt-lists-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.imt-lists-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.imt-lists-block h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.imt-lists-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.imt-list-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: 13px;
+}
+
+.imt-list-chip button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.imt-list-chip button:hover {
+  color: var(--danger);
+}
+
+.imt-lists-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.imt-lists-add input {
+  flex: 1;
+  min-width: 0;
+}

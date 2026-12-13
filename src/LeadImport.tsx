@@ -4,6 +4,7 @@ import { api, json, label } from './api';
 import { Alert, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
 import { stageLabels } from '../shared/stages';
+import type { ImtLists } from '../shared/campaigns';
 import type { Assignee } from '../shared/types';
 import {
   notScreened,
@@ -152,11 +153,16 @@ export function ImportModal({
   const [onDuplicate, setOnDuplicate] = useState<'skip' | 'update'>('skip');
   const [listName, setListName] = useState('');
   const [previousLists, setPreviousLists] = useState<string[]>([]);
+  const [imtLists, setImtLists] = useState<ImtLists | null>(null);
+  const [selectedLane, setSelectedLane] = useState('');
+  const [selectedChannel, setSelectedChannel] = useState('');
   const [members, setMembers] = useState<Assignee[]>([]);
   const [assignChoice, setAssignChoice] = useState<'even' | number | null>(null);
   const [reassignExisting, setReassignExisting] = useState(false);
   const listNameId = useId();
   const listSuggestionsId = useId();
+  const laneSelectId = useId();
+  const channelSelectId = useId();
   const [sheet, setSheet] = useState('');
   const [filterCity, setFilterCity] = useState('');
   const [filterIndustry, setFilterIndustry] = useState('');
@@ -180,6 +186,11 @@ export function ImportModal({
     api<{ lists: string[] }>(base + '/lists')
       .then((res) => {
         if (!cancelled) setPreviousLists(res.lists);
+      })
+      .catch(() => {});
+    api<ImtLists>('/settings/imt-lists')
+      .then((res) => {
+        if (!cancelled) setImtLists(res);
       })
       .catch(() => {});
     return () => {
@@ -350,6 +361,8 @@ export function ImportModal({
         method: 'POST',
         body: json({
           list_name: cleanList,
+          ...(selectedLane ? { lane: selectedLane } : {}),
+          ...(selectedChannel ? { channel: selectedChannel } : {}),
           leads: rows.map((row) => (row.derived_name ? { ...row.lead, name: '' } : row.lead)),
           on_duplicate: onDuplicate,
           ...(isAdmin && effectiveAssign === 'even'
@@ -678,6 +691,43 @@ export function ImportModal({
                 </datalist>
               )}
             </div>
+
+            {imtLists && (
+              <div className="import-lane-channel">
+                <label htmlFor={laneSelectId}>
+                  Lane
+                  <select
+                    id={laneSelectId}
+                    value={selectedLane}
+                    disabled={Boolean(busy)}
+                    onChange={(e) => setSelectedLane(e.target.value)}
+                  >
+                    <option value="">No lane</option>
+                    {imtLists.lanes.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label htmlFor={channelSelectId}>
+                  Channel
+                  <select
+                    id={channelSelectId}
+                    value={selectedChannel}
+                    disabled={Boolean(busy)}
+                    onChange={(e) => setSelectedChannel(e.target.value)}
+                  >
+                    <option value="">Database (default)</option>
+                    {imtLists.channels.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             {screenState === 'off' && (
               <>

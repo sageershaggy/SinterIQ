@@ -74,6 +74,7 @@ import { leadLink, type LeadTab } from './navigation';
 import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip, BrandPanel } from './BrandPanel';
+import { LaneChannelChips } from './LaneChannelChips';
 import { CheckCompany, ContactLockedCard } from './CheckCompany';
 import { FlowLine } from './FlowLine';
 import type { Brand } from '../shared/brands';
@@ -1996,6 +1997,18 @@ function LeadDetail({
           />
         )}
         {lead && <BrandChip lead={lead} brands={brands} />}
+        {lead && (
+          <LaneChannelChips
+            base={base}
+            lead={lead}
+            user={user}
+            onSaved={(updated) => {
+              setLead((current) => (current ? { ...current, ...updated } : updated));
+              onChange();
+            }}
+            notify={notify}
+          />
+        )}
         {lead && !isSales && (
           <AssignForCalling
             projectId={project.id}
