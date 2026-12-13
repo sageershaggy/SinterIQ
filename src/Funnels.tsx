@@ -4,6 +4,7 @@ import {
   Pause,
   Play,
   Mail,
+  Phone,
   ArrowLeft,
   Trash2,
   Users,
@@ -43,8 +44,10 @@ import {
   funnelGenerateAngleLabels,
   funnelGenerateAngles,
   funnelHasAbTest,
+  isCallStep,
   stepHasVariantB,
 } from '../shared/funnels';
+import { stepDayNumber, type ContactRhythm } from '../shared/contact-rhythm';
 import {
   activeFunnelFilterCount,
   emptyFunnelFilters,
@@ -130,22 +133,26 @@ function funnelTemplateOrder(a: EmailTemplate, b: EmailTemplate): number {
 }
 /** A step's body as the rich-text editor shows it, however it was first written. */
 const stepHtml = (step: FunnelStep) =>
-  step.html || (step.blocks?.length ? blocksToHtml(step.blocks) : textToHtml(step.body));
+  isCallStep(step)
+    ? ''
+    : step.html || (step.blocks?.length ? blocksToHtml(step.blocks) : textToHtml(step.body || ''));
 const stepHtmlB = (step: FunnelStep) =>
-  step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
+  isCallStep(step) ? '' : step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
 /** The lead data a funnel relies on: every merge field its messages and recipients use. */
 const funnelFields = (funnel: Pick<Funnel, 'steps'>) =>
   mergeFieldsIn(
-    ...funnel.steps.flatMap((step) => [
-      step.to || '{{contact_email}}',
-      step.subject,
-      stepHtml(step),
-      ...(step.subject_b ? [step.subject_b] : []),
-      ...(step.html_b || step.body_b ? [stepHtmlB(step)] : []),
-    ]),
+    ...funnel.steps
+      .filter((step) => !isCallStep(step))
+      .flatMap((step) => [
+        step.to || '{{contact_email}}',
+        step.subject || '',
+        stepHtml(step),
+        ...(step.subject_b ? [step.subject_b] : []),
+        ...(step.html_b || step.body_b ? [stepHtmlB(step)] : []),
+      ]),
   );
 const emptyProgress: FunnelProgress = {
-  waiting: [0, 0, 0],
+  waiting: [0, 0, 0, 0],
   replied: 0,
   bounced: 0,
   stopped: 0,
@@ -158,6 +165,7 @@ const opensNote =
 const percent = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%');
 
 interface StepDraft {
+  channel: 'email' | 'call';
   delay_days: number;
   send_time: string;
   to: string;
@@ -167,6 +175,8 @@ interface StepDraft {
   ab_enabled: boolean;
   subject_b: string;
   html_b: string;
+  title: string;
+  note: string;
 }
 
 export default function Funnels({
@@ -414,43 +424,64 @@ export default function Funnels({
             />
           </section>
           <div className="funnel-sequence">
-            {active.steps.map((step, i) => (
-              <details key={i} className="funnel-step">
-                <summary>
-                  <span className="funnel-number">{i + 1}</span>
-                  <span>
-                    <strong>{step.subject}</strong>
-                    <small>
-                      {step.to ? 'To: ' + step.to + ' · ' : ''}
-                      {i === 0
-                        ? step.delay_days
-                          ? step.delay_days + ' days after enrollment'
-                          : 'When started'
-                        : step.delay_days + ' days after the previous email'}
-                      {step.send_time ? ' at ' + step.send_time : ''}
-                      {step.attachment_ids?.length
-                        ? ' · ' +
-                          step.attachment_ids.length +
-                          ' attachment' +
-                          (step.attachment_ids.length === 1 ? '' : 's')
-                        : ''}
-                    </small>
-                  </span>
-                </summary>
-                <p className="preserve-text">{htmlToText(stepHtml(step))}</p>
-                {stepHasVariantB(step) && (
-                  <div className="funnel-step-variant-b">
-                    <span className="funnel-variant-pill">Variant B</span>
-                    <strong>{step.subject_b || step.subject}</strong>
-                    <p className="preserve-text">
-                      {step.html_b || step.body_b
-                        ? htmlToText(stepHtmlB(step))
-                        : 'Uses Variant A message body.'}
-                    </p>
-                  </div>
-                )}
-              </details>
-            ))}
+            {active.steps.map((step, i) => {
+              const call = isCallStep(step);
+              return (
+                <details key={i} className={'funnel-step' + (call ? ' is-call' : '')}>
+                  <summary>
+                    <span className="funnel-number">{i + 1}</span>
+                    <span>
+                      <strong className="funnel-step-heading">
+                        {call && <Phone size={13} aria-hidden="true" />}
+                        {call ? step.title || 'Call task' : step.subject}
+                      </strong>
+                      <small>
+                        {call ? 'Call task · ' : step.to ? 'To: ' + step.to + ' · ' : ''}
+                        {i === 0
+                          ? step.delay_days
+                            ? step.delay_days + ' days after enrollment'
+                            : 'When started'
+                          : step.delay_days + ' days after the previous step'}
+                        {step.send_time ? ' at ' + step.send_time : ''}
+                        {!call && step.attachment_ids?.length
+                          ? ' · ' +
+                            step.attachment_ids.length +
+                            ' attachment' +
+                            (step.attachment_ids.length === 1 ? '' : 's')
+                          : ''}
+                      </small>
+                    </span>
+                  </summary>
+                  {call ? (
+                    <div className="funnel-call-details">
+                      {step.note ? (
+                        <p className="preserve-text">{step.note}</p>
+                      ) : (
+                        <p className="muted">No script hint set.</p>
+                      )}
+                      <small className="muted">
+                        The company’s call opener from its check also shows on the task.
+                      </small>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="preserve-text">{htmlToText(stepHtml(step))}</p>
+                      {stepHasVariantB(step) && (
+                        <div className="funnel-step-variant-b">
+                          <span className="funnel-variant-pill">Variant B</span>
+                          <strong>{step.subject_b || step.subject}</strong>
+                          <p className="preserve-text">
+                            {step.html_b || step.body_b
+                              ? htmlToText(stepHtmlB(step))
+                              : 'Uses Variant A message body.'}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </details>
+              );
+            })}
           </div>
           <FunnelQueue
             key={active.id}
@@ -492,8 +523,8 @@ export default function Funnels({
           <div className="form-stack">
             <p>
               <strong>{active.name}</strong> has {active.queued_count} queued leads and{' '}
-              {active.steps.length} messages. Starting enables scheduled delivery, at most one due
-              message per minute.
+              {active.steps.length} {active.steps.length === 1 ? 'step' : 'steps'}. Starting enables
+              scheduled delivery, at most one due message per minute.
             </p>
             <p>
               Messages are sent from this project’s mailbox, with a copy to the configured address
@@ -632,9 +663,9 @@ function FunnelReach({ counts, trackOpens }: { counts: FunnelCounts; trackOpens:
 }
 
 /**
- * One funnel, simply: which messages it sends and when, which lead data it uses, and how many
- * leads reached each stage. The detailed view adds where every sequence is now — waiting for
- * message 1, 2 or 3, finished, or ended by a reply, a bounce or a stop.
+ * One funnel, simply: which steps it runs and when, which lead data it uses, and how many
+ * leads reached each stage. The detailed view adds where every sequence is now — waiting at
+ * step 1, 2, 3 or 4, finished, or ended by a reply, a bounce or a stop.
  */
 function FunnelSummary({
   funnel,
@@ -649,18 +680,39 @@ function FunnelSummary({
   const progress = funnel.progress || emptyProgress;
   const fields = funnelFields(funnel);
   const stages = [
-    ...funnel.steps.map((_, index) => ({
+    ...funnel.steps.map((step, index) => ({
       key: 'm' + index,
-      label: 'Waiting for message ' + (index + 1),
+      label: 'Step ' + (index + 1),
+      isCall: isCallStep(step),
       value: progress.waiting[index] || 0,
       tone: 'waiting',
     })),
-    { key: 'completed', label: 'Finished', value: progress.completed, tone: 'good' },
-    { key: 'replied', label: 'Ended by a reply', value: progress.replied, tone: 'good' },
-    { key: 'bounced', label: 'Ended by a bounce', value: progress.bounced, tone: 'bad' },
-    { key: 'stopped', label: 'Stopped', value: progress.stopped, tone: 'muted' },
+    { key: 'completed', label: 'Finished', isCall: false, value: progress.completed, tone: 'good' },
+    {
+      key: 'replied',
+      label: 'Ended by a reply',
+      isCall: false,
+      value: progress.replied,
+      tone: 'good',
+    },
+    {
+      key: 'bounced',
+      label: 'Ended by a bounce',
+      isCall: false,
+      value: progress.bounced,
+      tone: 'bad',
+    },
+    { key: 'stopped', label: 'Stopped', isCall: false, value: progress.stopped, tone: 'muted' },
     ...(progress.blocked
-      ? [{ key: 'blocked', label: 'Needs attention', value: progress.blocked, tone: 'bad' }]
+      ? [
+          {
+            key: 'blocked',
+            label: 'Needs attention',
+            isCall: false,
+            value: progress.blocked,
+            tone: 'bad',
+          },
+        ]
       : []),
   ];
   return (
@@ -699,25 +751,31 @@ function FunnelSummary({
       </div>
       <div className="funnel-summary-grid">
         <div>
-          <span className="funnel-summary-label">Messages it sends</span>
+          <span className="funnel-summary-label">Steps</span>
           <ol className="funnel-messages">
-            {funnel.steps.map((step, index) => (
-              <li key={index}>
-                <strong>{step.subject}</strong>
-                <small>
-                  {index === 0
-                    ? step.delay_days
-                      ? 'Day ' + step.delay_days
-                      : 'First'
-                    : '+' + step.delay_days + ' day' + (step.delay_days === 1 ? '' : 's')}
-                  {step.send_time ? ' · ' + step.send_time : ''}
-                  {step.attachment_ids?.length
-                    ? ' · ' + step.attachment_ids.length + ' file(s)'
-                    : ''}
-                  {stepHasVariantB(step) ? ' · A/B test' : ''}
-                </small>
-              </li>
-            ))}
+            {funnel.steps.map((step, index) => {
+              const call = isCallStep(step);
+              return (
+                <li key={index}>
+                  <strong className="funnel-step-heading">
+                    {call && <Phone size={12} aria-hidden="true" />}
+                    {call ? step.title || 'Call task' : step.subject}
+                  </strong>
+                  <small>
+                    {index === 0
+                      ? step.delay_days
+                        ? 'Day ' + step.delay_days
+                        : 'First'
+                      : '+' + step.delay_days + ' day' + (step.delay_days === 1 ? '' : 's')}
+                    {step.send_time ? ' · ' + step.send_time : ''}
+                    {!call && step.attachment_ids?.length
+                      ? ' · ' + step.attachment_ids.length + ' file(s)'
+                      : ''}
+                    {stepHasVariantB(step) ? ' · A/B test' : ''}
+                  </small>
+                </li>
+              );
+            })}
           </ol>
         </div>
         <div>
@@ -753,7 +811,10 @@ function FunnelSummary({
                 className={'tone-' + stage.tone + (stage.value ? '' : ' is-zero')}
               >
                 <strong>{stage.value}</strong>
-                <small>{stage.label}</small>
+                <small className="funnel-progress-label">
+                  {stage.isCall && <Phone size={12} aria-hidden="true" />}
+                  {stage.label}
+                </small>
               </li>
             ))}
           </ol>
@@ -992,27 +1053,32 @@ function FunnelEditor({
     [trackOpens, setTrackOpens] = useState(initial?.track_opens ?? true);
   const [steps, setSteps] = useState<StepDraft[]>(() =>
     (initial?.steps || starterSteps).map((step) => ({
+      channel: isCallStep(step) ? 'call' : 'email',
       delay_days: step.delay_days,
       send_time: step.send_time || '09:00',
       to: step.to || '{{contact_email}}',
-      subject: step.subject,
+      subject: step.subject || '',
       html: stepHtml(step),
       attachments: [],
       ab_enabled: stepHasVariantB(step),
       subject_b: step.subject_b || '',
       html_b: stepHtmlB(step),
+      title: step.title || '',
+      note: step.note || '',
     })),
   );
   const [busy, setBusy] = useState(false),
+    [rhythmBusy, setRhythmBusy] = useState(false),
+    [addMenuOpen, setAddMenuOpen] = useState(false),
     [error, setError] = useState('');
-  const stepErrorMatch = /^Message\s+(\d+)\s+[—-]\s+/i.exec(error);
+  const stepErrorMatch = /^(?:Message|Step)\s+(\d+)\s+[—-]\s+/i.exec(error);
   const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   const [aiOpen, setAiOpen] = useState(!initial);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiService, setAiService] = useState('');
   const [aiAngle, setAiAngle] = useState<FunnelGenerateAngle>('general');
   const [aiAudience, setAiAudience] = useState(initial?.audience || '');
-  const [aiStepCount, setAiStepCount] = useState<1 | 2 | 3>(3);
+  const [aiStepCount, setAiStepCount] = useState<1 | 2 | 3 | 4>(3);
   const [aiGreeting, setAiGreeting] = useState<FunnelGreetingStyle>('named');
   const [aiIncludeAb, setAiIncludeAb] = useState(true);
   const [aiNotes, setAiNotes] = useState('');
@@ -1021,6 +1087,7 @@ function FunnelEditor({
   const [templateMenu, setTemplateMenu] = useState<number | null>(null);
   const [uploading, setUploading] = useState<number | null>(null);
   const templateMenuRef = useRef<HTMLDivElement | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     let cancelled = false;
     const ids = [...new Set((initial?.steps || []).flatMap((step) => step.attachment_ids || []))];
@@ -1068,8 +1135,72 @@ function FunnelEditor({
       document.removeEventListener('keydown', key);
     };
   }, [templateMenu]);
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const away = (event: MouseEvent) => {
+      if (!addMenuRef.current?.contains(event.target as Node)) setAddMenuOpen(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddMenuOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [addMenuOpen]);
   const update = (i: number, value: Partial<StepDraft>) =>
     setSteps((list) => list.map((s, index) => (index === i ? { ...s, ...value } : s)));
+  async function applyContactRhythm() {
+    setRhythmBusy(true);
+    setError('');
+    try {
+      const rhythm = await api<ContactRhythm>('/settings/contact-rhythm');
+      let emailIndex = 0;
+      setSteps(
+        rhythm.steps.map((rhythmStep, index) => {
+          const day = stepDayNumber(rhythm.steps, index);
+          if (rhythmStep.channel === 'call') {
+            return {
+              channel: 'call',
+              delay_days: rhythmStep.delay_days,
+              send_time: '09:00',
+              to: '{{contact_email}}',
+              subject: '',
+              html: '',
+              attachments: [],
+              ab_enabled: false,
+              subject_b: '',
+              html_b: '',
+              title: 'Day ' + day + ' call',
+              note: '',
+            };
+          }
+          const starter = starterSteps[Math.min(emailIndex, starterSteps.length - 1)];
+          emailIndex += 1;
+          return {
+            channel: 'email',
+            delay_days: rhythmStep.delay_days,
+            send_time: starter.send_time || '09:00',
+            to: starter.to || '{{contact_email}}',
+            subject: starter.subject || '',
+            html: stepHtml(starter),
+            attachments: [],
+            ab_enabled: false,
+            subject_b: '',
+            html_b: '',
+            title: '',
+            note: '',
+          };
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRhythmBusy(false);
+    }
+  }
   async function attach(i: number, files: File[]) {
     setUploading(i);
     setError('');
@@ -1110,15 +1241,18 @@ function FunnelEditor({
       setFitBand(draft.fit_band);
       setSteps(
         draft.steps.map((step) => ({
+          channel: 'email',
           delay_days: step.delay_days,
           send_time: step.send_time || '09:30',
           to: step.to || '{{contact_email}}',
-          subject: step.subject,
+          subject: step.subject || '',
           html: stepHtml(step),
           attachments: [],
           ab_enabled: stepHasVariantB(step),
           subject_b: step.subject_b || '',
           html_b: stepHtmlB(step),
+          title: '',
+          note: '',
         })),
       );
       setAiNotes(
@@ -1208,8 +1342,9 @@ function FunnelEditor({
                   <select
                     value={aiStepCount}
                     disabled={aiBusy}
-                    onChange={(e) => setAiStepCount(Number(e.target.value) as 1 | 2 | 3)}
+                    onChange={(e) => setAiStepCount(Number(e.target.value) as 1 | 2 | 3 | 4)}
                   >
+                    <option value={4}>4 emails</option>
                     <option value={3}>3 emails</option>
                     <option value={2}>2 emails</option>
                     <option value={1}>1 email</option>
@@ -1284,9 +1419,19 @@ function FunnelEditor({
                   skip_weekends: skipWeekends,
                   track_opens: trackOpens,
                   steps: steps.map((step) => {
+                    if (step.channel === 'call') {
+                      return {
+                        channel: 'call' as const,
+                        delay_days: step.delay_days,
+                        send_time: step.send_time?.trim() || '09:00',
+                        title: step.title.trim(),
+                        note: step.note.trim(),
+                      };
+                    }
                     const textB = htmlToText(step.html_b).trim();
                     const subjectB = step.subject_b.trim();
                     return {
+                      channel: 'email' as const,
                       delay_days: step.delay_days,
                       send_time: step.send_time?.trim() || '',
                       to: step.to?.trim() || '{{contact_email}}',
@@ -1393,246 +1538,384 @@ function FunnelEditor({
             </small>
           </label>
         </div>
-        <p className="muted">
-          Write each message in the editor; it is delivered as email-safe HTML with a plain-text
-          copy. Set each message’s To address (default {'{{contact_email}}'}). Missing merge fields
-          block enrollment.
-        </p>
-        {steps.map((step, i) => (
-          <fieldset className="form-fieldset" key={i}>
-            <legend>
-              {i === 0
-                ? 'Message 1'
-                : i === steps.length - 1
-                  ? 'Last message'
-                  : 'Message ' + (i + 1)}
-            </legend>
-            <label>
-              To (Recipient)
-              <input
-                value={step.to}
-                maxLength={200}
-                placeholder="{{contact_email}}"
-                onChange={(e) => update(i, { to: e.target.value })}
-              />
-              <small>
-                Default is {'{{contact_email}}'}. You can use another merge field or a fixed
-                address.
+        <div className="funnel-steps-bar">
+          <p className="muted">
+            Up to 4 steps: Step 1 is an email, and later steps can be emails or call tasks. Missing
+            merge fields in email steps block enrollment.
+          </p>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={busy || aiBusy || rhythmBusy}
+            onClick={() => void applyContactRhythm()}
+          >
+            {rhythmBusy ? <Spinner text="Loading rhythm…" /> : 'Start from the contact rhythm'}
+          </button>
+        </div>
+        {steps.map((step, i) => {
+          const canRemove = steps.length > 1 && (i > 0 || steps[1]?.channel !== 'call');
+          if (step.channel === 'call') {
+            return (
+              <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
+                <legend className="funnel-step-legend">
+                  <Phone size={13} aria-hidden="true" />
+                  {'Step ' + (i + 1) + ' · Call task'}
+                </legend>
+                <div className="funnel-schedule">
+                  <label>
+                    Days after the previous step
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      required
+                      value={step.delay_days}
+                      onChange={(e) => update(i, { delay_days: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    Due date
+                    <input
+                      type="date"
+                      value={localDateOffset(step.delay_days)}
+                      min={localDateOffset(1)}
+                      onChange={(e) =>
+                        update(i, { delay_days: daysFromLocalDate(e.target.value, 1) })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Due time
+                    <input
+                      type="time"
+                      value={step.send_time || '09:00'}
+                      onChange={(e) => update(i, { send_time: e.target.value })}
+                    />
+                  </label>
+                  {canRemove && (
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label={'Remove step ' + (i + 1)}
+                      onClick={() => setSteps((list) => list.filter((_, n) => n !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+                <label>
+                  What to do
+                  <input
+                    value={step.title}
+                    required
+                    minLength={3}
+                    maxLength={120}
+                    placeholder="e.g. Call to follow up on Day 1 email"
+                    onChange={(e) => update(i, { title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Script hint
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={step.note}
+                    placeholder="Short reminder for the person making the call (optional)"
+                    onChange={(e) => update(i, { note: e.target.value })}
+                  />
+                </label>
+                <small className="funnel-call-opener-note">
+                  The company’s call opener from its check also shows on the task.
+                </small>
+                {errorStepIndex === i && <Alert>{error}</Alert>}
+              </fieldset>
+            );
+          }
+          return (
+            <fieldset className="form-fieldset" key={i}>
+              <legend>
+                {'Step ' + (i + 1) + ' · Email'}
+              </legend>
+              <label>
+                To (Recipient)
+                <input
+                  value={step.to}
+                  maxLength={200}
+                  placeholder="{{contact_email}}"
+                  onChange={(e) => update(i, { to: e.target.value })}
+                />
+                <small>
+                  Default is {'{{contact_email}}'}. You can use another merge field or a fixed
+                  address.
+                </small>
+              </label>
+              <div
+                className="funnel-template-picker"
+                ref={templateMenu === i ? templateMenuRef : undefined}
+              >
+                <span className="field-label">Start from a template</span>
+                <div className="funnel-template-trigger-wrap">
+                  <button
+                    type="button"
+                    className="button secondary funnel-template-trigger"
+                    aria-haspopup="listbox"
+                    aria-expanded={templateMenu === i}
+                    onClick={() => setTemplateMenu((open) => (open === i ? null : i))}
+                  >
+                    <span>Choose a saved or starter template…</span>
+                    <ChevronDown size={15} />
+                  </button>
+                  {templateMenu === i && (
+                    <div className="funnel-template-menu" role="listbox">
+                      {templates.length ? (
+                        [...templates].sort(funnelTemplateOrder).map((template) => (
+                          <button
+                            key={template.id}
+                            type="button"
+                            role="option"
+                            onClick={() => {
+                              update(i, {
+                                subject: template.subject,
+                                html: template.html || blocksToHtml(template.blocks),
+                              });
+                              setTemplateMenu(null);
+                            }}
+                          >
+                            {template.name}
+                          </button>
+                        ))
+                      ) : (
+                        <p className="muted">No templates available yet.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <small>
+                  Copies the template’s subject and message, images included. Review it before saving.
+                </small>
+              </div>
+              <div className="funnel-schedule">
+                <label>
+                  {i === 0 ? 'Days after enrollment' : 'Days after the previous step'}
+                  <input
+                    type="number"
+                    min={i ? 1 : 0}
+                    max={90}
+                    required
+                    value={step.delay_days}
+                    onChange={(e) => update(i, { delay_days: Number(e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Send date
+                  <input
+                    type="date"
+                    value={localDateOffset(step.delay_days)}
+                    min={localDateOffset(i ? 1 : 0)}
+                    onChange={(e) =>
+                      update(i, { delay_days: daysFromLocalDate(e.target.value, i ? 1 : 0) })
+                    }
+                  />
+                </label>
+                <label>
+                  Send time
+                  <input
+                    type="time"
+                    value={step.send_time || '09:00'}
+                    onChange={(e) => update(i, { send_time: e.target.value })}
+                  />
+                </label>
+                {canRemove && (
+                  <button
+                    type="button"
+                    className="icon-button danger"
+                    aria-label={'Remove step ' + (i + 1)}
+                    onClick={() => setSteps((list) => list.filter((_, n) => n !== i))}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </div>
+              <small className="funnel-schedule-hint">
+                Sequences stay relative to each enrollment. The date is a planner for “if enrolled
+                today”; the time is when the message may leave on its due day. When a lead starts this
+                campaign from its Email tab, the sender picks each follow-up’s date and time.
               </small>
-            </label>
-            <div
-              className="funnel-template-picker"
-              ref={templateMenu === i ? templateMenuRef : undefined}
-            >
-              <span className="field-label">Start from a template</span>
-              <div className="funnel-template-trigger-wrap">
-                <button
-                  type="button"
-                  className="button secondary funnel-template-trigger"
-                  aria-haspopup="listbox"
-                  aria-expanded={templateMenu === i}
-                  onClick={() => setTemplateMenu((open) => (open === i ? null : i))}
-                >
-                  <span>Choose a saved or starter template…</span>
-                  <ChevronDown size={15} />
-                </button>
-                {templateMenu === i && (
-                  <div className="funnel-template-menu" role="listbox">
-                    {templates.length ? (
-                      [...templates].sort(funnelTemplateOrder).map((template) => (
-                        <button
-                          key={template.id}
-                          type="button"
-                          role="option"
-                          onClick={() => {
-                            update(i, {
-                              subject: template.subject,
-                              html: template.html || blocksToHtml(template.blocks),
-                            });
-                            setTemplateMenu(null);
-                          }}
-                        >
-                          {template.name}
-                        </button>
-                      ))
-                    ) : (
-                      <p className="muted">No templates available yet.</p>
-                    )}
+              <label>
+                Subject
+                <input
+                  value={step.subject}
+                  required
+                  maxLength={200}
+                  onChange={(e) => update(i, { subject: e.target.value })}
+                />
+              </label>
+              <RichEmailEditor
+                label={'Message ' + (i + 1)}
+                value={step.html}
+                onChange={(html) => update(i, { html })}
+                projectId={projectId}
+                mergeFields={mergeFields}
+                onError={setError}
+              />
+              <div className="funnel-ab-section">
+                <label className="funnel-ab-toggle">
+                  <input
+                    type="checkbox"
+                    checked={step.ab_enabled}
+                    onChange={(e) => update(i, { ab_enabled: e.target.checked })}
+                  />
+                  <Split size={14} aria-hidden="true" />
+                  Add A/B test variant B
+                </label>
+                {step.ab_enabled && (
+                  <div className="funnel-ab-editor">
+                    <small className="funnel-ab-hint">
+                      Enrolled leads split 50/50 between Variant A and Variant B. Any blank field
+                      falls back to Variant A. Merge fields in both variants are validated before
+                      enrollment.
+                    </small>
+                    <label>
+                      Subject B
+                      <input
+                        value={step.subject_b}
+                        maxLength={200}
+                        placeholder="Alternative subject line for Variant B (optional)"
+                        onChange={(e) => update(i, { subject_b: e.target.value })}
+                      />
+                    </label>
+                    <RichEmailEditor
+                      label={'Message ' + (i + 1) + ' — Variant B (optional)'}
+                      value={step.html_b}
+                      onChange={(html_b) => update(i, { html_b })}
+                      projectId={projectId}
+                      mergeFields={mergeFields}
+                      onError={setError}
+                    />
                   </div>
                 )}
               </div>
-              <small>
-                Copies the template’s subject and message, images included. Review it before saving.
-              </small>
-            </div>
-            <div className="funnel-schedule">
-              <label>
-                {i === 0 ? 'Days after enrollment' : 'Days after the previous email'}
-                <input
-                  type="number"
-                  min={i ? 1 : 0}
-                  max={90}
-                  required
-                  value={step.delay_days}
-                  onChange={(e) => update(i, { delay_days: Number(e.target.value) })}
-                />
-              </label>
-              <label>
-                Send date
-                <input
-                  type="date"
-                  value={localDateOffset(step.delay_days)}
-                  min={localDateOffset(i ? 1 : 0)}
-                  onChange={(e) =>
-                    update(i, { delay_days: daysFromLocalDate(e.target.value, i ? 1 : 0) })
-                  }
-                />
-              </label>
-              <label>
-                Send time
-                <input
-                  type="time"
-                  value={step.send_time || '09:00'}
-                  onChange={(e) => update(i, { send_time: e.target.value })}
-                />
-              </label>
-              {steps.length > 1 && (
+              <div className="funnel-attachments">
+                <label className="button secondary small funnel-attach">
+                  <Paperclip size={14} />
+                  {uploading === i ? 'Uploading…' : 'Attach files'}
+                  <input
+                    type="file"
+                    multiple
+                    hidden
+                    accept={attachmentAccept}
+                    disabled={uploading !== null}
+                    onChange={(e) => {
+                      const files = [...(e.target.files || [])];
+                      e.target.value = '';
+                      void attach(i, files);
+                    }}
+                  />
+                </label>
+                {step.attachments.map((file) => (
+                  <span key={file.id} className="funnel-file">
+                    <Paperclip size={12} />
+                    {file.filename}
+                    <small>{formatSize(file.size)}</small>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={'Remove ' + file.filename}
+                      onClick={() =>
+                        update(i, {
+                          attachments: step.attachments.filter((item) => item.id !== file.id),
+                        })
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {errorStepIndex === i && <Alert>{error}</Alert>}
+            </fieldset>
+          );
+        })}
+        {steps.length < 4 && (
+          <div className="funnel-add-step" ref={addMenuRef}>
+            <button
+              type="button"
+              className="button secondary"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen((open) => !open)}
+            >
+              <Plus size={15} />
+              Add step
+              <ChevronDown size={14} />
+            </button>
+            {addMenuOpen && (
+              <div className="funnel-add-step-menu" role="menu">
                 <button
                   type="button"
-                  className="icon-button danger"
-                  aria-label={'Remove message ' + (i + 1)}
-                  onClick={() => setSteps((list) => list.filter((_, n) => n !== i))}
-                >
-                  <Trash2 size={16} />
-                </button>
-              )}
-            </div>
-            <small className="funnel-schedule-hint">
-              Sequences stay relative to each enrollment. The date is a planner for “if enrolled
-              today”; the time is when the message may leave on its due day. When a lead starts this
-              campaign from its Email tab, the sender picks each follow-up’s date and time.
-            </small>
-            <label>
-              Subject
-              <input
-                value={step.subject}
-                required
-                maxLength={200}
-                onChange={(e) => update(i, { subject: e.target.value })}
-              />
-            </label>
-            <RichEmailEditor
-              label={'Message ' + (i + 1)}
-              value={step.html}
-              onChange={(html) => update(i, { html })}
-              projectId={projectId}
-              mergeFields={mergeFields}
-              onError={setError}
-            />
-            <div className="funnel-ab-section">
-              <label className="funnel-ab-toggle">
-                <input
-                  type="checkbox"
-                  checked={step.ab_enabled}
-                  onChange={(e) => update(i, { ab_enabled: e.target.checked })}
-                />
-                <Split size={14} aria-hidden="true" />
-                Add A/B test variant B
-              </label>
-              {step.ab_enabled && (
-                <div className="funnel-ab-editor">
-                  <small className="funnel-ab-hint">
-                    Enrolled leads split 50/50 between Variant A and Variant B. Any blank field
-                    falls back to Variant A. Merge fields in both variants are validated before
-                    enrollment.
-                  </small>
-                  <label>
-                    Subject B
-                    <input
-                      value={step.subject_b}
-                      maxLength={200}
-                      placeholder="Alternative subject line for Variant B (optional)"
-                      onChange={(e) => update(i, { subject_b: e.target.value })}
-                    />
-                  </label>
-                  <RichEmailEditor
-                    label={'Message ' + (i + 1) + ' — Variant B (optional)'}
-                    value={step.html_b}
-                    onChange={(html_b) => update(i, { html_b })}
-                    projectId={projectId}
-                    mergeFields={mergeFields}
-                    onError={setError}
-                  />
-                </div>
-              )}
-            </div>
-            <div className="funnel-attachments">
-              <label className="button secondary small funnel-attach">
-                <Paperclip size={14} />
-                {uploading === i ? 'Uploading…' : 'Attach files'}
-                <input
-                  type="file"
-                  multiple
-                  hidden
-                  accept={attachmentAccept}
-                  disabled={uploading !== null}
-                  onChange={(e) => {
-                    const files = [...(e.target.files || [])];
-                    e.target.value = '';
-                    void attach(i, files);
+                  role="menuitem"
+                  onClick={() => {
+                    setSteps((list) => {
+                      const emailCount = list.filter((s) => s.channel === 'email').length;
+                      const starter = starterSteps[Math.min(emailCount, starterSteps.length - 1)];
+                      return [
+                        ...list,
+                        {
+                          channel: 'email',
+                          delay_days: list.length === 0 ? 0 : 2,
+                          send_time: starter.send_time || '09:00',
+                          to: starter.to || '{{contact_email}}',
+                          subject: starter.subject || '',
+                          html: stepHtml(starter),
+                          attachments: [],
+                          ab_enabled: false,
+                          subject_b: '',
+                          html_b: '',
+                          title: '',
+                          note: '',
+                        },
+                      ];
+                    });
+                    setAddMenuOpen(false);
                   }}
-                />
-              </label>
-              {step.attachments.map((file) => (
-                <span key={file.id} className="funnel-file">
-                  <Paperclip size={12} />
-                  {file.filename}
-                  <small>{formatSize(file.size)}</small>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={'Remove ' + file.filename}
-                    onClick={() =>
-                      update(i, {
-                        attachments: step.attachments.filter((item) => item.id !== file.id),
-                      })
-                    }
-                  >
-                    <X size={13} />
-                  </button>
-                </span>
-              ))}
-            </div>
-            {errorStepIndex === i && <Alert>{error}</Alert>}
-          </fieldset>
-        ))}
-        {steps.length < 3 && (
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() =>
-              setSteps((list) => {
-                const starter = starterSteps[list.length];
-                return [
-                  ...list,
-                  {
-                    delay_days: starter.delay_days,
-                    send_time: starter.send_time || '09:00',
-                    to: starter.to || '{{contact_email}}',
-                    subject: starter.subject,
-                    html: stepHtml(starter),
-                    attachments: [],
-                    ab_enabled: false,
-                    subject_b: '',
-                    html_b: '',
-                  },
-                ];
-              })
-            }
-          >
-            <Plus size={15} />
-            Add follow-up
-          </button>
+                >
+                  <Mail size={14} aria-hidden="true" />
+                  Email
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSteps((list) => {
+                      const nextDelay = 1;
+                      const nextDay = stepDayNumber([...list, { delay_days: nextDelay }], list.length);
+                      return [
+                        ...list,
+                        {
+                          channel: 'call',
+                          delay_days: nextDelay,
+                          send_time: '09:00',
+                          to: '{{contact_email}}',
+                          subject: '',
+                          html: '',
+                          attachments: [],
+                          ab_enabled: false,
+                          subject_b: '',
+                          html_b: '',
+                          title: 'Day ' + nextDay + ' call',
+                          note: '',
+                        },
+                      ];
+                    });
+                    setAddMenuOpen(false);
+                  }}
+                >
+                  <Phone size={14} aria-hidden="true" />
+                  Call task
+                </button>
+              </div>
+            )}
+          </div>
         )}
         {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
         <div className="form-actions">
@@ -1950,7 +2233,7 @@ function FunnelQueue({
                       <Badge value={row.status} />
                     )}
                     <small className="table-subtext">
-                      {row.next_step} / {funnel.steps.length} sent
+                      {row.next_step} / {funnel.steps.length} steps
                     </small>
                   </td>
                   <td>

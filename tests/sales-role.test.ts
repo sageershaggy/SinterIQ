@@ -1033,6 +1033,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/incoming',
       'GET /leads/:leadId/handoff',
       'GET /leads/:leadId/brand-suggestion',
+      'GET /leads/:leadId/contact-plan',
       'GET /sales',
       'GET /leads/:leadId/sales',
       'POST /leads/:leadId/sales/take',

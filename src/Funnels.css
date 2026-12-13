@@ -577,6 +577,95 @@ label.funnel-ab-toggle input[type='checkbox'] {
   color: var(--ink-secondary);
 }
 
+.funnel-step-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.funnel-progress-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.funnel-call-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.funnel-steps-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.funnel-steps-bar p {
+  margin: 0;
+  flex: 1 1 280px;
+}
+
+.funnel-step-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.funnel-call-fieldset {
+  background: var(--surface-subtle);
+}
+
+.funnel-call-opener-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.funnel-add-step {
+  position: relative;
+  width: fit-content;
+}
+
+.funnel-add-step-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  min-width: 180px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.funnel-add-step-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.funnel-add-step-menu button:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
 @media (max-width: 760px) {
   .funnel-summary-grid {
     grid-template-columns: minmax(0, 1fr);

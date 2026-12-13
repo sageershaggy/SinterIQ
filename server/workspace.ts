@@ -65,7 +65,7 @@ const draftSchema = z
     html: z.string().max(maxEmailHtml).optional(),
     funnel_id: z.number().int().positive().nullable().optional(),
     attachment_ids: z.array(z.number().int().positive()).max(10).optional(),
-    followups: z.array(z.string().max(40)).max(2).optional(),
+    followups: z.array(z.string().max(40)).max(3).optional(),
   })
   .strict();
 
