@@ -36,7 +36,8 @@ import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
 import { installBrands } from './brands';
-import { leadBrandInfo, type Brand } from '../shared/brands';
+import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
+import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
 import {
@@ -261,6 +262,7 @@ function serializeLeadBase(
   project: Project,
   activeBrands?: Brand[],
   qualifyThreshold?: number,
+  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -283,7 +285,13 @@ function serializeLeadBase(
     brand_id,
     brand_fixed_at,
     ...(activeBrands
-      ? { brand: leadBrandInfo({ brand_id, service_fit }, activeBrands) }
+      ? {
+          brand: leadBrandInfo(
+            { brand_id, service_fit: brandContext?.service_fit ?? service_fit },
+            activeBrands,
+            brandContext,
+          ),
+        }
       : {}),
     ...(qualifyThreshold !== undefined ? { qualify_threshold: qualifyThreshold } : {}),
     list_data: storedListData(row.list_data),
@@ -303,8 +311,9 @@ function serializeLead(
   project: Project,
   activeBrands?: Brand[],
   qualifyThreshold?: number,
+  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
 ): Lead {
-  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold);
+  const base = serializeLeadBase(row, project, activeBrands, qualifyThreshold, brandContext);
   return redactContact(base, base.stage);
 }
 /** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
@@ -414,19 +423,23 @@ function getRawLead(db: DB, project: Project, id: number): Lead {
   return row;
 }
 function getInternalLead(db: DB, project: Project, id: number): Lead {
+  const raw = getRawLead(db, project, id);
   return serializeLeadBase(
-    getRawLead(db, project, id),
+    raw,
     project,
     listActiveBrands(db),
     getQualifyThreshold(db),
+    brandContextForLead(db, raw),
   );
 }
 function getLead(db: DB, project: Project, id: number) {
+  const raw = getRawLead(db, project, id);
   return serializeLead(
-    getRawLead(db, project, id),
+    raw,
     project,
     listActiveBrands(db),
     getQualifyThreshold(db),
+    brandContextForLead(db, raw),
   );
 }
 
@@ -1497,8 +1510,11 @@ export function createApp(options: {
       .all(...params, input.page_size, (page - 1) * input.page_size) as Lead[];
     const activeBrands = listActiveBrands(db);
     const qualifyThreshold = getQualifyThreshold(db);
+    const brandContexts = brandContextsForLeads(db, project, rows);
     res.json({
-      leads: rows.map((row) => serializeLead(row, project, activeBrands, qualifyThreshold)),
+      leads: rows.map((row) =>
+        serializeLead(row, project, activeBrands, qualifyThreshold, brandContexts.get(row.id)),
+      ),
       total: count,
       page,
       pages,

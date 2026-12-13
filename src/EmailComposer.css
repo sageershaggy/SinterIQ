@@ -128,6 +128,12 @@
   color: var(--ink-secondary);
   overflow-wrap: anywhere;
 }
+.compose-from-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .compose-attachments {
   display: flex;
   flex-wrap: wrap;

@@ -9,12 +9,32 @@ import {
 } from './brand-schema';
 import { HttpError, positiveId } from './validation';
 import {
+  brandScores,
   defaultBrandColour,
+  effectiveBrand,
   hexColourPattern,
+  leadBrandInfo,
   suggestedBrand,
   type Brand,
 } from '../shared/brands';
-import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
+import {
+  installBrandSuggestion,
+  resolveBrand,
+  scoreBrands,
+  suggestBrandsForLead,
+  type BrandSuggestionLeadRow,
+} from './brand-suggestion';
+import type { Lead, Project, User } from '../shared/types';
+
+export {
+  brandScores,
+  effectiveBrand,
+  leadBrandInfo,
+  resolveBrand,
+  scoreBrands,
+  suggestBrandsForLead,
+  suggestedBrand,
+};
 
 const brandNameSchema = z
   .string()
@@ -99,21 +119,6 @@ function readBrandById(db: DB, id: number): Brand | null {
   return row ? serializeBrandRow(row) : null;
 }
 
-function storedServiceFit(value: unknown): LeadServiceFit {
-  try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item): item is LeadServiceFit[number] =>
-            typeof item?.category === 'string' &&
-            (item.fit === 'GOOD' || item.fit === 'POSSIBLE'),
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 /**
  * Checks Phase 1 mailbox availability and fixes the company's brand at the first email attempt.
  * Must be called inside `server/outreach.ts`'s reservation transaction right after pre-send checks:
@@ -121,21 +126,20 @@ function storedServiceFit(value: unknown): LeadServiceFit {
  *   default brand (Phase 1 has one mailbox per project, belonging to the default brand).
  * - Sets `leads.brand_id = COALESCE(brand_id, inUse)` and `leads.brand_fixed_at = now()` once
  *   when `brand_fixed_at IS NULL`.
+ * - Never changes a brand that is already fixed (`brand_fixed_at` set).
  */
 export function assertBrandMailboxAndFix(db: DB, projectId: number, leadId: number) {
   const lead = db
-    .prepare('SELECT brand_id, brand_fixed_at, service_fit FROM leads WHERE id=? AND project_id=?')
-    .get(leadId, projectId) as
-    | { brand_id: number | null; brand_fixed_at: string | null; service_fit: string }
-    | undefined;
+    .prepare(
+      `SELECT id, project_id, brand_id, brand_fixed_at, latest_run_id, revision,
+              qualified_revision, training_version, score, service_fit
+       FROM leads WHERE id=? AND project_id=?`,
+    )
+    .get(leadId, projectId) as BrandSuggestionLeadRow | undefined;
   if (!lead) return;
 
-  const activeBrands = listActiveBrands(db);
   const def = getDefaultBrand(db);
-  const inUse =
-    lead.brand_id !== null
-      ? lead.brand_id
-      : suggestedBrand(storedServiceFit(lead.service_fit), activeBrands);
+  const inUse = lead.brand_fixed_at ? (lead.brand_id ?? null) : resolveBrand(db, lead);
 
   if (inUse !== null && def !== null && inUse !== def.id) {
     const brand = readBrandById(db, inUse);
@@ -154,13 +158,14 @@ export function fixBrand(db: DB, projectId: number, leadId: number, inUseOverrid
   let inUse = inUseOverride;
   if (inUse === undefined) {
     const lead = db
-      .prepare('SELECT brand_id, service_fit FROM leads WHERE id=? AND project_id=?')
-      .get(leadId, projectId) as { brand_id: number | null; service_fit: string } | undefined;
-    if (!lead) return;
-    inUse =
-      lead.brand_id !== null
-        ? lead.brand_id
-        : suggestedBrand(storedServiceFit(lead.service_fit), listActiveBrands(db));
+      .prepare(
+        `SELECT id, project_id, brand_id, brand_fixed_at, latest_run_id, revision,
+                qualified_revision, training_version, score, service_fit
+         FROM leads WHERE id=? AND project_id=?`,
+      )
+      .get(leadId, projectId) as BrandSuggestionLeadRow | undefined;
+    if (!lead || lead.brand_fixed_at) return;
+    inUse = resolveBrand(db, lead);
   }
   db.prepare(
     `UPDATE leads SET brand_id=COALESCE(brand_id, ?), brand_fixed_at=?
@@ -326,6 +331,8 @@ export function installBrands(
     })();
     res.json(archived);
   });
+
+  installBrandSuggestion(app, deps);
 
   // Sales is blocked before this handler by salesGuard (not on salesAllowlist).
   app.put('/api/projects/:projectId/leads/:leadId/brand', (req, res) => {
