@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Phase 2 merged back into Phase 1** at ea646ad. Combined base for 1.16 with Campaigns and Inbox. 1.14 passed 711 tests after merge. Full combined verification running.
+
 - **2.9 guides merged into phase-2** at e9edcea. 38 of 38 acceptance items mapped, all 921 tests passed after the test clock fix. Sandbox sign-off remains pending.
 
 - **1.14 merged into phase-1** at 8e04945. 711 passed and local browser checks passed. User decision: merge phase-2 back into phase-1 before implementing 1.16 there. Keep View as at top right.
