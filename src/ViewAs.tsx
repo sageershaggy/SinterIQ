@@ -69,11 +69,11 @@ export function ViewAsBar() {
 }
 
 /**
- * Sidebar footer three-part switch (Manager · BDA · Sales).
+ * Top bar three-part switch (Manager · BDA · Sales).
  * Rendered only for Managers (`realUser.role === 'admin'`); absent from the DOM for BDA and Sales.
- * When a role has more than one active person, clicking opens a person picker above the switch.
+ * When a role has more than one active person, clicking opens a person picker below the switch.
  */
-export function ViewAsFooter() {
+export function ViewAsSwitcher() {
   const { realUser, viewAs, people, switching, startViewAs, endViewAs } = useViewAs();
   const [picker, setPicker] = useState<'researcher' | 'sales' | null>(null);
   const root = useRef<HTMLDivElement>(null);

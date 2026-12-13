@@ -44,7 +44,7 @@ import {
   viewAsStartToast,
   type ViewAsTarget,
 } from '../shared/view-as';
-import { ViewAsBar, ViewAsContext, ViewAsFooter } from './ViewAs';
+import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
 import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
@@ -639,9 +639,7 @@ export default function App({
           </nav>
         </div>
 
-        {/* The View-as switch (Manager only) and account menu pinned to the foot of the sidebar. */}
         <div className="sidebar-account">
-          <ViewAsFooter />
           <AccountMenu
             variant="sidebar"
             user={effectiveUser}
@@ -687,6 +685,7 @@ export default function App({
             />
             {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
+            <ViewAsSwitcher />
             <AccountMenu
               user={effectiveUser}
               active={view === 'settings'}
