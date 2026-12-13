@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **2.9 guides merged into phase-2** at e9edcea. 38 of 38 acceptance items mapped, all 921 tests passed after the test clock fix. Sandbox sign-off remains pending.
+
 - **1.14 merged into phase-1** at 8e04945. 711 passed and local browser checks passed. User decision: merge phase-2 back into phase-1 before implementing 1.16 there. Keep View as at top right.
 
 - **2.6a test clock fix merged into phase-2** at 3421fda. All 921 passed on its task branch. 2.9 has the same intermittent test failure on its older base and no app changes.
