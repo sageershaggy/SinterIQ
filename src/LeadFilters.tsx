@@ -776,6 +776,9 @@ export function FitQualification({ lead }: { lead: Lead }) {
       <Badge value={lead.stale ? 'stale' : lead.status}>
         {lead.stale ? label(lead.status) + ' · out of date' : label(lead.status)}
       </Badge>
+      {lead.result_changed_after_retraining && (
+        <Badge value="stale">Result changed after retraining</Badge>
+      )}
       <small className="fit-meta" title={meta}>
         {lead.reviewed && <ShieldCheck size={11} aria-hidden="true" />}
         <span>{meta}</span>

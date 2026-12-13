@@ -25,6 +25,9 @@ import type {
   User,
 } from '../shared/types';
 import type { SourceDuplicate, SourceUpload, TrainingGraph } from '../shared/research';
+import type { QualificationJobScope } from '../shared/qualification-jobs';
+import type { TrainingImpact, TrainingVersionAddedRule } from '../shared/rule-suggestions';
+import { formatUsd } from '../shared/ai-cost';
 import { api, date, json } from './api';
 import {
   DuplicateFlag,
@@ -50,6 +53,7 @@ interface Version {
   revision: number;
   created_at: string;
   created_by: string;
+  added_rules?: TrainingVersionAddedRule[];
 }
 type Editor = {
   summary: string;
@@ -102,6 +106,9 @@ export default function Training({
   notify: (text: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
+  const isManager = user.role === 'admin';
+  const canEditRules = isManager && !readOnly;
+  const nextVersion = (project.active_version || 0) + 1;
   const base = '/projects/' + project.id;
   const [sources, setSources] = useState<Source[]>([]),
     [versions, setVersions] = useState<Version[]>([]),
@@ -116,7 +123,14 @@ export default function Training({
   const [oldVersion, setOldVersion] = useState<{
     version: number;
     snapshot: TrainingSnapshot;
+    added_rules?: TrainingVersionAddedRule[];
   } | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false),
+    [impactLoading, setImpactLoading] = useState(false),
+    [impact, setImpact] = useState<TrainingImpact | null>(null),
+    [impactError, setImpactError] = useState(''),
+    [justPublished, setJustPublished] = useState<{ version: number; count: number } | null>(null),
+    [requalifyScope, setRequalifyScope] = useState<QualificationJobScope | null>(null);
   const [analyses, setAnalyses] = useState<
     Array<{ id: number; rubric: Rubric; revision: number; created_at: string }>
   >([]);
@@ -272,14 +286,46 @@ export default function Training({
       notify('Train AI drafted updated rules. Review the changes, then save and publish.');
     });
   }
+  useEffect(() => {
+    setPublishOpen(false);
+    setImpact(null);
+    setImpactError('');
+    setJustPublished(null);
+    setRequalifyScope(null);
+  }, [project.id]);
+  useEffect(() => {
+    if (project.revision !== project.trained_revision) setJustPublished(null);
+  }, [project.revision, project.trained_revision]);
+
+  async function openPublishDialog() {
+    setPublishOpen(true);
+    setImpactLoading(true);
+    setImpact(null);
+    setImpactError('');
+    try {
+      const data = await api<TrainingImpact>(base + '/training/impact');
+      setImpact(data);
+    } catch (e) {
+      setImpactError((e as Error).message);
+    } finally {
+      setImpactLoading(false);
+    }
+  }
   async function publish() {
     await perform('publish', async () => {
-      await api(base + '/training/publish', {
+      const publishedProject = await api<Project>(base + '/training/publish', {
         method: 'POST',
         body: json({ revision: project.revision }),
       });
+      const totalToRequalify =
+        (impact?.will_become_out_of_date ?? 0) + (impact?.already_out_of_date ?? 0);
+      const liveVersion = publishedProject.active_version ?? nextVersion;
+      setPublishOpen(false);
       onChange();
-      notify('Training published. Leads can now be qualified against this version.');
+      if (totalToRequalify > 0) {
+        setJustPublished({ version: liveVersion, count: totalToRequalify });
+      }
+      notify('Version ' + liveVersion + ' is live.');
     });
   }
   const ready = project.trained_revision === project.revision;
@@ -338,13 +384,73 @@ export default function Training({
           <h1>Train with what you know.</h1>
           <p>The sources and rules that guide every qualification for {project.name}.</p>
         </div>
-        <Badge value={ready ? 'ready' : 'draft'}>
-          {ready
-            ? 'Published · v' + project.active_version
-            : 'Draft · revision ' + project.revision}
-        </Badge>
+        <div className="training-heading-actions">
+          <Badge value={ready ? 'ready' : 'draft'}>
+            {ready
+              ? 'Published · v' + project.active_version
+              : 'Draft · revision ' + project.revision}
+          </Badge>
+          {isManager && (
+            <>
+              {ready && !dirty && (
+                <span className="muted training-draft-hint">
+                  Approve a suggestion to draft version {nextVersion}
+                </span>
+              )}
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
+                title={
+                  readOnly
+                    ? readOnlyTip
+                    : dirty
+                      ? 'Save your draft before publishing.'
+                      : blocker || undefined
+                }
+                onClick={() => void openPublishDialog()}
+              >
+                <CheckCircle2 size={16} />
+                Publish version {nextVersion}
+              </button>
+            </>
+          )}
+        </div>
       </div>
       {error && <Alert>{error}</Alert>}
+      {justPublished && isManager && ready && (
+        <div className="inline-notice training-requalify-prompt" role="status">
+          <CheckCircle2 size={18} />
+          <span>
+            <strong>
+              Version {justPublished.version} is live. Requalify{' '}
+              {justPublished.count.toLocaleString()}{' '}
+              {justPublished.count === 1 ? 'result' : 'results'} now?
+            </strong>
+          </span>
+          <div className="training-requalify-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => {
+                setRequalifyScope('stale');
+                setJustPublished(null);
+              }}
+            >
+              Requalify now
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setJustPublished(null)}
+            >
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
       {!ready && (
         <div className="training-status">
           <div className="training-status-icon">
@@ -562,28 +668,47 @@ export default function Training({
             </div>
             {versions.length ? (
               shownVersions.map((version) => (
-                <button
-                  key={version.version}
-                  className="version-row"
-                  onClick={() =>
-                    void perform('version', async () =>
-                      setOldVersion(await api(base + '/training/versions/' + version.version)),
-                    )
-                  }
-                >
-                  <span className="version-number">v{version.version}</span>
-                  <span>
-                    <strong>
-                      {version.version === project.active_version
-                        ? 'Latest published version'
-                        : 'Previous version'}
-                    </strong>
-                    <small>
-                      {date(version.created_at)} · {version.created_by}
-                    </small>
-                  </span>
-                  <ArrowRight size={16} />
-                </button>
+                <div key={version.version} className="version-entry">
+                  <button
+                    className="version-row"
+                    onClick={() =>
+                      void perform('version', async () =>
+                        setOldVersion(await api(base + '/training/versions/' + version.version)),
+                      )
+                    }
+                  >
+                    <span className="version-number">v{version.version}</span>
+                    <span>
+                      <strong>
+                        {version.version === project.active_version
+                          ? 'Latest published version'
+                          : 'Previous version'}
+                      </strong>
+                      <small>
+                        {date(version.created_at)} · {version.created_by}
+                      </small>
+                      {!!version.added_rules?.length && (
+                        <small className="version-added-summary">
+                          Version {version.version} added {version.added_rules.length}{' '}
+                          {version.added_rules.length === 1 ? 'rule' : 'rules'} from suggestions
+                        </small>
+                      )}
+                    </span>
+                    <ArrowRight size={16} />
+                  </button>
+                  {!!version.added_rules?.length && (
+                    <ul className="version-added-rules">
+                      {version.added_rules.map((rule) => (
+                        <li key={rule.suggestion_id}>
+                          <span className="version-rule-kind">
+                            {rule.kind === 'EXCLUSION' ? 'Exclusion' : 'Criterion'}
+                          </span>
+                          <span>{rule.rule_text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               ))
             ) : (
               <p className="muted">Your first published version will appear here.</p>
@@ -609,7 +734,7 @@ export default function Training({
                   <button
                     className="analysis-history"
                     key={item.id}
-                    disabled={!!busy}
+                    disabled={!canEditRules || !!busy}
                     onClick={() => {
                       setEditor(edit(item.rubric));
                       setDirty(true);
@@ -700,6 +825,7 @@ export default function Training({
                 onChange={(e) => update('summary', e.target.value)}
                 placeholder="What is this project looking for, and why?"
                 maxLength={6000}
+                readOnly={!canEditRules}
                 required
               />
             </label>
@@ -713,6 +839,7 @@ export default function Training({
                 value={editor.criteria}
                 onChange={(e) => update('criteria', e.target.value)}
                 placeholder="Has an in-house engineering team…"
+                readOnly={!canEditRules}
                 required
               />
             </label>
@@ -724,6 +851,7 @@ export default function Training({
                 value={editor.exclusions}
                 onChange={(e) => update('exclusions', e.target.value)}
                 placeholder="Direct competitor manufacturing the same product…"
+                readOnly={!canEditRules}
               />
             </label>
             <label>
@@ -737,6 +865,7 @@ export default function Training({
                 value={editor.categories}
                 onChange={(e) => update('categories', e.target.value)}
                 placeholder="Website development: an outdated or missing website, or a site that cannot take online orders…"
+                readOnly={!canEditRules}
               />
             </label>
             <label>
@@ -747,26 +876,33 @@ export default function Training({
                 value={editor.questions}
                 onChange={(e) => update('questions', e.target.value)}
                 placeholder="No open questions"
+                readOnly={!canEditRules}
               />
             </label>
             <div className="rubric-footer">
               <span className="fine-print">
-                {dirty ? 'You have unsaved draft changes.' : 'Draft saved.'}
+                {!isManager
+                  ? 'Only a Manager can edit and publish training rules.'
+                  : dirty
+                    ? 'You have unsaved draft changes.'
+                    : 'Draft saved.'}
               </span>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || !dirty}
-                title={readOnly ? readOnlyTip : undefined}
-              >
-                {busy === 'save' ? (
-                  <Spinner />
-                ) : (
-                  <>
-                    <Save size={15} />
-                    Save draft
-                  </>
-                )}
-              </button>
+              {isManager && (
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || !dirty}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
+                  {busy === 'save' ? (
+                    <Spinner />
+                  ) : (
+                    <>
+                      <Save size={15} />
+                      Save draft
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </form>
           {ready && !dirty ? (
@@ -775,11 +911,19 @@ export default function Training({
               <div>
                 <strong>Training v{project.active_version} is live</strong>
                 <p>
-                  Every qualification runs against this version. Edit the rules and save to prepare
-                  the next one.
+                  Every qualification runs against this version.
+                  {isManager
+                    ? ' Edit the rules and save to prepare the next one.'
+                    : ' Only a Manager can edit and publish training rules.'}
                 </p>
                 {/* Leads judged on an earlier version, and the job that brings them onto this one. */}
-                <QualificationJob project={project} notify={notify} variant="training" />
+                <QualificationJob
+                  project={project}
+                  notify={notify}
+                  variant="training"
+                  openScope={requalifyScope}
+                  onOpenScopeHandled={() => setRequalifyScope(null)}
+                />
               </div>
             </div>
           ) : (
@@ -787,15 +931,17 @@ export default function Training({
               <div>
                 <strong>{ready ? 'Unsaved changes' : 'Approve this training version'}</strong>
                 <p>
-                  {ready
-                    ? 'Save your changes to start a new version, then review and publish it.'
-                    : dirty
-                      ? 'Save your draft before publishing.'
-                      : blocker ||
-                        'Confirm that the sources and rules reflect how this project should qualify leads.'}
+                  {!isManager
+                    ? 'Only a Manager can edit and publish training rules.'
+                    : ready
+                      ? 'Save your changes to start a new version, then review and publish it.'
+                      : dirty
+                        ? 'Save your draft before publishing.'
+                        : blocker ||
+                          'Confirm that the sources and rules reflect how this project should qualify leads.'}
                 </p>
               </div>
-              {!ready && openQuestions > 0 && (
+              {isManager && !ready && openQuestions > 0 && (
                 <button
                   className="button secondary"
                   type="button"
@@ -813,26 +959,35 @@ export default function Training({
                   )}
                 </button>
               )}
-              <button
-                className="button primary"
-                disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={publish}
-              >
-                {busy === 'publish' ? (
-                  <Spinner />
-                ) : (
-                  <>
-                    <CheckCircle2 size={16} />
-                    Approve &amp; publish
-                  </>
-                )}
-              </button>
+              {isManager && (
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void openPublishDialog()}
+                >
+                  {busy === 'publish' ? (
+                    <Spinner />
+                  ) : (
+                    <>
+                      <CheckCircle2 size={16} />
+                      Publish version {nextVersion}
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )}
         </section>
       </div>
-      <SuggestedRules projectId={project.id} user={user} notify={notify} />
+      <SuggestedRules
+        projectId={project.id}
+        projectRevision={project.revision}
+        user={user}
+        onApproved={onChange}
+        notify={notify}
+      />
       <section className="panel training-graph-panel" ref={graphRef} aria-labelledby="graph-title">
         <div className="section-title">
           <div>
@@ -961,6 +1116,115 @@ export default function Training({
           </div>
         </Modal>
       )}
+      {publishOpen && (
+        <Modal
+          title={'Publish version ' + nextVersion}
+          onClose={() => busy !== 'publish' && setPublishOpen(false)}
+        >
+          <div className="form-stack">
+            {impactLoading ? (
+              <Spinner text="Checking impact…" />
+            ) : impactError ? (
+              <Alert>{impactError}</Alert>
+            ) : impact ? (
+              <p className="publish-impact-copy">
+                {impact.will_become_out_of_date > 0 ? (
+                  <>
+                    Publishing makes{' '}
+                    <strong>{impact.will_become_out_of_date.toLocaleString()}</strong>{' '}
+                    {impact.will_become_out_of_date === 1 ? 'result' : 'results'} out of date.
+                    {impact.already_out_of_date > 0 && (
+                      <>
+                        {' '}
+                        {impact.already_out_of_date.toLocaleString()} more{' '}
+                        {impact.already_out_of_date === 1 ? 'is' : 'are'} already out of date.
+                      </>
+                    )}
+                  </>
+                ) : impact.already_out_of_date > 0 ? (
+                  <>
+                    <strong>{impact.already_out_of_date.toLocaleString()}</strong>{' '}
+                    {impact.already_out_of_date === 1 ? 'result is' : 'results are'} already out of
+                    date.
+                  </>
+                ) : (
+                  <>No existing results will become out of date.</>
+                )}
+                {impact.past_qualified > 0 && (
+                  <>
+                    {' '}
+                    <strong>{impact.past_qualified.toLocaleString()}</strong> of these{' '}
+                    {impact.past_qualified === 1 ? 'company is' : 'companies are'} already past
+                    Qualified and {impact.past_qualified === 1 ? 'stays' : 'stay'} where{' '}
+                    {impact.past_qualified === 1 ? 'it is' : 'they are'}.
+                  </>
+                )}
+                {impact.rules_added.criteria > 0 && impact.criteria_before > 0 ? (
+                  <>
+                    {' '}
+                    Adding {impact.rules_added.criteria}{' '}
+                    {impact.rules_added.criteria === 1 ? 'criterion' : 'criteria'} changes every
+                    score (it is criteria met out of {impact.criteria_after}, not out of{' '}
+                    {impact.criteria_before}).
+                  </>
+                ) : impact.criteria_before > 0 && impact.criteria_after !== impact.criteria_before ? (
+                  <>
+                    {' '}
+                    Changing the criteria changes every score (it is criteria met out of{' '}
+                    {impact.criteria_after}, not out of {impact.criteria_before}).
+                  </>
+                ) : null}
+                {impact.rules_added.exclusions > 0 && (
+                  <>
+                    {' '}
+                    Adding {impact.rules_added.exclusions}{' '}
+                    {impact.rules_added.exclusions === 1 ? 'exclusion' : 'exclusions'}.
+                  </>
+                )}
+                {impact.estimate.runs > 0 &&
+                  impact.estimate.input_tokens !== null &&
+                  impact.estimate.output_tokens !== null && (
+                    <>
+                      {' '}
+                      Requalifying all of them uses about{' '}
+                      <strong>
+                        {impact.estimate.input_tokens.toLocaleString()} input and{' '}
+                        {impact.estimate.output_tokens.toLocaleString()} output tokens
+                      </strong>
+                      {impact.estimate.cost_usd !== null
+                        ? ' (about ' + formatUsd(impact.estimate.cost_usd) + ')'
+                        : ''}
+                      .
+                    </>
+                  )}
+              </p>
+            ) : null}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy === 'publish'}
+                onClick={() => setPublishOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly || impactLoading || !!impactError || busy === 'publish'}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => void publish()}
+              >
+                {busy === 'publish' ? (
+                  <Spinner text="Publishing…" />
+                ) : (
+                  <>Publish version {nextVersion}</>
+                )}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {oldVersion && (
         <Modal
           title={'Training version ' + oldVersion.version}
@@ -970,6 +1234,19 @@ export default function Training({
           <div className="source-preview">
             <h3>{oldVersion.snapshot.project.name}</h3>
             <p>{oldVersion.snapshot.rubric.summary}</p>
+            {!!oldVersion.added_rules?.length && (
+              <>
+                <h4>Rules added from suggestions</h4>
+                <ul>
+                  {oldVersion.added_rules.map((rule) => (
+                    <li key={rule.suggestion_id}>
+                      <strong>{rule.kind === 'EXCLUSION' ? 'Exclusion' : 'Criterion'}:</strong>{' '}
+                      {rule.rule_text}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <h4>Positive criteria</h4>
             <ul>
               {oldVersion.snapshot.rubric.criteria.map((c) => (

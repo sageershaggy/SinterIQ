@@ -6,6 +6,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronLeft,
+  CircleAlert,
   CircleCheck,
   CircleSlash,
   CircleStop,
@@ -119,7 +120,7 @@ import {
   type HandoffOrigin,
 } from './GiveToSales';
 import { LeadSales } from './LeadSales';
-import type { Stage } from '../shared/stages';
+import { stageLabel, type Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -2134,6 +2135,26 @@ function LeadDetail({
         ) : (
           <>
             <ArchivedNotice lead={lead} />
+            {lead.result_changed_after_retraining && (
+              <div className="inline-notice" role="status">
+                <CircleAlert size={18} />
+                <span>
+                  <strong>Result changed after retraining.</strong> The latest check returned{' '}
+                  {label(lead.status)}, while this company stays at{' '}
+                  {stageLabel(lead.stage || 'NEW')}. Review the new result to resolve.
+                </span>
+                {!isSales && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setTab('reasoning')}
+                  >
+                    Review result
+                    <ArrowRight size={15} />
+                  </button>
+                )}
+              </div>
+            )}
             {lead.legacy_json && <PreviousResearch lead={lead} projectName={project.name} />}
             <>
               <div className="result-tabs" role="tablist" aria-label="Lead details">

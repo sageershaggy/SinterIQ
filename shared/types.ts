@@ -281,6 +281,8 @@ export interface Lead {
   next_step: NextStep;
   stale: boolean;
   reviewed: boolean;
+  /** True when a post-Qualified company's latest run after retraining differs from its Qualified-time decision. */
+  result_changed_after_retraining?: boolean;
   /** The services the latest result rates GOOD or POSSIBLE; superseded with it when stale. */
   service_fit?: LeadServiceFit;
   /** The chosen or fixed brand id (NULL until chosen or first email). */

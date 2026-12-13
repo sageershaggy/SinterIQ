@@ -81,6 +81,45 @@ export interface RuleSuggestionsResponse {
   items: RuleSuggestionItem[];
 }
 
+export interface SkippedRuleSuggestion {
+  id: number;
+  kind: SuggestionKind;
+  rule_text: string;
+  reason: string;
+}
+
+export interface ApproveSuggestionsResponse {
+  project: import('./types').Project;
+  approved: number;
+  skipped: SkippedRuleSuggestion[];
+}
+
+export interface TrainingImpactEstimate {
+  runs: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+}
+
+export interface TrainingImpact {
+  will_become_out_of_date: number;
+  already_out_of_date: number;
+  past_qualified: number;
+  rules_added: {
+    criteria: number;
+    exclusions: number;
+  };
+  criteria_before: number;
+  criteria_after: number;
+  estimate: TrainingImpactEstimate;
+}
+
+export interface TrainingVersionAddedRule {
+  suggestion_id: number;
+  kind: SuggestionKind;
+  rule_text: string;
+}
+
 export function normalizeRuleText(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }

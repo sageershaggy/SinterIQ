@@ -86,7 +86,12 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
-import { installRuleSuggestions } from './rule-suggestions';
+import {
+  installRuleSuggestions,
+  recordVersionRules,
+  versionRulesByVersion,
+  versionRulesForVersion,
+} from './rule-suggestions';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
@@ -103,6 +108,8 @@ import {
   markNotAFit,
   markQualified,
   qualifiesForStage,
+  retrainingChangedByLead,
+  retrainingChangedForLead,
   stageSql,
 } from './stages';
 import { countSalesNew, installSales } from './sales';
@@ -283,6 +290,7 @@ function serializeLeadBase(
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
   latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead & { stage: Stage } {
   const stale = Boolean(
     row.latest_run_id &&
@@ -299,6 +307,7 @@ function serializeLeadBase(
     stage,
     reviewed: Boolean(row.reviewed),
     stale,
+    result_changed_after_retraining: Boolean(resultChangedAfterRetraining),
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
     service_fit,
@@ -338,6 +347,7 @@ function serializeLead(
   qualifyThreshold?: number,
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
   latestIntake?: LeadIntakeSummary | null,
+  resultChangedAfterRetraining?: boolean,
 ): Lead {
   const base = serializeLeadBase(
     row,
@@ -346,6 +356,7 @@ function serializeLead(
     qualifyThreshold,
     brandContext,
     latestIntake,
+    resultChangedAfterRetraining,
   );
   return redactContact(base, base.stage);
 }
@@ -463,6 +474,8 @@ function getInternalLead(db: DB, project: Project, id: number): Lead {
     listActiveBrands(db),
     getQualifyThreshold(db),
     brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 function getLead(db: DB, project: Project, id: number) {
@@ -473,6 +486,8 @@ function getLead(db: DB, project: Project, id: number) {
     listActiveBrands(db),
     getQualifyThreshold(db),
     brandContextForLead(db, raw),
+    undefined,
+    retrainingChangedForLead(db, project.id, raw),
   );
 }
 
@@ -747,7 +762,11 @@ export function createApp(options: {
   installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
-  installRuleSuggestions(app, { db, getProject });
+  installRuleSuggestions(app, {
+    db,
+    getProject,
+    getAiModel: () => getAiConfig(db, secrets).model,
+  });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),
@@ -1242,14 +1261,26 @@ export function createApp(options: {
   });
   app.get('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json({
-      project,
-      sources: getSources(db, project.id),
-      versions: db
+    const rulesByVersion = versionRulesByVersion(db, project.id);
+    const versions = (
+      db
         .prepare(
           'SELECT version,revision,created_at,created_by FROM training_versions WHERE project_id=? ORDER BY version DESC',
         )
-        .all(project.id),
+        .all(project.id) as Array<{
+        version: number;
+        revision: number;
+        created_at: string;
+        created_by: string;
+      }>
+    ).map((row) => ({
+      ...row,
+      added_rules: rulesByVersion.get(row.version) ?? [],
+    }));
+    res.json({
+      project,
+      sources: getSources(db, project.id),
+      versions,
     });
   });
   app.get('/api/projects/:projectId/usage', (req, res) => {
@@ -1513,6 +1544,7 @@ export function createApp(options: {
   });
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
     assertRevision(project.revision, req.body.revision);
     const rubric = rubricSchema.parse(req.body.rubric);
     db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
@@ -1579,6 +1611,7 @@ export function createApp(options: {
   });
   app.post('/api/projects/:projectId/training/publish', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access is required.');
     assertRevision(project.revision, req.body.revision);
     const snapshot = trainingSnapshot(db, project);
     rubricSchema.parse(snapshot.rubric);
@@ -1608,6 +1641,7 @@ export function createApp(options: {
       db.prepare(
         'UPDATE projects SET active_version=?,trained_revision=?,updated_at=? WHERE id=?',
       ).run(version, project.revision, now(), project.id);
+      recordVersionRules(db, project.id, version, project.revision);
       db.prepare(
         'UPDATE lead_feedback SET applied_version=? WHERE project_id=? AND applied_version IS NULL',
       ).run(version, project.id);
@@ -1629,7 +1663,11 @@ export function createApp(options: {
       .get(project.id, positiveId(req.params.version)) as Record<string, unknown> | undefined;
     if (!row) throw new HttpError(404, 'Training version not found.');
     const { snapshot_json, ...rest } = row;
-    res.json({ ...rest, snapshot: JSON.parse(String(snapshot_json)) });
+    res.json({
+      ...rest,
+      snapshot: JSON.parse(String(snapshot_json)),
+      added_rules: versionRulesForVersion(db, project.id, Number(rest.version)),
+    });
   });
 
   app.get('/api/projects/:projectId/leads', (req, res) => {
@@ -1674,6 +1712,7 @@ export function createApp(options: {
       project.id,
       rows.map((row) => row.id),
     );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
       leads: rows.map((row) =>
         serializeLead(
@@ -1683,6 +1722,7 @@ export function createApp(options: {
           qualifyThreshold,
           brandContexts.get(row.id),
           latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
         ),
       ),
       total: count,
@@ -3136,9 +3176,18 @@ export function createApp(options: {
       project.id,
       rows.map((row) => row.id),
     );
+    const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
       leads: rows.map((row) =>
-        serializeLead(row, project, undefined, undefined, undefined, latestIntakes.get(row.id) ?? null),
+        serializeLead(
+          row,
+          project,
+          undefined,
+          undefined,
+          undefined,
+          latestIntakes.get(row.id) ?? null,
+          retrainingChanged.has(row.id),
+        ),
       ),
       count,
       total: count,
