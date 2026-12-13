@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Legacy migration test fixture merged into phase-2** at 37e0d21. Sandbox Jenkins build 14 failed at Verify on test 704. Reproduced with the handbook absent. The test now creates its historical source marker if absent, keeping all assertions intact. Lint, build and all 1018 tests passed without the handbook.
+
 - **Sandbox release checks merged** at 6b4dc7b. The previous workflow only confirmed a queued Jenkins job. Build 11 remained live after the cdb39b4 deployment request and retry. The sandbox-only workflow now waits for the exact commit and database health. Four simulated checks passed. Both phase and sandbox runs passed 1018.
 
 - **Project archive and updated guide books merged into sandbox** at cfb0e15. Combined phase checks passed all 1018 tests. Sandbox docs/guides is the testing reference, including the interim pointer, four phase guides and the partial Phase 4 checks. Build 11 is the verified screenshot baseline. Verify the newer mobile layout and IMT health response after deploy. Existing projects were left active.
