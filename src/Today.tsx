@@ -1,3 +1,4 @@
+import { AuditWeek } from './Audits';
 import { ScorecardTodayLine } from './Scorecard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
@@ -429,6 +430,7 @@ export default function Today({
       </div>
 
       <ScorecardTodayLine projectId={project.id} />
+      <AuditWeek />
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (

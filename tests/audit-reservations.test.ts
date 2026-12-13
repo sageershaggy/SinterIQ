@@ -40,21 +40,10 @@ interface DisposableFixture {
   close: () => void;
 }
 
-function createFixture(options?: { createLeadVideosTable?: boolean }): DisposableFixture {
+function createFixture(): DisposableFixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-audits-'));
   const { db } = openDatabase(dir);
   const stamp = '2026-12-01T00:00:00.000Z';
-
-  if (options?.createLeadVideosTable) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS lead_videos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        project_id INTEGER NOT NULL REFERENCES projects(id),
-        lead_id INTEGER NOT NULL REFERENCES leads(id),
-        url TEXT NOT NULL DEFAULT ''
-      );
-    `);
-  }
 
   installAuditSchema(db);
 
@@ -198,7 +187,7 @@ test('installAuditSchema is idempotent, avoids rebuilt-table FKs, does not seed 
     assert.equal(fkTables.has('leads'), true);
     assert.equal(fkTables.has('email_messages'), true);
     assert.equal(fkTables.has('accounts'), true);
-    assert.equal(fkTables.has('lead_videos'), false);
+    assert.ok(fks.some(fk => fk.table === 'lead_videos' && fk.from === 'video_id'));
 
     // No pending audit settings defaults are written by schema install.
     const seededSettings = fixture.db
@@ -213,18 +202,7 @@ test('installAuditSchema is idempotent, avoids rebuilt-table FKs, does not seed 
     fixture.close();
   }
 
-  // When lead_videos exists beforehand (Phase 4.2), installAuditSchema adds the FK to lead_videos.
-  const withVideos = createFixture({ createLeadVideosTable: true });
-  try {
-    const fks = withVideos.db.prepare("PRAGMA foreign_key_list('lead_audits')").all() as Array<{
-      table: string;
-      from: string;
-    }>;
-    assert.ok(fks.some((fk) => fk.table === 'lead_videos' && fk.from === 'video_id'));
-    assert.deepEqual(withVideos.db.pragma('foreign_key_check'), []);
-  } finally {
-    withVideos.close();
-  }
+
 });
 
 test('cap enforcement across projects, Monday rollover, cap=0 switched off, and input validation', () => {
@@ -421,6 +399,8 @@ test('reservation lifecycle: finishAudit links scoped email message without stag
     const t0 = Date.parse('2026-12-09T10:00:00.000Z');
     const t1 = Date.parse('2026-12-09T10:01:00.000Z');
 
+    fixture.db.prepare(`INSERT INTO lead_videos(id,project_id,lead_id,created_by,created_at,updated_at)
+      VALUES(77,?,?,'Audit Tester',?,?)`).run(fixture.project1Id,lead1,new Date(t0).toISOString(),new Date(t0).toISOString())
     const reserved1 = reserveAudit(fixture.db, {
       projectId: fixture.project1Id,
       leadId: lead1,

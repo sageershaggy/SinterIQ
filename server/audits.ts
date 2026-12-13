@@ -208,13 +208,6 @@ function validateIsoTimestamp(value: unknown, label: string): string {
   return new Date(parsed).toISOString();
 }
 
-function hasLeadVideosTable(db: DB): boolean {
-  return Boolean(
-    db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lead_videos'")
-      .get(),
-  );
-}
 
 function countAuditUsage(db: DB, week: string, cutoffIso: string): number {
   const row = db
@@ -470,7 +463,7 @@ export function reserveAudit(db: DB, input: ReserveAuditInput): ReserveAuditResu
       throw new HttpError(404, 'Company not found.');
     }
 
-    if (videoId !== null && hasLeadVideosTable(db)) {
+    if (videoId !== null) {
       const video = db
         .prepare('SELECT id FROM lead_videos WHERE id = ? AND project_id = ? AND lead_id = ?')
         .get(videoId, projectId, leadId);

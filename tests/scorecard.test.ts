@@ -1262,3 +1262,48 @@ test('16. UI render: null rate shows dash, met target shows tick, high bounce sh
   assert.equal(scorecardQueryUrl(7, 'brand'), '/projects/7/scorecard?weeks=6&by=brand');
   assert.equal(scorecardQueryUrl(7, 'channel'), '/projects/7/scorecard?weeks=6&by=channel');
 });
+test('Audit records enforce workspace capacity, project visibility and stage progression', async () => {
+ const fx = await createFixture()
+ const {db,admin,sales,bda,projectId:p,otherProjectId:q}=fx
+ try {
+ const make = (project:number,stage='REPLIED')=>{
+ const lead=insertLead(db,project)
+ insertStageEvent(db,project,lead,stage,new Date().toISOString())
+ return '/projects/'+project+'/leads/'+lead+'/audit'
+ }
+ const path=make(p)
+ const other=make(q)
+ const settings='/settings/audits'
+ const save=(weekly_cap:number,stage_enabled=true)=>admin('put',settings,{weekly_cap,stage_enabled})
+ await save(101).expect(400)
+ await save(0).expect(200)
+ await admin('post',path,{}).expect(409)
+ await save(10).expect(200)
+ for(const member of [bda,sales]){
+ await member.call('put',settings,{weekly_cap:99,stage_enabled:true}).expect(403)
+ await member.call('post',other,{}).expect(404)
+ await member.call('post',path+'/void',{}).expect(403)
+ }
+ await sales.call('post',make(p,'QUALIFIED'),{}).expect(409)
+ await sales.call('post',path,{note:'Private audit detail'}).expect(201)
+ await bda.call('post',path,{}).expect(200)
+ const id=Number(path.split('/')[4])
+ const stage=()=>db.prepare('SELECT to_status,created_by FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1').get(p,id)
+ assert.deepEqual(stage(),{to_status:'AUDIT_SENT',created_by:'IMT'})
+ await admin('post',path+'/void',{}).expect(200)
+ assert.deepEqual(stage(),{to_status:'AUDIT_SENT',created_by:'IMT'})
+ await bda.call('post',path,{}).expect(201)
+ await admin('post',other,{}).expect(201)
+ const summary=await sales.call('get','/audits/week').expect(200)
+ assert.equal(summary.body.used,2)
+ assert.equal(summary.body.items.length,1)
+ await admin('get','/audits/week?week=2026-12-09').expect(400)
+ await save(12,false).expect(200)
+ const paths=Array.from({length:12},()=>make(p))
+ const results=await Promise.all(paths.map(url=>sales.call('post',url,{})))
+ assert.equal(results.filter(r=>r.status===201).length,10)
+ assert.equal(results.filter(r=>r.status===409).length,2)
+ assert.equal((await admin('get','/audits/week')).body.used,12)
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE detail LIKE '%Private audit detail%'").pluck().get(),0)
+ } finally {cleanup(fx.dir,db)}
+})

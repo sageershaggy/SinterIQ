@@ -8,6 +8,7 @@ import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
+import { installAudits } from './audit-routes';
 import { installAuth, adminOnly } from './auth';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -733,6 +734,7 @@ export function createApp(options: {
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
+  installAudits(app, db, canReach);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -3597,6 +3599,7 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        db.prepare('DELETE FROM lead_audits WHERE lead_id=? AND project_id=?').run(lead.id,project.id);
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,

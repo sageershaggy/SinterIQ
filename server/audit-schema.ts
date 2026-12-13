@@ -1,26 +1,6 @@
 import type { DB } from './database';
 
-/**
- * Installs the additive `lead_audits` schema for Phase 4 task 4.3.
- *
- * - Attaches `REFERENCES lead_videos(id)` on `video_id` when `lead_videos` (task 4.2) is already
- *   installed; falls back to plain `INTEGER` while 4.2 is not yet wired so `foreign_keys = ON`
- *   and `PRAGMA foreign_key_check` remain clean in standalone databases.
- * - Never adds a FOREIGN KEY to rebuilt tables (`call_logs`, `funnel_enrollments`, `signals`,
- *   `signal_queries`).
- * - Seeds no workspace settings rows (cap, time zone and stage toggle remain caller-supplied
- *   until D11 and audit settings are finalised).
- */
 export function installAuditSchema(db: DB): void {
-  const hasLeadVideos = Boolean(
-    db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lead_videos'")
-      .get(),
-  );
-  const videoIdColumn = hasLeadVideos
-    ? 'video_id INTEGER REFERENCES lead_videos(id)'
-    : 'video_id INTEGER';
-
   db.exec(`
     CREATE TABLE IF NOT EXISTS lead_audits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -28,7 +8,7 @@ export function installAuditSchema(db: DB): void {
       lead_id INTEGER NOT NULL REFERENCES leads(id),
       channel TEXT NOT NULL CHECK(channel IN ('VIDEO_EMAIL','MANUAL')),
       status TEXT NOT NULL CHECK(status IN ('RESERVED','SENT')),
-      ${videoIdColumn},
+      video_id INTEGER REFERENCES lead_videos(id),
       message_id INTEGER REFERENCES email_messages(id),
       note TEXT NOT NULL DEFAULT '',
       sent_by_id INTEGER NOT NULL REFERENCES accounts(id),
