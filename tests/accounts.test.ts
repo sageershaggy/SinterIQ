@@ -595,7 +595,7 @@ test('copy link returns a working link once and is audited without it', async ()
     assert.equal(sent.body.emailed, true);
     assert.equal(f.mail.length, 1);
     assert.equal(f.mail[0].to, 'copy@zengineering.in');
-    assert.equal(f.mail[0].subject, 'Reset your Innovista password');
+    assert.equal(f.mail[0].subject, 'Reset your IMT password');
   } finally {
     f.dispose();
   }

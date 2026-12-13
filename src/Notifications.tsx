@@ -14,24 +14,26 @@ import {
 } from 'lucide-react';
 import type { NotificationFeed, NotificationItem } from '../shared/notifications';
 import { api, date, json } from './api';
-import { leadLink, type LeadTab } from './navigation';
+import { leadLink, type LeadSection, type LeadTab } from './navigation';
 import { Alert } from './ui';
 import { useViewAs } from './ViewAs';
 import './Notifications.css';
 
 /** Where a lead notification opens. */
-const leadTab = (kind: string): LeadTab =>
+const leadTarget = (kind: string): { tab: LeadTab; section?: LeadSection } =>
   kind === 'qualification'
-    ? 'reasoning'
+    ? { tab: 'qualification', section: 'reasoning' }
     : kind === 'assignment' || kind === 'call'
-      ? 'calls'
+      ? { tab: 'outreach', section: 'calls' }
       : kind === 'email' || kind === 'outcome'
-        ? 'email'
-        : 'overview';
+        ? { tab: 'outreach', section: 'email' }
+        : { tab: 'profile' };
 /** Project updates open the screen they are about. */
 function href(item: NotificationItem) {
-  if (item.scope === 'lead' && item.lead_id)
-    return leadLink(item.project_id, item.lead_id, leadTab(item.kind));
+  if (item.scope === 'lead' && item.lead_id) {
+    const target = leadTarget(item.kind);
+    return leadLink(item.project_id, item.lead_id, target.tab, false, target.section);
+  }
   const view = item.kind.startsWith('training')
     ? 'training'
     : item.kind === 'leads_imported' || item.kind === 'qualification_job'

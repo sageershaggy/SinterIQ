@@ -297,7 +297,7 @@ people, using today's single mailbox.
 | 3.2 | The public campaign form, with rate limits, spam check and consent |
 | 3.3 | "They came to us" priority in the queues |
 | 3.4 | The company page tabs: Outreach, Qualification, Activity, around the DNA tab from 1.14 |
-| 3.5 | Scheduled DNA refresh and "What changed" |
+| 3.5 | Scheduled DNA refresh and "What changed". Owner decision, 13 Dec 2026. Scheduled refresh starts disabled. The initial limits are 25 refreshes per day and 2,000,000 tokens per month, from 22:00 to 06:00 Dubai time. For a material change, suggest requalification to the owner. Only an explicit click by an authorised person may start a new check. Never queue or run automatic requalification. |
 | 3.6 | The weekly scorecard, by lane, brand and channel |
 | 3.7 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-3/task-07-guide-book.md`) |
 

@@ -1,5 +1,6 @@
 import { useEffect, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
+  Archive,
   ArrowRight,
   BookOpen,
   Briefcase,
@@ -817,7 +818,7 @@ export default function App({
                       effectiveUser.role === 'admin' && !readOnly ? (
                         <button className="button primary" onClick={() => setNewProject(true)}>
                           <Plus size={16} />
-                          New project
+                          Create your first project
                         </button>
                       ) : undefined
                     }
@@ -1108,6 +1109,7 @@ export default function App({
                     user={effectiveUser}
                     detailId={route.leadId}
                     detailTab={route.tab}
+                    detailSection={route.section}
                     initialQuery={route.query}
                     queue={view === 'review'}
                     onChange={reload}
@@ -1133,6 +1135,7 @@ export default function App({
                   query={route.query}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
+                  onProjectsChanged={reload}
                   onWaitingCount={setWaitingCount}
                 />
               )}
@@ -1188,6 +1191,24 @@ export default function App({
         <ProjectForm
           project={editProject ? project : undefined}
           canEditWebsiteOpportunity={effectiveUser.role === 'admin'}
+          onArchive={
+            editProject && project && effectiveUser.role === 'admin' && !project.archived_at
+              ? (archived) => {
+                  const id = archived.id;
+                  setEditProject(false);
+                  setProjects((prev) => prev.filter((item) => item.id !== id));
+                  if (selected === id) {
+                    setSelected(null);
+                    writeStoredProjectId(user.id, null);
+                    window.location.hash = 'projects';
+                  }
+                  reload();
+                  setNotice(
+                    archived.name + ' was archived. You can restore it from Settings.',
+                  );
+                }
+              : undefined
+          }
           onDelete={
             editProject && project && effectiveUser.role === 'admin'
               ? () => setDeleting(project)
@@ -1284,17 +1305,36 @@ function ProjectForm({
   canEditWebsiteOpportunity,
   onClose,
   onSaved,
+  onArchive,
   onDelete,
 }: {
   project?: Project;
   canEditWebsiteOpportunity: boolean;
   onClose: () => void;
   onSaved: (project: Project) => void;
+  /** Administrators only: archives the project so it is hidden and read-only. */
+  onArchive?: (project: Project) => void;
   /** Administrators only: opens the deletion dialog (src/DeleteProject.tsx). */
   onDelete?: () => void;
 }) {
   const [busy, setBusy] = useState(false),
+    [archiving, setArchiving] = useState(false),
     [error, setError] = useState('');
+  async function archiveProject() {
+    if (!project || !onArchive || busy || archiving) return;
+    setArchiving(true);
+    setError('');
+    try {
+      const archived = await api<Project>('/projects/' + project.id + '/archive', {
+        method: 'POST',
+        body: json({}),
+      });
+      onArchive(archived);
+    } catch (e) {
+      setError((e as Error).message);
+      setArchiving(false);
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const { weak_site_opportunity, ...data } = Object.fromEntries(new FormData(e.currentTarget));
@@ -1376,6 +1416,29 @@ function ProjectForm({
             {busy ? <Spinner /> : project ? 'Save project' : 'Create project'}
           </button>
         </div>
+        {onArchive && (
+          <div className="project-archive-zone">
+            <div>
+              <strong>Archive project</strong>
+              <p>It is hidden from lists and becomes read-only. You can restore it at any time.</p>
+            </div>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy || archiving}
+              onClick={() => void archiveProject()}
+            >
+              {archiving ? (
+                <Spinner text="Archiving…" />
+              ) : (
+                <>
+                  <Archive size={15} aria-hidden="true" />
+                  Archive project
+                </>
+              )}
+            </button>
+          </div>
+        )}
         {onDelete && (
           <div className="project-danger-zone">
             <div>
@@ -1405,6 +1468,8 @@ const activityLabels: Record<string, string> = {
   'source.capture_pending': 'Website capture queued',
   'project.created': 'Project created',
   'project.updated': 'Project settings changed',
+  'project.archived': 'Project archived',
+  'project.restored': 'Project restored',
   'lead.created': 'Lead added',
   'lead.updated': 'Lead edited',
   'lead.qualified': 'Lead analyzed',

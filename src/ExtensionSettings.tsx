@@ -36,7 +36,7 @@ export function ExtensionSettings({ title = 'Chrome extension' }: { title?: stri
         <Spinner text="Checking Chrome" />
       ) : installed ? (
         <p className="muted">
-          Installed. Open a public job post, then choose Send to Innovista from the Chrome toolbar.
+          Installed. Open a public job post, then choose Send to IMT from the Chrome toolbar.
         </p>
       ) : (
         <>

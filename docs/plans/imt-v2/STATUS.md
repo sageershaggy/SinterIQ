@@ -7,6 +7,28 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Docker verification test fix merged into sandbox** at cf5718e. The complete suite passed 1018 with and without the historic handbook. This release includes project archive controls, mobile guide layout and nine screenshots. Confirm the live build at /api/health and use docs/guides/README.md as the test index.
+
+- **Legacy migration test fixture merged into phase-2** at 37e0d21. Sandbox Jenkins build 14 failed at Verify on test 704. Reproduced with the handbook absent. The test now creates its historical source marker if absent, keeping all assertions intact. Lint, build and all 1018 tests passed without the handbook.
+
+- **Sandbox release checks merged** at 6b4dc7b. The previous workflow only confirmed a queued Jenkins job. Build 11 remained live after the cdb39b4 deployment request and retry. The sandbox-only workflow now waits for the exact commit and database health. Four simulated checks passed. Both phase and sandbox runs passed 1018.
+
+- **Project archive and updated guide books merged into sandbox** at cfb0e15. Combined phase checks passed all 1018 tests. Sandbox docs/guides is the testing reference, including the interim pointer, four phase guides and the partial Phase 4 checks. Build 11 is the verified screenshot baseline. Verify the newer mobile layout and IMT health response after deploy. Existing projects were left active.
+
+- **0.4, mobile guide fix and nine live screenshots merged into phase-2** at c92bdfb. Build 11 (573160e) verified on all three roles, guides and downloads available. Anonymous guide access returned 401. The Phase 5 mobile overflow was reproduced and fixed. All 32 local layout checks passed. Archive passed 1008 on task, guides passed 1006. See docs/guides/README.md. Live AI and email walkthroughs still require setup.
+
+- **Sandbox guide index and phase integration merged** at 16cb88b. Combined phase suite passed 1006 before the sandbox merge. See docs/guides/README.md for the build matrix and links. All four guide sets cover 198 items. Verify health and the three roles after deployment. Project archive remains on its own branch with 48 targeted tests passed.
+
+- **Guide books and authenticated guide page merged into phase-2** at f33c483. Phase 2 passed 996 after 3.5. Guide serving passed 944. Phase 3 and 5 guide drafts cover 42 and 13 items. Keep the full docs/guides folder, plans and notes on sandbox. Check the deployed build before live testing.
+
+- **3.5 merged into phase-2** at 80b68b4. Retained both revenue and refresh rules in AGENTS.md. 980 passed on task with Chrome checks plus focused owner-only regression. 1.15 passed 934 after merge. Include all tracked guides, plans and notes in sandbox.
+
+- **Phase 1 guides merged** at c0527aa. All 17 Phase 1 tasks merged. Reviewer walkthrough pending. 3.5 passed 980 and focused owner check, revenue passed 956 post-merge.
+
+- **Sandbox build 10** at 3c5a236. Both 1.17a suites passed 934. Health and all three sandbox accounts verified. View as is at top right for Manager only. 1.15 guides include five screenshots and pass 105/105 coverage. Live reviewer sign-off pending.
+- **In progress** 0.4, live verification of 3.7 and 5.4 and offline validation for 4.2 and 4.3. D11 and video defaults pending. 5.3 integrated with the new Profile link in b271e47. 3.5 is suggestion-only for requalification.
+- **Local CPU** Another Codex terminal is active. Keep test concurrency at 4, limit new full suites to one at a time, run our processes below normal priority on four of twelve processors while sharing this machine.
+
 - **5.3 merged into phase-2** at a2bc9de. 946 passed before merge, 3.4 passed 940 after merge. 3.5 server with company tabs passed 973. Revenue retest in progress.
 
 - **3.4 merged into phase-2** at 1562103. Reviewed 940 tests and three-role Chrome checks. Retesting after merge. Phase 1 and sandbox passed 934 each with the Docker fixture. Sandbox push 3c5a236.
@@ -127,9 +149,9 @@ read `REPORT.md`, review, then merge:
 | 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
 | 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
 | 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
-| 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
+| 1.15 Guide books (Phase 1) | merged, walkthrough pending | p1-t15 | 105 checks, 5 images, build 10 |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
-| 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
+| 0.4 Rename to IMT, archive Sintertechnik | merged into phase-2 | p0-t04 | Existing projects stay active until a Manager archives them. |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
 | 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
@@ -140,6 +162,11 @@ read `REPORT.md`, review, then merge:
 | 2.8 Inbox for owners | merged into phase-2 | p2-t08 | BDA sees own replies only |
 | 3.1 Campaigns | merged into phase-2 | p3-t01 | |
 | 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
+| 3.4 Company tabs | merged into phase-2 | p3-t04 | 940 passed before and after merge |
+| 3.5 Scheduled DNA refresh | merged into phase-2 | p3-t05 | 980 passed before merge. Disabled until enabled, manual requalification only. |
+| 3.7 Guides | merged into phase-2 | p3-t07 | 42 acceptance items, 4 live screenshots. Reviewer sign-off pending. |
+| 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
+| 5.4 Guides | merged into phase-2 | p5-t04 | 13 acceptance items, 5 live screenshots. Reviewer sign-off pending. |
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |

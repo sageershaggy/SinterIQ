@@ -87,16 +87,20 @@ test('preserved company research is project-scoped and supports AI context witho
       }),
       '2026-01-01',
     );
+    const otherProject = (await f.post('/projects', { name: 'Other Project' })).body;
+    f.db
+      .prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)')
+      .run('starter_project_id', String(otherProject.id));
     const detail = await f.agent.get('/api/projects/' + project.id + '/leads/' + id);
     assert.equal(detail.body.preserved_records.length, 2);
     assert.equal(detail.body.preserved_records[0].data.email, 'private-contact@example.com');
-    assert.equal((await f.agent.get('/api/projects/1/leads/' + id)).status, 404);
+    assert.equal((await f.agent.get('/api/projects/' + otherProject.id + '/leads/' + id)).status, 404);
     const summary = (await f.agent.get('/api/projects/' + project.id)).body.project;
     assert.equal(summary.is_starter, false);
     assert.equal(summary.preserved_lead_count, 1);
     assert.equal(summary.preserved_contact_count, 1);
     assert.equal(summary.preserved_activity_count, 1);
-    const other = (await f.agent.get('/api/projects/1')).body.project;
+    const other = (await f.agent.get('/api/projects/' + otherProject.id)).body.project;
     assert.equal(other.is_starter, true);
     assert.equal(other.preserved_contact_count, 0);
     const activity = (await f.agent.get('/api/projects/' + project.id + '/activity')).body;
@@ -104,7 +108,9 @@ test('preserved company research is project-scoped and supports AI context witho
       activity.some((row: { detail: string }) => row.detail.includes('Earlier research visit')),
     );
     assert.ok(
-      !(await f.agent.get('/api/projects/1/activity')).text.includes('Earlier research visit'),
+      !(await f.agent.get('/api/projects/' + otherProject.id + '/activity')).text.includes(
+        'Earlier research visit',
+      ),
     );
     const qualified = await f.post('/projects/' + project.id + '/leads/' + id + '/qualify', {});
     assert.equal(qualified.status, 200, JSON.stringify(qualified.body));
@@ -355,11 +361,15 @@ test('training is required; publishing makes a source snapshot; every rule is as
   const f = fixture();
   try {
     await f.setup();
-    const raw = await f.post('/projects/1/leads', {
+    const untrained = (await f.post('/projects', { name: 'Untrained Project' })).body;
+    const raw = await f.post('/projects/' + untrained.id + '/leads', {
       name: 'Untrained Lead',
       website: 'https://example.com',
     });
-    assert.equal((await f.post('/projects/1/leads/' + raw.body.id + '/qualify', {})).status, 409);
+    assert.equal(
+      (await f.post('/projects/' + untrained.id + '/leads/' + raw.body.id + '/qualify', {})).status,
+      409,
+    );
     const project = await readyProject(f);
     const created = await f.post('/projects/' + project.id + '/leads', {
       name: 'Apex Pumps',
@@ -457,30 +467,31 @@ test('project scope prevents cross-project reads, source downloads, updates, qua
       name: 'Scoped Lead',
     });
     const id = created.body.id;
+    const other = (await f.post('/projects', { name: 'Other Scoped Project' })).body;
     const source = (await f.agent.get('/api/projects/' + project.id)).body.sources[0];
-    assert.equal((await f.agent.get('/api/projects/1/leads/' + id)).status, 404);
+    assert.equal((await f.agent.get('/api/projects/' + other.id + '/leads/' + id)).status, 404);
     assert.equal(
-      (await f.put('/projects/1/leads/' + id, { revision: 1, name: 'Leak' })).status,
+      (await f.put('/projects/' + other.id + '/leads/' + id, { revision: 1, name: 'Leak' })).status,
       404,
     );
-    assert.equal((await f.post('/projects/1/leads/' + id + '/qualify', {})).status, 404);
-    assert.equal((await f.post('/projects/1/leads/' + id + '/review', {})).status, 404);
+    assert.equal((await f.post('/projects/' + other.id + '/leads/' + id + '/qualify', {})).status, 404);
+    assert.equal((await f.post('/projects/' + other.id + '/leads/' + id + '/review', {})).status, 404);
     assert.equal(
-      (await f.agent.get('/api/projects/1/sources/' + source.id + '/download')).status,
+      (await f.agent.get('/api/projects/' + other.id + '/sources/' + source.id + '/download')).status,
       404,
     );
     assert.equal(
       (
         await f.agent
-          .delete('/api/projects/1/sources/' + source.id)
+          .delete('/api/projects/' + other.id + '/sources/' + source.id)
           .set('X-Requested-With', 'Innovista')
           .set('X-CSRF-Token', f.csrf)
           .send({ revision: 1 })
       ).status,
       404,
     );
-    assert.equal((await f.agent.get('/api/projects/1/training/versions/1')).status, 404);
-    assert.equal((await f.agent.get('/api/projects/1/leads')).body.total, 0);
+    assert.equal((await f.agent.get('/api/projects/' + other.id + '/training/versions/1')).status, 404);
+    assert.equal((await f.agent.get('/api/projects/' + other.id + '/leads')).body.total, 0);
   } finally {
     f.dispose();
   }
@@ -591,9 +602,10 @@ test('import reports unusable rows, deduplicates within project, and export neut
   const f = fixture();
   try {
     await f.setup();
+    const project = (await f.post('/projects', { name: 'Import Project' })).body;
     const upload = (csv: string) =>
       f.agent
-        .post('/api/projects/1/leads/import')
+        .post('/api/projects/' + project.id + '/leads/import')
         .set('X-Requested-With', 'Innovista')
         .set('X-CSRF-Token', f.csrf)
         .attach('file', Buffer.from(csv), 'leads.csv');
@@ -603,11 +615,11 @@ test('import reports unusable rows, deduplicates within project, and export neut
     assert.equal(mixed.body.created, 1);
     assert.equal(mixed.body.invalid, 1);
     assert.equal(mixed.body.problems[0].row, 3);
-    assert.equal((await f.agent.get('/api/projects/1/leads')).body.total, 1);
+    assert.equal((await f.agent.get('/api/projects/' + project.id + '/leads')).body.total, 1);
     assert.equal(
       (
         await f.agent
-          .post('/api/projects/1/leads/delete')
+          .post('/api/projects/' + project.id + '/leads/delete')
           .set('X-Requested-With', 'Innovista')
           .set('X-CSRF-Token', f.csrf)
           .send({ ids: [mixed.body.created && 1] })
@@ -620,7 +632,7 @@ test('import reports unusable rows, deduplicates within project, and export neut
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.equal(result.body.created, 2);
     assert.equal(result.body.skipped, 1);
-    const exported = await f.agent.get('/api/projects/1/leads/export');
+    const exported = await f.agent.get('/api/projects/' + project.id + '/leads/export');
     assert.equal(exported.status, 200);
     assert.ok(exported.text.includes("'=SUM(A1)"));
     const other = await f.post('/projects', { name: 'Another Project' });
@@ -633,9 +645,11 @@ test('import reports unusable rows, deduplicates within project, and export neut
       ).status,
       201,
     );
-    assert.equal((await f.agent.get('/api/projects/1/leads?search=%25')).body.total, 0);
+    assert.equal((await f.agent.get('/api/projects/' + project.id + '/leads?search=%25')).body.total, 0);
     assert.equal(
-      (await f.agent.get('/api/projects/1/leads?search=%27%20OR%201%3D1--')).body.total,
+      (
+        await f.agent.get('/api/projects/' + project.id + '/leads?search=%27%20OR%201%3D1--')
+      ).body.total,
       0,
     );
   } finally {
@@ -646,15 +660,26 @@ test('training analysis is a proposal, not an implicit publication', async () =>
   const f = fixture();
   try {
     await f.setup();
-    const analyzed = await f.post('/projects/1/training/analyze', {
-      revision: 1,
+    const created = (await f.post('/projects', { name: 'Proposal Project' })).body;
+    const note = await f.post('/projects/' + created.id + '/sources', {
+      revision: created.revision,
+      title: 'Qualification guide',
+      content: 'Find industrial pump manufacturers with engineering teams. Exclude bearing makers.',
+    });
+    assert.equal(note.status, 201);
+    const afterSource = (await f.agent.get('/api/projects/' + created.id)).body.project;
+    const analyzed = await f.post('/projects/' + created.id + '/training/analyze', {
+      revision: afterSource.revision,
     });
     assert.equal(analyzed.status, 200);
     assert.deepEqual(analyzed.body.rubric, rubric);
-    const project = (await f.agent.get('/api/projects/1')).body.project;
+    const project = (await f.agent.get('/api/projects/' + created.id)).body.project;
     assert.equal(project.active_version, null);
     assert.notEqual(project.rubric.summary, rubric.summary);
-    assert.equal((await f.agent.get('/api/projects/1/training/analyses')).body.length, 1);
+    assert.equal(
+      (await f.agent.get('/api/projects/' + created.id + '/training/analyses')).body.length,
+      1,
+    );
   } finally {
     f.dispose();
   }
@@ -807,6 +832,7 @@ test('admin settings encrypt keys, never expose plaintext, block key forwarding 
       ).status,
       400,
     );
+    const assignedProject = (await f.post('/projects', { name: 'Assigned Project' })).body;
     const account = await f.post('/users', {
       name: 'Admin Impersonator',
       username: 'researcher-admin',
@@ -815,7 +841,11 @@ test('admin settings encrypt keys, never expose plaintext, block key forwarding 
     });
     assert.equal(account.status, 201);
     assert.equal(
-      (await f.put('/users/' + account.body.id + '/projects', { project_ids: [1] })).status,
+      (
+        await f.put('/users/' + account.body.id + '/projects', {
+          project_ids: [assignedProject.id],
+        })
+      ).status,
       200,
     );
     const researcher = request.agent(f.app);
@@ -840,13 +870,14 @@ test('admin settings encrypt keys, never expose plaintext, block key forwarding 
     assert.equal(forbidden.status, 403);
     assert.equal((await researcher.get('/api/projects')).body.length, 1);
     const created = await researcher
-      .post('/api/projects/1/leads')
+      .post('/api/projects/' + assignedProject.id + '/leads')
       .set('X-Requested-With', 'Innovista')
       .set('X-CSRF-Token', login.body.csrf_token)
       .set('X-User-Name', 'Forged User')
       .send({ name: 'Audit Identity' });
     assert.equal(created.status, 201);
-    const event = (await researcher.get('/api/projects/1/activity')).body[0];
+    const event = (await researcher.get('/api/projects/' + assignedProject.id + '/activity'))
+      .body[0];
     assert.equal(event.actor, 'Admin Impersonator');
     await f.agent
       .patch('/api/users/' + account.body.id)
@@ -907,12 +938,13 @@ test('source uploads reject binary/mislabeled files and preserve original text d
   const f = fixture();
   try {
     await f.setup();
+    const project = (await f.post('/projects', { name: 'Upload Project' })).body;
     const upload = (name: string, content: Buffer) =>
       f.agent
-        .post('/api/projects/1/sources/upload')
+        .post('/api/projects/' + project.id + '/sources/upload')
         .set('X-Requested-With', 'Innovista')
         .set('X-CSRF-Token', f.csrf)
-        .field('revision', '1')
+        .field('revision', String(project.revision))
         .attach('file', content, name);
     assert.equal((await upload('fake.pdf', Buffer.from('not pdf'))).status, 400);
     assert.equal((await upload('fake.docx', Buffer.from('not zip'))).status, 400);
@@ -923,7 +955,7 @@ test('source uploads reject binary/mislabeled files and preserve original text d
     const response = await upload('brief.md', Buffer.from(content));
     assert.equal(response.status, 201, JSON.stringify(response.body));
     const downloaded = await f.agent.get(
-      '/api/projects/1/sources/' + response.body.id + '/download',
+      '/api/projects/' + project.id + '/sources/' + response.body.id + '/download',
     );
     assert.equal(downloaded.status, 200);
     assert.match(downloaded.headers['content-disposition'], /attachment/);
@@ -1113,6 +1145,8 @@ test('document extraction is bounded per researcher, so colleagues never block e
     });
     assert.equal(login.status, 200, JSON.stringify(login.body));
     // Separate projects, so only the extraction lock — not the project revision — can conflict.
+    const firstProject = await send(admin, '/projects', adminCsrf).send({ name: 'First Project' });
+    assert.equal(firstProject.status, 201, JSON.stringify(firstProject.body));
     const second = await send(admin, '/projects', adminCsrf).send({ name: 'Second Project' });
     assert.equal(second.status, 201, JSON.stringify(second.body));
     const assigned = await admin
@@ -1131,7 +1165,7 @@ test('document extraction is bounded per researcher, so colleagues never block e
         .field('revision', String(revision))
         .attach('file', Buffer.from('placeholder'), 'brief.docx')
         .then((response) => response);
-    const mine = attach(admin, adminCsrf, 1, 1);
+    const mine = attach(admin, adminCsrf, firstProject.body.id, firstProject.body.revision);
     await first;
     const theirs = attach(colleague, login.body.csrf_token, second.body.id, second.body.revision);
     // Resolves via `both` once the colleague's extraction overlaps, or via `theirs` if it was refused.
@@ -1881,8 +1915,9 @@ test('lead feedback becomes project training without rewriting the original resu
     assert.equal(version.body.snapshot.feedback[0].lead_name, 'Wrongly Qualified Ltd');
     assert.match(version.body.snapshot.feedback[0].notes, /no specification authority/);
     // Feedback from one project never reaches another.
-    assert.equal((await f.agent.get('/api/projects/1/feedback')).body.length, 0);
-    const foreign = await f.post('/projects/1/leads/' + created.body.id + '/feedback', {
+    const other = (await f.post('/projects', { name: 'Other Feedback Project' })).body;
+    assert.equal((await f.agent.get('/api/projects/' + other.id + '/feedback')).body.length, 0);
+    const foreign = await f.post('/projects/' + other.id + '/leads/' + created.body.id + '/feedback', {
       run_id: null,
       verdict: 'CORRECT',
       notes: 'Attempting to attach feedback across project boundaries.',
@@ -1963,7 +1998,10 @@ test('leads can be deleted individually and in bulk, taking their research with 
     assert.equal(left.body.total, 1);
     assert.equal(left.body.leads[0].id, keep.body.id);
     // A lead in another project can never be deleted through this one.
-    const foreign = await f.post('/projects/1/leads/delete', { ids: [keep.body.id] });
+    const other = (await f.post('/projects', { name: 'Other Delete Project' })).body;
+    const foreign = await f.post('/projects/' + other.id + '/leads/delete', {
+      ids: [keep.body.id],
+    });
     assert.equal(foreign.status, 404);
     assert.equal((await f.agent.get('/api' + base + '/leads')).body.total, 1);
   } finally {

@@ -17,8 +17,10 @@ import {
   missingProfilesForLead,
   scrubContactDetails,
   type CollectSourcesOptions,
+  type RobotsRequestFn,
 } from './dna-sources';
 import { HttpError, positiveId } from './validation';
+import { buildDna } from './company-dna';
 import {
   DNA_MAX_ANSWER_LEN,
   DNA_MAX_GUIDANCE_LEN,
@@ -835,6 +837,7 @@ export interface DnaRouteDeps {
   hasFakeAi?: boolean;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
+  robotsRequest?: RobotsRequestFn;
   findWebsite?: (project: Project, lead: Lead, actor: string, config: AiConfig) => Promise<void>;
   single: <T>(key: string, work: () => Promise<T>) => Promise<T>;
   limit: RequestHandler;
@@ -875,6 +878,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       const collectOpts: CollectSourcesOptions = {
         fetchWebsite: deps.fetchWebsite,
         fetchText: deps.fetchText,
+        robotsRequest: deps.robotsRequest,
         ...(deps.findWebsite
           ? {
               findWebsite: async (currentLead) => {
@@ -1112,7 +1116,10 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
   app.get('/api/projects/:projectId/leads/:leadId/dna', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    res.json(getLeadDna(db, project.id, lead.id));
+    res.json({
+      ...getLeadDna(db, project.id, lead.id),
+      ...buildDna(db, project, lead),
+    });
   });
 
   app.get('/api/projects/:projectId/leads/:leadId/dna/sources', (req, res) => {

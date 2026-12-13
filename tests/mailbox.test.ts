@@ -1217,7 +1217,7 @@ test('adopting the workspace mailbox copies sending everywhere, polls the first 
       );
     // Opening a database runs the adoption and writes its guard, so the state a real upgrade
     // starts from — legacy workspace rows, no project mailboxes — is rebuilt deliberately.
-    const owner = (db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
+    const owner = project('Primary project');
     const later = project('Second project');
     db.prepare("DELETE FROM meta WHERE key IN ('project_mailboxes_v1','mailboxes_v1')").run();
     db.prepare('DELETE FROM mailboxes').run();
@@ -1361,7 +1361,11 @@ test('mail received before the split is not ingested again when UID validity rol
       received = '2026-01-02T00:00:00.000Z';
     // The state a real upgrade starts from: one workspace mailbox, the project that has been
     // polling it, the reply it already ingested and the outcome that reply recorded.
-    const project = (db.prepare('SELECT min(id) id FROM projects').get() as { id: number }).id;
+    const project = Number(
+      db
+        .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+        .run('Pre-split project', stamp, stamp).lastInsertRowid,
+    );
     db.prepare(
       `INSERT INTO accounts (id,username,name,password_hash,role,active,created_at)
       VALUES (1,'presplit-admin','Pre-split Administrator','unusable-fixture-placeholder','admin',1,?)`,

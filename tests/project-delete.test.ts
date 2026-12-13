@@ -374,15 +374,13 @@ const countRows = (db: DB, table: string, column: string, id: number) =>
 test('an administrator deletes a project and every row it owned, and nothing else', async () => {
   const f = await fixture();
   try {
-    // Two projects of our own; the starter project the database opens with is the one deleted,
-    // so its meta marker is covered as well.
-    const starter = Number(
-      (
-        f.db.prepare("SELECT value FROM meta WHERE key='starter_project_id'").get() as {
-          value: string;
-        }
-      ).value,
-    );
+    // Two projects of our own; mark the first as starter_project_id so its meta cleanup is covered.
+    const starterProject = (await f.admin('post', '/projects', { name: 'Sintertechnik' }))
+      .body as Project;
+    const starter = starterProject.id;
+    f.db
+      .prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)')
+      .run('starter_project_id', String(starter));
     const kept = (await f.admin('post', '/projects', { name: 'Kept project' })).body as Project;
     const researcher = await f.admin('post', '/users', {
       name: 'Delete Researcher',

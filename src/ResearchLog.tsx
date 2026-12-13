@@ -349,11 +349,11 @@ export default function ResearchLog({
                       </div>
                       <a
                         className="icon-button log-open"
-                        href={leadLink(
-                          project.id,
-                          entry.lead_id,
-                          entry.kind === 'research' ? 'overview' : 'history',
-                        )}
+                        href={
+                          entry.kind === 'research'
+                            ? leadLink(project.id, entry.lead_id, 'profile')
+                            : leadLink(project.id, entry.lead_id, 'qualification', false, 'history')
+                        }
                         aria-label={'Open ' + entry.lead_name}
                         title={'Open ' + entry.lead_name}
                       >

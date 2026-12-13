@@ -1,5 +1,7 @@
 # Task 3.5: Scheduled DNA refresh and "What changed", with AI cost caps
 
+> Owner decision, 13 Dec 2026. Scheduled refresh starts disabled. The initial limits are 25 refreshes per day and 2,000,000 tokens per month, from 22:00 to 06:00 Dubai time. For a material change, suggest requalification to the owner. Only an explicit click by an authorised person may start a new check. Never queue or run automatic requalification. This supersedes the earlier automatic requalification design and tests below.
+
 **Phase:** 3 · **Depends on:** 3.4 (the Profile tab shows the result) · **Size:** L (4–5 days)
 **Implementer:** Claude (it spends AI money on a timer, so the caps are the task)
 **Plan:** [plan.md](../plan.md) §5 Phase 3 row 3.5; gap plan §2 ("weekly for scores of 80+, monthly

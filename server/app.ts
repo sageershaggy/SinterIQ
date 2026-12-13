@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
+import { installGuides } from './guides';
 import { salesGuard } from './roles';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
@@ -165,7 +166,8 @@ import {
 } from './lead-filters';
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
-import { pruneSupersededDnaSources } from './dna-sources';
+import { pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
+import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
 import {
   HttpError,
@@ -233,6 +235,8 @@ const serializeProject = (row: Record<string, unknown>) => {
     ...rest,
     is_starter: Boolean(rest.is_starter),
     weak_site_opportunity: Boolean(rest.weak_site_opportunity),
+    archived_at: (rest.archived_at as string | null) ?? null,
+    archived_by: String(rest.archived_by ?? ''),
     rubric: JSON.parse(String(rubric_json)),
   } as unknown as Project;
 };
@@ -509,6 +513,8 @@ export function createApp(options: {
   fetchJson?: FetchJson;
   fetchText?: FetchText;
   fetchPage?: FetchPage;
+  /** Optional publicRequest-compatible robots.txt transport seam for offline tests. */
+  robotsRequest?: RobotsRequestFn;
   discoverAtsBoards?: DiscoverAtsBoardsFn;
   googlePlacesSearch?: GooglePlacesSearchFn;
   tavilySearch?: TavilySearchFn;
@@ -532,8 +538,12 @@ export function createApp(options: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  /** Interval for the scheduled DNA refresh timer (defaults to 5 minutes). Tests shorten it. */
+  dnaRefreshIntervalMs?: number;
   /** Optional wall clock override used by the sales module so tests can fix "now". */
   clock?: () => number;
+  /** Optional override for the sandbox guides directory (tests pass a fixture directory). */
+  guidesDir?: string;
 }) {
   const production = options.production || false;
   const build = readBuildInfo();
@@ -704,7 +714,25 @@ export function createApp(options: {
     },
   });
   installAuth(app, db, production, { secrets, deliver, origin });
+  installGuides(app, { origin, guidesDir: options.guidesDir });
   app.use('/api/projects/:projectId', salesGuard);
+  // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
+  // Unassigned callers fall through so the route's getProject answers 404 without revealing state.
+  app.use('/api/projects/:projectId', (req, _res, next) => {
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+    // Use the same ID parser as the handlers protected by this guard.
+    const projectId = positiveId(req.params.projectId);
+    const rel = req.path.replace(/\/+$/, '');
+    if (method === 'POST' && /^\/(restore|archive)$/i.test(rel)) return next();
+    if (method === 'DELETE' && rel === '') return next();
+    const row = db.prepare('SELECT archived_at FROM projects WHERE id=?').get(projectId) as
+      | { archived_at: string | null }
+      | undefined;
+    if (!row || !canReach(db, req.user, projectId)) return next();
+    if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
+    next();
+  });
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {
     db,
@@ -1219,15 +1247,17 @@ export function createApp(options: {
     try {
       const initialized = db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get();
       if (!initialized) throw new Error('Database is not initialized.');
-      res.json({ ok: true, application: 'Innovista Research AI', database: 'connected', build });
+      res.json({ ok: true, application: 'IMT', database: 'connected', build });
     } catch {
       res
         .status(503)
-        .json({ ok: false, application: 'Innovista Research AI', database: 'unavailable', build });
+        .json({ ok: false, application: 'IMT', database: 'unavailable', build });
     }
   });
   app.get('/api/projects', (req, res) => {
     const hours = readWorkingHours(db);
+    const includeArchived = req.user.role === 'admin' && req.query.include_archived === '1';
+    const archiveClause = includeArchived ? '' : ' WHERE p.archived_at IS NULL';
     res.json(
       (
         db
@@ -1236,6 +1266,7 @@ export function createApp(options: {
               (req.user.role === 'admin'
                 ? ''
                 : ' JOIN project_members m ON m.project_id=p.id AND m.account_id=?') +
+              archiveClause +
               ' ORDER BY p.id',
           )
           .all(...(req.user.role === 'admin' ? [] : [req.user.id])) as Record<string, unknown>[]
@@ -1335,6 +1366,36 @@ export function createApp(options: {
       'project.updated',
       'Project context changed; training requires publishing again.',
     );
+    res.json(getProject(db, project.id));
+  });
+  app.post('/api/projects/:projectId/archive', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+    if (project.archived_at) throw new HttpError(409, 'This project is already archived.');
+    db.transaction(() => {
+      const stamp = now();
+      db.prepare('UPDATE projects SET archived_at=?, archived_by=?, updated_at=? WHERE id=?').run(
+        stamp,
+        req.user.name,
+        stamp,
+        project.id,
+      );
+      audit(db, project.id, req.user.name, 'project.archived', project.name);
+    })();
+    res.json(getProject(db, project.id));
+  });
+  app.post('/api/projects/:projectId/restore', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+    if (!project.archived_at) throw new HttpError(409, 'This project is not archived.');
+    db.transaction(() => {
+      const stamp = now();
+      db.prepare("UPDATE projects SET archived_at=NULL, archived_by='', updated_at=? WHERE id=?").run(
+        stamp,
+        project.id,
+      );
+      audit(db, project.id, req.user.name, 'project.restored', project.name);
+    })();
     res.json(getProject(db, project.id));
   });
 
@@ -2856,6 +2917,17 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        if (reading?.pages.length) {
+          const alreadySnapshotted = Boolean(
+            dnaCollected &&
+              db
+                .prepare('SELECT 1 FROM company_page_snapshots WHERE project_id=? AND lead_id=? LIMIT 1')
+                .get(project.id, lead.id),
+          );
+          if (!alreadySnapshotted) {
+            saveSnapshot(db, project.id, lead.id, reading.pages);
+          }
+        }
         audit(
           db,
           project.id,
@@ -2883,12 +2955,53 @@ export function createApp(options: {
     hasFakeAi: Boolean(options.generate),
     fetchWebsite: readWebsite,
     fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
     findWebsite: async (project, lead, actor, config) => {
       await leadResearch.run({ project, lead, actor, origin: 'manual', config });
     },
     single,
     limit: expensiveLimit,
   });
+  // Scheduled DNA refresh & "What changed" (Task 3.5): starts disabled by default,
+  // never queues or runs automatic requalification, and enforces daily/monthly caps.
+  const dnaRefresh = createDnaRefresh({
+    db,
+    getProject,
+    generate: callAi,
+    wrapGenerate: (ctx) => {
+      const metered = meteredGenerate(db, callAi, {
+        feature: ctx.feature,
+        get projectId() {
+          if (!db.open || ctx.projectId === null) return null;
+          return db.prepare('SELECT 1 FROM projects WHERE id=?').get(ctx.projectId)
+            ? ctx.projectId
+            : null;
+        },
+        get leadId() {
+          if (!db.open || ctx.projectId === null || ctx.leadId === null) return null;
+          return db
+            .prepare('SELECT 1 FROM leads WHERE id=? AND project_id=?')
+            .get(ctx.leadId, ctx.projectId)
+            ? ctx.leadId
+            : null;
+        },
+        actor: ctx.actor,
+      });
+      return async (config, system, input, genOpts) => {
+        if (!db.open) throw new Error('Workspace closed.');
+        return metered(config, system, input, genOpts);
+      };
+    },
+    getAiConfig: () => getAiConfig(db, secrets),
+    hasFakeAi: Boolean(options.generate),
+    fetchPage: readWebsite,
+    fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
+    now: clock,
+    limit: expensiveLimit,
+    timerIntervalMs: options.dnaRefreshIntervalMs,
+  });
+  dnaRefresh.install(app);
   installCheckDecision(app, {
     db,
     getProject,
@@ -3721,7 +3834,7 @@ export function createApp(options: {
       const result = await decide({
         apiKey: api_key || 'fixture',
         model: decisionModel,
-        state: 'Innovista Research AI health check ping.',
+        state: 'IMT health check ping.',
         questions: healthDecisionQuestions(),
       });
       res.json({
@@ -3856,7 +3969,7 @@ export function createApp(options: {
       await single('email-test:' + project.id, () =>
         deliver(config, {
           to: config.from_email,
-          subject: 'Innovista Research AI — mailbox test',
+          subject: 'IMT — mailbox test',
           text: 'The mailbox for ' + project.name + ' is configured correctly.',
           html: '<p>This project mailbox is configured correctly.</p>',
           replyTo: config.reply_to || config.from_email,
@@ -3896,6 +4009,7 @@ export function createApp(options: {
   qualificationJobs.resume();
   if (options.runJobs !== false) {
     signalPulls.resume();
+    dnaRefresh.resume();
     const dnaRetentionTimer = setInterval(() => {
       if (db.open) {
         try {
@@ -3903,9 +4017,22 @@ export function createApp(options: {
         } catch {
           // ignore transient lock
         }
+      } else {
+        clearInterval(dnaRetentionTimer);
       }
     }, 24 * 60 * 60_000);
     dnaRetentionTimer.unref?.();
   }
-  return { app, db, secrets, errorHandler, outreach, funnels, mailbox, qualificationJobs, signalPulls };
+  return {
+    app,
+    db,
+    secrets,
+    errorHandler,
+    outreach,
+    funnels,
+    mailbox,
+    qualificationJobs,
+    signalPulls,
+    dnaRefresh,
+  };
 }

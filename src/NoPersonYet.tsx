@@ -3,6 +3,7 @@ import { shouldShowCameToUsChip } from '../shared/intake';
 import type { WorkingHours } from '../shared/sales';
 import type { Lead } from '../shared/types';
 import { api } from './api';
+import { leadLink } from './navigation';
 import { AssignDialog } from './AssignDialog';
 import { Alert, CameToUsRowMeta, Spinner } from './ui';
 import './AssignDialog.css';
@@ -112,7 +113,7 @@ export function NoPersonYet({
               <div className="no-person-info">
                 <a
                   className="no-person-link"
-                  href={'#projects/' + projectId + '/leads/' + lead.id + '/overview'}
+                  href={leadLink(projectId, lead.id, 'profile')}
                 >
                   {lead.name}
                 </a>

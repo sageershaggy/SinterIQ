@@ -42,6 +42,15 @@ RUN npm ci
 COPY . .
 # vite build -> dist/ (public/branding/* is copied in by Vite)
 ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
+# Keep guides outside the public bundle. Only the sandbox runtime receives them.
+RUN mkdir /app/sandbox-guides && if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
+    test -s docs/guides/phase-1/test-guide.md && test -s docs/guides/phase-2/user-guide.md && \
+    cd docs/guides && \
+    for file in phase-[1-6]/user-guide.md phase-[1-6]/test-guide.md \
+                phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png; do \
+      [ -f "$file" ] || continue; \
+      cp --parents "$file" /app/sandbox-guides/ || exit 1; \
+    done; fi
 RUN npm run build \
  && INNOVISTA_ORIGIN="$INNOVISTA_ORIGIN" npm run build:extension \
  && mv dist-extension.zip dist/ \
@@ -73,6 +82,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY --from=deps  /app/node_modules ./node_modules
+COPY --from=build /app/sandbox-guides ./docs/guides
 COPY --from=build /app/dist         ./dist
 
 # The server runs TypeScript directly through tsx (a production dependency),
@@ -84,8 +94,6 @@ COPY server  ./server
 COPY shared  ./shared
 COPY scripts ./scripts
 
-# First-run DB seeding reads ../docs/sintertechnik-training.md (unguarded).
-COPY docs/sintertechnik-training.md ./docs/sintertechnik-training.md
 # The Training library offers these criteria documents (server/criteria-templates.ts reads
 # them on request and offers none if the folder is missing).
 COPY docs/qualification-criteria ./docs/qualification-criteria

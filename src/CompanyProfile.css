@@ -1,0 +1,416 @@
+/* Scoped styles for the 4 company page tabs: Profile (DNA), Outreach, Qualification, Activity. */
+
+.company-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.company-profile-main,
+.company-profile-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.company-profile-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.company-profile-stale {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.company-profile-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.company-profile-dna-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.company-profile-dna-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.company-profile-fact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.company-profile-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.company-profile-fact:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.company-profile-fact-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.company-profile-evidence {
+  max-width: 100%;
+}
+
+.company-profile-evidence > .evidence-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+
+.company-profile-evidence > .evidence-btn::-webkit-details-marker {
+  display: none;
+}
+
+.company-profile-evidence > .evidence-btn:hover,
+.company-profile-evidence[open] > .evidence-btn {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.company-profile-evidence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.company-profile-evidence-quote {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.company-profile-evidence-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.company-profile-evidence-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brand);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.company-profile-evidence-link:hover {
+  text-decoration: underline;
+}
+
+.company-profile-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
+.company-profile-locked-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+}
+
+.company-profile-locked-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  font-size: 12.5px;
+}
+
+.company-profile-locked-copy strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+/* Task 3.5: "What changed" card on Profile */
+.what-changed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.what-changed-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.what-changed-requalify {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.what-changed-requalify-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.what-changed-requalify-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--warn-ink);
+}
+
+.what-changed-source-wrap {
+  position: relative;
+  max-width: 100%;
+}
+
+.what-changed-quote-popover {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: min(420px, 82vw);
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--brand);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+}
+
+.what-changed-source-wrap:has(.what-changed-evidence:not([open])):hover .what-changed-quote-popover,
+.what-changed-source-wrap:has(.what-changed-evidence:not([open])):focus-within
+  .what-changed-quote-popover {
+  display: block;
+}
+
+.what-changed-quote-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.what-changed-footnote {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.what-changed-disabled-reason {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+/* Outreach tab: section jump menu & stacked sections */
+.company-outreach {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.company-section-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.company-section-pill {
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.company-section-pill:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.company-section-pill.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.company-outreach-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  scroll-margin-top: 16px;
+}
+
+.company-sequences-section {
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.company-sequences-section.is-locked {
+  background: var(--surface-subtle);
+  opacity: 0.85;
+}
+
+/* Qualification tab: collapsible sections */
+.company-qualification {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.company-qual-section {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  scroll-margin-top: 16px;
+}
+
+.company-qual-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 14px 18px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.company-qual-toggle:hover {
+  background: var(--canvas);
+}
+
+.company-qual-body {
+  padding: 0 20px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.company-qual-body > :first-child {
+  margin-top: 16px;
+}
+
+/* Activity tab */
+.company-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.company-activity-section {
+  scroll-margin-top: 16px;
+}
+
+.company-activity-trails {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.company-activity-trails h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 960px) {
+  .company-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

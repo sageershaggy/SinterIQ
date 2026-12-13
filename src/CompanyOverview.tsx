@@ -1,40 +1,22 @@
 import { Fragment, useEffect, useState } from 'react';
-import {
-  BadgeCheck,
-  CircleAlert,
-  Flag,
-  Mail,
-  MessageSquare,
-  Phone,
-  ScanLine,
-  Search,
-  Sparkles,
-  Users,
-} from 'lucide-react';
+import { BadgeCheck, CircleAlert, Search, Sparkles, Users } from 'lucide-react';
 import type {
   ConflictField,
-  CriterionResult,
   DetailConflict,
   Lead,
   ResearchOutcome,
   ResearchableField,
-  User,
 } from '../shared/types';
 import type { LeadContact, ResearchProfile } from '../shared/research';
-import type { LeadTab } from './navigation';
 import { CameInFact, CompanyFact } from './CompanyFacts';
 import { fieldProvenance } from '../shared/field-history';
-import { api, date, json, label } from './api';
+import { api, date, json } from './api';
 import { Alert, Badge, ExternalLink, Spinner } from './ui';
-import { callOutcomeLabels } from '../shared/calls';
-import { crmEvents } from './LeadComments';
-import { QuickDecisionCard } from './QuickDecision';
-import { IntakePanel } from './IntakePanel';
-import { ActivityLog, ContactsCard, RunFindings, type LogEvent } from './LeadInsight';
+import { RunFindings } from './LeadInsight';
 import { ResearchTrail } from './ResearchTrail';
 
 /** What this record calls each field a research pass can fill. */
-const researchableLabels: Record<ResearchableField, string> = {
+export const researchableLabels: Record<ResearchableField, string> = {
   name: 'Company name',
   website: 'Website',
   industry: 'Industry',
@@ -46,6 +28,7 @@ const researchableLabels: Record<ResearchableField, string> = {
   contact_email: 'Contact email',
   contact_phone: 'Contact phone',
 };
+
 /**
  * The blanks a research pass would try to fill. Deliberately the same test the server makes,
  * so the button is never offered for a field the pass would skip, nor hidden while one is open.
@@ -57,15 +40,18 @@ export function missingDetails(lead: Lead): ResearchableField[] {
     return !String(lead[field] ?? '').trim();
   });
 }
-const hostOf = (url: string) => {
+
+export const hostOf = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
     return 'the website';
   }
 };
+
 /** A missing fact, shown quietly so the facts that do exist are what the eye lands on. */
 const blank = (text: string) => <span className="fact-missing">{text}</span>;
+
 export interface ResearchControls {
   missing: ResearchableField[];
   /** The last run's result, kept on screen after the lead itself is reloaded. */
@@ -80,18 +66,73 @@ export interface ResearchControls {
 }
 
 /** What a conflict is called in a row that shows more than one field. */
-const conflictNames: Record<ConflictField, string> = {
+export const conflictNames: Record<ConflictField, string> = {
   city: 'city',
   country: 'country',
   industry: 'industry',
   employee_count: 'company size',
 };
+
+/**
+ * Loads the lead's research profile (citations, field history, discovered contacts and research
+ * runs) and provides contact erasure helpers. Reloaded whenever the record or research changes.
+ */
+export function useResearchProfile(
+  base: string,
+  lead: Pick<Lead, 'revision' | 'updated_at'>,
+  researchOutcome: ResearchOutcome | null,
+  refreshKey = 0,
+  onChanged?: () => void,
+  notify?: (text: string) => void,
+) {
+  const [profile, setProfile] = useState<ResearchProfile | null>(null);
+  const [error, setError] = useState('');
+  const [erasing, setErasing] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<ResearchProfile>(base + '/research-profile')
+      .then((data) => {
+        if (!cancelled) {
+          setProfile(data);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError((e as Error).message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [base, lead.revision, lead.updated_at, researchOutcome, refreshKey]);
+
+  async function erase(path: string, message: string) {
+    setErasing(true);
+    setError('');
+    try {
+      const result = await api<
+        LeadContact[] | { contacts: LeadContact[]; whatsapp_notice?: string }
+      >(base + path, { method: 'DELETE' });
+      const contacts = Array.isArray(result) ? result : result.contacts;
+      const notice = Array.isArray(result) ? undefined : result.whatsapp_notice;
+      setProfile((current) => (current ? { ...current, contacts } : current));
+      notify?.(notice ? message + ' ' + notice : message);
+      onChanged?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setErasing(false);
+    }
+  }
+
+  return { profile, error, setError, erasing, erase };
+}
+
 /**
  * The latest qualification found the company's own website stating this detail differently from
  * a value a PERSON typed. Research replaces imported values on its own (the card then shows the
  * website's value as verified), but never a typed one: that stays until someone chooses the
- * website's. The page is linked and the sentence shows on hover and on "Show the sentence", so
- * the choice is made against the evidence.
+ * website's.
  */
 function ConflictNote({
   conflict,
@@ -101,16 +142,18 @@ function ConflictNote({
   busy,
   onApply,
   canApply = true,
+  readOnly = false,
+  readOnlyTip = '',
 }: {
   conflict: DetailConflict;
   url: string;
-  /** Say which field, where the row shows more than one (Location is city and country). */
   named: boolean;
-  /** The record's value was typed by a person (lead_field_history), which is why it stayed. */
   typed: boolean;
   busy: boolean;
   onApply: () => void;
   canApply?: boolean;
+  readOnly?: boolean;
+  readOnlyTip?: string;
 }) {
   return (
     <div className="fact-conflict">
@@ -132,7 +175,13 @@ function ConflictNote({
         <blockquote>“{conflict.quote}”</blockquote>
       </details>
       {canApply && (
-        <button type="button" className="button small secondary" disabled={busy} onClick={onApply}>
+        <button
+          type="button"
+          className="button small secondary"
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : undefined}
+          onClick={onApply}
+        >
           Use website value
         </button>
       )}
@@ -142,17 +191,23 @@ function ConflictNote({
 
 /**
  * The gap-filling pass, reported in full. The refusals are half the point: they are how
- * someone sees that a value reached the record only because the page itself said so, and why a
- * run that changed nothing was a real answer rather than a reason to keep re-running the lead.
+ * someone sees that a value reached the record only because the page itself said so.
  */
-function ResearchSection({ lead, research }: { lead: Lead; research: ResearchControls }) {
+export function ResearchSection({
+  lead,
+  research,
+  readOnly = false,
+  readOnlyTip = '',
+}: {
+  lead: Lead;
+  research: ResearchControls;
+  readOnly?: boolean;
+  readOnlyTip?: string;
+}) {
   const { missing, outcome, running, busy, ready } = research;
   const applied = outcome?.applied || [];
   const proposals = outcome?.proposals || [];
   const filled = proposals.filter((item) => applied.includes(item.field));
-  // Only `applied` was written. A proposal can pass the citation check and still be turned
-  // away — a website another lead in the project already holds, for one — so anything that did
-  // not land is reported here as refused. Nothing unsaved may read as if it had been saved.
   const refused = [
     ...(outcome?.refused || []),
     ...proposals
@@ -183,7 +238,8 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
             </div>
             <button
               className="button secondary"
-              disabled={running || busy}
+              disabled={readOnly || running || busy}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={research.onRun}
             >
               {running ? (
@@ -287,7 +343,8 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
               </span>
               <button
                 className="button secondary"
-                disabled={busy || running}
+                disabled={readOnly || busy || running}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={research.onQualify}
               >
                 {ready ? 'Run AI qualification' : 'Open training'}
@@ -333,75 +390,39 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
   );
 }
 
-export function CompanyOverview({
+/**
+ * Company details card (website, industry, location, size, assignment, conflicts, notes,
+ * imported list fields) and latest research summary for the Profile tab.
+ */
+export function CompanyDetailsCard({
   base,
   lead,
-  user,
-  onTab,
+  profile,
   research,
+  isSales = false,
+  readOnly,
+  readOnlyTip = '',
+  onOpenQualification,
   onChanged,
   notify,
-  readOnly = false,
 }: {
-  /** The lead's API path, for the research profile and contact erasure. */
   base: string;
   lead: Lead;
-  user?: User;
-  onTab: (tab: LeadTab) => void;
+  profile: ResearchProfile | null;
   research: ResearchControls;
+  isSales?: boolean;
+  readOnly: boolean;
+  readOnlyTip?: string;
+  onOpenQualification: () => void;
   onChanged?: () => void;
   notify?: (text: string) => void;
-  /** Sales views company details read-only (no research, qualify, conflict apply, erase or campaigns). */
-  readOnly?: boolean;
 }) {
-  const [profile, setProfile] = useState<ResearchProfile | null>(null),
-    [error, setError] = useState(''),
-    [erasing, setErasing] = useState(false),
-    [applying, setApplying] = useState(false);
-  // Reloaded whenever the record or a research result changes, so provenance never lags.
-  useEffect(() => {
-    let cancelled = false;
-    api<ResearchProfile>(base + '/research-profile')
-      .then((data) => {
-        if (!cancelled) {
-          setProfile(data);
-          setError('');
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [base, lead.revision, lead.updated_at, research.outcome]);
-  async function erase(path: string, message: string) {
-    setErasing(true);
-    setError('');
-    try {
-      const result = await api<
-        LeadContact[] | { contacts: LeadContact[]; whatsapp_notice?: string }
-      >(base + path, { method: 'DELETE' });
-      const contacts = Array.isArray(result) ? result : result.contacts;
-      const notice = Array.isArray(result) ? undefined : result.whatsapp_notice;
-      setProfile((current) => (current ? { ...current, contacts } : current));
-      notify?.(notice ? message + ' ' + notice : message);
-      onChanged?.();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setErasing(false);
-    }
-  }
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState('');
   const citations = profile?.citations || [];
   const history = profile?.history || [];
-  // The imported list's other columns (an event, a funding round): the team's data, as entered.
   const listed = Object.entries(lead.list_data ?? {});
   const latest = lead.runs?.[0];
-  const current = latest && !lead.stale ? latest : null;
-  // Conflicts from the latest run that still describe the record: one research applied (the
-  // value was imported) is the current value now, and a field someone has changed since, or a
-  // value already taken from the website, no longer has one. What is left is a typed value.
   const conflicts =
     latest && latest.id === lead.latest_run_id
       ? (latest.result.conflicts ?? []).filter(
@@ -411,9 +432,9 @@ export function CompanyOverview({
               item.record_value.trim().toLowerCase(),
         )
       : [];
-  // What the latest run itself replaced, for the research summary.
   const replacedByRun = (latest?.result.conflicts ?? []).filter((item) => item.applied);
-  /** "Use website value": a recorded edit with its quote kept as the citation (POST .../conflicts/apply). */
+  const researchedFirst = latest?.result.research;
+
   async function applyConflict(conflict: DetailConflict) {
     if (!latest) return;
     setApplying(true);
@@ -431,6 +452,7 @@ export function CompanyOverview({
       setApplying(false);
     }
   }
+
   const conflictNotes = (fields: ConflictField[]) => {
     const shown = conflicts.filter((item) => fields.includes(item.field));
     return shown.length
@@ -446,376 +468,189 @@ export function CompanyOverview({
             }
             busy={applying || research.busy || research.running}
             onApply={() => void applyConflict(item)}
-            canApply={!readOnly}
+            canApply={!isSales}
+            readOnly={readOnly}
+            readOnlyTip={readOnlyTip}
           />
         ))
       : undefined;
   };
-  const tally = (items: CriterionResult[]) => ({
-    meets: items.filter((item) => item.outcome === 'MATCH').length,
-    not: items.filter((item) => item.outcome === 'NO_MATCH').length,
-    unable: items.filter((item) => item.outcome === 'UNKNOWN').length,
-  });
-  const criteria = current ? tally(current.result.criteria) : null;
-  const exclusions = current ? tally(current.result.exclusions) : null;
-  const researchedFirst = latest?.result.research;
-  const events: LogEvent[] = [
-    ...(lead.runs || []).map((item) => ({
-      key: 'run-' + item.id,
-      when: item.created_at,
-      title:
-        'AI qualification · ' + label(item.result.decision) + ' · ' + item.result.score + '/100',
-      detail: item.result.summary,
-      who: item.created_by,
-      icon: <ScanLine size={15} />,
-      onOpen: () => onTab('reasoning'),
-    })),
-    ...(profile?.runs || []).map((item) => ({
-      key: 'research-' + item.id,
-      when: item.created_at,
-      title:
-        (item.origin === 'qualification' ? 'Research before qualification · ' : 'Research · ') +
-        (item.applied.length
-          ? 'filled ' + item.applied.map((field) => researchableLabels[field].toLowerCase()).join(', ')
-          : 'nothing new confirmed') +
-        (item.contacts_added
-          ? ' · ' + item.contacts_added + (item.contacts_added === 1 ? ' person' : ' people') + ' found'
-          : ''),
-      detail: item.pages.length
-        ? 'Read ' +
-          item.pages.length +
-          (item.pages.length === 1 ? ' page' : ' pages') +
-          ' of ' +
-          hostOf(item.website) +
-          '.'
-        : item.notes[0] || '',
-      who: item.created_by,
-      icon: <Search size={15} />,
-    })),
-    // The research history: a value the website replaced, with the one it replaced. This is
-    // where the original imported value is read in passing; the card itself shows the current.
-    ...history
-      .filter((item) => item.origin === 'research' && item.previous_value)
-      .map((item) => ({
-        key: 'field-' + item.id,
-        when: item.changed_at,
-        title: 'Research updated the ' + (conflictNames[item.field as ConflictField] || item.field),
-        detail: '“' + item.previous_value + '” replaced by “' + item.new_value + '”, as the company website states.',
-        who: item.changed_by,
-        icon: <BadgeCheck size={15} />,
-      })),
-    ...(lead.calls || []).map((item) => ({
-      key: 'call-' + item.id,
-      when: item.created_at,
-      title: 'Call · ' + (callOutcomeLabels[item.outcome] || label(item.outcome)),
-      detail: item.notes,
-      who: item.created_by,
-      icon: <Phone size={15} />,
-      onOpen: () => onTab('calls'),
-    })),
-    ...crmEvents(lead).map(({ tab, ...item }) => ({
-      ...item,
-      icon: item.key.startsWith('status-') ? <Flag size={15} /> : <MessageSquare size={15} />,
-      onOpen: () => onTab(tab),
-    })),
-    ...(lead.emails || []).map((item) => ({
-      key: 'email-' + item.id,
-      when: item.created_at,
-      title: 'Email · ' + label(item.status),
-      detail: item.subject,
-      who: item.created_by,
-      icon: <Mail size={15} />,
-      onOpen: () => onTab('email'),
-    })),
-    ...(lead.outreach_events || []).map((item) => ({
-      key: 'response-' + item.id,
-      when: item.created_at,
-      title: label(item.outcome),
-      detail: item.notes,
-      who: item.created_by,
-      icon: <MessageSquare size={15} />,
-      onOpen: () => onTab('email'),
-    })),
-  ]
-    .sort((a, b) => b.when.localeCompare(a.when))
-    .slice(0, 12);
+
   return (
-    <div className="company-overview">
+    <>
       {error && <Alert>{error}</Alert>}
-      <div className="company-stats">
-        <div>
-          <small>RULES</small>
-          {criteria && exclusions ? (
-            <>
-              <strong>
-                {criteria.meets} of {current!.result.criteria.length} criteria met
-              </strong>
-              <span>
-                {[
-                  criteria.not && criteria.not + ' not met',
-                  criteria.unable && criteria.unable + ' unable to verify',
-                  exclusions.meets
-                    ? exclusions.meets + (exclusions.meets === 1 ? ' exclusion' : ' exclusions') + ' met'
-                    : 'no exclusion met',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-            </>
-          ) : (
-            <>
-              <strong>{lead.stale ? 'Out of date' : 'Not evaluated'}</strong>
-              <span>
-                {lead.stale
-                  ? 'The training or company details changed.'
-                  : 'Every approved rule is checked when this lead is qualified.'}
-              </span>
-            </>
-          )}
-        </div>
-        <div>
-          <small>OUTREACH</small>
-          <strong>{label(lead.outreach_status || 'NOT_CONTACTED')}</strong>
-          <span>
-            {lead.emails?.filter((e) => e.status === 'SENT').length || 0} emails sent ·{' '}
-            {lead.calls?.length || 0} calls recorded
-          </span>
-        </div>
-        <div>
-          <small>CAMPAIGNS</small>
-          <strong>
-            {lead.campaigns?.filter((c) => c.status === 'QUEUED' || c.status === 'SENDING')
-              .length || 0}{' '}
-            in progress
-          </strong>
-          {!readOnly && (
-            <button className="text-button" onClick={() => onTab('campaigns')}>
-              View follow-ups
-            </button>
-          )}
-        </div>
-      </div>
-      {!readOnly && (
-        <QuickDecisionCard
-          base={base}
-          lead={lead}
-          ready={research.ready}
-          onQualify={research.onQualify}
-          onDecided={onChanged}
-          notify={notify}
-        />
-      )}
-      {!readOnly && (!!research.missing.length || !!research.outcome) && (
-        <ResearchSection lead={lead} research={research} />
-      )}
-      <div className="company-overview-grid">
-        <section className="company-card">
-          <div className="section-title">
-            <h3>Company</h3>
-            <Users size={18} />
-          </div>
-          <dl className="company-facts">
-            <dt>Website</dt>
-            <CompanyFact
-              lead={lead}
-              fields={['website']}
-              citations={citations}
-              history={history}
-              empty="Not found yet"
-            >
-              <ExternalLink url={lead.website} />
-            </CompanyFact>
-            <dt>Industry</dt>
-            <CompanyFact
-              lead={lead}
-              fields={['industry']}
-              citations={citations}
-              history={history}
-              empty="Not found yet"
-              conflicts={conflictNotes(['industry'])}
-            >
-              {lead.industry}
-            </CompanyFact>
-            <dt>Location</dt>
-            <CompanyFact
-              lead={lead}
-              fields={['city', 'country']}
-              citations={citations}
-              history={history}
-              empty="Not found yet"
-              conflicts={conflictNotes(['city', 'country'])}
-            >
-              {[lead.city, lead.country].filter(Boolean).join(', ')}
-            </CompanyFact>
-            <dt>Company size</dt>
-            <CompanyFact
-              lead={lead}
-              fields={['employee_count']}
-              citations={citations}
-              history={history}
-              empty="Not found yet"
-              conflicts={conflictNotes(['employee_count'])}
-            >
-              {lead.employee_count}
-            </CompanyFact>
-            <dt>Assigned to</dt>
-            <dd>{lead.assigned_to_name || blank('Unassigned')}</dd>
-            <CameInFact lead={lead} />
-          </dl>
-          {lead.notes && (
-            <details className="company-notes">
-              <summary>Notes from the lead record</summary>
-              <p>{lead.notes}</p>
-            </details>
-          )}
-          {listed.length > 0 && (
-            <section className="company-list-data" aria-label="From your lead list">
-              <strong>From your lead list</strong>
-              <small>Provided by you, not checked on the web</small>
-              <dl>
-                {listed.map(([name, value]) => (
-                  <Fragment key={name}>
-                    <dt>{name}</dt>
-                    <dd>{value}</dd>
-                  </Fragment>
-                ))}
-              </dl>
-            </section>
-          )}
-          <p className="fine-print">
-            “Verified by research” was read on the company’s own website; Source evidence shows
-            the sentence and the page. Research replaces an imported value and keeps the original
-            under “Original imported value”; it never replaces one your team typed.
-            {conflicts.length > 0 &&
-              ' Where the website gives something else for a value your team typed, both are shown until you choose.'}
-          </p>
-        </section>
-        <section className="company-card">
-          <div className="section-title">
-            <h3>Research summary</h3>
-            {latest && (
-              <button className="text-button" onClick={() => onTab('reasoning')}>
-                Rule by rule
-              </button>
-            )}
-          </div>
-          {latest ? (
-            <>
-              <p>{latest.result.summary}</p>
-              <small className="muted">
-                {lead.stale ? 'Previous result · ' : ''}Training v{latest.training_version} ·{' '}
-                {date(latest.created_at)}
-              </small>
-              <RunFindings run={latest} />
-              {researchedFirst && (
-                <p className="research-before">
-                  <Search size={14} />
-                  <span>
-                    {researchedFirst.ran
-                      ? 'Researched before judging: ' +
-                        (researchedFirst.filled.length
-                          ? 'filled ' +
-                            researchedFirst.filled
-                              .map((field) => researchableLabels[field].toLowerCase())
-                              .join(', ')
-                          : 'no new detail could be confirmed') +
-                        (researchedFirst.contacts_added
-                          ? ', ' + researchedFirst.contacts_added + ' people found'
-                          : '') +
-                        '.'
-                      : 'This version of the record had already been researched, so that research was used.'}
-                    {!researchedFirst.website_found &&
-                      ' No company website could be verified; what was checked is listed below.'}
-                  </span>
-                </p>
-              )}
-              <ResearchTrail
-                searches={researchedFirst?.searches}
-                pages={latest.result.pages_read}
-              />
-              {replacedByRun.length > 0 && (
-                <p className="research-before">
-                  <BadgeCheck size={14} />
-                  <span>
-                    Updated from the company website:{' '}
-                    {replacedByRun.map((item) => conflictNames[item.field]).join(', ')}. The
-                    imported {replacedByRun.length === 1 ? 'value is' : 'values are'} kept in this
-                    lead’s history.
-                  </span>
-                </p>
-              )}
-            </>
-          ) : (
-            // An empty card is where the next step belongs, not a sentence about it.
-            <div className="summary-empty">
-              <span className="summary-empty-icon">
-                <Sparkles size={19} />
-              </span>
-              <strong>Not analyzed yet</strong>
-              <p>
-                AI qualification researches the blank details first, then checks every approved
-                rule as meets, does not meet or unable to verify, and returns a fit score.
-              </p>
-              {!readOnly && (
-                <button
-                  className="button primary"
-                  disabled={research.running || research.busy}
-                  onClick={research.onQualify}
-                >
-                  <Sparkles size={15} />
-                  {research.ready ? 'Run AI qualification' : 'Open training'}
-                </button>
-              )}
-            </div>
-          )}
-          {!!latest?.result.gaps.length && (
-            <div className="company-gaps">
-              <strong>Still to confirm</strong>
-              <ul>
-                {latest.result.gaps.map((gap) => (
-                  <li key={gap}>{gap}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      </div>
-      <IntakePanel
-        base={base}
-        lead={lead}
-        user={user}
-        onChanged={onChanged}
-        notify={notify}
-      />
-      <ContactsCard
-        lead={lead}
-        profile={profile}
-        busy={erasing}
-        onErase={(contact) =>
-          void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
-        }
-        onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
-        base={readOnly ? undefined : base}
-        canErase={!readOnly}
-        onOpenCheck={() => onTab('reasoning')}
-        onEnrolled={(message) => {
-          notify?.(message);
-          onChanged?.();
-        }}
-      />
       <section className="company-card">
         <div className="section-title">
-          <h3>Recent activity</h3>
-          <span className="muted">Research, analysis and conversations</span>
+          <h3>Company details</h3>
+          <Users size={18} />
         </div>
-        {events.length ? (
-          <ActivityLog events={events} />
-        ) : (
-          <p className="muted">
-            New company added. Research, emails and responses will appear here as you work.
-          </p>
+        <dl className="company-facts">
+          <dt>Website</dt>
+          <CompanyFact
+            lead={lead}
+            fields={['website']}
+            citations={citations}
+            history={history}
+            empty="Not found yet"
+          >
+            <ExternalLink url={lead.website} />
+          </CompanyFact>
+          <dt>Industry</dt>
+          <CompanyFact
+            lead={lead}
+            fields={['industry']}
+            citations={citations}
+            history={history}
+            empty="Not found yet"
+            conflicts={conflictNotes(['industry'])}
+          >
+            {lead.industry}
+          </CompanyFact>
+          <dt>Location</dt>
+          <CompanyFact
+            lead={lead}
+            fields={['city', 'country']}
+            citations={citations}
+            history={history}
+            empty="Not found yet"
+            conflicts={conflictNotes(['city', 'country'])}
+          >
+            {[lead.city, lead.country].filter(Boolean).join(', ')}
+          </CompanyFact>
+          <dt>Company size</dt>
+          <CompanyFact
+            lead={lead}
+            fields={['employee_count']}
+            citations={citations}
+            history={history}
+            empty="Not found yet"
+            conflicts={conflictNotes(['employee_count'])}
+          >
+            {lead.employee_count}
+          </CompanyFact>
+          <dt>Assigned to</dt>
+          <dd>{lead.assigned_to_name || blank('Unassigned')}</dd>
+          <CameInFact lead={lead} />
+        </dl>
+        {lead.notes && (
+          <details className="company-notes">
+            <summary>Notes from the lead record</summary>
+            <p>{lead.notes}</p>
+          </details>
         )}
+        {listed.length > 0 && (
+          <section className="company-list-data" aria-label="From your lead list">
+            <strong>From your lead list</strong>
+            <small>Provided by you, not checked on the web</small>
+            <dl>
+              {listed.map(([name, value]) => (
+                <Fragment key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </section>
+        )}
+        <p className="fine-print">
+          “Verified by research” was read on the company’s own website; Source evidence shows the
+          sentence and the page. Research replaces an imported value and keeps the original under
+          “Original imported value”; it never replaces one your team typed.
+          {conflicts.length > 0 &&
+            ' Where the website gives something else for a value your team typed, both are shown until you choose.'}
+        </p>
       </section>
-    </div>
+
+      {latest && (() => {
+        const matched = latest.result.criteria.filter((c) => c.outcome === 'MATCH').length;
+        const missed = latest.result.criteria.filter((c) => c.outcome === 'NO_MATCH').length;
+        const unknown = latest.result.criteria.filter((c) => c.outcome === 'UNKNOWN').length;
+        const excluded = latest.result.exclusions.filter((c) => c.outcome === 'MATCH').length;
+        return (
+          <section className="company-card">
+            <div className="section-title">
+              <h3>Research summary</h3>
+              <button
+                type="button"
+                className="text-button"
+                data-readonly-allow="1"
+                onClick={onOpenQualification}
+              >
+                Rule by rule
+              </button>
+            </div>
+            <p>{latest.result.summary}</p>
+            <small className="muted">
+              {lead.stale ? 'Previous result · ' : ''}Training v{latest.training_version} ·{' '}
+              {date(latest.created_at)}
+            </small>
+            {(latest.result.criteria.length > 0 || excluded > 0) && (
+              <div className="rule-tally">
+                {latest.result.criteria.length > 0 && (
+                  <Badge value="match">
+                    {matched} of {latest.result.criteria.length} criteria met
+                  </Badge>
+                )}
+                {missed > 0 && <Badge value="no_match">{missed} not met</Badge>}
+                {unknown > 0 && <Badge value="unknown">{unknown} unable to verify</Badge>}
+                {excluded > 0 && (
+                  <Badge value="not_a_target">
+                    {excluded} {excluded === 1 ? 'exclusion' : 'exclusions'} met
+                  </Badge>
+                )}
+              </div>
+            )}
+            <RunFindings run={latest} />
+            {researchedFirst && (
+              <p className="research-before">
+                <Search size={14} />
+                <span>
+                  {researchedFirst.ran
+                    ? 'Researched before judging: ' +
+                      (researchedFirst.filled.length
+                        ? 'filled ' +
+                          researchedFirst.filled
+                            .map((field) => researchableLabels[field].toLowerCase())
+                            .join(', ')
+                        : 'no new detail could be confirmed') +
+                      (researchedFirst.contacts_added
+                        ? ', ' + researchedFirst.contacts_added + ' people found'
+                        : '') +
+                      '.'
+                    : 'This version of the record had already been researched, so that research was used.'}
+                  {!researchedFirst.website_found &&
+                    ' No company website could be verified; what was checked is listed below.'}
+                </span>
+              </p>
+            )}
+            <ResearchTrail
+              searches={researchedFirst?.searches}
+              pages={latest.result.pages_read}
+            />
+            {replacedByRun.length > 0 && (
+              <p className="research-before">
+                <BadgeCheck size={14} />
+                <span>
+                  Updated from the company website:{' '}
+                  {replacedByRun.map((item) => conflictNames[item.field]).join(', ')}. The imported{' '}
+                  {replacedByRun.length === 1 ? 'value is' : 'values are'} kept in this lead’s
+                  history.
+                </span>
+              </p>
+            )}
+            {!!latest.result.gaps.length && (
+              <div className="company-gaps">
+                <strong>Still to confirm</strong>
+                <ul>
+                  {latest.result.gaps.map((gap) => (
+                    <li key={gap}>{gap}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+    </>
   );
 }

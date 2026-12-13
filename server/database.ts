@@ -49,7 +49,9 @@ import { installContactRhythmSchema } from './contact-rhythm';
 import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
+import { installDnaRefreshSchema } from './dna-refresh-schema';
 import { installScorecardSchema } from './scorecard-schema';
+import { installProjectArchiveSchema } from './project-archive-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -231,9 +233,11 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       applyCameToUsBackfill(db);
     }
     installDnaSchema(db);
+    installDnaRefreshSchema(db);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);
+    installProjectArchiveSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);
@@ -278,6 +282,10 @@ function initialize(db: DB, secrets: Secrets, legacyPath?: string) {
   try {
     db.transaction(() => {
       const created = now();
+      if (!legacy) {
+        db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run('initialized', created);
+        return;
+      }
       const projectId = Number(
         db
           .prepare(
@@ -292,25 +300,25 @@ function initialize(db: DB, secrets: Secrets, legacyPath?: string) {
             created,
           ).lastInsertRowid,
       );
-      const training = fs.readFileSync(
-        new URL('../docs/sintertechnik-training.md', import.meta.url),
-        'utf8',
-      );
       db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run(
         'starter_project_id',
         String(projectId),
       );
-      db.prepare(
-        'INSERT INTO sources (project_id,kind,title,content,filename,sha256,created_at) VALUES (?,?,?,?,?,?,?)',
-      ).run(
-        projectId,
-        'document',
-        'Sintertechnik · qualification handbook',
-        training,
-        'sintertechnik-training.md',
-        hash(training),
-        created,
-      );
+      const trainingPath = new URL('../docs/sintertechnik-training.md', import.meta.url);
+      if (fs.existsSync(trainingPath)) {
+        const training = fs.readFileSync(trainingPath, 'utf8');
+        db.prepare(
+          'INSERT INTO sources (project_id,kind,title,content,filename,sha256,created_at) VALUES (?,?,?,?,?,?,?)',
+        ).run(
+          projectId,
+          'document',
+          'Sintertechnik · qualification handbook',
+          training,
+          'sintertechnik-training.md',
+          hash(training),
+          created,
+        );
+      }
       let count = 0;
       if (
         legacy?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='companies'").get()

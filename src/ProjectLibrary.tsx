@@ -4,7 +4,7 @@ import type { Project, User } from '../shared/types';
 import { Badge, Empty } from './ui';
 import './ProjectLibrary.css';
 
-/** "Innovista Research" → IR; a one-word name keeps its first two letters (Sintertechnik → SI). */
+/** "Novista Leads" → NL; a one-word name keeps its first two letters (Acme → AC). */
 const monogram = (name: string) => {
   const words = name.split(/\s+/).filter(Boolean);
   return (words.length > 1 ? words[0][0] + words[1][0] : name.trim().slice(0, 2)).toUpperCase();
@@ -74,7 +74,7 @@ export function ProjectLibrary({
             admin ? (
               <button className="button primary" onClick={onCreate}>
                 <Plus size={16} />
-                New project
+                Create your first project
               </button>
             ) : undefined
           }

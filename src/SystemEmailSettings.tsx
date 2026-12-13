@@ -124,7 +124,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
                 value={form.from_name}
                 onChange={(e) => setForm({ ...form, from_name: e.target.value })}
                 maxLength={120}
-                placeholder="Innovista Research"
+                placeholder="IMT"
               />
             </label>
             <label>
