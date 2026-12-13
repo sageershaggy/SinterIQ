@@ -251,7 +251,8 @@ export default function Leads({
   const [exportOpen, setExportOpen] = useState(false),
     [addOpen, setAddOpen] = useState(false),
     [moving, setMoving] = useState<'' | 'QUALIFIED' | 'DISQUALIFIED' | 'QUALIFY_MANY'>(''),
-    [confirmDelete, setConfirmDelete] = useState<number[] | null>(null),
+    [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; names: string[] } | null>(null),
+    [deleteError, setDeleteError] = useState(''),
     [assigning, setAssigning] = useState<number[] | null>(null),
     [givingLead, setGivingLead] = useState<Lead | null>(null),
     [enrolling, setEnrolling] = useState(false),
@@ -356,19 +357,33 @@ export default function Leads({
       if (mounted.current) setBusy('');
     }
   }
+  function askToDelete(ids: number[], name?: string) {
+    if (isSales || readOnly || busy || !ids.length) return;
+    setDeleteError('');
+    const names = name ? [name] : leads.filter((company) => ids.includes(company.id)).map((company) => company.name);
+    if (names.length === ids.length) setConfirmDelete({ ids, names });
+  }
+  useEffect(() => {
+    setConfirmDelete(null);
+  }, [detail, project.id, readOnly]);
+
   async function deleteLeads(ids: number[]) {
+    if (isSales || readOnly || busy) return;
+    setDeleteError('');
     setBusy('Deleting…');
     setError('');
     try {
-      if (ids.length === 1) await api(base + '/leads/' + ids[0], { method: 'DELETE' });
-      else await api(base + '/leads/delete', { method: 'POST', body: json({ ids }) });
+      const { deleted } = ids.length === 1
+        ? await api<{ deleted: number }>(base + '/leads/' + ids[0], { method: 'DELETE' })
+        : await api<{ deleted: number }>(base + '/leads/delete', { method: 'POST', body: json({ ids }) });
       if (!mounted.current) return;
       setSelected([]);
       setConfirmDelete(null);
+      if (detail && ids.includes(detail)) setDetail(null);
       reload();
-      notify(ids.length + ' lead' + (ids.length === 1 ? '' : 's') + ' deleted.');
+      notify(deleted === 1 ? 'Company deleted.' : deleted + ' companies deleted.');
     } catch (e) {
-      if (mounted.current) setError((e as Error).message);
+      if (mounted.current) setDeleteError((e as Error).message);
     } finally {
       if (mounted.current) setBusy('');
     }
@@ -928,6 +943,18 @@ export default function Leads({
                 <small className="table-subtext"> · up to 20 per batch</small>
               </span>
               <button
+                className="button danger"
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => askToDelete(selected)}
+              >
+                <Trash2 size={15} />
+                Delete selected
+              </button>
+              <button className="text-button" disabled={!!busy} onClick={() => setSelected([])}>
+                Clear selection
+              </button>
+              <button
                 className="button primary"
                 disabled={readOnly || !!busy || (Boolean(ready) && batchRunning)}
                 title={
@@ -1115,18 +1142,6 @@ export default function Leads({
                   </>
                 )}
               </button>
-              <button
-                className="button danger"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setConfirmDelete(selected)}
-              >
-                <Trash2 size={15} />
-                Delete selected
-              </button>
-              <button className="text-button" disabled={!!busy} onClick={() => setSelected([])}>
-                Clear selection
-              </button>
             </div>
           )}
           {loading ? (
@@ -1154,7 +1169,7 @@ export default function Leads({
                 : 'Add a company and its website, or import a CSV to build your research list.'}
             </Empty>
           ) : (
-            <div className="table-scroll">
+            <div className="table-scroll company-grid">
               <table>
                 <thead>
                   <tr>
@@ -1195,8 +1210,9 @@ export default function Leads({
                       Fit score · qualification
                     </SortHeader>
                     <th>Owner</th>
-                    <th>
-                      <span className="visually-hidden">Open</span>
+                    {!isSales && <th>Tools</th>}
+                    <th className="company-quick-actions">
+                      Actions
                     </th>
                   </tr>
                 </thead>
@@ -1278,10 +1294,9 @@ export default function Leads({
                           <span className="muted">Unassigned</span>
                         )}
                       </td>
-                      <td>
-                        <div className="row-actions">
-                          {!isSales && (
-                            <>
+                      {!isSales && (
+                        <td>
+                          <div className="row-actions">
                               <button
                                 className="button small primary"
                                 disabled={readOnly || !!busy}
@@ -1347,8 +1362,11 @@ export default function Leads({
                                   onClick={() => setAssigning([lead.id])}
                                 />
                               )}
-                            </>
-                          )}
+                          </div>
+                        </td>
+                      )}
+                      <td className="company-quick-actions">
+                        <div className="row-actions">
                           <button
                             className="icon-button"
                             onClick={() => setDetail(lead.id)}
@@ -1361,9 +1379,9 @@ export default function Leads({
                             <button
                               className="icon-button danger"
                               disabled={readOnly || !!busy}
-                              onClick={() => setConfirmDelete([lead.id])}
+                              onClick={() => askToDelete([lead.id], lead.name)}
                               aria-label={'Delete ' + lead.name}
-                              title={readOnly ? readOnlyTip : 'Delete lead'}
+                              title={readOnly ? readOnlyTip : 'Delete company'}
                             >
                               <Trash2 size={17} />
                             </button>
@@ -1434,37 +1452,6 @@ export default function Leads({
               notify(toast);
             }}
           />
-        )}
-        {confirmDelete && (
-          <Modal title="Delete leads" onClose={() => setConfirmDelete(null)}>
-            {/* .form-stack carries the modal's padding — a bare child sits flush to the edge. */}
-            <div className="form-stack">
-              <p>
-                Deleting {confirmDelete.length} lead{confirmDelete.length === 1 ? '' : 's'} also
-                removes their qualification runs, human reviews and training feedback. Published
-                training versions are unaffected. This cannot be undone.
-              </p>
-              <div className="form-actions">
-                <button className="button secondary" onClick={() => setConfirmDelete(null)}>
-                  Cancel
-                </button>
-                <button
-                  className="button danger"
-                  disabled={!!busy}
-                  onClick={() => void deleteLeads(confirmDelete)}
-                >
-                  {busy ? (
-                    <Spinner text="Deleting…" />
-                  ) : (
-                    <>
-                      <Trash2 size={15} />
-                      Delete {confirmDelete.length} lead{confirmDelete.length === 1 ? '' : 's'}
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </Modal>
         )}
         {create && (
           <LeadForm
@@ -1542,6 +1529,39 @@ export default function Leads({
           />
         )}
       </div>
+      {confirmDelete && !isSales && !readOnly && (
+        <Modal
+          title={confirmDelete.ids.length === 1 ? 'Delete company' : 'Delete companies'}
+          onClose={() => { if (!busy) setConfirmDelete(null); }}
+        >
+          <div className="form-stack">
+            <p>
+              Permanently delete <strong>{confirmDelete.ids.length === 1
+                ? confirmDelete.names[0] : confirmDelete.ids.length + ' selected companies'}</strong> from {project.name}?
+            </p>
+            {confirmDelete.ids.length > 1 && (
+              <ul className="delete-company-names">
+                {confirmDelete.names.map((name, index) => <li key={index}>{name}</li>)}
+              </ul>
+            )}
+            <p>
+              This removes company records, DNA, qualifications, reviews, feedback and call logs.
+              Published training, recipient limits and opt-outs are kept. This cannot be undone.
+            </p>
+            {deleteError && <Alert>{deleteError}</Alert>}
+            <div className="form-actions">
+              <button className="button secondary" disabled={!!busy} onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </button>
+              <button className="button danger" disabled={!!busy} onClick={() => void deleteLeads(confirmDelete.ids)}>
+                {busy ? <Spinner text="Deleting" /> : (
+                  <><Trash2 size={15} />{confirmDelete.ids.length === 1 ? 'Delete company' : 'Delete companies'}</>
+                )}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {detail && (
         <LeadDetail
           key={detail}
@@ -1549,6 +1569,7 @@ export default function Leads({
           user={user}
           brands={brands}
           leadId={detail}
+          onDelete={(company) => askToDelete([company.id], company.name)}
           tab={detailTab}
           section={detailSection}
           onTab={(tab, section) => setDetail(detail, tab, section)}
@@ -1708,6 +1729,7 @@ function LeadDetail({
   user,
   brands,
   leadId,
+  onDelete,
   onClose,
   onChange,
   onTraining,
@@ -1720,6 +1742,7 @@ function LeadDetail({
   user: User;
   brands: Brand[];
   leadId: number;
+  onDelete: (company: Lead) => void;
   onClose: () => void;
   onChange: () => void;
   onTraining: () => void;
@@ -2098,6 +2121,17 @@ function LeadDetail({
               onChange();
             }}
           />
+        )}
+        {lead && !isSales && (
+          <button
+            type="button"
+            className="button small danger"
+            disabled={readOnly || busy || researching || nextBusy}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => onDelete(lead)}
+          >
+            <Trash2 size={15} /> Delete company
+          </button>
         )}
       </LeadHeader>
       {guide && <FlowLine guide={guide} />}

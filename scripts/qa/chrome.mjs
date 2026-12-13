@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withWorkspace } from './workspace.mjs';
 import { delivery } from './delivery.mjs';
+import { companies } from './companies.mjs';
 import { profile } from './profile.mjs';
 import { refresh } from './refresh.mjs';
 
@@ -17,10 +18,11 @@ const scenarios = new Map([
   ['missing', (qa) => delivery(qa, false)],
   ['dna', refresh],
   ['profile', profile],
+  ['companies', companies],
 ]);
 const requested = process.argv.slice(2);
 if (requested.some((name) => !scenarios.has(name))) {
-  throw Error('Choose one or more scenarios: sequence, missing, dna, profile.');
+  throw Error('Choose one or more scenarios: sequence, missing, dna, profile, companies.');
 }
 
 const root = fileURLToPath(new URL('../../', import.meta.url));

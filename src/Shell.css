@@ -326,3 +326,19 @@
     gap: 6px;
   }
 }
+
+/* Keep the mobile drawer independent of the desktop preference. */
+@media (min-width: 901px) {
+  .app-shell.nav-collapsed .sidebar {
+    display: none;
+  }
+  .app-shell.nav-collapsed .main-shell {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+@media (max-width: 900px) {
+  .app-shell .desktop-nav-toggle {
+    display: none;
+  }
+}

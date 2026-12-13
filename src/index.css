@@ -3245,7 +3245,8 @@ input::file-selector-button {
 }
 .selection-bar {
   display: flex;
-  gap: 15px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   align-items: center;
   padding: 12px 22px;
   background: var(--brand-soft);
@@ -5928,4 +5929,37 @@ label {
   font-size: 12px;
   line-height: 1.4;
   color: var(--ink-secondary);
+}
+
+.selection-bar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.selection-bar > .button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+.company-grid .company-quick-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: -1px 0 var(--line), -5px 0 8px rgb(0 0 0 / 4%);
+  padding-inline: 8px;
+  text-align: center;
+}
+.company-grid tbody tr:hover .company-quick-actions {
+  background: var(--panel-2);
+}
+.company-grid .company-quick-actions .icon-button {
+  flex: none;
+}
+
+.delete-company-names {
+  max-height: 24vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding-left: 22px;
 }

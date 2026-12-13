@@ -61,6 +61,14 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 - **Today:** Stage strip (`New` to `Not a fit`), **Interested companies today** hero band, **No person yet** panel with **Assign all `<n>`**, **Business development today** table, and **Sales today** table.
 - **Settings:** Team accounts and project assignments, **Team activity**, **Workspace administration**, **Mailboxes**, **AI provider**, **Brands**, **DNA questions**, **Qualification** (`Qualifying score`), **Working hours**, and account password settings.
 
+### Make room for the Companies table
+
+Use **Collapse navigation** beside the breadcrumb to hide the desktop sidebar. **Expand navigation** brings it back. This browser remembers the choice. On a phone, use the menu button.
+
+### Delete a company
+
+A Manager or BDA can open **Companies**, tick a row and choose **Delete selected** beside the selection count. The trash icon in the Actions column and **Delete company** on the company page open the same confirmation. Check the company names and project before confirming. **Cancel** leaves the records unchanged. Deletion is permanent. Archive a company to hide it reversibly. Sales and read-only View as sessions cannot delete companies.
+
 ![Manager project workspace showing Today, sidebar navigation, and team tables](img/manager-project.png)
 
 ### Daily routine

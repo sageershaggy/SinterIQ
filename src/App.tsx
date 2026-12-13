@@ -23,6 +23,8 @@ import {
   Users,
   X,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Inbox as InboxIcon,
   Mail,
   Megaphone,
@@ -194,6 +196,21 @@ export default function App({
     [navGroups, setNavGroups] = useState<Record<NavGroupId, boolean>>(() =>
       readNavGroupState(route.view, (user.role === 'admin' && initialViewAs ? initialViewAs.role : user.role)),
     );
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('imt.navCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  function toggleNavigation() {
+    setNavCollapsed(!navCollapsed);
+    try {
+      window.localStorage.setItem('imt.navCollapsed', navCollapsed ? '0' : '1');
+    } catch {
+      // The control also works when storage is unavailable.
+    }
+  }
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newProject, setNewProject] = useState(false),
     [editProject, setEditProject] = useState(false),
@@ -538,7 +555,7 @@ export default function App({
         endViewAs,
       }}
     >
-      <div className="app-shell">
+      <div className={navCollapsed ? 'app-shell nav-collapsed' : 'app-shell'}>
       {menu && (
         <button
           className="sidebar-scrim"
@@ -546,7 +563,7 @@ export default function App({
           onClick={() => setMenu(false)}
         />
       )}
-      <aside className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
+      <aside id="workspace-navigation" className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
         <button
           type="button"
           className="sidebar-brand-btn"
@@ -724,6 +741,18 @@ export default function App({
       <div className="main-shell">
         <header className="topbar">
           <div className="breadcrumb">
+            <button
+              type="button"
+              className="icon-button desktop-nav-toggle"
+              data-readonly-allow="1"
+              aria-label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              title={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              aria-controls="workspace-navigation"
+              aria-expanded={!navCollapsed}
+              onClick={toggleNavigation}
+            >
+              {navCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+            </button>
             <button
               className="icon-button mobile-menu"
               data-readonly-allow="1"
