@@ -1,6 +1,6 @@
 # Phase 4 functional QA report
 
-**Local verification on 13 December 2026. Sandbox review pending.** The [test guide](test-guide.md) contains 26 acceptance cases. Those cases remain open for the deployment reviewer. The table records the evidence available from separate disposable environments.
+**Local verification on 13 December 2026. Sandbox build 16 access checks passed. Human acceptance is pending.** The [test guide](test-guide.md) contains 26 acceptance cases. Those cases remain open for the deployment reviewer. The table records the evidence available from separate disposable environments.
 
 | Task | What worked | What remains |
 |---|---|---|
@@ -24,4 +24,4 @@ The route inventory initially failed because five new video endpoints were absen
 
 ## Review boundary
 
-The browser checks used fictional records, normal sign-in and isolated local databases. No actual email, WhatsApp message or paid AI request was sent. Browser check totals include setup and therefore cannot be added up as completed acceptance items. Capture Sandbox screenshots with fictional data and obtain reviewer sign-off after deployment.
+The browser checks used fictional records, normal sign-in and isolated local databases. No actual email, WhatsApp message or paid AI request was sent. Browser check totals include setup and therefore cannot be added up as completed acceptance items. The [team guide](user-guide.md) includes screenshots from Sandbox. Human sign-off is pending.

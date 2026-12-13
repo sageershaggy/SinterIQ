@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from 'react';
+import { CalendarCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useViewAs } from './ViewAs';
 import { api } from './api';
 import { isAtOrAfterReplied, type Stage } from '../shared/stages';
@@ -128,6 +129,7 @@ export function CompanyAudit({
             </span>
           ) : form ? (
             <form
+              className="form-stack"
               onSubmit={(e) => {
                 e.preventDefault();
                 void save();
@@ -138,13 +140,18 @@ export function CompanyAudit({
                 <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
               </label>
               <button
-                className="primary"
+                className="button primary"
                 disabled={busy || readOnly}
                 title={readOnly ? readOnlyTip : undefined}
               >
                 Confirm audit delivered
               </button>
-              <button type="button" disabled={busy} onClick={() => setForm(false)}>
+              <button
+                className="button secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => setForm(false)}
+              >
                 Cancel
               </button>
             </form>
@@ -172,10 +179,16 @@ export function AuditSettings() {
     api<Settings>('/settings/audits').then(setValue, (e) => setMessage(e.message));
   }, []);
   return (
-    <section className="panel">
-      <h2>Weekly audits</h2>
+    <section className="panel" aria-label="Weekly audits">
+      <div className="section-title">
+        <h2>
+          <CalendarCheck size={20} />
+          Weekly audits
+        </h2>
+      </div>
       {value && (
         <form
+          className="form-stack"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
@@ -199,6 +212,7 @@ export function AuditSettings() {
             Audits per week
             <input
               required
+              disabled={busy || readOnly}
               type="number"
               min="0"
               max="100"
@@ -206,22 +220,28 @@ export function AuditSettings() {
               onChange={(e) => setValue({ ...value, weekly_cap: Number(e.target.value) })}
             />
           </label>
-          <p>Shared across projects. Set to zero to switch off audits.</p>
-          <label>
+          <small className="muted">
+            Shared across projects. The week starts on Monday. Set the limit to zero to switch off
+            audits.
+          </small>
+          <label className="checkbox-label">
             <input
+              disabled={busy || readOnly}
               type="checkbox"
               checked={value.stage_enabled}
               onChange={(e) => setValue({ ...value, stage_enabled: e.target.checked })}
             />{' '}
             Use the Audit sent stage
           </label>
-          <button
-            className="primary"
-            disabled={busy || readOnly}
-            title={readOnly ? readOnlyTip : undefined}
-          >
-            Save audit settings
-          </button>
+          <div>
+            <button
+              className="button primary"
+              disabled={busy || readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+            >
+              Save audit settings
+            </button>
+          </div>
         </form>
       )}
       {message && <p role="status">{message}</p>}

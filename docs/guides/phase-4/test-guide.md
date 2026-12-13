@@ -96,7 +96,7 @@
 
 ## Known limits
 
-Test domains alone cannot supply a verified site quote. Recording and hosting a video, sending inside WhatsApp and carrier delivery are outside this phase. Sandbox screenshots and a reviewer run remain pending.
+Test domains alone cannot supply a verified site quote. Recording and hosting a video, sending inside WhatsApp and carrier delivery are outside this phase. The team guide includes Sandbox screenshots. A reviewer run remains pending.
 
 ## How to report a bug
 
