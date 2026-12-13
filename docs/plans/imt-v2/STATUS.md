@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **2.6a test clock fix merged into phase-2** at 3421fda. All 921 passed on its task branch. 2.9 has the same intermittent test failure on its older base and no app changes.
+
 - **Sandbox** build 7, `a6af4a2`, verified by health and by signing in as each test role. Manager View as is at the top right. Keep it there through 1.16 and 1.17. The sidebar links scroll above the account footer.
 - **Live features** 1.1?1.12 plus 1.12a, 2.1?2.8, 3.1?3.3, 4.4?4.5, 5.1. The Phase 1 interim guide covers 1.1?1.11 on build 4.
 - **Phase 1** 1.13 merged at 3cd4d99 after redirect, D14 and concurrency fixes. 702 tests passed before and after merge. 1.14 in progress in SinterIQ-p1-t14.
