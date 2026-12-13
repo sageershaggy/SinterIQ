@@ -295,12 +295,28 @@ async function createFixture(options?: {
   };
 }
 
+function installLegacyEventTable(raw: DB) {
+  raw.exec(`
+    DROP TABLE lead_status_events;
+    CREATE TABLE lead_status_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+      created_by_id INTEGER NOT NULL REFERENCES accounts(id),
+      created_by TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX lead_status_events_lead ON lead_status_events(project_id, lead_id, id DESC);
+  `);
+}
+
 /**
  * Seeds a pre-migration database with all 21 cases required by Tests 2 and 3.
  * Removes `meta.imt_stages_v1` so the database is in pre-migration state.
  */
-function buildMigrationFixture(dir: string) {
+function buildMigrationFixture(dir: string, legacyEvents = false) {
   const { db } = openDatabase(dir);
+  if (legacyEvents) installLegacyEventTable(db);
   const at = '2026-06-01T10:00:00.000Z';
   const adminId = Number(
     db
@@ -422,18 +438,7 @@ test('1. old-shape lead_status_events (created_by_id NOT NULL) is rebuilt cleanl
 
     // Put lead_status_events back to the pre-1.2 shape with created_by_id NOT NULL and 3 rows.
     const raw = new Database(path.join(dir, 'innovista.db'));
-    raw.exec(`
-      DROP TABLE lead_status_events;
-      CREATE TABLE lead_status_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        project_id INTEGER NOT NULL REFERENCES projects(id),
-        lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
-        from_status TEXT NOT NULL, to_status TEXT NOT NULL,
-        created_by_id INTEGER NOT NULL REFERENCES accounts(id),
-        created_by TEXT NOT NULL, created_at TEXT NOT NULL
-      );
-      CREATE INDEX lead_status_events_lead ON lead_status_events(project_id, lead_id, id DESC);
-    `);
+    installLegacyEventTable(raw);
     const ins = raw.prepare(
       'INSERT INTO lead_status_events (id,project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)',
     );
@@ -793,6 +798,180 @@ test('9. stages:dry-run prints per-rule counts and leaves the database file comp
     }
   } finally {
     cleanup(dir);
+  }
+});
+
+test('9b. two-project rehearsal reconciles legacy CLI forecast with boot, snapshots and restart', async () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'innovista.db');
+  const backupDir = path.join(dir, 'backups');
+  const { db, projectId, leadIds, cases } = buildMigrationFixture(dir, true);
+  const history = (conn: DB) =>
+    conn
+      .prepare(
+        'SELECT id,project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at FROM lead_status_events ORDER BY id',
+      )
+      .all();
+  const facts = (conn: DB) =>
+    conn
+      .prepare(
+        'SELECT project_id,id,status,score,revision,assigned_to,outreach_status,archived_at FROM leads ORDER BY project_id,id',
+      )
+      .all();
+  const fingerprint = () => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  let connection = db;
+  try {
+    const at = '2026-06-02T10:00:00.000Z';
+    const other = Number(
+      db
+        .prepare('INSERT INTO projects (name,created_at,updated_at) VALUES (?,?,?)')
+        .run('Second Project', at, at).lastInsertRowid,
+    );
+    const add = db.prepare(
+      'INSERT INTO leads (project_id,name,name_key,outreach_status,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    );
+    const sent = Number(add.run(other, 'Sent Co', 'sent', 'CONTACTED', at, at).lastInsertRowid);
+    const converted = Number(
+      add.run(other, 'Converted Co', 'converted', 'CONVERTED', at, at).lastInsertRowid,
+    );
+    const fresh = Number(add.run(other, 'Fresh Co', 'fresh', 'NOT_CONTACTED', at, at).lastInsertRowid);
+    for (const stamp of ['2026-06-03T10:00:00.000Z', at]) {
+      db.prepare(
+        "INSERT INTO email_messages (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at) VALUES (?,?,'test@sample.example','Subject','Body','SENT','','QA',?)",
+      ).run(other, sent, stamp);
+    }
+    const before = history(db);
+    assert.equal(before.length, 8);
+    const original = facts(db);
+    db.close();
+    const digest = fingerprint();
+    const { stdout } = await execute(process.execPath, [
+      '--import',
+      'tsx',
+      'scripts/stage-migration.ts',
+      file,
+    ]);
+    assert.equal(fingerprint(), digest);
+    assert.match(stdout, /Total leads: 24, rows to write: 18, unchanged: 6/);
+    assert.match(stdout, /Legacy Sales hand-offs to create \(BEFORE_V2\): 4/);
+    assert.match(stdout, /Brand adoption totals: fixed=1, default_not_fixed=15, untouched=8/);
+    assert.match(
+      stdout,
+      /Migration Project \[mailbox: .*?\]: fixed=0, default_not_fixed=14, untouched=7/,
+    );
+    assert.match(stdout, /Second Project \[mailbox: .*?\]: fixed=1, default_not_fixed=1, untouched=1/);
+
+    assert.throws(() => openDatabase(dir), /The stage migration has not run/);
+    assert.equal(fs.existsSync(backupDir), false);
+    process.env.IMT_STAGE_MIGRATION = 'apply';
+    connection = openDatabase(dir).db;
+    delete process.env.IMT_STAGE_MIGRATION;
+    const snapshots = fs.readdirSync(backupDir).sort();
+    for (const kind of ['schema', 'migration']) {
+      const files = snapshots.filter((name) => name.startsWith('before-stage-' + kind + '-'));
+      assert.equal(files.length, 1);
+      const snap = new Database(path.join(backupDir, files[0]), { readonly: true, fileMustExist: true });
+      try {
+        assert.equal(snap.pragma('quick_check', { simple: true }), 'ok');
+        assert.deepEqual(snap.pragma('foreign_key_check'), []);
+        assert.deepEqual(history(snap), before);
+        assert.deepEqual(facts(snap), original);
+        assert.equal(snap.prepare("SELECT 1 FROM meta WHERE key='imt_stages_v1'").get(), undefined);
+      } finally {
+        snap.close();
+      }
+    }
+    const projectReports = stdout
+      .split('By project:')[1]
+      .split('Total leads:')[0]
+      .split(/Project #/)
+      .slice(1);
+    assert.equal(projectReports.length, 2);
+    for (const report of projectReports) {
+      const id = Number.parseInt(report, 10);
+      const totals: Record<string, number> = {};
+      const rows = connection.prepare('SELECT id FROM leads WHERE project_id=?').all(id) as Array<{
+        id: number;
+      }>;
+      for (const lead of rows) {
+        const stage = currentStage(connection, id, lead.id);
+        totals[stage] = (totals[stage] ?? 0) + 1;
+      }
+      const preview = [...report.matchAll(/^  ([A-Z_]+) +(\d+)\s*$/gm)].map(([, stage, n]) => [
+        stage,
+        Number(n),
+      ]);
+      assert.deepEqual(Object.fromEntries(preview), totals);
+    }
+    const marker = (key: string) =>
+      JSON.parse(
+        (connection.prepare('SELECT value FROM meta WHERE key=?').get(key) as { value: string }).value,
+      );
+    const applied = marker('imt_stages_v1');
+    assert.equal(applied.total, 24);
+    assert.equal(applied.written, 18);
+    assert.equal(applied.handoffs, 4);
+    const rules = [...stdout.matchAll(/^(R\d+)\s+\w+\s+(\d+)\s*$/gm)];
+    assert.equal(rules.length, 13);
+    for (const [, rule, count] of rules) {
+      assert.equal(applied.by_rule[rule], Number(count), rule);
+    }
+    assert.deepEqual(marker('brand_adoption_v1'), { fixed: 1, default_not_fixed: 15, untouched: 8 });
+    for (const c of cases) {
+      assert.equal(currentStage(connection, projectId, leadIds.get(c.key)!), c.expectedStage, c.key);
+    }
+    assert.equal(currentStage(connection, other, sent), 'CONTACTED');
+    assert.equal(currentStage(connection, other, converted), 'REPLIED');
+    assert.equal(currentStage(connection, other, fresh), 'NEW');
+    assert.deepEqual(
+      connection
+        .prepare(
+          'SELECT project_id,id AS lead_id,brand_fixed_at FROM leads WHERE brand_fixed_at IS NOT NULL',
+        )
+        .all(),
+      [{ project_id: other, lead_id: sent, brand_fixed_at: at }],
+    );
+    assert.deepEqual(
+      connection
+        .prepare(
+          'SELECT project_id, count(brand_id) AS branded FROM leads GROUP BY project_id ORDER BY project_id',
+        )
+        .all(),
+      [
+        { project_id: projectId, branded: 14 },
+        { project_id: other, branded: 2 },
+      ],
+    );
+    const handoffs = () =>
+      connection
+        .prepare(
+          "SELECT project_id,lead_id FROM sales_handoffs WHERE source='BEFORE_V2' ORDER BY project_id,lead_id",
+        )
+        .all();
+    assert.deepEqual(handoffs(), [
+      ...['pipe-interested', 'outreach-interested', 'outreach-converted'].map((key) => ({
+        project_id: projectId,
+        lead_id: leadIds.get(key),
+      })),
+      { project_id: other, lead_id: converted },
+    ]);
+    const after = history(connection);
+    assert.deepEqual(after.slice(0, before.length), before);
+    assert.equal(after.length, before.length + applied.written);
+    assert.deepEqual(facts(connection), original);
+    const adopted = handoffs();
+    connection.close();
+    connection = openDatabase(dir).db;
+    assert.deepEqual(history(connection), after);
+    assert.deepEqual(facts(connection), original);
+    assert.deepEqual(handoffs(), adopted);
+    assert.deepEqual(marker('imt_stages_v1'), applied);
+    assert.deepEqual(fs.readdirSync(backupDir).sort(), snapshots);
+    assert.equal(connection.pragma('quick_check', { simple: true }), 'ok');
+    assert.deepEqual(connection.pragma('foreign_key_check'), []);
+  } finally {
+    delete process.env.IMT_STAGE_MIGRATION;
+    cleanup(dir, connection);
   }
 });
 
