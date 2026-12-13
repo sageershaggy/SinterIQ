@@ -300,6 +300,83 @@ async function linkFixture() {
   return { ...f, mail, anon, guest, tokenOf, researcherId };
 }
 
+test('early signup preserves initial setup and can be retried once system email is ready', async () => {
+  const sent: string[] = [];
+  const { app, db } = createApp({
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-team-')),
+    generate: noAi,
+    origin: 'https://team.example.com',
+    sendMail: async (_config, message) => {
+      sent.push(message.to);
+    },
+  });
+  const person = { name: 'New Person', email: 'early@zengineering.in' };
+  const signup = () =>
+    request(app)
+      .post('/api/auth/signup')
+      .set('Host', 'team.example.com')
+      .set('X-Requested-With', 'Innovista')
+      .send(person)
+      .expect(202, { ok: true });
+  const assertSkipped = async () => {
+    await signup();
+    await settle();
+    assert.equal(db.prepare('SELECT 1 FROM accounts WHERE email=?').get(person.email), undefined);
+    assert.equal(db.prepare('SELECT 1 FROM account_tokens').get(), undefined);
+    assert.equal(db.prepare("SELECT 1 FROM audit_events WHERE action='account.signed_up'").get(), undefined);
+    assert.deepEqual(sent, []);
+  };
+  await assertSkipped();
+  const admin = request.agent(app);
+  const setup = await admin
+    .post('/api/auth/setup')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Team QA', username: 'team-qa', password: 'Disposable-team-QA-2026' })
+    .expect(201);
+  await assertSkipped();
+  await admin
+    .put('/api/settings/system-email')
+    .set('Host', 'team.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', setup.body.csrf_token)
+    .send(systemMail)
+    .expect(200);
+  await signup();
+  await settle();
+  assert.deepEqual(sent, [person.email]);
+  assert.deepEqual(db.prepare('SELECT role, password_set FROM accounts WHERE email=?').get(person.email), {
+    role: 'researcher',
+    password_set: 0,
+  });
+});
+
+test('new signup requires a Manager who can sign in and readable system email credentials', async () => {
+  const f = await linkFixture();
+  const person = { name: 'New Person', email: 'early@zengineering.in' };
+  const assertSkipped = async () => {
+    const response = await f.anon('/auth/signup', person);
+    assert.equal(response.status, 202);
+    assert.deepEqual(response.body, { ok: true });
+    await settle();
+    assert.equal(f.db.prepare('SELECT 1 FROM accounts WHERE email=?').get(person.email), undefined);
+    assert.equal(f.db.prepare('SELECT 1 FROM account_tokens').get(), undefined);
+    assert.deepEqual(f.mail, []);
+  };
+  const manager = f.db.prepare(
+    "UPDATE accounts SET active=?, removed_at=?, password_set=? WHERE role='admin'",
+  );
+  manager.run(0, null, 1);
+  await assertSkipped();
+  manager.run(1, '2026-02-01', 1);
+  await assertSkipped();
+  manager.run(1, null, 0);
+  await assertSkipped();
+  manager.run(1, null, 1);
+  f.db.prepare("UPDATE system_email SET smtp_password='enc:v1:corrupt' WHERE id=1").run();
+  await assertSkipped();
+});
+
 test('signup on an allowed domain emails a working invite', async () => {
   const f = await linkFixture();
   const r = await f.anon('/auth/signup', { name: 'New Person', email: 'new@zengineering.in' });
