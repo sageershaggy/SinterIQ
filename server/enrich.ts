@@ -2,7 +2,16 @@ import { z } from 'zod';
 import { fetchWebsite, type WebsitePage } from './network';
 import type { AiConfig, Generate } from './ai';
 import { HttpError } from './validation';
-import { categorize, crawlLimit, pagesRead, readSite, type CrawledPage } from './crawl';
+import {
+  categorize,
+  crawlLimit,
+  loadFreshStoredPages,
+  pagesRead,
+  readSite,
+  type CrawledPage,
+  type ReuseStoredPagesOptions,
+  type SiteReading,
+} from './crawl';
 import type { SearchHit } from './web-search';
 import type { Lead, ResearchOutcome, ResearchableField } from '../shared/types';
 import { classifyRole, rolesSought, type SearchRecord } from '../shared/research';
@@ -549,7 +558,7 @@ export function pageNamesPerson(name: string, pageText: string) {
 const notCompanySites =
   /(^|\.)(linkedin\.com|xing\.com|facebook\.com|fb\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com|pinterest\.com|threads\.net|wikipedia\.org|wikidata\.org|crunchbase\.com|zoominfo\.com|dnb\.com|bloomberg\.com|reuters\.com|kompass\.com|yelp\.[a-z.]+|yellowpages\.[a-z.]+|gelbeseiten\.de|dasoertliche\.de|opencorporates\.com|northdata\.(com|de)|company-information\.service\.gov\.uk|rocketreach\.co|apollo\.io|signalhire\.com|contactout\.com|lusha\.com|theorg\.com|glassdoor\.[a-z.]+|indeed\.[a-z.]+|stepstone\.[a-z.]+|google\.[a-z.]+|bing\.com|duckduckgo\.com|github\.com|medium\.com|reddit\.com|quora\.com|amazon\.[a-z.]+|trustpilot\.com|europages\.[a-z.]+|alibaba\.com|made-in-china\.com|indiamart\.com|cylex\.[a-z.]+|hotfrog\.[a-z.]+|manta\.com|bbb\.org|owler\.com|craft\.co|cbinsights\.com|pitchbook\.com|f6s\.com|wellfound\.com|angel\.co|tripadvisor\.[a-z.]+|booking\.com|maps\.apple\.com)$/i;
 /** Profiles that need a sign-in to read: found, listed, never fetched, never evidence. */
-const profileSites =
+export const profileSites =
   /(^|\.)(linkedin\.com|xing\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|theorg\.com)$/i;
 /** A company's own page about itself or its people, as opposed to a news story that names someone. */
 function aboutOrPeoplePage(url: string) {
@@ -675,6 +684,8 @@ export async function researchMissing(options: {
   searchOff?: string;
   /** Receives the company pages read, so a qualification right after can use them unfetched. */
   onPages?: (pages: CrawledPage[]) => void;
+  /** Optional reuse of stored DNA website pages younger than 7 days. */
+  reuseStored?: ReuseStoredPagesOptions;
 }): Promise<ResearchOutcome> {
   const { lead, config, generate } = options;
   const fetchPage = options.fetchPage || fetchWebsite;
@@ -846,15 +857,30 @@ export async function researchMissing(options: {
   }
 
   let page: WebsitePage | null = null;
+  let storedReading: SiteReading | null = null;
   if (lead.website) {
-    try {
-      page = await fetchPage(lead.website);
-    } catch (error) {
-      outcome.notes.push(
-        'The saved website could not be read: ' +
-          (error instanceof Error ? error.message : 'the request failed') +
-          '.',
+    if (options.reuseStored) {
+      const reused = loadFreshStoredPages(
+        lead.website,
+        options.reuseStored,
+        crawlLimit,
+        findContacts ? ['contact'] : [],
       );
+      if (reused.length) {
+        page = reused[0].page;
+        storedReading = { pages: reused, failures: [], notes: [] };
+      }
+    }
+    if (!page) {
+      try {
+        page = await fetchPage(lead.website);
+      } catch (error) {
+        outcome.notes.push(
+          'The saved website could not be read: ' +
+            (error instanceof Error ? error.message : 'the request failed') +
+            '.',
+        );
+      }
     }
   } else {
     if (person)
@@ -1023,10 +1049,12 @@ export async function researchMissing(options: {
   // case-study and contact pages it links to (server/crawl.ts), the same reading the
   // qualification does, kept only while they stay on this site. A contact or team page keeps
   // its place when people are being looked for.
-  const reading = await readSite(page, fetchPage, {
-    limit: crawlLimit,
-    ensure: findContacts ? ['contact'] : [],
-  });
+  const reading =
+    storedReading ??
+    (await readSite(page, fetchPage, {
+      limit: crawlLimit,
+      ensure: findContacts ? ['contact'] : [],
+    }));
   outcome.notes.push(...reading.notes);
   for (const url of reading.failures) outcome.notes.push('A linked page could not be read: ' + url + '.');
   const crawled: CrawledPage[] = [...reading.pages];

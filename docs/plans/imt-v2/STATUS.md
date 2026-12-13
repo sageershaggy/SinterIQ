@@ -3,7 +3,22 @@
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
 Updated after every merge. Last update: 13 Dec 2026.
 
-> **Who is orchestrating now: Claude (resumed 13 Dec 2026).** Codex: do not start or merge tasks while this line says Claude. When Claude stops near its usage limit it changes this line to "Codex" and updates the handoff below.
+> **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
+
+## Latest handoff (13 Dec 2026, read this before the older section below)
+
+- **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge lint, build and 686 tests passed. Local sandbox merge a6af4a2 under test before pushing.
+
+- **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.13 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
+- **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
+- **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Verified Jenkins `imt-sandbox` build 5 and then build 6 live at https://imt.sb.zengineeringapp.com/api/health on 13 Dec, SHA `962e5f8`, database connected.
+- **In flight:**
+  - **1.13 merged into phase-1** at 3cd4d99. Reviewed 084c4d4 and fixed redirect handling and D14 in 5f8375e. 702 task tests passed. Post-merge verification running before phase-2 integration.
+  - **5.2 batch approval** in `SinterIQ-p5-t02` (merges into phase-2). **D13 decided 13 Dec**. Managers and assigned BDAs can edit drafts and publish. Keep batch approval, impact and project-wide jobs Manager-only. Check both UI and routes against this decision because agy started with the earlier brief.
+  - **3.6 scorecard** committed 4ec8c6b. 714 tests, lint and build passed. Wire the summary into Today on integration with phase-2.
+- **agy hang:** agy sometimes starts tests as a background job and then waits forever. Every brief must say: "Run every test command in the FOREGROUND and wait for it to finish. Never start tests as a background job." If a build's log stops moving for over an hour and its CPU stays flat, stop the agy process and finish or restart the task.
+- **Next after that:** 2.9 guide books (from the sandbox build), then cleanup worktrees in sandbox (`bash docs/plans/imt-v2/cleanup-worktrees.sh <ids>`), 1.14 → 1.16 → 1.17 → 1.15, 3.4/3.5 after DNA, 5.3. 4.1 waits for the user's D15 decision (dna-brand-plan.md).
+- **User items:** revoke the Jenkins API token pasted in chat; fix the production `dockerhub-yasin` credential; sandbox needs an AI key and published training for step 3 tests.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
@@ -28,7 +43,7 @@ read `REPORT.md`, review, then merge:
 3. Phase 3: 3.3 (after 3.2), 3.4 and 3.5 (after 1.13/1.14) → 3.7 guide books. Phases 4–6 follow their READMEs.
 4. Sandbox: after Phase 1 is complete, merge `feat/imt-v2-phase-1` into `sandbox` and push (see Sandbox below).
 
-**Waiting for the user, do not build:** `dna-brand-plan.md` (Brand DNA add-on, decisions D15–D18); plan.md §2 open decisions (D1 names, D4 second brand name, D8–D13).
+**Waiting for the user, do not build:** `dna-brand-plan.md` (Brand DNA add-on, decisions D15–D18); plan.md §2 open decisions (D1 names, D4 second brand name, D8–D12).
 
 **How each brief was written:** copy `.imt-brief.md` from any finished worktree (for example `SinterIQ-p2-t05`) and change the task, context and rulings; keep the "Working rules" section. Tests use `--test-concurrency=4`. Keep at most 5 agy builds at once (the user's PC is 12 cores; Defender exclusion for `D:\Furquan\Projects` is in place).
 
@@ -60,7 +75,7 @@ read `REPORT.md`, review, then merge:
 - The qualified gate is on the server: send, call and contact email/phone are refused or blanked for New, Assigned, Not a fit (Manager included).
 - Brands: "Innovista Digital" (default) and "Second brand" (placeholder name). Brand fixed at first email. Sales may send only the audit video to a company at Replied or later (Phase 4).
 - Company DNA: the server crawls only the company's own site (HTML + text stored); LinkedIn and other profile sites only through the extension's "Save to company DNA"; company pages only (D14); Manager edits DNA questions (5 built in + up to 10).
-- Open decisions for Sageer: plan.md §2 (D1 names, D4 second brand name, D8–D13).
+- Open decisions for Sageer: plan.md §2 (D1 names, D4 second brand name, D8–D12).
 
 ## Task status
 
@@ -78,7 +93,8 @@ read `REPORT.md`, review, then merge:
 | 1.9 Sales leads + deals | merged | p1-t09 | AGENTS.md scope now allows deals |
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
-| 1.13 Company DNA | building | p1-t13 | based on an OLD commit (7ba92ee): expect conflicts; after merge, wire `collectSources`+`runDna` into "Check the company" (1.6) |
+| 1.12a Manager switcher | merged into phase-1 | p1-t12a | 1112198 |
+| 1.13 Company DNA | merged into phase-1 | p1-t13b | 3cd4d99, pending integration into phase-2 |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | to do | — | after 1.13 |
 | 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
@@ -91,22 +107,25 @@ read `REPORT.md`, review, then merge:
 | 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
 | 2.3 Sending health | merged into phase-2 | p2-t03 | |
 | 2.5 Contact rhythm | merged into phase-2 | p2-t05 | 4 steps, call tasks never send |
-| 2.6 First-email guards | building | p2-t06 | |
+| 2.6 First-email guards | merged into phase-2 | p2-t06 | first email plain, no pixel; opt-out kept |
 | 2.7 Daily target per BDA | merged into phase-2 | p2-t07 | counts by sent_by_account_id |
-| 2.8 Inbox for owners | building | p2-t08 | |
+| 2.8 Inbox for owners | merged into phase-2 | p2-t08 | BDA sees own replies only |
 | 3.1 Campaigns | merged into phase-2 | p3-t01 | |
 | 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
-| 3.3 They came to us priority | building | p3-t03 | |
-| 3.6 Weekly scorecard | building | p3-t06 | |
+| 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
+| 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
+| 5.1 Suggested rules | merged into phase-2 | p5-t01 | |
+| 5.2 Batch approval | awaiting merge | p5-t02 | cb8c310 implements updated D13. 888/889, all 35 funnel tests passed on rerun |
+| 3.6 Weekly scorecard | reviewed, awaiting merge | p3-t06 | 714 tests passed including timing limit |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` after 1.12 + interim test guide (686 tests). Phase 2 head: `feat/imt-v2-phase-2` after 2.7 (Phase 1 up to 1.11 + 2.1–2.5, 2.7, 3.1, 3.2, 4.5; 779 tests). Sandbox: Phase 1 up to 1.11 (build 4). Interim test guide: docs/guides/phase-1/test-guide-interim.md.
+Phase 1 merged head: `feat/imt-v2-phase-1` after 1.13 + interim test guide (702 task tests). **Phase 2 code complete**: `feat/imt-v2-phase-2` has Phase 1 up to 1.12 + 2.1–2.8 + 3.1–3.3 + 4.4 + 4.5 (843 tests before 4.4). Sandbox build 5 includes 5.1 and the above. Guide books 2.9 pending.
 
 ## Sandbox
 
 - https://imt.sb.zengineeringapp.com — branch `sandbox` (pushed), `Jenkinsfile.sandbox`, Jenkins job `imt-sandbox`, credential `imt-sandbox-env`, compose project `imt-sandbox`, port 8111. Built and run locally on the VPS (no Docker Hub). Setup notes: `deploy/jenkins/SANDBOX.md` on the sandbox branch.
 - To deploy: merge `feat/imt-v2-phase-1` into `sandbox`, push; the GitHub action triggers Jenkins (if the trigger times out, start job `imt-sandbox` in Jenkins).
-- Deployed now: Phase 1 up to 1.8 (build 3). Users: `sb-manager`, `sb-bda`, `sb-sales` (passwords given to the user), and the user's own Manager account.
+- Deployed now: build 5, `962e5f8`. Users: `sb-manager`, `sb-bda`, `sb-sales` (passwords given to the user), and the user's own Manager account.
 
 ## Proposed, not yet approved
 

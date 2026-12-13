@@ -65,7 +65,7 @@ Phase 1. The rest block a later phase.
 | D10 | Which databases do we upload, and may we email them? | List each database with its licence. Email only those whose licence allows it (PDPL, UK and EU). | First upload in Phase 1 (decision only) |
 | D11 | Who sends the audit, and does "Audit sent" stay? | Sales sends it, after Give to Sales and before the call. The stage stays optional. This is the one email Sales may send: a video reply to a company at Replied or later (tasks 4.2 and 4.3). | Phase 4 |
 | **D14** | **May a BDA save a person's LinkedIn profile to the DNA, or company pages only?** | Company pages only for now (a person's profile is personal data under PDPL, UK and EU rules). | Phase 1 |
-| D13 | Who may publish training rules? | Manager only. Today any project member can publish (`server/app.ts:1347`); task 5.2 changes this. | Phase 5 |
+| D13 | Who may publish training rules? | Decided 13 Dec. Managers and BDAs with project access can edit drafts and publish. Sales cannot do either. | Phase 5 |
 | D12 | Who can create online campaigns? | Manager only. Anyone can see them and their leads. | Phase 3 |
 
 ---
