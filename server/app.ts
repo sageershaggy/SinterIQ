@@ -19,6 +19,7 @@ import { createMailbox } from './mailbox';
 import { installMailboxes } from './mailboxes';
 import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
+import { installDailyProgress } from './daily-progress';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -1130,6 +1131,7 @@ export function createApp(options: {
     options.poolDeadlineMs ?? 15 * 60_000,
   );
   installSendingPolicy(app, { db });
+  installDailyProgress(app, { db, clock });
   installMailboxes(app, {
     db,
     secrets,

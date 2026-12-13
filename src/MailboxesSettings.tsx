@@ -28,6 +28,10 @@ import {
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
+  EMAIL_RANGE_MAX,
+  EMAIL_RANGE_MIN,
+  EMAIL_TARGET_MAX,
+  EMAIL_TARGET_MIN,
   RAMP_CAP_MAX,
   RAMP_CAP_MIN,
   WARMUP_DAYS_MAX,
@@ -272,6 +276,8 @@ function SendingRulesCard({
           bounce_pause_percent: policy.bounce_pause_percent,
           bounce_min_sample: policy.bounce_min_sample,
           bounce_window_days: policy.bounce_window_days,
+          email_target: policy.email_target,
+          email_range: policy.email_range,
         }),
       });
       setPolicy(saved);
@@ -456,6 +462,62 @@ function SendingRulesCard({
                   setPolicy((cur) => ({
                     ...cur,
                     bounce_window_days: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+          </div>
+          <div className="form-grid sending-bounce-grid">
+            <label>
+              Daily emails per BDA
+              <input
+                type="number"
+                min={EMAIL_TARGET_MIN}
+                max={EMAIL_TARGET_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.email_target}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    email_target: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Target range minimum
+              <input
+                type="number"
+                min={EMAIL_RANGE_MIN}
+                max={EMAIL_RANGE_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.email_range.min}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    email_range: { ...cur.email_range, min: Number(e.target.value) || 0 },
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Target range maximum
+              <input
+                type="number"
+                min={EMAIL_RANGE_MIN}
+                max={EMAIL_RANGE_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.email_range.max}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    email_range: { ...cur.email_range, max: Number(e.target.value) || 0 },
                   }))
                 }
               />
