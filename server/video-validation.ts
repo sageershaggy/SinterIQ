@@ -603,8 +603,8 @@ export function extractStoredVideoDnaEvidence(
   const errors: string[] = [];
 
   const maxWeakFacts = input.max_weak_facts ?? VIDEO_MAX_WEAK_FACTS;
-  if (!Number.isInteger(maxWeakFacts) || maxWeakFacts < 1 || maxWeakFacts > 10) {
-    errors.push('max_weak_facts must be an integer between 1 and 10.');
+  if (!Number.isInteger(maxWeakFacts) || maxWeakFacts < 1 || maxWeakFacts > VIDEO_MAX_WEAK_FACTS) {
+    return { ok: false, errors: [`Choose between 1 and ${VIDEO_MAX_WEAK_FACTS} weak facts.`] };
   }
 
   const brandName =
@@ -872,6 +872,15 @@ function extractNumericTokens(text: string, stripTimestamps: boolean): string[] 
   return tokens;
 }
 
+/** Only these fields from validated DNA belong in a script prompt. */
+export function videoScriptFacts(evidence: VideoScriptFactSource) {
+  return {
+    brand_name: evidence.brand_name,
+    weak_facts: evidence.weak_facts.map(({ text, quote }) => ({ text, quote })),
+    offer: { name: evidence.offer.name, why: evidence.offer.why },
+  };
+}
+
 /**
  * Collects the normalized numeric tokens present in the human-facing supplied DNA facts.
  * Metadata timestamps (`date`) and `source_url` / `source_label` are deliberately excluded so
@@ -879,14 +888,8 @@ function extractNumericTokens(text: string, stripTimestamps: boolean): string[] 
  */
 export function extractFactNumbers(evidence: VideoScriptFactSource): Set<string> {
   const allowed = new Set<string>();
-  const factStrings = [
-    evidence.brand_name,
-    evidence.company_name,
-    evidence.company_website,
-    evidence.offer.name,
-    evidence.offer.why,
-    ...evidence.weak_facts.flatMap((fact) => [fact.text, fact.quote]),
-  ];
+  const factStrings: string[] = [];
+  collectStrings(videoScriptFacts(evidence), factStrings);
   for (const value of factStrings) {
     if (!value) continue;
     for (const token of extractNumericTokens(value, false)) {

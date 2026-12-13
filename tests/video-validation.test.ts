@@ -17,6 +17,7 @@ import {
   validateStoredVideoDnaEvidence,
   validateVideoHosts,
   validateVideoScript,
+  videoScriptFacts,
   type ValidatedVideoDnaEvidence,
   type VideoScriptLimits,
   type VideoScriptScene,
@@ -318,6 +319,34 @@ test('4. parseVideoUrl refuses bad schemes, host spoofing, credentials, non-443 
 // 3. Stored DNA evidence & contact PII safety
 // ---------------------------------------------------------------------------
 
+test('Script facts exclude source metadata and company URLs, including their numeric IDs', () => {
+  const evidence = validateStoredVideoDnaEvidence({
+    dna: makeDnaSummary(),
+    brand_name: 'Innovista Digital',
+    company_name: 'Kestrel 375',
+    company_website: 'https://kestrel-pumps.example/page/987',
+  });
+  assert.deepEqual(findInventedNumbers([{ text: '375 hours and 987 visits.' }], evidence), [
+    '375',
+    '987',
+  ]);
+  assert.deepEqual(videoScriptFacts(evidence), {
+    brand_name: 'Innovista Digital',
+    weak_facts: evidence.weak_facts.map(({ text, quote }) => ({ text, quote })),
+    offer: { name: evidence.offer.name, why: evidence.offer.why },
+  });
+});
+
+test('A caller cannot expand the two-fact limit', () => {
+  assertHttp400(() =>
+    validateStoredVideoDnaEvidence({
+      dna: makeDnaSummary(),
+      brand_name: 'Innovista Digital',
+      max_weak_facts: 3,
+    }),
+  );
+});
+
 test('5. validateStoredVideoDnaEvidence selects first two quoted weak facts, extracts offer and brand, and excludes all contact PII', () => {
   const evidence = makeEvidence();
 
@@ -334,7 +363,7 @@ test('5. validateStoredVideoDnaEvidence selects first two quoted weak facts, ext
   assert.equal(evidence.offer.why, 'Fast mobile catalog with direct quote capture.');
   assert.match(evidence.facts_hash, /^[a-f0-9]{64}$/);
 
-  const serialized = JSON.stringify(evidence);
+  const serialized = JSON.stringify(videoScriptFacts(evidence));
   assert.ok(serialized.includes('6.4 seconds'));
   assert.ok(serialized.includes('Website redesign'));
   assert.ok(serialized.includes('Innovista Digital'));
