@@ -19,6 +19,11 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'POST', path: '/leads', pattern: /^\/leads$/i },
   { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
   { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/intake',
+    pattern: new RegExp(`^/leads/${id}/intake$`, 'i'),
+  },
   { method: 'GET', path: '/leads/:leadId/crm', pattern: new RegExp(`^/leads/${id}/crm$`, 'i') },
   {
     method: 'PUT',

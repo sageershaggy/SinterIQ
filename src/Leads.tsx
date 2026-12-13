@@ -45,7 +45,17 @@ import type {
   LeadStatusFilter,
 } from '../shared/types';
 import { api, date, json, label } from './api';
-import { Alert, Badge, Empty, ExternalLink, Modal, Spinner } from './ui';
+import {
+  Alert,
+  Badge,
+  CameToUsChip,
+  CameToUsRowMeta,
+  Empty,
+  ExternalLink,
+  Modal,
+  Spinner,
+} from './ui';
+import type { WorkingHours } from '../shared/sales';
 import { ContactLockedInfo } from './CompanyFacts';
 import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
@@ -148,6 +158,7 @@ export default function Leads({
   const isSales = user.role === 'sales';
   const [leads, setLeads] = useState<Lead[]>([]),
     [brands, setBrands] = useState<Brand[]>([]),
+    [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(1);
   useEffect(() => {
@@ -155,6 +166,11 @@ export default function Leads({
     api<Brand[]>(isAdmin ? '/brands?archived=1' : '/brands')
       .then((data) => {
         if (!cancelled) setBrands(data);
+      })
+      .catch(() => {});
+    api<WorkingHours>('/settings/working-hours')
+      .then((hours) => {
+        if (!cancelled) setWorkingHours(hours);
       })
       .catch(() => {});
     return () => {
@@ -1177,6 +1193,7 @@ export default function Leads({
                               {lead.name}
                             </button>
                             <ExternalLink url={lead.website} />
+                            <CameToUsRowMeta lead={lead} workingHours={workingHours} />
                           </div>
                         </div>
                       </td>
@@ -1997,6 +2014,7 @@ function LeadDetail({
             }}
           />
         )}
+        {lead && <CameToUsChip lead={lead} />}
         {lead && <BrandChip lead={lead} brands={brands} />}
         {lead && (
           <LaneChannelChips
@@ -2169,9 +2187,13 @@ function LeadDetail({
                   <CompanyOverview
                     base={base}
                     lead={lead}
+                    user={user}
                     onTab={setTab}
                     notify={notify}
-                    onChanged={() => setRefresh((n) => n + 1)}
+                    onChanged={() => {
+                      setRefresh((n) => n + 1);
+                      onChange();
+                    }}
                     readOnly={isSales}
                     research={{
                       missing: missingDetails(lead),

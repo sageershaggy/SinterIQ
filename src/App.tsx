@@ -45,6 +45,7 @@ import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
 import { NoPersonYet } from './NoPersonYet';
+import { CheckTheseCompanies } from './CheckTheseCompanies';
 import { NotFitWeek } from './NotFitWeek';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
@@ -625,7 +626,14 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       </p>
                     </div>
                     <div className="heading-actions">
-                      {user.role !== 'sales' && (
+                      {user.role === 'researcher' && (
+                    <CheckTheseCompanies
+                      key={'ctc-' + activeProject.id}
+                      projectId={activeProject.id}
+                      refresh={refresh}
+                    />
+                  )}
+                  {user.role !== 'sales' && (
                         <button className="button secondary" onClick={() => setEditProject(true)}>
                           <SettingsIcon size={16} />
                           Project settings
@@ -716,6 +724,13 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                         notify={setNotice}
                       />
                     </>
+                  )}
+                  {user.role === 'researcher' && (
+                    <CheckTheseCompanies
+                      key={'ctc-' + activeProject.id}
+                      projectId={activeProject.id}
+                      refresh={refresh}
+                    />
                   )}
                   {user.role !== 'sales' && (
                     <>

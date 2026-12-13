@@ -212,6 +212,7 @@ export const dateAddedLabels: Record<DateAdded, string> = {
 
 export const leadSorts = [
   { value: 'updated', label: 'Recently updated' },
+  { value: 'queue', label: 'Waiting longest first (they came to us first)' },
   { value: 'added_desc', label: 'Date added — newest first' },
   { value: 'added_asc', label: 'Date added — oldest first' },
   { value: 'name_asc', label: 'Company name — A to Z' },

@@ -270,6 +270,10 @@ export interface Lead {
   created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | 'campaign' | null;
   intake_channel?: 'database' | 'inquiry' | 'campaign' | '';
   intake_detail?: string;
+  /** Earliest inbound inquiry / campaign submission timestamp (NULL = found by us). */
+  came_to_us_at?: string | null;
+  /** Most recent intake record summary for list rows (optional). */
+  latest_intake?: import('./intake').LeadIntakeSummary | null;
   campaign_id?: number | null;
   lane?: string | null;
   channel?: string | null;

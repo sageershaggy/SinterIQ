@@ -18,6 +18,7 @@ import type {
   Lead,
   ResearchOutcome,
   ResearchableField,
+  User,
 } from '../shared/types';
 import type { LeadContact, ResearchProfile } from '../shared/research';
 import type { LeadTab } from './navigation';
@@ -28,6 +29,7 @@ import { Alert, Badge, ExternalLink, Spinner } from './ui';
 import { callOutcomeLabels } from '../shared/calls';
 import { crmEvents } from './LeadComments';
 import { QuickDecisionCard } from './QuickDecision';
+import { IntakePanel } from './IntakePanel';
 import { ActivityLog, ContactsCard, RunFindings, type LogEvent } from './LeadInsight';
 import { ResearchTrail } from './ResearchTrail';
 
@@ -334,6 +336,7 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
 export function CompanyOverview({
   base,
   lead,
+  user,
   onTab,
   research,
   onChanged,
@@ -343,6 +346,7 @@ export function CompanyOverview({
   /** The lead's API path, for the research profile and contact erasure. */
   base: string;
   lead: Lead;
+  user?: User;
   onTab: (tab: LeadTab) => void;
   research: ResearchControls;
   onChanged?: () => void;
@@ -772,6 +776,13 @@ export function CompanyOverview({
           )}
         </section>
       </div>
+      <IntakePanel
+        base={base}
+        lead={lead}
+        user={user}
+        onChanged={onChanged}
+        notify={notify}
+      />
       <ContactsCard
         lead={lead}
         profile={profile}
