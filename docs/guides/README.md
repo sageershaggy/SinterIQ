@@ -35,6 +35,6 @@ When the health endpoint identifies the application as IMT, sign in as Manager a
 These checks keep your project data unchanged.
 
 1. **Company page 4 tabs (`3.4`):** Open any company page and confirm the four tabs **Profile**, **Outreach**, **Qualification**, and **Activity** replace the old tabs, with legacy `#projects/<id>/leads/<leadId>/overview` and `/dna` links landing on **Profile**.
-2. **Company refresh (`3.5`):** As `sb-manager`, open **Settings → Company refresh** and confirm the **Off** badge, default caps (`25` daily, `2,000,000` monthly tokens), and `22:00 to 06:00 Dubai time` window without enabling it. Open **Today → What changed** across all three roles.
+2. **Company refresh (`3.5`):** As `sb-manager`, open **Settings → Company refresh** and confirm the **Off** badge, default caps (`25` daily, `2,000,000` monthly tokens), and `22:00 to 06:00 Dubai time` window without enabling it. Check **What changed** when changes are available.
 3. **Revenue scorecard (`5.3`):** Open **Companies** and **Pipeline** as `sb-manager` and `sb-sales` to confirm **Monthly revenue added** and the **Open scorecard** revenue columns, then confirm `sb-bda` sees no revenue cell or revenue columns.
 4. **Testing guides page (`/api/guides`):** Open the Account menu on `https://imt.sb.zengineeringapp.com` as `sb-manager`, `sb-bda`, and `sb-sales`, click **Testing guides**, and confirm `/api/guides` loads the phase links while an unauthenticated private window receives `401`.
