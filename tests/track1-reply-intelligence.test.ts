@@ -330,6 +330,15 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     assert.equal(l1Res.status, 201, l1Res.text);
     const lead1Id = l1Res.body.id as number;
     await f.req('post', `/projects/${f.project.id}/leads/${lead1Id}/qualify`, {});
+    assert.equal(
+      (
+        await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+          ids: [lead1Id],
+          decision: 'QUALIFIED',
+        })
+      ).status,
+      200,
+    );
 
     // Lead 2: will send a real human reply mentioning "I was out last week"
     const l2Res = await f.req('post', `/projects/${f.project.id}/leads`, {
@@ -342,6 +351,15 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     assert.equal(l2Res.status, 201, l2Res.text);
     const lead2Id = l2Res.body.id as number;
     await f.req('post', `/projects/${f.project.id}/leads/${lead2Id}/qualify`, {});
+    assert.equal(
+      (
+        await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+          ids: [lead2Id],
+          decision: 'QUALIFIED',
+        })
+      ).status,
+      200,
+    );
 
     const enrolled = await f.req('post', `/projects/${f.project.id}/funnels/${funnel.id}/enrollments`, {
       lead_ids: [lead1Id, lead2Id],
@@ -486,6 +504,15 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       })
     ).body as Lead;
     await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/qualify`, {});
+    assert.equal(
+      (
+        await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+          ids: [l1.id],
+          decision: 'QUALIFIED',
+        })
+      ).status,
+      200,
+    );
 
     const l2 = (
       await f.req('post', `/projects/${f.project.id}/leads`, {

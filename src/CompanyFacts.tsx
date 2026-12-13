@@ -9,8 +9,11 @@ import {
   type TrackedField,
 } from '../shared/field-history';
 import { date } from './api';
+import { ContactLockedInfo } from './GateLock';
 import { ExternalLink } from './ui';
 import './CompanyFacts.css';
+
+export { ContactLockedInfo };
 
 const fieldWords: Record<TrackedField, string> = {
   name: 'company name',

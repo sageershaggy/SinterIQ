@@ -26,6 +26,7 @@ import type {
 } from '../shared/email';
 import { api, date, json, label } from './api';
 import { Alert, Modal, Spinner } from './ui';
+import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
 import { CampaignPicker } from './CampaignPicker';
 import {
@@ -113,14 +114,17 @@ export function EmailComposer({
   lead,
   onSent,
   onCampaign,
+  onOpenCheck,
 }: {
   base: string;
   lead: Lead;
   onSent: () => void;
   onCampaign: () => void;
+  onOpenCheck?: () => void;
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
+  const locked = isLeadLocked(lead);
   const projectBase = base.split('/leads/')[0];
   const projectId = Number(projectBase.split('/').pop());
   const [stage, setStage] = useState<Stage>('loading');
@@ -214,6 +218,7 @@ export function EmailComposer({
     seedJson.current = JSON.stringify([next, files.map((file) => file.id)]);
   }
   useEffect(() => {
+    if (locked) return;
     let cancelled = false;
     setStage('loading');
     Promise.all([
@@ -260,7 +265,7 @@ export function EmailComposer({
     return () => {
       cancelled = true;
     };
-  }, [base, reload]);
+  }, [base, reload, locked]);
 
   const followupIso = campaign
     ? followups.map((value) => {
@@ -482,8 +487,17 @@ export function EmailComposer({
     ].filter((group) => group.items.length);
   }, [templates]);
 
+  if (locked) return <GateLock message={lockMessageFor(lead)} onOpenCheck={onOpenCheck} />;
   if (stage === 'loading')
-    return error ? <Alert>{error}</Alert> : <Spinner text="Opening the email…" />;
+    return error ? (
+      isGateMessage(error) ? (
+        <GateLock message={error} onOpenCheck={onOpenCheck} />
+      ) : (
+        <Alert>{error}</Alert>
+      )
+    ) : (
+      <Spinner text="Opening the email…" />
+    );
   if (!offer) return null;
   const from = offer.mailbox.from_email
     ? (offer.mailbox.from_name ? offer.mailbox.from_name + ' <' : '<') +
@@ -546,7 +560,12 @@ export function EmailComposer({
   if (stage === 'pick')
     return (
       <div className="composer">
-        {error && <Alert>{error}</Alert>}
+        {error &&
+          (isGateMessage(error) ? (
+            <GateLock message={error} onOpenCheck={onOpenCheck} />
+          ) : (
+            <Alert>{error}</Alert>
+          ))}
         <CampaignPicker
           campaigns={offer.campaigns}
           suggested={offer.suggested}
@@ -564,7 +583,12 @@ export function EmailComposer({
 
   return (
     <div className="composer compose">
-      {error && <Alert>{error}</Alert>}
+      {error &&
+        (isGateMessage(error) ? (
+          <GateLock message={error} onOpenCheck={onOpenCheck} />
+        ) : (
+          <Alert>{error}</Alert>
+        ))}
       <div className="compose-bar">
         <div className="compose-campaign">
           {campaign ? <GitBranch size={17} /> : <Mail size={17} />}
@@ -919,12 +943,15 @@ export function EmailComposer({
           {followupProblem && <p className="compose-followup-problem">{followupProblem}</p>}
         </section>
       )}
-      {sendError && (
-        <div className="compose-guard-block" role="alert">
-          <TriangleAlert size={14} aria-hidden="true" />
-          <span>{sendError}</span>
-        </div>
-      )}
+      {sendError &&
+        (isGateMessage(sendError) ? (
+          <GateLock message={sendError} onOpenCheck={onOpenCheck} />
+        ) : (
+          <div className="compose-guard-block" role="alert">
+            <TriangleAlert size={14} aria-hidden="true" />
+            <span>{sendError}</span>
+          </div>
+        ))}
       <div className="compose-actions">
         <div className="compose-ai-draft-group">
           <select

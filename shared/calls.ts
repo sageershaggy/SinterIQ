@@ -115,6 +115,10 @@ export interface CallQueueRow {
   next_action: string;
   /** YYYY-MM-DD, carried by a call-back or follow-up. */
   next_action_at: string | null;
+  stage?: import('./stages').Stage;
+  locked?: boolean;
+  has_contact_email?: boolean;
+  has_contact_phone?: boolean;
 }
 export interface CallQueue {
   rows: CallQueueRow[];
@@ -137,4 +141,6 @@ export interface WarmEmailLead {
   open_count: number;
   reason: string;
   score: number | null;
+  stage?: import('./stages').Stage;
+  locked?: boolean;
 }

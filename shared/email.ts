@@ -33,7 +33,7 @@ export interface CampaignOption {
 }
 /** "Add to campaign" for one person found on the company's website. */
 export interface ContactCampaigns {
-  contact: { id: number; name: string; email: string };
+  contact: { id: number; name: string; email: string; locked?: boolean };
   /** Every campaign in the project; `blocked` says why this person cannot join one now. */
   campaigns: CampaignOption[];
 }

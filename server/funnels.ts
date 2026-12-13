@@ -4,7 +4,8 @@ import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { getAiConfig, type Generate } from './ai';
 import { audit, now, type DB, type Secrets } from './database';
-import { advanceStage } from './stages';
+import { assertStageOpen, stageOpen } from './gate';
+import { advanceStage, currentStage } from './stages';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import { getEmailConfig, renderEmail, type SmtpConfig } from './email';
@@ -512,6 +513,7 @@ export function createFunnels(options: {
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (lead.archived_at)
       throw new HttpError(409, lead.name + ' is archived. Restore it before emailing it.');
+    assertStageOpen(db, project.id, lead.id);
     if (
       lead.status !== 'QUALIFIED' ||
       !lead.latest_run_id ||
@@ -1034,6 +1036,7 @@ export function createFunnels(options: {
   function contactCampaignOptions(project: Project, leadId: number, contactId: number) {
     const contact = readContact(db, project.id, leadId, contactId);
     if (!contact) throw new HttpError(404, 'Contact not found on this lead.');
+    const locked = !stageOpen(currentStage(db, project.id, leadId));
     const campaigns: CampaignOption[] = (
       db
         .prepare(selectFunnel + ' WHERE f.project_id=? ORDER BY f.id DESC')
@@ -1057,7 +1060,15 @@ export function createFunnels(options: {
         })),
         blocked: blockedReason(project, leadId, funnel, contact.id),
       }));
-    return { contact: { id: contact.id, name: contact.name, email: contact.email }, campaigns };
+    return {
+      contact: {
+        id: contact.id,
+        name: contact.name,
+        email: locked ? '' : contact.email,
+        locked,
+      },
+      campaigns,
+    };
   }
   /**
    * Puts one researched contact into a running campaign. Every message must resolve for this

@@ -207,6 +207,11 @@ async function fixture(deliver?: Send) {
       assert.equal(added.status, 201, added.text);
       if (qualify)
         assert.equal((await req('post', `${base}/leads/${added.body.id}/qualify`, {})).status, 200);
+      instance.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'QA Administrator',?,'person','')",
+        )
+        .run(project.id, added.body.id, new Date().toISOString());
       return (await req('get', `${base}/leads/${added.body.id}`)).body as Lead;
     },
     async funnel(body: Partial<Funnel> & { steps?: FunnelStep[] } = {}) {

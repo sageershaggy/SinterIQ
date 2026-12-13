@@ -4,6 +4,7 @@ import type { Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
 import type { ContactCampaigns as Offer, ContactEnrolled } from '../shared/email';
 import { api, json, label } from './api';
+import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { Spinner } from './ui';
 import './ContactCampaigns.css';
 
@@ -18,6 +19,7 @@ export function ResearchedContactsPrompt({
   lead: Lead;
   contacts: LeadContact[];
 }) {
+  if (isLeadLocked(lead)) return null;
   if (lead.contact_email?.trim()) return null;
   const readyCount = contacts.filter((c) => Boolean(c.email?.trim())).length;
   if (!readyCount) return null;
@@ -74,6 +76,7 @@ export function ContactCampaigns({
   contact,
   disabled,
   onEnrolled,
+  onOpenCheck,
 }: {
   /** The lead's API path. */
   base: string;
@@ -81,7 +84,9 @@ export function ContactCampaigns({
   contact: LeadContact;
   disabled?: boolean;
   onEnrolled?: (message: string) => void;
+  onOpenCheck?: () => void;
 }) {
+  const locked = isLeadLocked(lead) || Boolean(contact.locked);
   const enrollments = (lead.campaigns || []).filter((item) => item.contact_id === contact.id);
   const running = enrollments.some((item) => item.status === 'QUEUED' || item.status === 'SENDING');
   const [open, setOpen] = useState(false),
@@ -139,7 +144,9 @@ export function ContactCampaigns({
           ))}
         </ul>
       )}
-      {!contact.email ? (
+      {locked ? (
+        <GateLock compact message={lockMessageFor(lead)} onOpenCheck={onOpenCheck} />
+      ) : !contact.email ? (
         <small className="contact-campaign-none">
           No email address is published for this person, so they cannot join a campaign.
         </small>
@@ -260,7 +267,14 @@ export function ContactCampaigns({
               </div>
             </>
           )}
-          {error && <p className="contact-campaign-error" role="alert">{error}</p>}
+          {error &&
+            (isGateMessage(error) ? (
+              <GateLock compact message={error} onOpenCheck={onOpenCheck} />
+            ) : (
+              <p className="contact-campaign-error" role="alert">
+                {error}
+              </p>
+            ))}
         </div>
       )}
     </div>

@@ -97,6 +97,10 @@ export interface LeadContact {
   created_by: string;
   /** Whether the role is one the project's training asks for. Computed when read. */
   relevant?: boolean;
+  /** True while the company's stage is locked and email/phone are redacted. */
+  locked?: boolean;
+  has_email?: boolean;
+  has_phone?: boolean;
 }
 /** A contact that passed the citation check during a research pass, before it is stored. */
 export interface ContactFinding {

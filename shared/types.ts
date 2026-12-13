@@ -252,6 +252,10 @@ export interface Lead {
   contact_role: string;
   contact_email: string;
   contact_phone: string;
+  /** True while the company's stage is locked (New, Assigned, Not a fit) and email/phone are redacted. */
+  contact_locked?: boolean;
+  has_contact_email?: boolean;
+  has_contact_phone?: boolean;
   city: string;
   employee_count: string;
   /** Researcher responsible for calling this lead, set by assignment. */

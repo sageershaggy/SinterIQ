@@ -48,6 +48,8 @@ import type {
 } from '../shared/types';
 import { api, date, json, label } from './api';
 import { Alert, Badge, Empty, ExternalLink, Modal, Spinner } from './ui';
+import { ContactLockedInfo } from './CompanyFacts';
+import { GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { PreviousResearch } from './PreviousResearch';
 import { EmailComposer } from './EmailComposer';
 import { EmailHistory } from './EmailHistory';
@@ -1075,12 +1077,20 @@ export default function Leads({
                         </div>
                       </td>
                       <td>
-                        {lead.contact_name ? (
+                        {lead.contact_name || lead.has_contact_email || lead.has_contact_phone ? (
                           <>
-                            <span className="industry-text">{lead.contact_name}</span>
+                            <span className="industry-text">
+                              {lead.contact_name || 'Primary contact'}
+                            </span>
                             <small className="table-subtext">
                               {lead.contact_role || 'Role not published'}
                             </small>
+                            {lead.contact_locked && (
+                              <ContactLockedInfo
+                                hasEmail={lead.has_contact_email}
+                                hasPhone={lead.has_contact_phone}
+                              />
+                            )}
                           </>
                         ) : (
                           <span className="muted">—</span>
@@ -1473,17 +1483,24 @@ function LeadForm({
                 name="contact_email"
                 type="email"
                 defaultValue={lead?.contact_email}
+                placeholder={lead?.contact_locked ? 'Hidden until qualified' : undefined}
                 maxLength={200}
               />
             </label>
             <label>
               Phone
-              <input name="contact_phone" defaultValue={lead?.contact_phone} maxLength={40} />
+              <input
+                name="contact_phone"
+                defaultValue={lead?.contact_phone}
+                placeholder={lead?.contact_locked ? 'Hidden until qualified' : undefined}
+                maxLength={40}
+              />
             </label>
           </div>
           <small>
-            Research fills these in from the company website when it publishes them. Anything you
-            enter here is kept as-is.
+            {lead?.contact_locked
+              ? 'Email and phone are hidden until this company is qualified. Leave empty to keep the stored value; type a new value to replace it.'
+              : 'Research fills these in from the company website when it publishes them. Anything you enter here is kept as-is.'}
           </small>
         </fieldset>
         <label>
@@ -1755,7 +1772,11 @@ function LeadDetail({
             lead={lead}
             canDecide={!isSales}
             userRole={user.role}
-            onSaved={(crm) => setLead((current) => current && { ...current, ...crm })}
+            onSaved={(crm) => {
+              setLead((current) => current && { ...current, ...crm });
+              setRefresh((n) => n + 1);
+              onChange();
+            }}
             onDecided={() => {
               setRefresh((n) => n + 1);
               onChange();
@@ -1889,18 +1910,25 @@ function LeadDetail({
                     </div>
                     <button
                       className="button primary"
-                      disabled={lead.stale || lead.status !== 'QUALIFIED' || !ready}
+                      disabled={isLeadLocked(lead) || lead.stale || lead.status !== 'QUALIFIED' || !ready}
                       onClick={() => setEnrolling(true)}
                     >
                       <Plus size={16} />
                       Add to campaign
                     </button>
                   </div>
-                  {(lead.stale || lead.status !== 'QUALIFIED' || !ready) && (
-                    <Alert>
-                      Campaign enrollment requires a qualified lead on the current published
-                      training. You can create an email draft at any time.
-                    </Alert>
+                  {isLeadLocked(lead) ? (
+                    <GateLock
+                      message={lockMessageFor(lead)}
+                      onOpenCheck={() => setTab('reasoning')}
+                    />
+                  ) : (
+                    (lead.stale || lead.status !== 'QUALIFIED' || !ready) && (
+                      <Alert>
+                        Campaign enrollment requires a qualified lead on the current published
+                        training. You can create an email draft at any time.
+                      </Alert>
+                    )
                   )}
                   {!lead.campaigns?.length && (
                     <p className="muted">This company has no campaigns yet.</p>
@@ -2146,6 +2174,7 @@ function LeadDetail({
                         lead={lead}
                         startEditing={composeReady}
                         onCampaign={() => setTab('campaigns')}
+                        onOpenCheck={() => setTab('reasoning')}
                         onSent={() => {
                           setRefresh((n) => n + 1);
                           onChange();
@@ -2183,6 +2212,7 @@ function LeadDetail({
                   projectId={project.id}
                   lead={lead}
                   calls={lead.calls || []}
+                  onOpenCheck={() => setTab('reasoning')}
                   onSaved={() => {
                     setRefresh((n) => n + 1);
                     onChange();
@@ -2194,7 +2224,11 @@ function LeadDetail({
                 <LeadComments
                   base={base}
                   lead={lead}
-                  onSaved={(crm) => setLead((current) => current && { ...current, ...crm })}
+                  onSaved={(crm) => {
+              setLead((current) => current && { ...current, ...crm });
+              setRefresh((n) => n + 1);
+              onChange();
+            }}
                 />
               )}
               {activeTab === 'feedback' && !isSales && (

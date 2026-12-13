@@ -49,9 +49,11 @@ const researchableLabels: Record<ResearchableField, string> = {
  * so the button is never offered for a field the pass would skip, nor hidden while one is open.
  */
 export function missingDetails(lead: Lead): ResearchableField[] {
-  return (Object.keys(researchableLabels) as ResearchableField[]).filter(
-    (field) => !String(lead[field] ?? '').trim(),
-  );
+  return (Object.keys(researchableLabels) as ResearchableField[]).filter((field) => {
+    if (field === 'contact_email' && lead.has_contact_email) return false;
+    if (field === 'contact_phone' && lead.has_contact_phone) return false;
+    return !String(lead[field] ?? '').trim();
+  });
 }
 const hostOf = (url: string) => {
   try {
@@ -201,7 +203,7 @@ function ResearchSection({ lead, research }: { lead: Lead; research: ResearchCon
             A value is saved only if the page it came from really contains the sentence quoted
             for it; everything else is reported back instead of recorded.
             {!lead.website &&
-              (lead.contact_email
+              (lead.contact_email || lead.has_contact_email
                 ? ' With no website on record, the domain of the contact email is checked first (never a free-mail or provider domain), then the web is searched (when web search is on in Settings) and suggested and likely addresses are tried; one is kept only if its page names the company.'
                 : ' With no website on record, the web is searched (when web search is on in Settings) and suggested and likely addresses are tried; one is kept only if its page names the company.')}
             {running && ' Pages are fetched one at a time, so this can take a minute.'}
@@ -779,6 +781,7 @@ export function CompanyOverview({
         onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
         base={readOnly ? undefined : base}
         canErase={!readOnly}
+        onOpenCheck={() => onTab('reasoning')}
         onEnrolled={(message) => {
           notify?.(message);
           onChanged?.();

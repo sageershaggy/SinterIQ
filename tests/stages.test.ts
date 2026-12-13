@@ -1210,8 +1210,9 @@ test('12. composer send and funnel delivery both advance stage to CONTACTED (cau
       200,
     );
     assert.equal(currentStage(f.db, project.id, lCompose.id), 'QUALIFIED');
+    const lComposeOpen = (await bda.call('get', `/projects/${project.id}/leads/${lCompose.id}`)).body as Lead;
     const sent = await bda.call('post', `/projects/${project.id}/leads/${lCompose.id}/email`, {
-      to: lCompose.contact_email,
+      to: lComposeOpen.contact_email,
       subject: 'Hello Compose Co',
       body: 'Hello Elena, would a brief call about industrial pump bearings be helpful?',
     });
@@ -1324,8 +1325,9 @@ test('14. matched reply and person recording INTERESTED / REPLIED advance stage 
       (await bda.call('post', `/projects/${project.id}/leads/decision`, { ids: [lMail.id], decision: 'QUALIFIED' })).status,
       200,
     );
+    const lMailOpen = (await bda.call('get', `/projects/${project.id}/leads/${lMail.id}`)).body as Lead;
     const sent = await bda.call('post', `/projects/${project.id}/leads/${lMail.id}/email`, {
-      to: lMail.contact_email,
+      to: lMailOpen.contact_email,
       subject: 'Pump bearings',
       body: 'Hello Elena, would you be open to a short introduction about our bearings?',
     });
@@ -1353,7 +1355,7 @@ test('14. matched reply and person recording INTERESTED / REPLIED advance stage 
         uid: 10,
         message_id: '<reply-1@pumpworks.example>',
         references: [sentMsg.internet_message_id],
-        from_email: lMail.contact_email.toLowerCase(),
+        from_email: lMailOpen.contact_email.toLowerCase(),
         from_name: 'Elena Weber',
         to_email: 'outreach@example.com',
         subject: 'Re: Pump bearings',
@@ -1420,27 +1422,33 @@ test('16. settled stages (NOT_A_FIT, WON, LOST, LATER) do not move on send, repl
       const countBefore = (
         f.db.prepare('SELECT COUNT(*) n FROM lead_status_events WHERE lead_id=?').get(lead.id) as { n: number }
       ).n;
+      const email = (
+        f.db.prepare('SELECT contact_email FROM leads WHERE id=?').get(lead.id) as {
+          contact_email: string;
+        }
+      ).contact_email;
+      const gated = settled === 'NOT_A_FIT';
 
       // Assignment.
       assert.equal(
         (await f.admin('put', `/projects/${project.id}/leads/${lead.id}/assignment`, { account_id: bda.id })).status,
         200,
       );
-      // Call.
+      // Call (refused by the qualified gate when NOT_A_FIT; accepted on WON/LOST/LATER).
       assert.equal(
         (await bda.call('post', `/projects/${project.id}/leads/${lead.id}/calls`, { outcome: 'CONNECTED', notes: 'Spoke.' })).status,
-        201,
+        gated ? 409 : 201,
       );
-      // Email send.
+      // Email send (refused by the qualified gate when NOT_A_FIT; accepted on WON/LOST/LATER).
       assert.equal(
         (
           await bda.call('post', `/projects/${project.id}/leads/${lead.id}/email`, {
-            to: lead.contact_email,
+            to: email,
             subject: 'Check in',
             body: 'Hello Elena, following up on our earlier discussion about industrial pumps.',
           })
         ).status,
-        201,
+        gated ? 409 : 201,
       );
       // Reply outcome.
       assert.equal(

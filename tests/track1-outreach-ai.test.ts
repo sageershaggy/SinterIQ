@@ -284,6 +284,11 @@ test('mergeFields has 18 fields and mergeContext resolves rich evidence while ga
     const leadId = created.body.id as number;
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
+    const marked = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+      ids: [leadId],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(marked.status, 200, marked.text);
 
     // Attach an accepted signal with a quote directly
     f.instance.db
@@ -431,6 +436,11 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     const leadId = created.body.id as number;
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
+    const marked = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+      ids: [leadId],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(marked.status, 200, marked.text);
 
     f.instance.db
       .prepare(
@@ -565,6 +575,11 @@ test('AI drafts get the team proof and the outreach structure, and warn when not
     const known = await make('Acme Industrial');
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${known}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
+    const markedKnown = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
+      ids: [known],
+      decision: 'QUALIFIED',
+    });
+    assert.equal(markedKnown.status, 200, markedKnown.text);
     f.generateCalls.length = 0;
     const good = await f.req('post', `/projects/${f.project.id}/leads/${known}/email/draft-ai`, {
       angle: 'intro',
@@ -581,6 +596,11 @@ test('AI drafts get the team proof and the outreach structure, and warn when not
 
     // A lead with nothing researched gets an honest warning to research first.
     const unknown = await make('Blank Trading');
+    f.instance.db
+      .prepare(
+        "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Admin User',?,'person','')",
+      )
+      .run(f.project.id, unknown, new Date().toISOString());
     f.generateCalls.length = 0;
     const thin = await f.req('post', `/projects/${f.project.id}/leads/${unknown}/email/draft-ai`, {
       angle: 'intro',

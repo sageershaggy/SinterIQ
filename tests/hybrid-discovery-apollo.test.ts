@@ -233,6 +233,12 @@ test('Local Apollo Contact Index auto-matches newly discovered leads & on-demand
   assert.equal(discImport.body.apollo_matched_contacts, 3);
 
   const [gulfId, barakaId] = discImport.body.created_ids as number[];
+  // Open the stage so matched contact emails are revealed under the qualified gate.
+  app.db
+    .prepare(
+      "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Index Admin',?,'person','')",
+    )
+    .run(project.id, gulfId, new Date().toISOString());
   const gulfContacts = (await admin('get', `/projects/${project.id}/leads/${gulfId}/contacts`))
     .body as LeadContact[];
   assert.equal(gulfContacts.length, 2);

@@ -198,6 +198,11 @@ async function fixture() {
       if (target === base) {
         const qualified = await req('post', `${target}/leads/${added.body.id}/qualify`, {});
         assert.equal(qualified.status, 200, qualified.text);
+        const marked = await req('post', `${target}/leads/decision`, {
+          ids: [added.body.id],
+          decision: 'QUALIFIED',
+        });
+        assert.equal(marked.status, 200, marked.text);
       }
       return (await req('get', `${target}/leads/${added.body.id}`)).body as Lead;
     },

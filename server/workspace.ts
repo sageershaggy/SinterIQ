@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
+import { assertStageOpen } from './gate';
 import { blocksSchema } from './email-blocks';
 import { starterTemplates, templateCategories } from './email-templates';
 import { mergeFields } from './email-blocks';
@@ -145,6 +146,7 @@ export function installWorkspace(
   };
   app.put('/api/projects/:projectId/leads/:leadId/email/draft', (req, res) => {
     const { project, id } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, id);
     const { revision, ...document } = draftSchema.parse(req.body);
     // A draft is stored in the same allowlisted form it will be sent in.
     if (document.html !== undefined)
