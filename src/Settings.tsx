@@ -22,6 +22,7 @@ import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { BrandSettings } from './BrandSettings';
 import { QualifySettings } from './QualifySettings';
+import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { JevSettings } from './JevSettings';
 import { UpworkSettings } from './UpworkSettings';
 import { GooglePlacesSettings } from './GooglePlacesSettings';
@@ -522,6 +523,7 @@ export default function Settings({
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
+          {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
           {user.role === 'admin' && <JevSettings notify={notify} />}
           {user.role === 'admin' && <UpworkSettings notify={notify} />}
           {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}

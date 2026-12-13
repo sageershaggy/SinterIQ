@@ -668,3 +668,69 @@ test('project delete removes leads referencing a brand while leaving workspace b
     f.dispose();
   }
 });
+
+test('19. project delete removes sales hand-offs, sales calls and deals with clean foreign_key_check while keeping other project rows', async () => {
+  const f = await fixture();
+  try {
+    const p1 = (await f.admin('post', '/projects', { name: 'Sales Delete One' })).body as Project;
+    const p2 = (await f.admin('post', '/projects', { name: 'Sales Keep Two' })).body as Project;
+
+    const salesRes = await f.admin('post', '/users', {
+      username: 'del-sales-user',
+      name: 'Del Sales',
+      password: 'Disposable-delete-sales-2026',
+      role: 'sales',
+    });
+    assert.equal(salesRes.status, 201, salesRes.text);
+    const salesId = salesRes.body.id as number;
+    assert.equal(
+      (await f.admin('put', `/users/${salesId}/projects`, { project_ids: [p1.id, p2.id] })).status,
+      200,
+    );
+
+    const seedSalesRows = async (projectId: number, company: string) => {
+      const lead = (await f.admin('post', `/projects/${projectId}/leads`, { name: company })).body as {
+        id: number;
+      };
+      const at = '2026-01-12T06:00:00.000Z';
+      f.db
+        .prepare(
+          `INSERT INTO sales_handoffs (project_id,lead_id,note,source,owner_id,given_by_id,given_by,given_at,taken_at,updated_at)
+           VALUES (?,?,'Wants proposal','NOTE',?,NULL,'QA',?,?,?)`,
+        )
+        .run(projectId, lead.id, salesId, at, at, at);
+      f.db
+        .prepare(
+          `INSERT INTO sales_calls (project_id,lead_id,scheduled_at,channel,caller_id,status,created_by_id,created_by,created_at)
+           VALUES (?,?,'2026-01-13T08:00:00.000Z','PHONE',?,'SCHEDULED',?,'QA',?)`,
+        )
+        .run(projectId, lead.id, salesId, salesId, at);
+      f.db
+        .prepare(
+          `INSERT INTO deals (project_id,lead_id,outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,created_by_id,created_by,created_at,updated_by,updated_at)
+           VALUES (?,?,'WON','AI Lead Desk',500,1500,3,'USD','',?,'QA',?,'QA',?)`,
+        )
+        .run(projectId, lead.id, salesId, at, at);
+    };
+
+    await seedSalesRows(p1.id, 'Delete Sales Co');
+    await seedSalesRows(p2.id, 'Keep Sales Co');
+
+    const del = await f.admin('delete', `/projects/${p1.id}`, { confirm_name: 'Sales Delete One' });
+    assert.equal(del.status, 200, del.text);
+
+    for (const table of ['sales_handoffs', 'sales_calls', 'deals']) {
+      const p1Count = (
+        f.db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE project_id=?`).get(p1.id) as { n: number }
+      ).n;
+      const p2Count = (
+        f.db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE project_id=?`).get(p2.id) as { n: number }
+      ).n;
+      assert.equal(p1Count, 0, `${table} should have 0 rows for deleted project`);
+      assert.equal(p2Count, 1, `${table} should keep 1 row for surviving project`);
+    }
+    assert.deepEqual(f.db.pragma('foreign_key_check'), []);
+  } finally {
+    f.dispose();
+  }
+});

@@ -117,6 +117,7 @@ export interface Project {
   lead_count: number;
   qualified_count: number;
   review_count: number;
+  sales_new_count?: number;
   source_count: number;
   member_count: number;
   pending_feedback_count: number;

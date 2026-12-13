@@ -27,6 +27,7 @@ const views: View[] = [
   // A mailbox belongs to a project, so it is only ever reachable under one.
   'mailbox',
   'calls',
+  'sales',
 ];
 export function readRoute(hash = window.location.hash): {
   view: View;

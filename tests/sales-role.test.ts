@@ -883,6 +883,8 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       [`/leads/${lead1.id}/contacts`, 200],
       [`/leads/${lead1.id}/research-profile`, 200],
       [`/leads/${lead1.id}/incoming`, 200],
+      ['/sales', 200],
+      [`/leads/${lead1.id}/sales`, 200],
       ['/assignees', 200],
     ];
 
@@ -1030,6 +1032,13 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/research-profile',
       'GET /leads/:leadId/incoming',
       'GET /leads/:leadId/handoff',
+      'GET /sales',
+      'GET /leads/:leadId/sales',
+      'POST /leads/:leadId/sales/take',
+      'POST /leads/:leadId/sales/calls',
+      'POST /leads/:leadId/sales/calls/:callId/result',
+      'PUT /leads/:leadId/sales/deal',
+      'POST /leads/:leadId/sales/later',
       'GET /assignees',
     ]);
 

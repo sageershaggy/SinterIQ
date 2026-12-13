@@ -332,3 +332,64 @@ export function moveStage(
   );
   return { from: current, to };
 }
+
+const salesOwnedStages: ReadonlySet<Stage> = new Set([
+  'CALL_BOOKED',
+  'PROPOSAL',
+  'WON',
+  'LOST',
+  'LATER',
+]);
+
+/**
+ * Records a stage move made by a Sales leads action (schedule call, call result, deal, or Later).
+ * Keeps stage history in `lead_status_events` with `cause='person'` while leaving `moveStage`'s
+ * Rule 6 refusal on the general status route untouched. Must run inside the caller's transaction.
+ */
+export function moveSalesStage(
+  db: DB,
+  options: {
+    projectId: number;
+    leadId: number;
+    to: Stage;
+    from: Stage;
+    reason?: string;
+    user: Pick<User, 'id' | 'name'>;
+    at?: string;
+  },
+): { from: Stage; to: Stage } {
+  const { projectId, leadId, to, from, user } = options;
+  if (!salesOwnedStages.has(to)) {
+    throw new HttpError(400, 'Invalid Sales stage.');
+  }
+  const lead = db
+    .prepare('SELECT id,name FROM leads WHERE id=? AND project_id=?')
+    .get(leadId, projectId) as { id: number; name: string } | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+
+  const current = currentStage(db, projectId, leadId);
+  if (current !== from) {
+    throw new HttpError(
+      409,
+      'Someone else changed this status to ' +
+        stageLabels[current] +
+        '. Refresh before changing it.',
+    );
+  }
+  if (current === to) return { from: current, to };
+
+  const cleanReason = (options.reason ?? '').trim().slice(0, 300);
+  db.prepare(
+    `INSERT INTO lead_status_events
+      (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+     VALUES (?,?,?,?,?,?,?,'person',?)`,
+  ).run(projectId, leadId, current, to, user.id, user.name, options.at ?? now(), cleanReason);
+  audit(
+    db,
+    projectId,
+    user.name,
+    'lead.stage_changed',
+    lead.name + ': ' + stageLabels[current] + ' → ' + stageLabels[to],
+  );
+  return { from: current, to };
+}

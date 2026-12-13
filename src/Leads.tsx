@@ -94,9 +94,9 @@ import { AssignDialog } from './AssignDialog';
 import {
   canGiveToSales,
   GiveToSalesDialog,
-  WithSalesPanel,
   type HandoffOrigin,
 } from './GiveToSales';
+import { LeadSales } from './LeadSales';
 import type { Stage } from '../shared/stages';
 import { ImportModal } from './LeadImport';
 import { InquiryDialog } from './InquiryDialog';
@@ -2020,9 +2020,17 @@ function LeadDetail({
                       setTab('email');
                     }}
                   />
-                  {lead.handoff && (
-                    <WithSalesPanel
-                      handoff={lead.handoff}
+                  {(lead.handoff || lead.has_handoff) && (
+                    <LeadSales
+                      projectId={project.id}
+                      lead={lead}
+                      user={user}
+                      brands={brands}
+                      notify={notify}
+                      onChanged={() => {
+                        setRefresh((n) => n + 1);
+                        onChange();
+                      }}
                       onOpenReply={(messageId) => {
                         setFocusReplyId(messageId);
                         setTab('email');
