@@ -51,7 +51,9 @@ Updated after every merge. Last update: 13 Dec 2026, after tasks 1.10, 0.3 (Phas
 | 1.13 Company DNA | building | p1-t13 | based on an OLD commit (7ba92ee): expect conflicts; after merge, wire `collectSources`+`runDna` into "Check the company" (1.6) |
 | 1.12 View as | to do (next free slot) | — | 1.10 is merged |
 | 1.14 DNA view | to do | — | after 1.13 |
-| 1.15 Guide books (Phase 1) | to do | — | last: after Phase 1 is on the sandbox |
+| 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
+| 1.17 Mock-up visual style | to do | — | after 1.16 |
+| 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |

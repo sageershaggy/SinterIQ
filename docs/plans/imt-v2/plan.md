@@ -262,7 +262,9 @@ people, using today's single mailbox.
 | 1.12 | "View as" for the Manager (read-only, logged) |
 | 1.13 | Company DNA: store every source (site HTML, our own data, extension captures), answer the DNA questions with AI, Manager-editable questions |
 | 1.14 | The DNA view on the company page, with "LinkedIn not added yet" |
-| 1.15 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-1/task-15-guide-book.md`) |
+| 1.16 | App shell and navigation from the v2 mock-up: Today as home, a sidebar per role, older pages under "More", IMT branding (task file `phase-1/task-16-app-shell-navigation.md`) |
+| 1.17 | The v2 mock-up's visual style: tokens, fonts (self-hosted), components, light and dark (task file `phase-1/task-17-visual-style.md`) |
+| 1.15 | **Guide books** (after 1.16 and 1.17, so screenshots show the final look): a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-1/task-15-guide-book.md`) |
 
 **Gate:**
 - Three people run five real companies through all seven steps in production.
