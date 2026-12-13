@@ -1,3 +1,5 @@
+import type { Money, ScorecardMonthRevenue } from './revenue';
+
 export const scorecardByValues = ['none', 'lane', 'brand', 'channel'] as const;
 export type ScorecardBy = (typeof scorecardByValues)[number];
 
@@ -48,6 +50,9 @@ export interface ScorecardWeek {
   end: string;
   total: ScorecardCounts;
   rows: ScorecardRow[];
+  revenue_added?: Money[];
+  revenue_lost?: Money[];
+  lost_without_value?: number;
 }
 
 export interface ScorecardResponse {
@@ -55,6 +60,8 @@ export interface ScorecardResponse {
   by: ScorecardBy;
   targets: ScorecardTargets;
   weeks: ScorecardWeek[];
+  month?: ScorecardMonthRevenue;
+  recurring_now?: Money[];
 }
 
 export const FALLBACK_DIMENSION_KEYS: Readonly<Record<Exclude<ScorecardBy, 'none'>, string>> = {

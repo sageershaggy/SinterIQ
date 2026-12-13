@@ -4,6 +4,7 @@ import { adminOnly } from './auth';
 import { listActiveBrands } from './brand-schema';
 import { audit, type DB } from './database';
 import { tzSchema } from './lead-filters';
+import { installRevenueRoutes, scorecardRevenue } from './revenue';
 import { readWorkingHours } from './sales';
 import { STAGES_LIVE_AT_META_KEY } from './stage-migration';
 import { calendarDay, HttpError, positiveId } from './validation';
@@ -384,6 +385,34 @@ function computeWeekWindows(
   return windows;
 }
 
+function computeMonthWindow(
+  weekDay: string,
+  tz: ParsedTimeZone,
+): { start: string; end: string; fromIso: string; toIso: string } {
+  const [y, m] = weekDay.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const ym = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+  return {
+    start: `${ym}-01`,
+    end: `${ym}-${String(lastDay).padStart(2, '0')}`,
+    fromIso: dayStartIsoInTimeZone(y, m, 1, tz, 0),
+    toIso: dayStartIsoInTimeZone(y, m, lastDay, tz, 1),
+  };
+}
+
+export function resolveScorecardTimeZone(
+  db: DB,
+  rawTz: string | undefined,
+): ParsedTimeZone {
+  if (rawTz === undefined || rawTz === '') {
+    const defaultTzName = readWorkingHours(db).time_zone;
+    return parseTimeZone(defaultTzName) ?? parseTimeZone('Asia/Dubai')!;
+  }
+  const parsed = tzSchema.safeParse(rawTz);
+  if (!parsed.success) throw new HttpError(400, 'Unknown timezone.');
+  return parsed.data;
+}
+
 function parseSingleQueryParam(value: unknown, name: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string') throw new HttpError(400, `Invalid ${name} parameter.`);
@@ -396,15 +425,7 @@ function parseScorecardQuery(
   clock: () => number,
 ): { tz: ParsedTimeZone; tzName: string; week: string; weeks: number; by: ScorecardBy } {
   const rawTz = parseSingleQueryParam(rawQuery.tz, 'tz');
-  let tz: ParsedTimeZone;
-  if (rawTz === undefined || rawTz === '') {
-    const defaultTzName = readWorkingHours(db).time_zone;
-    tz = parseTimeZone(defaultTzName) ?? parseTimeZone('Asia/Dubai')!;
-  } else {
-    const parsed = tzSchema.safeParse(rawTz);
-    if (!parsed.success) throw new HttpError(400, 'Unknown timezone.');
-    tz = parsed.data;
-  }
+  const tz = resolveScorecardTimeZone(db, rawTz);
   const tzName = tz.kind === 'iana' ? tz.zone : tz.raw;
 
   const rawWeek = parseSingleQueryParam(rawQuery.week, 'week');
@@ -465,9 +486,12 @@ export function computeScorecard(
   projectId: number,
   rawQuery: Record<string, unknown>,
   clock: () => number = Date.now,
+  options?: { includeRevenue?: boolean },
 ): ScorecardResponse {
+  const includeRevenue = Boolean(options?.includeRevenue);
   const { tz, tzName, week, weeks: weeksCount, by } = parseScorecardQuery(db, rawQuery, clock);
   const windows = computeWeekWindows(week, weeksCount, tz);
+  const monthWin = includeRevenue ? computeMonthWindow(week, tz) : null;
   const targets = readScorecardTargets(db);
   const stagesLiveSince = readStagesLiveSince(db);
 
@@ -476,10 +500,21 @@ export function computeScorecard(
   const configured = configuredKeys(db, by);
   const fallback = dimensionSql(by).fallback;
 
-  const weeks: ScorecardWeek[] = windows.map((win) => {
+  const revenue =
+    includeRevenue && monthWin ? scorecardRevenue(db, projectId, windows, monthWin) : null;
+
+  const weeks: ScorecardWeek[] = windows.map((win, idx) => {
     // Total is always computed by its own query, never by adding rows.
     const totalMap = runWeekQueries(totalStmts, projectId, win.fromIso, win.toIso, stagesLiveSince);
     const total = totalMap.get('All') ?? emptyCounts();
+    const revWeek = revenue ? revenue.weeks[idx] : null;
+    const revFields = revWeek
+      ? {
+          revenue_added: revWeek.revenue_added,
+          revenue_lost: revWeek.revenue_lost,
+          lost_without_value: revWeek.lost_without_value,
+        }
+      : {};
 
     if (by === 'none' || !dimStmts) {
       return {
@@ -487,6 +522,7 @@ export function computeScorecard(
         end: win.end,
         total,
         rows: [{ key: 'All', ...total }],
+        ...revFields,
       };
     }
 
@@ -522,8 +558,26 @@ export function computeScorecard(
       end: win.end,
       total,
       rows,
+      ...revFields,
     };
   });
+
+  if (revenue && monthWin) {
+    return {
+      tz: tzName,
+      by,
+      targets,
+      weeks,
+      month: {
+        start: monthWin.start,
+        end: monthWin.end,
+        revenue_added: revenue.month.revenue_added,
+        revenue_lost: revenue.month.revenue_lost,
+        lost_without_value: revenue.month.lost_without_value,
+      },
+      recurring_now: revenue.recurring_now,
+    };
+  }
 
   return {
     tz: tzName,
@@ -541,8 +595,15 @@ export function installScorecard(
 
   app.get('/api/projects/:projectId/scorecard', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(computeScorecard(db, project.id, req.query as Record<string, unknown>, clock));
+    const includeRevenue = req.user.role === 'admin' || req.user.role === 'sales';
+    res.json(
+      computeScorecard(db, project.id, req.query as Record<string, unknown>, clock, {
+        includeRevenue,
+      }),
+    );
   });
+
+  installRevenueRoutes(app, { db, getProject, resolveTz: resolveScorecardTimeZone });
 
   app.get('/api/settings/scorecard-targets', (_req, res) => {
     res.json(readScorecardTargets(db));

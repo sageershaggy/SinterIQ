@@ -1,7 +1,8 @@
 import zlib from 'node:zlib';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
-import { categorize, parseRobotsTxt, readSite } from './crawl';
+import { categorize, parseRobotsTxt, readSite, type CrawledPage } from './crawl';
+import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
 import { HttpError } from './validation';
 import { isCapturedPost } from '../shared/extension-capture';
@@ -274,21 +275,35 @@ function upsertDnaSource(
   return { id: Number(res.lastInsertRowid), inserted: true, superseded };
 }
 
-function sameCompanyHost(start: URL, target: URL) {
-  const host = (url: URL) => url.hostname.replace(/^www\./, '').replace(/\.$/, '');
+export function sameCompanyHost(start: URL, target: URL): boolean {
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return false;
+  if (target.username || target.password) return false;
+  const host = (url: URL) => url.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
   return host(start) === host(target) && !isProfileSiteUrl(target.href);
 }
 
-async function fetchRobotsPolicy(
+export type RobotsRequestFn = (
+  url: string,
+  options?: {
+    timeout?: number;
+    maxBytes?: number;
+    allowUrl?: (target: URL) => boolean;
+  },
+) => Promise<{ status: number; text: string }>;
+
+export async function fetchRobotsPolicy(
   siteUrl: string,
   fetchText?: (url: string) => Promise<string>,
   skipNetwork = false,
+  requestFn: RobotsRequestFn = publicRequest,
 ): Promise<(url: string) => boolean> {
   let robotsUrl: string;
+  let robotsOrigin: URL;
   try {
     const parsed = checkedUrl(siteUrl);
+    if (isProfileSiteUrl(parsed.href)) return () => false;
     robotsUrl = `${parsed.origin}/robots.txt`;
-    checkedUrl(robotsUrl);
+    robotsOrigin = checkedUrl(robotsUrl);
   } catch {
     return () => false;
   }
@@ -298,10 +313,17 @@ async function fetchRobotsPolicy(
     if (fetchText) {
       body = await fetchText(robotsUrl);
     } else {
-      const res = await publicRequest(robotsUrl, {
+      const res = await requestFn(robotsUrl, {
         timeout: 5_000,
         maxBytes: 512 * 1024,
-        allowUrl: (target) => sameCompanyHost(new URL(robotsUrl), target),
+        allowUrl: (target) => {
+          try {
+            checkedUrl(target.href);
+          } catch {
+            return false;
+          }
+          return sameCompanyHost(robotsOrigin, target);
+        },
       });
       if (res.status >= 500 || res.status === 429) return () => false;
       if (res.status >= 200 && res.status < 300) body = res.text;
@@ -312,9 +334,100 @@ async function fetchRobotsPolicy(
   }
 }
 
+export interface GuardedCompanyFetchOptions {
+  fetchWebsite?: typeof fetchWebsite;
+  fetchText?: (url: string) => Promise<string>;
+  /** Optional publicRequest-compatible transport for robots.txt when fetchText is omitted. */
+  robotsRequest?: RobotsRequestFn;
+  timeout?: number;
+  maxBytes?: number;
+  maxContentLength?: number;
+  includeHtml?: boolean;
+}
+
+export interface GuardedCompanyFetch {
+  startUrl: URL;
+  isAllowed: (url: string) => boolean;
+  allowUrl: (target: URL) => boolean;
+  fetchPage: (targetUrl: string) => Promise<WebsitePage>;
+}
+
+/**
+ * Shared DNA 1.13 safe company-site retriever:
+ * - Enforces public HTTP(S) URLs (no private/loopback/metadata hosts, no profile sites).
+ * - Loads robots.txt via fetchText or guarded publicRequest (even when fetchText is undefined).
+ * - Passes a pre-DNS allowUrl guard into fetchWebsite -> publicRequest so cross-host,
+ *   profile-site, and robots-disallowed redirects are blocked on every hop before DNS.
+ * - Re-verifies the final URL and HTML byte cap after fetch (defense in depth for custom stubs).
+ */
+export async function createGuardedCompanyFetch(
+  rawWebsite: string,
+  options: GuardedCompanyFetchOptions = {},
+): Promise<GuardedCompanyFetch> {
+  const trimmed = rawWebsite.trim();
+  if (!trimmed || isProfileSiteUrl(trimmed)) {
+    throw new HttpError(400, 'Profile sites are never fetched.');
+  }
+  const start = checkedUrl(trimmed);
+  const isCustomFetch = Boolean(options.fetchWebsite && options.fetchWebsite !== fetchWebsite);
+  const isAllowed = await fetchRobotsPolicy(
+    start.href,
+    options.fetchText,
+    isCustomFetch && !options.robotsRequest,
+    options.robotsRequest,
+  );
+  const allowUrl = (target: URL) => {
+    try {
+      checkedUrl(target.href);
+    } catch {
+      return false;
+    }
+    return sameCompanyHost(start, target) && isAllowed(target.href);
+  };
+  const baseFetch = options.fetchWebsite ?? fetchWebsite;
+  const maxBytes = options.maxBytes ?? DNA_MAX_HTML_BYTES;
+  const timeout = options.timeout ?? DNA_FETCH_TIMEOUT_MS;
+
+  const guardedFetch = async (targetUrl: string): Promise<WebsitePage> => {
+    const cleanTarget = targetUrl.trim();
+    const checked = checkedUrl(cleanTarget);
+    if (!allowUrl(checked)) {
+      throw new HttpError(400, 'Website address is outside the allowed crawl.');
+    }
+    const fetchTarget = baseFetch === fetchWebsite ? checked.href : cleanTarget;
+    const page = await baseFetch(fetchTarget, {
+      timeout,
+      maxBytes,
+      ...(options.maxContentLength !== undefined
+        ? { maxContentLength: options.maxContentLength }
+        : {}),
+      ...(options.includeHtml ? { includeHtml: true } : {}),
+      allowUrl,
+    });
+    // Re-check final URL after any redirects (also guards custom test fetch stubs).
+    const finalChecked = checkedUrl(page.url);
+    if (!allowUrl(finalChecked)) {
+      throw new HttpError(400, 'Redirected outside the allowed company site.');
+    }
+    if (page.html && Buffer.byteLength(page.html, 'utf8') > maxBytes) {
+      throw new HttpError(413, 'The remote response is too large.');
+    }
+    return page;
+  };
+
+  return {
+    startUrl: start,
+    isAllowed,
+    allowUrl,
+    fetchPage: guardedFetch,
+  };
+}
+
 export interface CollectSourcesOptions {
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
+  /** Optional publicRequest-compatible transport for robots.txt when fetchText is omitted. */
+  robotsRequest?: RobotsRequestFn;
   /** Optional website-discovery hook when the lead has no website yet (server/enrich.ts). */
   findWebsite?: (lead: Lead) => Promise<void>;
 }
@@ -354,7 +467,7 @@ export async function collectSources(
     }
   }
 
-  const crawledPages: Array<{ page: WebsitePage; category: string }> = [];
+  const crawledPages: CrawledPage[] = [];
   const rawWebsite = lead.website.trim();
 
   if (rawWebsite) {
@@ -369,41 +482,22 @@ export async function collectSources(
       }
 
       if (validStart) {
-        const isCustomFetch = Boolean(options.fetchWebsite && options.fetchWebsite !== fetchWebsite);
-        const isAllowed = await fetchRobotsPolicy(validStart.href, options.fetchText, isCustomFetch);
-        const start = validStart;
-        const allowUrl = (target: URL) => sameCompanyHost(start, target) && isAllowed(target.href);
-        const baseFetch = options.fetchWebsite ?? fetchWebsite;
-        const guardedFetch = async (targetUrl: string): Promise<WebsitePage> => {
-          const checked = checkedUrl(targetUrl);
-          if (!allowUrl(checked)) {
-            throw new HttpError(400, 'Profile sites are never fetched.');
-          }
-          const page = await baseFetch(checked.href, {
-            timeout: DNA_FETCH_TIMEOUT_MS,
-            maxBytes: limits.maxHtmlBytes,
-            maxContentLength: limits.maxSourceChars,
-            includeHtml: true,
-            allowUrl,
-          });
-          // Re-check final URL after any redirects.
-          const finalChecked = checkedUrl(page.url);
-          if (!allowUrl(finalChecked)) {
-            throw new HttpError(400, 'Redirected to a profile site.');
-          }
-          if (page.html && Buffer.byteLength(page.html, 'utf8') > limits.maxHtmlBytes) {
-            throw new HttpError(413, 'The remote response is too large.');
-          }
-          return page;
-        };
+        const guarded = await createGuardedCompanyFetch(validStart.href, {
+          fetchWebsite: options.fetchWebsite,
+          fetchText: options.fetchText,
+          robotsRequest: options.robotsRequest,
+          maxBytes: limits.maxHtmlBytes,
+          maxContentLength: limits.maxSourceChars,
+          includeHtml: true,
+        });
 
-        const reading = await readSite(validStart.href, guardedFetch, {
+        const reading = await readSite(validStart.href, guarded.fetchPage, {
           limit: Math.max(0, limits.pageLimit - 1),
-          isAllowed,
+          isAllowed: guarded.isAllowed,
         });
         notes.push(...reading.notes);
         for (const item of reading.pages) {
-          crawledPages.push({ page: item.page, category: item.category });
+          crawledPages.push(item);
         }
       }
     }
@@ -418,7 +512,8 @@ export async function collectSources(
   const stamp = now();
 
   db.transaction(() => {
-    // 1. Store website pages (raw HTML gzip + clean text)
+    // 1. Store website pages (raw HTML gzip + clean text) and refresh baseline sentence snapshots.
+    const snapshotPages: CrawledPage[] = [];
     for (const { page, category } of crawledPages) {
       let htmlGz: Buffer | null = null;
       if (typeof page.html === 'string' && page.html.length > 0) {
@@ -451,7 +546,11 @@ export async function collectSources(
         websitePagesStored++;
         if (res.inserted) inserted++;
         if (res.superseded) superseded++;
+        snapshotPages.push({ page, category });
       }
+    }
+    if (snapshotPages.length) {
+      upsertSnapshots(db, projectId, leadId, snapshotPages, stamp);
     }
 
     const recordInternal = (

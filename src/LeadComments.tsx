@@ -4,7 +4,7 @@ import type { LeadComment, LeadCrm } from '../shared/crm';
 import { stageActorLabel, stageLabel } from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
-import type { LeadTab } from './navigation';
+import type { LeadSection, LeadTab } from './navigation';
 import { Alert, Spinner } from './ui';
 import { StatusHistory } from './LeadStatus';
 import { useViewAs } from './ViewAs';
@@ -24,14 +24,16 @@ export function crmEvents(lead: Lead) {
         ', ' +
         stageActorLabel(item) +
         (item.reason ? ' — ' + item.reason : ''),
-      tab: 'comments' as LeadTab,
+      tab: 'activity' as LeadTab,
+      section: 'comments' as LeadSection,
     })),
     ...(lead.comments || []).map((item) => ({
       key: 'comment-' + item.id,
       when: item.created_at,
       title: 'Comment · ' + item.author,
       detail: item.body,
-      tab: 'comments' as LeadTab,
+      tab: 'activity' as LeadTab,
+      section: 'comments' as LeadSection,
     })),
   ];
 }

@@ -6,6 +6,7 @@ import type { ContactCampaigns as Offer, ContactEnrolled } from '../shared/email
 import { api, json, label } from './api';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './ContactCampaigns.css';
 
 /**
@@ -86,6 +87,7 @@ export function ContactCampaigns({
   onEnrolled?: (message: string) => void;
   onOpenCheck?: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const locked = isLeadLocked(lead) || Boolean(contact.locked);
   const enrollments = (lead.campaigns || []).filter((item) => item.contact_id === contact.id);
   const running = enrollments.some((item) => item.status === 'QUEUED' || item.status === 'SENDING');
@@ -158,7 +160,8 @@ export function ContactCampaigns({
             <button
               type="button"
               className="text-button contact-campaign-add"
-              disabled={disabled}
+              disabled={readOnly || disabled}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => void show()}
             >
               <GitBranch size={13} />
