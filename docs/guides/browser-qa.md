@@ -4,6 +4,12 @@
 
 ## Sandbox release
 
+[Build 17](https://github.com/sageershaggy/SinterIQ/actions/runs/49141298876) deployed commit `b7f2690` with a connected database. All 69 live Chrome checks passed across Manager, BDA and Sales sessions. They included the guides, role permissions, audit controls and mobile layout.
+
+The 14 December follow-up adds [repeatable local Chrome scenarios](../../scripts/qa/README.md) covering scheduled delivery, missing evidence, replies and DNA refresh. It also checks the [email file](phase-4/mime-qa.md), [migration on synthetic data](phase-1/migration-rehearsal.md) and [AI script generation with a simulated provider](phase-4/qa-report.md).
+
+### Earlier release
+
 [Build 16](https://github.com/sageershaggy/SinterIQ/actions/runs/49139428637) deployed commit `a8d2c82` on 13 December. The local suite passed all 1,048 tests. The GitHub and Jenkins checks passed and the live database was connected. The first deployment attempt had stopped at a connection reset in the concurrent audit test. Keeping the test listener open until all twelve responses arrived fixed it. Three focused runs and the full suite passed.
 
 **62 live checks passed in Chrome.** Separate Manager, BDA and Sales sessions opened the isolated QA project and each loaded the guide index and all ten user and test guides. All three saw the weekly counter and a ten-audit limit. Only the Manager could read video and audit settings. Today fit a 390 px viewport for all three roles. The run detected no browser exceptions or server errors. All three signed out. [Phase 4 screenshots](phase-4/user-guide.md) show the live configuration. No setting was changed during this walkthrough.
@@ -40,4 +46,4 @@ A partial synthetic qualification lacked the decision field, causing the Qualifi
 
 ## Remaining checks
 
-The guide index maps 224 acceptance items. Browser assertions include repeated setup and cannot be added to claim an acceptance percentage. Human approval, an approved migration rehearsal, external mailbox delivery and rendering, independent deliverability checks and a successful paid video script remain outside the verified results. No real email, call or WhatsApp message was sent. The existing Sandbox mailbox can deliver externally and must remain inactive for these checks.
+The guide index maps 224 acceptance items. Browser assertions include repeated setup and cannot be added to claim an acceptance percentage. Human approval, a migration rehearsal on an approved copy of the release database, external mailbox delivery and rendering, independent deliverability checks and a successful paid video script remain outside the verified results. No real email, call or WhatsApp message was sent. The existing Sandbox mailbox can deliver externally and must remain inactive for these checks.

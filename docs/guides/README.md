@@ -8,6 +8,10 @@ See [build notes](../plans/imt-v2/STATUS.md) and the [implementation plan](../pl
 
 ## Test reports
 
+- [Stage migration rehearsal with synthetic records](phase-1/migration-rehearsal.md)
+- [First email and Day 4 delivery format](phase-4/mime-qa.md)
+- [Repeat the local Chrome scenarios](../../scripts/qa/README.md)
+
 Start with the [browser QA and defect report](browser-qa.md) for the fixes, retest results, mobile screenshots and remaining checks.
 
 | Scope | Evidence |

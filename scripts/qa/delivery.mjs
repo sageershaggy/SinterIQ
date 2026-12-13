@@ -101,7 +101,7 @@ export async function delivery(
   const afterFirst = await tick(first + 1);
   check(
     'First message has no inline attachment',
-    sent.length === 1 && !sent[0].attachments?.length,
+    sent.length === 1 && sent[0].plainTextOnly === true && !sent[0].attachments?.length,
   );
 
   const due = afterFirst.next_send_at;
@@ -126,7 +126,8 @@ export async function delivery(
   const pic = sent[1].attachments?.find((x) => x.cid);
   check(
     'One valid full-size PNG',
-    sent[1].attachments.length === 1 &&
+    !sent[1].plainTextOnly &&
+      sent[1].attachments.length === 1 &&
       pic?.contentType === 'image/png' &&
       pic.content.readUInt32BE(16) === 1120 &&
       pic.content.readUInt32BE(20) === 630,

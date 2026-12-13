@@ -1,6 +1,6 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { HttpError } from './validation';
 import { isPublicIp } from './network';
 import { now, type DB, type Secrets } from './database';
@@ -397,6 +397,7 @@ export type Send = (
     subject: string;
     text: string;
     html: string;
+    plainTextOnly?: boolean;
     replyTo: string;
     bcc?: string;
     unsubscribeUrl?: string;
@@ -406,6 +407,33 @@ export type Send = (
     beforeSend?: () => void;
   },
 ) => Promise<void>;
+export function mailOptions(config: SmtpConfig, message: Parameters<Send>[1]): SendMailOptions {
+  return {
+    from: { name: config.from_name || config.from_email, address: config.from_email },
+    to: message.to,
+    bcc: message.bcc,
+    headers: message.unsubscribeUrl
+      ? {
+          'List-Unsubscribe': '<' + message.unsubscribeUrl + '>',
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        }
+      : undefined,
+    replyTo: message.replyTo || config.reply_to || config.from_email,
+    subject: message.subject,
+    messageId: message.messageId,
+    inReplyTo: message.inReplyTo,
+    references: message.inReplyTo,
+    text: message.text,
+    html: message.plainTextOnly ? undefined : message.html,
+    attachments: message.attachments?.map((file) => ({
+      filename: file.filename.replace(/[\r\n]+/g, ' '),
+      content: file.content,
+      contentType: file.contentType,
+      ...(file.cid ? { cid: file.cid, contentDisposition: 'inline' as const } : {}),
+    })),
+  };
+}
+
 export const sendMail: Send = async (config, message) => {
   const target = await assertMailHost(config.host, config.port);
   message.beforeSend?.();
@@ -424,30 +452,7 @@ export const sendMail: Send = async (config, message) => {
     disableUrlAccess: true,
   });
   try {
-    const result = await transport.sendMail({
-      from: { name: config.from_name || config.from_email, address: config.from_email },
-      to: message.to,
-      bcc: message.bcc,
-      headers: message.unsubscribeUrl
-        ? {
-            'List-Unsubscribe': '<' + message.unsubscribeUrl + '>',
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          }
-        : undefined,
-      replyTo: message.replyTo || config.reply_to || config.from_email,
-      subject: message.subject,
-      messageId: message.messageId,
-      inReplyTo: message.inReplyTo,
-      references: message.inReplyTo,
-      text: message.text,
-      html: message.html,
-      attachments: message.attachments?.map((file) => ({
-        filename: file.filename.replace(/[\r\n]+/g, ' '),
-        content: file.content,
-        contentType: file.contentType,
-        ...(file.cid ? { cid: file.cid, contentDisposition: 'inline' as const } : {}),
-      })),
-    });
+    const result = await transport.sendMail(mailOptions(config, message));
     // Partial acceptance must not look like a confirmed send with its required copy.
     const accepted = result.accepted.map((address) => String(address).toLowerCase());
     if (!accepted.includes(message.to.toLowerCase())) {

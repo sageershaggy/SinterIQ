@@ -1,3 +1,4 @@
+import { isFirstEmail } from './first-email-guards';
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
@@ -189,6 +190,7 @@ export function createOutreach(
         ).lastInsertRowid,
       );
     };
+    let plainTextOnly = false;
     let deliveryId: number;
     let mailboxBrandId: number | undefined;
     try {
@@ -199,6 +201,8 @@ export function createOutreach(
             'This message already has a delivery attempt. Check its history.',
           );
         assertCanContact(db, recipient);
+        // Determine the format before this reservation counts as a delivery.
+        plainTextOnly = mailKind === 'outreach' && isFirstEmail(db, options.projectId, options.leadId);
         assertStageOpen(db, options.projectId, options.leadId);
         for (const file of options.files || []) {
           const stored=db.prepare('SELECT generated FROM email_files WHERE project_id=? AND id=?').get(options.projectId,file.fileId) as {generated:number}|undefined;
@@ -355,6 +359,7 @@ export function createOutreach(
         messageId: internetMessageId,
         inReplyTo: options.inReplyTo,
         html,
+        plainTextOnly,
         replyTo,
         bcc: options.config.copy_to
           ? assertAddress(options.config.copy_to, 'Copy address')

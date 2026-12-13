@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { draftFor, type Send } from '../server/email';
+import nodemailer, { type Transport } from 'nodemailer';
+import { simpleParser } from 'mailparser';
+import { draftFor, mailOptions, type Send } from '../server/email';
 import { applyMerge, mergeContext } from '../server/email-blocks';
 import {
   countWords,
@@ -32,6 +34,7 @@ const words = (count: number) =>
   Array.from({ length: count }, (_, i) => 'word' + (i + 1)).join(' ');
 
 async function fixture(options?: {
+  capture?: Send;
   onGenerate?: (system: string, input: unknown) => unknown;
 }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-first-guards-'));
@@ -42,7 +45,8 @@ async function fixture(options?: {
     dataDir: dir,
     origin: 'https://research.example.com',
     readInbox: async () => inbox,
-    sendMail: async (_config, message) => {
+    sendMail: async (config, message) => {
+      await options?.capture?.(config, message);
       message.beforeSend?.();
       messages.push(message);
     },
@@ -911,41 +915,146 @@ test('10. draftFor omits booking link when first:true, keeps it when first:false
     f.dispose();
   }
 });
-test('Day 4 image is scoped, uses verified DNA, and reaches only the captured second message',async()=>{
- const f=await fixture()
- try{
- const lead=await f.lead('day4@pumps.example')
- const path=f.base+'/leads/'+lead.id+'/image'
- const run=f.db.prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?').pluck().get(f.project.id,lead.id)
- const evidence=(lines:string[])=>f.db.prepare('UPDATE qualification_runs SET evidence_json=? WHERE project_id=? AND lead_id=? AND id=?').run(JSON.stringify(lines.map(content=>({id:'E1',kind:'site_health',title:'Site health',url:'https://day4.example',content,captured_at:new Date().toISOString()}))),f.project.id,lead.id,run)
- evidence([])
- await f.req('post',path,{}).expect(409)
- evidence(['Page takes five seconds to open.'])
- const first=await f.req('post',path,{})
- assert.equal(first.status,201,first.text)
- const second=await f.req('post',path,{}).expect(200)
- assert.equal(first.body.file_id,second.body.file_id)
- const cost=f.db.prepare("SELECT units,cost_micros FROM ai_usage_events WHERE project_id=? AND lead_id=? AND feature='company_image'").all(f.project.id,lead.id)
- assert.deepEqual(cost,[{units:1,cost_micros:0}])
- const file=f.db.prepare('SELECT width,height,generated FROM email_files WHERE project_id=? AND id=?').get(f.project.id,first.body.file_id)
- assert.deepEqual(file,{width:1120,height:630,generated:1})
- const intro={delay_days:0,subject:'Pump enquiries',body:'Hello, could we ask about your quoting process?'}
- const follow={delay_days:2,subject:'Checking in',html:'<p>Here is our observation for your site.</p><p>{{company_image}}</p>',attach_company_image:true}
- assert.equal((await f.funnel([{...follow,delay_days:0}])).status,400)
- const created=await f.funnel([intro,follow])
- assert.equal(created.status,201,created.text)
- const funnel=created.body as Funnel
- const enrolled=await f.req('post',f.base+'/funnels/'+funnel.id+'/enrollments',{lead_ids:[lead.id]})
- assert.equal(enrolled.status,201,enrolled.text)
- await f.activate(funnel)
- const [job]=await f.queue(funnel)
- await f.worker.tick(job.next_send_at+60000)
- assert.equal(f.messages.length,1)
- assert.doesNotMatch(String(f.messages[0].html),/cid:/)
- const [next]=await f.queue(funnel)
- await f.worker.tick(next.next_send_at+60000)
- assert.equal(f.messages.length,2,JSON.stringify(await f.queue(funnel)))
- assert.match(String(f.messages[1].html),/cid:/)
- assert.doesNotMatch(String(f.messages[1].html),/company_image|\/api\/projects/)
- }finally{f.dispose()}
-})
+test('Day 4 image is scoped, uses verified DNA, and reaches only the captured second message', async () => {
+  // StreamTransport forces Bcc into the file. Capture the original MIME node as SMTP sees it.
+  const sink: Transport<Buffer | undefined> = {
+    name: 'local-capture',
+    version: '1',
+    send(mail, done) {
+      assert.deepEqual(mail.message.getEnvelope().to.sort(), [
+        'day4@pumps.example',
+        'owner@example.com',
+      ]);
+      mail.message.build((error, raw) => done(error, raw));
+    },
+  };
+  const transport = nodemailer.createTransport(sink);
+  const wire: Buffer[] = [];
+  const f = await fixture({
+    capture: async (config, message) => {
+      const raw = await transport.sendMail({
+        ...mailOptions(config, message),
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      });
+      assert.ok(raw);
+      wire.push(raw);
+    },
+  });
+  try {
+    const lead = await f.lead('day4@pumps.example');
+    const path = f.base + '/leads/' + lead.id + '/image';
+    const run = f.db
+      .prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?')
+      .pluck()
+      .get(f.project.id, lead.id);
+    const evidence = (lines: string[]) =>
+      f.db
+        .prepare(
+          'UPDATE qualification_runs SET evidence_json=? WHERE project_id=? AND lead_id=? AND id=?',
+        )
+        .run(
+          JSON.stringify(
+            lines.map((content) => ({
+              id: 'E1',
+              kind: 'site_health',
+              title: 'Site health',
+              url: 'https://day4.example',
+              content,
+              captured_at: new Date().toISOString(),
+            })),
+          ),
+          f.project.id,
+          lead.id,
+          run,
+        );
+    evidence([]);
+    await f.req('post', path, {}).expect(409);
+    evidence(['Page takes five seconds to open.']);
+    const first = await f.req('post', path, {});
+    assert.equal(first.status, 201, first.text);
+    const second = await f.req('post', path, {}).expect(200);
+    assert.equal(first.body.file_id, second.body.file_id);
+    const cost = f.db
+      .prepare(
+        "SELECT units,cost_micros FROM ai_usage_events WHERE project_id=? AND lead_id=? AND feature='company_image'",
+      )
+      .all(f.project.id, lead.id);
+    assert.deepEqual(cost, [{ units: 1, cost_micros: 0 }]);
+    const file = f.db
+      .prepare('SELECT width,height,generated FROM email_files WHERE project_id=? AND id=?')
+      .get(f.project.id, first.body.file_id);
+    assert.deepEqual(file, { width: 1120, height: 630, generated: 1 });
+    const intro = {
+      delay_days: 0,
+      subject: 'Pump enquiries',
+      body: 'Hello, could we ask about your quoting process?',
+    };
+    const follow = {
+      delay_days: 2,
+      subject: 'Checking in',
+      html: '<p>Here is our observation for your site.</p><p>{{company_image}}</p>',
+      attach_company_image: true,
+    };
+    assert.equal((await f.funnel([{ ...follow, delay_days: 0 }])).status, 400);
+    const created = await f.funnel([intro, follow]);
+    assert.equal(created.status, 201, created.text);
+    const funnel = created.body as Funnel;
+    const enrolled = await f.req('post', f.base + '/funnels/' + funnel.id + '/enrollments', {
+      lead_ids: [lead.id],
+    });
+    assert.equal(enrolled.status, 201, enrolled.text);
+    await f.activate(funnel);
+    const [job] = await f.queue(funnel);
+    await f.worker.tick(job.next_send_at + 60000);
+    assert.equal(f.messages.length, 1);
+    assert.doesNotMatch(String(f.messages[0].html), /cid:/);
+    const [next] = await f.queue(funnel);
+    await f.worker.tick(next.next_send_at + 60000);
+    assert.equal(f.messages.length, 2, JSON.stringify(await f.queue(funnel)));
+    assert.match(String(f.messages[1].html), /cid:/);
+    assert.doesNotMatch(String(f.messages[1].html), /company_image|\/api\/projects/);
+    assert.equal(wire.length, 2);
+    const [initial, reminder] = await Promise.all(
+      wire.map((raw) =>
+        simpleParser(raw, { skipImageLinks: true, skipHtmlToText: true, skipTextToHtml: true }),
+      ),
+    );
+    for (const [index, mail] of [initial, reminder].entries()) {
+      assert.equal(mail.from?.value[0].name, 'Research Team');
+      assert.equal(mail.bcc, undefined);
+      assert.ok(!wire[index].includes('fake-mail-password'));
+      assert.ok(!wire[index].includes('owner@example.com'));
+      const headers = wire[index]
+        .toString('ascii')
+        .split(/\r?\n\r?\n/)[0]
+        .replace(/\r?\n[ \t]+/g, ' ');
+      assert.ok(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click\r?$/im.test(headers));
+      assert.ok(
+        headers
+          .toLowerCase()
+          .includes('list-unsubscribe: <' + f.messages[index].unsubscribeUrl + '>'),
+      );
+      assert.ok(mail.text?.includes('Unsubscribe: ' + f.messages[index].unsubscribeUrl));
+    }
+    assert.equal(initial.html, false);
+    assert.ok(initial.text?.startsWith(intro.body));
+    assert.equal(initial.attachments.length, 0);
+    assert.ok(!initial.text?.includes('/e/o/'));
+    assert.equal(reminder.attachments.length, 1);
+    const image = reminder.attachments[0];
+    assert.equal(image.contentType, 'image/png');
+    assert.equal(image.contentDisposition, 'inline');
+    const bytes = f.db
+      .prepare('SELECT data FROM email_files WHERE project_id=? AND id=?')
+      .pluck()
+      .get(f.project.id, first.body.file_id) as Buffer;
+    assert.ok(image.content.equals(bytes));
+    assert.ok(image.cid && reminder.html && reminder.html.includes('cid:' + image.cid));
+    assert.equal(reminder.html.match(/cid:/g)?.length, 1);
+    assert.equal(reminder.html.match(/\/e\/o\//g)?.length, 1);
+    assert.ok(!/company_image|\/api\/projects/.test(reminder.html));
+  } finally {
+    f.dispose();
+  }
+});
