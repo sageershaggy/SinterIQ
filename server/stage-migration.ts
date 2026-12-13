@@ -6,6 +6,7 @@ import { snapshotDatabase } from './snapshot';
 import { defaultStage, stages, type Stage } from '../shared/stages';
 
 export const STAGE_MIGRATION_META_KEY = 'imt_stages_v1';
+export const STAGES_LIVE_AT_META_KEY = 'stages_live_at';
 export const STAGE_MIGRATION_REQUIRED_MESSAGE =
   'The stage migration has not run. Run `npm run stages:dry-run` and review the counts, then start once with IMT_STAGE_MIGRATION=apply.';
 
@@ -182,6 +183,12 @@ export function applyStageMigration(
       STAGE_MIGRATION_META_KEY,
       JSON.stringify(counts),
     );
+    if (plan.length > 0) {
+      db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(
+        STAGES_LIVE_AT_META_KEY,
+        stamp,
+      );
+    }
   })();
   return counts;
 }

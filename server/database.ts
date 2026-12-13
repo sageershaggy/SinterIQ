@@ -43,6 +43,7 @@ import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
 import { installIntakeSchema } from './intake-schema';
 import { applyLaneChannelBackfill, installCampaignSchema } from './campaign-schema';
+import { installScorecardSchema } from './scorecard-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -213,6 +214,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installIntakeSchema(db);
     installAccountSchema(db, dataDir);
     installCampaignSchema(db);
+    installScorecardSchema(db);
     if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
       applyLaneChannelBackfill(db);
     }

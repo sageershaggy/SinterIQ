@@ -80,6 +80,7 @@ import {
 } from './decisions';
 import { installCalls, recordCall } from './calls';
 import { installAnalytics } from './analytics';
+import { installScorecard } from './scorecard';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installCrm, leadCrm } from './crm';
@@ -701,6 +702,7 @@ export function createApp(options: {
   installCheckDecision(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
+  installScorecard(app, { db, getProject, clock: options.clock });
   app.get('/api/account/extension', (_req, res) => {
     res.json({
       store_url: extensionStoreUrl(),

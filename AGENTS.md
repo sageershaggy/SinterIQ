@@ -93,6 +93,8 @@ This is a project-based training, lead research and qualification workspace. Sin
 - Do not log raw provider errors, keys, complete prompts or uploaded document contents.
 - AI usage is recorded in `ai_usage_events` by feature, project and lead, never with prompt or output text. A missing price leaves the cost blank, never zero. A cost row never changes a qualification, score or decision.
 
+- The weekly scorecard (server/scorecard.ts) counts first sent emails, replies excluding out-of-office messages, hand-offs, post-migration stage moves, finished Sales calls and bounces from their events, independently of the cumulative funnel. Each week runs Monday to Monday in the stated time zone and includes archived companies. Project members including Sales see aggregates only. Only a Manager changes targets.
+
 ## Data and migration
 
 - Active data: data/innovista.db and data/.innovista-encryption-key (both gitignored).

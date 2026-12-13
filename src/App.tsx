@@ -44,6 +44,7 @@ import { AnalysisIndicator } from './AnalysisIndicator';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
+import { ScorecardTodayLine } from './Scorecard';
 import { NoPersonYet } from './NoPersonYet';
 import { NotFitWeek } from './NotFitWeek';
 import { NoProject } from './NoProject';
@@ -673,6 +674,11 @@ export default function App({ user, onLogout }: { user: User; onLogout: () => Pr
                       </button>
                     </section>
                   )}
+                  <ScorecardTodayLine
+                    key={'sc-today-' + activeProject.id}
+                    projectId={activeProject.id}
+                    refresh={refresh}
+                  />
                   <div className="stat-grid">
                     <Stat
                       label="Total leads"
