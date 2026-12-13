@@ -87,7 +87,7 @@ await writeFile(
   join(output, 'manifest.json'),
   JSON.stringify({
     ...manifest,
-    version: pkg.version,
+    version: manifest.version || pkg.version,
     externally_connectable: { matches: [pattern] },
   }, null, 2) + '\n',
 );

@@ -1,9 +1,9 @@
 # IMT Phase 5 Team Guide
 
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build covered:** **Pending** — drafted before Phase 5 deployment to the sandbox (covers tasks **5.1**, **5.2**, and **5.3**, aligned with the integrated company tabs, **Pipeline**, and scheduled DNA refresh).
-**Sandbox screenshots:** **Pending** — to be captured from the sandbox (`sb-manager`, `sb-bda`, `sb-sales`) after deployment and stored in `docs/guides/phase-5/img/`.
-**Walkthrough status:** **Pending** — live reviewer walkthrough on the sandbox runs after deployment.
+**Build covered:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
+Screenshots from build 11 appear in the [team guide](user-guide.md).
+**Walkthrough status:** Pending reviewer sign-off.
 **Roles:** Manager, BDA, and Sales.
 
 > **Safety note:** Never share passwords or API keys in chat or documents. Every example in this guide uses fictional sandbox data only (`sb-manager`, `sb-bda`, `sb-sales`, and `example.com` / `example.org` / `example.net` companies).
@@ -38,11 +38,9 @@ Phase 5 adds learning from real outcomes to **Training** and brings deal revenue
   - Top banner **Result changed after retraining** on active stages (`Qualified` through `Proposal`, plus `Later`) with **Review result** opening **Qualification → Reasoning** (`#projects/<id>/leads/<leadId>/qualification/reasoning`).
   - **Profile → What changed** shows scheduled DNA refresh notes (when enabled in **Settings → Company refresh**); on a material website change, it only shows a **Requalify** suggestion button and never requalifies automatically.
 
-> **Pending sandbox screenshots (Manager):**
-> - `img/manager-suggested-rules.png` — **Training → Suggested rules** panel with **Won vs lost** and **Replied vs not a fit** cards, checkboxes, and **Approve selected**.
-> - `img/manager-publish-impact.png` — **Publish version** dialog showing out-of-date counts, past-Qualified count, criteria change, and token/cost estimate.
-> - `img/manager-scorecard-revenue.png` — **Companies** and **Pipeline** scorecard strip with **Monthly revenue added** and the 6-week **Monday review scorecard** table (**Revenue added** / **Revenue lost**).
-> - `img/manager-revenue-drawer.png` — Slide-over deals drawer listing companies, plans, monthly values, setup fees, and dates.
+![Manager can refresh suggested rules](img/manager-suggested-rules.png)
+
+![Manager sees monthly revenue](img/manager-scorecard.png)
 
 ### Daily and weekly routine
 
@@ -132,9 +130,9 @@ Phase 5 adds learning from real outcomes to **Training** and brings deal revenue
   - Clicking **Review result** on the retraining banner jumps to the **Qualification** tab at the **Reasoning** section (`#projects/<id>/leads/<leadId>/qualification/reasoning`).
   - Under **Profile → What changed**, if scheduled DNA refresh detects a material website change on a company assigned to you, IMT keeps the existing score and stage and only shows a **Requalify** button for you to click explicitly (never automatic).
 
-> **Pending sandbox screenshots (BDA):**
-> - `img/bda-training-suggestions.png` — **Training** as `sb-bda` showing **Save draft** and **Publish version** enabled (D13) and **Suggested rules** cards in read-only mode (with **Show companies**, no approve/edit/dismiss/refresh buttons).
-> - `img/bda-scorecard-no-revenue.png` — **Companies** / **Pipeline** scorecard as `sb-bda` showing the 4-cell strip and 6-week table with no revenue columns.
+![BDA sees outcome counts without the refresh button](img/bda-suggested-rules.png)
+
+![BDA sees four activity measures](img/bda-scorecard.png)
 
 ### Daily routine
 
@@ -177,8 +175,7 @@ Phase 5 adds learning from real outcomes to **Training** and brings deal revenue
   - Clicking any revenue figure opens the slide-over deals drawer listing the exact Won or Lost deals behind that number; clicking a company name opens its **Profile** tab (`#projects/<id>/leads/<leadId>/profile`).
 - **Company pages (Profile, Outreach, Qualification, Activity):** If a company in an active stage (`Qualified` through `Proposal`, plus `Later`) was requalified by a Manager and its latest check decision changed, its stage **never** moves backward. You may see the read-only informational banner **Result changed after retraining** (with no **Review result** button; Sales does not submit qualification reviews). Terminal stages (`Won`, `Lost`, `Not a fit`) never show this flag.
 
-> **Pending sandbox screenshots (Sales):**
-> - `img/sales-scorecard-revenue.png` — **Companies** and **Pipeline** as `sb-sales` showing **Monthly revenue added** and the 6-week **Monday review scorecard** with **Revenue added** and **Revenue lost** columns.
+![Sales can see monthly revenue](img/sales-scorecard.png)
 
 ### Daily and weekly routine
 

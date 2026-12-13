@@ -32,10 +32,10 @@ send.addEventListener('click', async () => {
       type: 'innovista-stage',
       post: capture.result,
     });
-    if (!result.ok) throw new Error('Could not open Innovista. Try again.');
-    status.textContent = 'Review your capture in the Innovista tab.';
+    if (!result.ok) throw new Error('Could not open IMT. Try again.');
+    status.textContent = 'Review your capture in the IMT tab.';
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : 'Could not open Innovista.';
+    status.textContent = error instanceof Error ? error.message : 'Could not open IMT.';
   } finally {
     send.disabled = false;
   }

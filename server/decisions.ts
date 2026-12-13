@@ -74,7 +74,7 @@ export async function createDecision(options: {
       Authorization: 'Bearer ' + apiKey,
       'Content-Type': 'application/json',
       'HTTP-Referer': 'https://innovista-ai.local',
-      'X-Title': 'Innovista Research AI',
+      'X-Title': 'IMT',
     },
     body: JSON.stringify({
       model,
@@ -112,7 +112,7 @@ export function healthDecisionQuestions(): DecisionQuestions {
   return {
     ok: {
       type: 'noul',
-      instructions: 'Is this a successful health-check ping from Innovista Research AI?',
+      instructions: 'Is this a successful health-check ping from IMT?',
       criteria: {
         true: 'The message is an intentional health check',
         false: 'Anything else',

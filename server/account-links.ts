@@ -95,12 +95,12 @@ export async function sendAccountLink(
   const token = issueLink(ctx.db, account.id, purpose);
   const link = linkUrl(ctx.origin, token);
   const subject =
-    purpose === 'invite' ? 'Set your Innovista password' : 'Reset your Innovista password';
+    purpose === 'invite' ? 'Set your IMT password' : 'Reset your IMT password';
   const expiry = purpose === 'invite' ? '72 hours' : '60 minutes';
   const lead = [
     'Hello,',
     '',
-    `Use this link to set your password and open Innovista Research. It works once and expires in ${expiry}.`,
+    `Use this link to set your password and open IMT. It works once and expires in ${expiry}.`,
     '',
   ];
   const tail = ['', 'If you did not ask for this, ignore this email.'];

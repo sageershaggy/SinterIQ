@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **0.4, mobile guide fix and nine live screenshots merged into phase-2** at c92bdfb. Build 11 (573160e) verified on all three roles, guides and downloads available. Anonymous guide access returned 401. The Phase 5 mobile overflow was reproduced and fixed. All 32 local layout checks passed. Archive passed 1008 on task, guides passed 1006. See docs/guides/README.md. Live AI and email walkthroughs still require setup.
+
 - **Sandbox guide index and phase integration merged** at 16cb88b. Combined phase suite passed 1006 before the sandbox merge. See docs/guides/README.md for the build matrix and links. All four guide sets cover 198 items. Verify health and the three roles after deployment. Project archive remains on its own branch with 48 targeted tests passed.
 
 - **Guide books and authenticated guide page merged into phase-2** at f33c483. Phase 2 passed 996 after 3.5. Guide serving passed 944. Phase 3 and 5 guide drafts cover 42 and 13 items. Keep the full docs/guides folder, plans and notes on sandbox. Check the deployed build before live testing.
@@ -141,7 +143,7 @@ read `REPORT.md`, review, then merge:
 | 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
 | 1.15 Guide books (Phase 1) | merged, walkthrough pending | p1-t15 | 105 checks, 5 images, build 10 |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
-| 0.4 Rename to IMT, archive Sintertechnik | in review | — | touches many files; do after Phase 1 merges |
+| 0.4 Rename to IMT, archive Sintertechnik | merged into phase-2 | p0-t04 | Existing projects stay active until a Manager archives them. |
 | 2.1 Mailboxes per brand | merged into phase-2 | p2-t01 | leadEffectiveBrandId now uses 2.4's resolveBrand |
 | 2.4 Brand suggestion | merged into phase-2 | p2-t04 | |
 | 2.2 Daily cap, rotation, warm-up | merged into phase-2 | p2-t02 | cap checked inside the send reservation |
@@ -154,9 +156,9 @@ read `REPORT.md`, review, then merge:
 | 3.2 Public campaign form | merged into phase-2 | p3-t02 | token hashed, escaped, rate-limited |
 | 3.4 Company tabs | merged into phase-2 | p3-t04 | 940 passed before and after merge |
 | 3.5 Scheduled DNA refresh | merged into phase-2 | p3-t05 | 980 passed before merge. Disabled until enabled, manual requalification only. |
-| 3.7 Guides | merged draft into phase-2 | p3-t07 | 42 acceptance items |
+| 3.7 Guides | merged into phase-2 | p3-t07 | 42 acceptance items, 4 live screenshots. Reviewer sign-off pending. |
 | 5.3 Revenue scorecard | merged into phase-2 | p5-t03 | 956 passed after integration |
-| 5.4 Guides | merged draft into phase-2 | p5-t04 | 13 acceptance items |
+| 5.4 Guides | merged into phase-2 | p5-t04 | 13 acceptance items, 5 live screenshots. Reviewer sign-off pending. |
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |

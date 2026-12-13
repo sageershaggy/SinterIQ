@@ -127,6 +127,8 @@ export interface Project {
   preserved_lead_count: number;
   preserved_contact_count: number;
   preserved_activity_count: number;
+  archived_at?: string | null;
+  archived_by?: string;
   created_at: string;
   updated_at: string;
 }

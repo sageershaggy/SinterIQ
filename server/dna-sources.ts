@@ -169,6 +169,7 @@ export function pruneSupersededDnaSources(
             `SELECT project_id, lead_id, kind, url
              FROM dna_sources
              WHERE superseded_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = dna_sources.project_id AND p.archived_at IS NOT NULL)
              GROUP BY project_id, lead_id, kind, url
              HAVING COUNT(*) > 1`,
           )

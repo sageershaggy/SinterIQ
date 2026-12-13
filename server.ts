@@ -3,7 +3,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { loadEnvironment } from './server/env';
 import { createApp } from './server/app';
-import { bootstrapWebsite } from './server/bootstrap';
 
 loadEnvironment();
 const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
@@ -15,7 +14,6 @@ const { app, db, funnels, mailbox } = createApp({
   production,
   origin: process.env.INNOVISTA_ORIGIN,
 });
-if (process.env.INNOVISTA_TEST !== 'true') await bootstrapWebsite(db);
 if (!production) {
   const { createServer } = await import('vite');
   const vite = await createServer({
@@ -41,7 +39,7 @@ if (!production) {
   app.get('/', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 const server = app.listen(port, host, () =>
-  console.log('Innovista Research AI is ready at http://' + host + ':' + port),
+  console.log('IMT is ready at http://' + host + ':' + port),
 );
 server.requestTimeout = 120000;
 // Funnels remain drafts until explicitly activated in the app. Persisted due times

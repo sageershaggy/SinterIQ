@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { LogOut, Plus } from 'lucide-react';
 import type { User } from '../shared/types';
 import { api } from './api';
 import { Alert, Brand } from './ui';
@@ -8,9 +8,11 @@ import './NoProject.css';
 export function NoProject({
   user,
   onLogout,
+  onCreateProject,
 }: {
   user: User;
   onLogout: () => void | Promise<void>;
+  onCreateProject?: () => void;
 }) {
   const [admins, setAdmins] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -47,10 +49,18 @@ export function NoProject({
         <Brand />
         <p className="no-project-identity">You&apos;re signed in as {user.username}.</p>
         <p className="no-project-message">
-          No project has been assigned to you yet. Ask {ask} to give you access.
+          {user.role === 'admin'
+            ? 'No projects exist in this workspace yet. Create your first project to get started.'
+            : `No project has been assigned to you yet. Ask ${ask} to give you access.`}
         </p>
         {error && <Alert>{error}</Alert>}
         <div className="no-project-actions">
+          {user.role === 'admin' && onCreateProject && (
+            <button type="button" className="button primary" onClick={onCreateProject}>
+              <Plus size={16} aria-hidden="true" />
+              Create your first project
+            </button>
+          )}
           <button type="button" className="button" disabled={busy} onClick={signOut}>
             <LogOut size={16} aria-hidden="true" />
             Sign out
