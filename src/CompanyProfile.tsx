@@ -1,0 +1,237 @@
+import { useEffect, useState, type RefObject } from 'react';
+import type { Brand } from '../shared/brands';
+import type { CompanyDnaSummary, LeadDnaResponse } from '../shared/dna';
+import type { Lead, Project, User } from '../shared/types';
+import type { LeadSection, LeadTab } from './navigation';
+import { api } from './api';
+import { Alert } from './ui';
+import { CheckCompany } from './CheckCompany';
+import { CompanyDna } from './CompanyDna';
+import { CompanyProfileFacts } from './CompanyTabsView';
+import {
+  CompanyDetailsCard,
+  ResearchSection,
+  useResearchProfile,
+  type ResearchControls,
+} from './CompanyOverview';
+import { BrandPanel } from './BrandPanel';
+import { ContactPlan } from './ContactPlan';
+import { IntakePanel } from './IntakePanel';
+import { LeadSales } from './LeadSales';
+import { ContactsCard } from './LeadInsight';
+import { lockMessageFor } from './GateLock';
+
+/**
+ * Profile tab: two-column company dossier.
+ * Left: check panel, Company DNA (stored sources + quoted AI answers + 5 structured DNA cards),
+ * missing details / research report, and company details with provenance and conflicts.
+ * Right: Sales hand-off panel (when handed off), Brand panel, Contact plan, Intake panel,
+ * and researched Contacts card.
+ */
+export function CompanyProfile({
+  project,
+  base,
+  lead,
+  user,
+  brands,
+  ready,
+  readOnly,
+  readOnlyTip,
+  refreshKey,
+  research,
+  checkPanelRef,
+  brandPanelRef,
+  onTraining,
+  onTab,
+  onJumpCheck,
+  onLeadPatch,
+  onChanged,
+  onFocusReply,
+  onFocusCall,
+  notify,
+}: {
+  project: Project;
+  base: string;
+  lead: Lead;
+  user: User;
+  brands: Brand[];
+  ready: boolean;
+  readOnly: boolean;
+  readOnlyTip: string;
+  refreshKey: number;
+  research: ResearchControls;
+  checkPanelRef: RefObject<HTMLDivElement | null>;
+  brandPanelRef: RefObject<HTMLDivElement | null>;
+  onTraining: () => void;
+  onTab: (tab: LeadTab, section?: LeadSection) => void;
+  onJumpCheck: () => void;
+  onLeadPatch: (patch: Partial<Lead>) => void;
+  onChanged: () => void;
+  onFocusReply: (messageId: number) => void;
+  onFocusCall: (callId: number) => void;
+  notify: (text: string) => void;
+}) {
+  const isSales = user.role === 'sales';
+  const { profile, error, erasing, erase } = useResearchProfile(
+    base,
+    lead,
+    research.outcome,
+    refreshKey,
+    onChanged,
+    notify,
+  );
+  const [dnaSummary, setDnaSummary] = useState<CompanyDnaSummary | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<LeadDnaResponse>(base + '/dna')
+      .then((res) => {
+        if (cancelled) return;
+        if (res.facts) {
+          setDnaSummary({
+            ready: Boolean(res.ready),
+            score: res.score ?? null,
+            stale: Boolean(res.stale),
+            facts: res.facts,
+          });
+        } else {
+          setDnaSummary(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDnaSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [base, lead.revision, lead.updated_at, lead.stage, lead.latest_run_id, refreshKey]);
+
+  return (
+    <div className="company-profile">
+      <div className="company-profile-main">
+        {error && <Alert>{error}</Alert>}
+
+        <div ref={checkPanelRef}>
+          <CheckCompany
+            projectId={project.id}
+            base={base}
+            lead={lead}
+            user={user}
+            ready={ready}
+            onTraining={onTraining}
+            notify={notify}
+            onChanged={onChanged}
+            onQualified={(updated) => {
+              onLeadPatch(updated);
+              onChanged();
+              onTab('outreach', 'email');
+            }}
+          />
+        </div>
+
+        <CompanyDna
+          base={base}
+          lead={lead}
+          user={user}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
+          refreshKey={refreshKey}
+          notify={notify}
+          onChanged={onChanged}
+        />
+
+        {dnaSummary && (
+          <CompanyProfileFacts
+            dna={dnaSummary}
+            lockedMessage={lockMessageFor(lead)}
+            onOpenCheck={onJumpCheck}
+          />
+        )}
+
+        {!isSales && (!!research.missing.length || !!research.outcome) && (
+          <ResearchSection
+            lead={lead}
+            research={research}
+            readOnly={readOnly}
+            readOnlyTip={readOnlyTip}
+          />
+        )}
+
+        <CompanyDetailsCard
+          base={base}
+          lead={lead}
+          profile={profile}
+          research={research}
+          isSales={isSales}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
+          onOpenQualification={() => onTab('qualification', 'reasoning')}
+          onChanged={onChanged}
+          notify={notify}
+        />
+      </div>
+
+      <aside className="company-profile-side" aria-label="Company details and contacts">
+        {(lead.handoff || lead.has_handoff) && (
+          <LeadSales
+            projectId={project.id}
+            lead={lead}
+            user={user}
+            brands={brands}
+            notify={notify}
+            onChanged={onChanged}
+            onOpenReply={(messageId) => {
+              onFocusReply(messageId);
+              onTab('outreach', 'email');
+            }}
+            onOpenCall={(callId) => {
+              onFocusCall(callId);
+              onTab('outreach', 'calls');
+            }}
+          />
+        )}
+
+        <div ref={brandPanelRef}>
+          <BrandPanel
+            base={base}
+            lead={lead}
+            brands={brands}
+            user={user}
+            notify={notify}
+            onSaved={(updated) => {
+              onLeadPatch(updated);
+              onChanged();
+            }}
+          />
+        </div>
+
+        <ContactPlan base={base} lead={lead} refresh={refreshKey} />
+
+        <IntakePanel
+          base={base}
+          lead={lead}
+          user={user}
+          onChanged={onChanged}
+          notify={notify}
+        />
+
+        <ContactsCard
+          lead={lead}
+          profile={profile}
+          busy={erasing}
+          onErase={(contact) =>
+            void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
+          }
+          onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
+          base={isSales ? undefined : base}
+          canErase={!isSales && !readOnly}
+          onOpenCheck={onJumpCheck}
+          onEnrolled={(message) => {
+            notify(message);
+            onChanged();
+          }}
+        />
+      </aside>
+    </div>
+  );
+}

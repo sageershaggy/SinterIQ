@@ -259,7 +259,7 @@ export default function Calls({
                     <div className="calls-due-top">
                       <a
                         className="calls-company"
-                        href={leadLink(project.id, task.lead_id, 'calls')}
+                        href={leadLink(project.id, task.lead_id, 'outreach', false, 'calls')}
                       >
                         {task.company}
                       </a>
@@ -310,7 +310,7 @@ export default function Calls({
                         message={
                           task.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE
                         }
-                        href={leadLink(project.id, task.lead_id, 'reasoning')}
+                        href={leadLink(project.id, task.lead_id, 'qualification', false, 'reasoning')}
                       />
                     ) : (
                       <button
@@ -380,7 +380,7 @@ export default function Calls({
                     <div className="warm-lead-top">
                       <a
                         className="calls-company"
-                        href={leadLink(project.id, lead.lead_id, 'calls')}
+                        href={leadLink(project.id, lead.lead_id, 'outreach', false, 'calls')}
                       >
                         {lead.name}
                       </a>
@@ -552,7 +552,7 @@ export default function Calls({
                     <td data-label="Company" className="calls-company-cell">
                       <a
                         className="calls-company"
-                        href={leadLink(project.id, row.lead_id, 'calls')}
+                        href={leadLink(project.id, row.lead_id, 'outreach', false, 'calls')}
                       >
                         {row.name}
                       </a>
@@ -606,7 +606,7 @@ export default function Calls({
                             message={
                               row.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE
                             }
-                            href={leadLink(project.id, row.lead_id, 'reasoning')}
+                            href={leadLink(project.id, row.lead_id, 'qualification', false, 'reasoning')}
                           />
                         ) : (
                           <button
@@ -687,7 +687,7 @@ export default function Calls({
               projectId={project.id}
               leadId={updating.lead_id}
               initial={updating.call_status}
-              openCheckHref={leadLink(project.id, updating.lead_id, 'reasoning')}
+              openCheckHref={leadLink(project.id, updating.lead_id, 'qualification', false, 'reasoning')}
               autoFocus
               onCancel={() => setUpdating(null)}
               onSaved={(row) => {

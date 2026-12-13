@@ -87,10 +87,38 @@ export interface DnaMissingProfile {
   url: string;
 }
 
+export interface DnaFact {
+  text: string;
+  source_label: string;
+  source_url: string;
+  date: string;
+  quote?: string;
+  stale?: boolean;
+}
+
+export interface CompanyDnaSections {
+  who_they_are: DnaFact[];
+  how_they_sell: DnaFact[];
+  what_is_weak: DnaFact[];
+  what_changed: DnaFact[];
+  what_to_offer: DnaFact[];
+}
+
+export interface CompanyDnaSummary {
+  ready: boolean;
+  score: number | null;
+  stale: boolean;
+  facts: CompanyDnaSections;
+}
+
 export interface LeadDnaResponse {
   run: DnaRunView | null;
   missing: DnaMissingProfile[];
   source_counts: { pages: number; notes: number; total: number };
+  ready?: boolean;
+  score?: number | null;
+  stale?: boolean;
+  facts?: CompanyDnaSections;
 }
 
 /**

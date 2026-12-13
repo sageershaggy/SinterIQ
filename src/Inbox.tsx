@@ -357,7 +357,7 @@ export default function Inbox({
                 </div>
                 <a
                   className="button secondary small"
-                  href={leadLink(project.id, selected.lead_id, 'email')}
+                  href={leadLink(project.id, selected.lead_id, 'outreach', false, 'email')}
                 >
                   Open company <ArrowUpRight size={14} />
                 </a>
@@ -447,7 +447,7 @@ export default function Inbox({
                       <span>With Sales</span>
                       <a
                         className="text-button"
-                        href={leadLink(project.id, selected.lead_id, 'overview')}
+                        href={leadLink(project.id, selected.lead_id, 'profile')}
                       >
                         View
                       </a>

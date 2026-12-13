@@ -1,6 +1,11 @@
-/* Top-right active project switcher dropdown. */
+/* Active project switcher (sidebar trigger + portaled dropdown menu). */
 .project-switcher {
   position: relative;
+}
+
+.project-switcher.is-sidebar {
+  width: 100%;
+  margin-bottom: 8px;
 }
 
 .project-switcher-trigger {
@@ -21,6 +26,21 @@
     background-color 0.15s ease,
     border-color 0.15s ease,
     box-shadow 0.15s ease;
+}
+
+.project-switcher-trigger.is-sidebar {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  min-height: 40px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.project-switcher-trigger.is-sidebar .project-switcher-name {
+  flex: 1;
 }
 
 .project-switcher-trigger:hover,
@@ -65,18 +85,18 @@
 }
 
 .project-switcher-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  z-index: 125;
-  width: min(310px, calc(100vw - 28px));
+  position: fixed;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  width: min(296px, calc(100vw - 24px));
   padding: 6px;
   background: var(--surface, #ffffff);
   border: 1px solid var(--line, #e2e8f0);
   border-radius: 12px;
   box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.1),
-    0 2px 6px rgba(15, 23, 42, 0.05);
+    0 12px 32px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
 .project-switcher-header {
@@ -141,6 +161,8 @@
 }
 
 .project-switcher-list {
+  flex: 1;
+  min-height: 0;
   max-height: 272px;
   overflow-y: auto;
   display: flex;
@@ -292,7 +314,7 @@
 }
 
 @media (max-width: 900px) {
-  .project-switcher-trigger {
+  .project-switcher-trigger:not(.is-sidebar) {
     max-width: 150px;
     padding: 5px 8px;
     gap: 6px;

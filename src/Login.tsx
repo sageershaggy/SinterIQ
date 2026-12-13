@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Fingerprint, ScanLine } from 'lucide-react';
 import { api, json, type Session } from './api';
 import { Brand, Alert, Spinner } from './ui';
@@ -6,7 +6,7 @@ import './Login.css';
 
 type Mode = 'signin' | 'signup' | 'forgot';
 const HEADINGS: Record<Mode, { title: string; lead: string }> = {
-  signin: { title: 'Sign in', lead: 'Welcome to Innovista Research AI.' },
+  signin: { title: 'Sign in', lead: 'Welcome to IMT.' },
   signup: {
     title: 'Create an account',
     lead: 'Use your work email. We will send you a link to set your password.',
@@ -20,6 +20,9 @@ const HEADINGS: Record<Mode, { title: string; lead: string }> = {
 const SENT = 'Check your inbox. If that address can sign up, a link is on its way.';
 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+  useEffect(() => {
+    document.title = 'IMT — Sign in';
+  }, []);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [mode, setMode] = useState<Mode>('signin'),
@@ -183,7 +186,7 @@ export function LoginShell({ children }: { children: ReactNode }) {
       <section className="login-story">
         <Brand />
         <div className="login-story-main">
-          <span className="eyebrow light">INNOVISTA RESEARCH AI</span>
+          <span className="eyebrow light">INNOVISTA MARKETING TOOL</span>
           <h1>
             Better context.
             <br />

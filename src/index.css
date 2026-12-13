@@ -1308,17 +1308,47 @@ details + details {
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
+}
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--forest, #0f172a);
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 5px;
+  flex-shrink: 0;
+}
+.brand-bar {
+  width: 4px;
+  border-radius: 2px;
+  background: #e0a526;
+  display: block;
+}
+.brand-bar:nth-child(1) {
+  height: 9px;
+}
+.brand-bar:nth-child(2) {
+  height: 14px;
+}
+.brand-bar:nth-child(3) {
+  height: 18px;
 }
 .brand > div {
   display: flex;
   flex-direction: column;
 }
 .brand strong {
-  font-size: 25px;
-  letter-spacing: -1px;
-  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: -0.5px;
+  font-weight: 700;
   line-height: 1;
+}
+.brand.is-compact strong {
+  font-size: 18px;
 }
 .brand strong span {
   font-size: 10px;
@@ -1327,11 +1357,11 @@ details + details {
   margin: 1px 0 0 3px;
 }
 .brand small {
-  letter-spacing: 3.3px;
+  letter-spacing: 1.6px;
   font-size: 8px;
-  margin-top: 7px;
+  margin-top: 5px;
   opacity: 0.65;
-  font-weight: 550;
+  font-weight: 600;
 }
 .button {
   display: inline-flex;

@@ -8,6 +8,7 @@ export type View =
   | 'leads'
   | 'campaigns'
   | 'signals'
+  | 'pipeline'
   | 'review'
   | 'funnels'
   | 'activity'
@@ -17,16 +18,18 @@ export type View =
   | 'calls'
   | 'sales';
 
-export type NavGroupId = 'prospecting' | 'outreach' | 'knowledge';
+export type NavGroupId = 'workspace' | 'project' | 'more';
 
-export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'overview' | 'today'>;
+export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'today'>;
+
+export type NavBadge = 'inbox-waiting' | 'calls-due' | 'sales-new' | 'review';
 
 export interface NavChildItem {
-  id: ProjectChildView;
+  id: View;
   label: string;
   adminOnly?: boolean;
   roles?: readonly Role[];
-  badge?: 'review' | 'signals-new' | 'sales-new';
+  badge?: NavBadge;
 }
 
 export interface NavGroup {
@@ -35,64 +38,135 @@ export interface NavGroup {
   items: NavChildItem[];
 }
 
+export const pageTitles: Record<View, string> = {
+  today: 'Today',
+  projects: 'Projects',
+  settings: 'Settings',
+  leads: 'Companies',
+  campaigns: 'Campaigns',
+  signals: 'Signals',
+  pipeline: 'Pipeline',
+  funnels: 'Sequences',
+  inbox: 'Inbox',
+  calls: 'Calls',
+  sales: 'Sales leads',
+  training: 'Training',
+  overview: 'Overview',
+  review: 'Review queue',
+  mailbox: 'Mailbox',
+  activity: 'Research log',
+};
+
+export function pageTitleFor(view: View): string {
+  return `IMT — ${pageTitles[view]}`;
+}
+
+const workspaceNavItems: readonly NavChildItem[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'settings', label: 'Settings' },
+];
+
+const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
+  admin: [
+    { id: 'leads', label: 'Companies' },
+    { id: 'campaigns', label: 'Campaigns' },
+    { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
+    { id: 'pipeline', label: 'Pipeline' },
+    { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
+    { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
+    { id: 'calls', label: 'Calls', badge: 'calls-due' },
+    { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
+    { id: 'training', label: 'Training', roles: ['admin', 'researcher'] },
+  ],
+  researcher: [
+    { id: 'leads', label: 'Companies' },
+    { id: 'campaigns', label: 'Campaigns' },
+    { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
+    { id: 'pipeline', label: 'Pipeline' },
+    { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
+    { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
+    { id: 'calls', label: 'Calls', badge: 'calls-due' },
+    { id: 'training', label: 'Training', roles: ['admin', 'researcher'] },
+  ],
+  sales: [
+    { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
+    { id: 'calls', label: 'Calls', badge: 'calls-due' },
+    { id: 'leads', label: 'Companies' },
+    { id: 'pipeline', label: 'Pipeline' },
+  ],
+};
+
+const moreNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
+  admin: [
+    { id: 'overview', label: 'Overview' },
+    { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
+    { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
+    { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+  ],
+  researcher: [
+    { id: 'overview', label: 'Overview' },
+    { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
+    { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+  ],
+  sales: [
+    { id: 'overview', label: 'Overview' },
+    { id: 'campaigns', label: 'Campaigns' },
+  ],
+};
+
+/** Full Manager navigation definition (immutable base reference). */
 export const projectNavGroups: readonly NavGroup[] = [
-  {
-    id: 'prospecting',
-    label: 'Prospecting',
-    items: [
-      { id: 'leads', label: 'Lead research' },
-      { id: 'campaigns', label: 'Campaigns' },
-      { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
-      { id: 'signals', label: 'Signals', badge: 'signals-new', roles: ['admin', 'researcher'] },
-    ],
-  },
-  {
-    id: 'outreach',
-    label: 'Outreach',
-    items: [
-      { id: 'calls', label: 'Calls' },
-      { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
-      { id: 'funnels', label: 'Email funnels', roles: ['admin', 'researcher'] },
-      { id: 'inbox', label: 'Inbox', roles: ['admin', 'researcher'] },
-      { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
-    ],
-  },
-  {
-    id: 'knowledge',
-    label: 'Knowledge',
-    items: [
-      { id: 'training', label: 'Training library', roles: ['admin', 'researcher'] },
-      { id: 'activity', label: 'Research history', roles: ['admin', 'researcher'] },
-    ],
-  },
+  { id: 'workspace', label: 'Workspace', items: [...workspaceNavItems] },
+  { id: 'project', label: 'Project', items: [...projectNavItemsByRole.admin] },
+  { id: 'more', label: 'More', items: [...moreNavItemsByRole.admin] },
 ];
 
 export const defaultNavGroupState: Record<NavGroupId, boolean> = {
-  prospecting: true,
-  outreach: true,
-  knowledge: true,
+  workspace: true,
+  project: true,
+  more: false,
 };
 
+function isAllowedForRole(item: NavChildItem, role: Role): boolean {
+  return (!item.adminOnly || role === 'admin') && (!item.roles || item.roles.includes(role));
+}
+
 export function visibleNavGroups(role: Role): NavGroup[] {
-  return projectNavGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (item) => (!item.adminOnly || role === 'admin') && (!item.roles || item.roles.includes(role)),
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
+  const groups: NavGroup[] = [
+    {
+      id: 'workspace',
+      label: 'Workspace',
+      items: workspaceNavItems.filter((item) => isAllowedForRole(item, role)).map((item) => ({ ...item })),
+    },
+    {
+      id: 'project',
+      label: 'Project',
+      items: projectNavItemsByRole[role]
+        .filter((item) => isAllowedForRole(item, role))
+        .map((item) => ({ ...item })),
+    },
+    {
+      id: 'more',
+      label: 'More',
+      items: moreNavItemsByRole[role]
+        .filter((item) => isAllowedForRole(item, role))
+        .map((item) => ({ ...item })),
+    },
+  ];
+  return groups.filter((group) => group.items.length > 0);
+}
+
+export function firstProjectView(role: Role): View {
+  return projectNavItemsByRole[role][0]?.id ?? 'leads';
 }
 
 export function isProjectViewVisible(view: View, role: Role): boolean {
-  if (view === 'projects' || view === 'settings' || view === 'overview' || view === 'today') {
-    return true;
-  }
   return visibleNavGroups(role).some((group) => group.items.some((item) => item.id === view));
 }
 
-export function groupForView(view: View): NavGroupId | null {
-  for (const group of projectNavGroups) {
+export function groupForView(view: View, role: Role = 'admin'): NavGroupId | null {
+  for (const group of visibleNavGroups(role)) {
     if (group.items.some((item) => item.id === view)) return group.id;
   }
   return null;
@@ -101,10 +175,32 @@ export function groupForView(view: View): NavGroupId | null {
 export function ensureGroupExpanded(
   expanded: Record<NavGroupId, boolean>,
   view: View,
+  role: Role = 'admin',
 ): Record<NavGroupId, boolean> {
-  const groupId = groupForView(view);
+  const groupId = groupForView(view, role);
   if (!groupId || expanded[groupId]) return expanded;
   return { ...expanded, [groupId]: true };
+}
+
+export function filterNavItems(
+  role: Role,
+  query: string,
+): Array<NavChildItem & { group: NavGroupId; groupLabel: string }> {
+  const needle = query.trim().toLowerCase();
+  const out: Array<NavChildItem & { group: NavGroupId; groupLabel: string }> = [];
+  for (const group of visibleNavGroups(role)) {
+    for (const item of group.items) {
+      if (
+        !needle ||
+        item.label.toLowerCase().includes(needle) ||
+        item.id.toLowerCase().includes(needle) ||
+        group.label.toLowerCase().includes(needle)
+      ) {
+        out.push({ ...item, group: group.id, groupLabel: group.label });
+      }
+    }
+  }
+  return out;
 }
 
 export function filterProjects<T extends { name: string }>(
@@ -137,8 +233,9 @@ const projectScopedViews = new Set<View>([
   'overview',
   'leads',
   'campaigns',
-  'review',
   'signals',
+  'pipeline',
+  'review',
   'calls',
   'sales',
   'funnels',
@@ -153,7 +250,7 @@ export function switchProjectHash(
   currentView: View,
   role: Role,
 ): string {
-  const fallback = role === 'sales' ? 'leads' : 'overview';
+  const fallback = firstProjectView(role);
   if (!projectScopedViews.has(currentView)) return `projects/${nextProjectId}/${fallback}`;
   if (!isProjectViewVisible(currentView, role)) return `projects/${nextProjectId}/${fallback}`;
   return `projects/${nextProjectId}/${currentView}`;
@@ -168,6 +265,23 @@ export function resolveSelectedProjectId(
   if (routeProjectId !== null && validIds.has(routeProjectId)) return routeProjectId;
   if (storedProjectId !== null && validIds.has(storedProjectId)) return storedProjectId;
   return null;
+}
+
+/**
+ * Home start route after sign-in: every role opens on Today with their stored project
+ * (when still accessible) or the first accessible project.
+ */
+export function startRouteFor(
+  _role: Role,
+  storedProjectId: number | null,
+  projects: ReadonlyArray<{ id: number }>,
+): { view: View; projectId: number | null; hash: string } {
+  const projectId =
+    resolveSelectedProjectId(null, storedProjectId, projects) ?? projects[0]?.id ?? null;
+  if (projectId !== null) {
+    return { view: 'today', projectId, hash: `projects/${projectId}/today` };
+  }
+  return { view: 'today', projectId: null, hash: 'today' };
 }
 
 export function selectedProjectStorageKey(userId: number): string {

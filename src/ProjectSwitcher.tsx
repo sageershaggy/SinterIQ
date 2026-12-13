@@ -1,12 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, FolderOpen, Plus, Search } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { filterProjects, nextMenuIndex } from '../shared/project-nav';
 import './ProjectSwitcher.css';
 
 /**
- * Top-right active project selector. Lets users switch projects from any view without
- * duplicating every project's navigation tree in the sidebar.
+ * Active project selector. Sits at the top of the sidebar's project section and renders its
+ * menu in a body portal with fixed viewport positioning so scrolling inside the sidebar never
+ * clips the dropdown.
  */
 export function ProjectSwitcher({
   projects,
@@ -15,6 +17,7 @@ export function ProjectSwitcher({
   onSelect,
   onAllProjects,
   onCreateProject,
+  variant = 'sidebar',
 }: {
   projects: Project[];
   selected: Project | null;
@@ -22,16 +25,58 @@ export function ProjectSwitcher({
   onSelect: (project: Project) => void;
   onAllProjects: () => void;
   onCreateProject: () => void;
+  variant?: 'header' | 'sidebar';
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
   const showSearch = projects.length > 5;
 
   const filtered = useMemo(() => filterProjects(projects, query), [projects, query]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!rect) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(296, vw - 24);
+      const preferredLeft = variant === 'sidebar' ? rect.left : rect.right - width;
+      const left = Math.max(12, Math.min(preferredLeft, vw - width - 12));
+      const spaceBelow = vh - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      if (spaceBelow < 240 && spaceAbove > spaceBelow) {
+        setMenuStyle({
+          position: 'fixed',
+          left,
+          bottom: Math.max(12, vh - rect.top + 6),
+          width,
+          maxHeight: Math.max(180, spaceAbove - 6),
+        });
+      } else {
+        setMenuStyle({
+          position: 'fixed',
+          left,
+          top: rect.bottom + 6,
+          width,
+          maxHeight: Math.max(180, spaceBelow - 6),
+        });
+      }
+    };
+    position();
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+    };
+  }, [open, variant]);
 
   useEffect(() => {
     if (!open) {
@@ -39,19 +84,24 @@ export function ProjectSwitcher({
       return;
     }
     const items = () => [
-      ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+      ...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
     ];
-    if (showSearch) {
-      searchInput.current?.focus();
-    } else {
-      const activeItem = root.current?.querySelector<HTMLElement>(
-        '[role="menuitem"][aria-current="true"]',
-      );
-      (activeItem ?? items()[0])?.focus();
-    }
+    const frame = window.requestAnimationFrame(() => {
+      if (showSearch) {
+        searchInput.current?.focus();
+      } else {
+        const activeItem = menuRef.current?.querySelector<HTMLElement>(
+          '[role="menuitem"][aria-current="true"]',
+        );
+        (activeItem ?? items()[0])?.focus();
+      }
+    });
 
     const onOutside = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!root.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setOpen(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -85,6 +135,7 @@ export function ProjectSwitcher({
     document.addEventListener('mousedown', onOutside);
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      window.cancelAnimationFrame(frame);
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKeyDown);
     };
@@ -97,13 +148,116 @@ export function ProjectSwitcher({
 
   const triggerText = selected ? selected.name : projects.length > 0 ? 'Select project' : 'No projects';
 
+  const menu = open ? (
+    <div
+      ref={menuRef}
+      id={menuId}
+      className="project-switcher-menu"
+      style={menuStyle}
+      role="menu"
+      aria-label="Switch project"
+    >
+      <div className="project-switcher-header" role="none">
+        <span>Projects</span>
+        <span className="project-switcher-total">{projects.length}</span>
+      </div>
+
+      {showSearch && (
+        <div className="project-switcher-search" role="none">
+          <Search size={14} aria-hidden="true" />
+          <input
+            ref={searchInput}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Filter projects…"
+            aria-label="Filter projects"
+          />
+        </div>
+      )}
+
+      <div className="project-switcher-list" role="none">
+        {projects.length === 0 ? (
+          <p className="project-switcher-empty" role="none">
+            No projects in this workspace yet.
+          </p>
+        ) : filtered.length === 0 ? (
+          <p className="project-switcher-empty" role="none">
+            No projects match “{query.trim()}”.
+          </p>
+        ) : (
+          filtered.map((item) => {
+            const isSelected = selected?.id === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                data-readonly-allow="1"
+                aria-current={isSelected ? 'true' : undefined}
+                className={'project-switcher-item' + (isSelected ? ' is-selected' : '')}
+                onClick={choose(() => onSelect(item))}
+              >
+                <span className="project-switcher-item-main">
+                  <span
+                    className={'project-switcher-dot' + (isSelected ? ' is-active' : '')}
+                    aria-hidden="true"
+                  />
+                  <span className="project-switcher-item-name">{item.name}</span>
+                </span>
+                <span className="project-switcher-item-meta">
+                  <span
+                    className="project-switcher-counts"
+                    title={`${item.qualified_count} qualified of ${item.lead_count} leads`}
+                  >
+                    {item.qualified_count} / {item.lead_count}
+                  </span>
+                  <span className="project-switcher-check" aria-hidden="true">
+                    {isSelected && <Check size={14} />}
+                  </span>
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      <div className="project-switcher-footer" role="none">
+        <button
+          type="button"
+          role="menuitem"
+          data-readonly-allow="1"
+          className="project-switcher-action"
+          onClick={choose(onAllProjects)}
+        >
+          <FolderOpen size={15} aria-hidden="true" />
+          <span>Projects</span>
+          <span className="project-switcher-action-count">{projects.length}</span>
+        </button>
+        {admin && (
+          <button
+            type="button"
+            role="menuitem"
+            className="project-switcher-action is-primary"
+            onClick={choose(onCreateProject)}
+          >
+            <Plus size={15} aria-hidden="true" />
+            <span>New project</span>
+          </button>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   return (
-    <div className="project-switcher" ref={root}>
+    <div className={'project-switcher' + (variant === 'sidebar' ? ' is-sidebar' : '')} ref={root}>
       <button
         ref={trigger}
         type="button"
+        data-readonly-allow="1"
         className={
           'project-switcher-trigger' +
+          (variant === 'sidebar' ? ' is-sidebar' : '') +
           (selected ? ' has-project' : '') +
           (open ? ' is-open' : '')
         }
@@ -121,102 +275,7 @@ export function ProjectSwitcher({
         <ChevronDown size={14} className={open ? 'is-open' : ''} aria-hidden="true" />
       </button>
 
-      {open && (
-        <div
-          id={menuId}
-          className="project-switcher-menu"
-          role="menu"
-          aria-label="Switch project"
-        >
-          <div className="project-switcher-header" role="none">
-            <span>Projects</span>
-            <span className="project-switcher-total">{projects.length}</span>
-          </div>
-
-          {showSearch && (
-            <div className="project-switcher-search" role="none">
-              <Search size={14} aria-hidden="true" />
-              <input
-                ref={searchInput}
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Filter projects…"
-                aria-label="Filter projects"
-              />
-            </div>
-          )}
-
-          <div className="project-switcher-list" role="none">
-            {projects.length === 0 ? (
-              <p className="project-switcher-empty" role="none">
-                No projects in this workspace yet.
-              </p>
-            ) : filtered.length === 0 ? (
-              <p className="project-switcher-empty" role="none">
-                No projects match “{query.trim()}”.
-              </p>
-            ) : (
-              filtered.map((item) => {
-                const isSelected = selected?.id === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="menuitem"
-                    aria-current={isSelected ? 'true' : undefined}
-                    className={'project-switcher-item' + (isSelected ? ' is-selected' : '')}
-                    onClick={choose(() => onSelect(item))}
-                  >
-                    <span className="project-switcher-item-main">
-                      <span
-                        className={'project-switcher-dot' + (isSelected ? ' is-active' : '')}
-                        aria-hidden="true"
-                      />
-                      <span className="project-switcher-item-name">{item.name}</span>
-                    </span>
-                    <span className="project-switcher-item-meta">
-                      <span
-                        className="project-switcher-counts"
-                        title={`${item.qualified_count} qualified of ${item.lead_count} leads`}
-                      >
-                        {item.qualified_count} / {item.lead_count}
-                      </span>
-                      <span className="project-switcher-check" aria-hidden="true">
-                        {isSelected && <Check size={14} />}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          <div className="project-switcher-footer" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              className="project-switcher-action"
-              onClick={choose(onAllProjects)}
-            >
-              <FolderOpen size={15} aria-hidden="true" />
-              <span>All projects</span>
-              <span className="project-switcher-action-count">{projects.length}</span>
-            </button>
-            {admin && (
-              <button
-                type="button"
-                role="menuitem"
-                className="project-switcher-action is-primary"
-                onClick={choose(onCreateProject)}
-              >
-                <Plus size={15} aria-hidden="true" />
-                <span>New project</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {menu && createPortal(menu, document.body)}
     </div>
   );
 }

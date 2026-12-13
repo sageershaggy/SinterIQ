@@ -39,8 +39,7 @@ This also keeps testing focused on the phase work without hiding code on the san
 - **Home is Today** for every role. "Projects" is the project library that the app opens on today.
 - The project picker sits at the top of the project section, as in the mock-up, and replaces the
   top-right switcher. Its behaviour (`switchProjectHash`) is unchanged.
-- Bottom left: "View as" (Manager only, from 1.12), search, and the account card with name and
-  role label.
+- Keep the Manager-only "View as" switch at the top right, as requested on 13 Dec and shipped in sandbox build 7. Keep search and the account card at the bottom left. The navigation scrolls independently on ordinary screens.
 - **Brand in the UI:** the "IMT" mark and the page titles "IMT — <page>". The full rename of the
   repository, Docker and Jenkins stays in task 0.4.
 

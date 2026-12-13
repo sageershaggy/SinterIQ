@@ -619,7 +619,7 @@ function ManagerView({
                   <div className="no-person-info">
                     <a
                       className="no-person-link"
-                      href={leadLink(project.id, row.lead_id, 'overview')}
+                      href={leadLink(project.id, row.lead_id, 'profile')}
                     >
                       {row.name}
                     </a>
@@ -882,7 +882,7 @@ function BdaView({
                       <span className="today-chip is-interested">Interested</span>
                       <a
                         className="today-company-link"
-                        href={leadLink(project.id, row.lead_id, 'overview')}
+                        href={leadLink(project.id, row.lead_id, 'profile')}
                       >
                         {row.name}
                       </a>
@@ -935,7 +935,7 @@ function BdaView({
                         )}
                         <a
                           className="today-company-link"
-                          href={leadLink(project.id, row.lead_id, 'overview')}
+                          href={leadLink(project.id, row.lead_id, 'profile')}
                         >
                           {row.name}
                         </a>
@@ -944,7 +944,7 @@ function BdaView({
                     </div>
                     <a
                       className="button secondary small"
-                      href={leadLink(project.id, row.lead_id, 'overview')}
+                      href={leadLink(project.id, row.lead_id, 'profile')}
                     >
                       {row.next_action_label}
                     </a>
@@ -979,7 +979,7 @@ function BdaView({
                       )}
                       <a
                         className="today-company-link"
-                        href={leadLink(project.id, row.lead_id, 'overview')}
+                        href={leadLink(project.id, row.lead_id, 'profile')}
                       >
                         {row.name}
                       </a>
@@ -996,7 +996,7 @@ function BdaView({
                   </div>
                   <a
                     className="button secondary small"
-                    href={leadLink(project.id, row.lead_id, 'email')}
+                    href={leadLink(project.id, row.lead_id, 'outreach', false, 'email')}
                   >
                     {row.next_action_label}
                   </a>
@@ -1212,7 +1212,7 @@ function SalesView({
                     )}
                     <a
                       className="sales-company-link"
-                      href={leadLink(project.id, row.lead_id, 'overview')}
+                      href={leadLink(project.id, row.lead_id, 'profile')}
                     >
                       {row.name}
                     </a>

@@ -7,18 +7,25 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
-- **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge lint, build and 686 tests passed. Local sandbox merge a6af4a2 under test before pushing.
+- **1.16 merged into phase-1** at 54870bd. 930 passed on task branch. Rechecking after merge. Sandbox 43d2637 passed 930 and was pushed separately without 1.16.
 
-- **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.13 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
-- **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
-- **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Verified Jenkins `imt-sandbox` build 5 and then build 6 live at https://imt.sb.zengineeringapp.com/api/health on 13 Dec, SHA `962e5f8`, database connected.
-- **In flight:**
-  - **1.13 merged into phase-1** at 3cd4d99. Reviewed 084c4d4 and fixed redirect handling and D14 in 5f8375e. 702 task tests passed. Post-merge verification running before phase-2 integration.
-  - **5.2 batch approval** in `SinterIQ-p5-t02` (merges into phase-2). **D13 decided 13 Dec**. Managers and assigned BDAs can edit drafts and publish. Keep batch approval, impact and project-wide jobs Manager-only. Check both UI and routes against this decision because agy started with the earlier brief.
-  - **3.6 scorecard** committed 4ec8c6b. 714 tests, lint and build passed. Wire the summary into Today on integration with phase-2.
-- **agy hang:** agy sometimes starts tests as a background job and then waits forever. Every brief must say: "Run every test command in the FOREGROUND and wait for it to finish. Never start tests as a background job." If a build's log stops moving for over an hour and its CPU stays flat, stop the agy process and finish or restart the task.
-- **Next after that:** 2.9 guide books (from the sandbox build), then cleanup worktrees in sandbox (`bash docs/plans/imt-v2/cleanup-worktrees.sh <ids>`), 1.14 → 1.16 → 1.17 → 1.15, 3.4/3.5 after DNA, 5.3. 4.1 waits for the user's D15 decision (dna-brand-plan.md).
-- **User items:** revoke the Jenkins API token pasted in chat; fix the production `dockerhub-yasin` credential; sandbox needs an AI key and published training for step 3 tests.
+- **Reviewed set merged into local sandbox** at 43d2637. Phase 2 guides 921 passed. Combined Phase 1 930 passed. Sandbox verification before push.
+
+- **Phase 2 merged back into Phase 1** at ea646ad. Combined base for 1.16 with Campaigns and Inbox. 1.14 passed 711 tests after merge. Full combined verification running.
+
+- **2.9 guides merged into phase-2** at e9edcea. 38 of 38 acceptance items mapped, all 921 tests passed after the test clock fix. Sandbox sign-off remains pending.
+
+- **1.14 merged into phase-1** at 8e04945. 711 passed and local browser checks passed. User decision: merge phase-2 back into phase-1 before implementing 1.16 there. Keep View as at top right.
+
+- **2.6a test clock fix merged into phase-2** at 3421fda. All 921 passed on its task branch. 2.9 has the same intermittent test failure on its older base and no app changes.
+
+- **Sandbox** build 7, `a6af4a2`, verified by health and by signing in as each test role. Manager View as is at the top right. Keep it there through 1.16 and 1.17. The sidebar links scroll above the account footer.
+- **Live features** 1.1?1.12 plus 1.12a, 2.1?2.8, 3.1?3.3, 4.4?4.5, 5.1. The Phase 1 interim guide covers 1.1?1.11 on build 4.
+- **Phase 1** 1.13 merged at 3cd4d99 after redirect, D14 and concurrency fixes. 702 tests passed before and after merge. 1.14 in progress in SinterIQ-p1-t14.
+- **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
+- **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
+- **Next** 1.17, sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
+- **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D12, D15?D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
 
@@ -31,7 +38,7 @@ read `REPORT.md`, review, then merge:
 
 | Task | Worktree / branch | Merge into | Review focus |
 |---|---|---|---|
-| 1.13 Company DNA | `SinterIQ-p1-t13` / `feat/imt-v2-p1-t13` | phase-1 | **Based on an OLD commit (7ba92ee): expect many conflicts.** Keep everything from phase-1; add 1.13's files. SSRF (server/network.ts guards), robots.txt, gzip HTML never returned, quotes verified, LinkedIn never fetched, Sales rule via the role helper. After merge: wire `collectSources`+`runDna` into "Check the company" (1.6, server/check-decision.ts) and add Sales tests. |
+| 1.13 Company DNA | merged into both phases | p1-t13b | 702 and 891 passed |
 | 2.3 Sending health | `SinterIQ-p2-t03` / `feat/imt-v2-p2-t03` | phase-2 | DNS-only lookups, auto-pause above 2% logged, Manager-only routes, no passwords returned |
 | 2.5 Contact rhythm | `SinterIQ-p2-t05` / `feat/imt-v2-p2-t05` | phase-2 | every hard-coded "3 steps" changed; call-task step never sends; gate, cap and brand rules on every email step; no FK to funnel_enrollments |
 | 3.2 Public campaign form | `SinterIQ-p3-t02` / `feat/imt-v2-p3-t02` | phase-2 | **security-critical**: /c/:token outside /api, Origin check, unguessable token, rate limits, honeypot, 8 KB urlencoded limit, signed time token must have `enc:v1:` prefix, nothing echoed, not embeddable, AGENTS.md public-writers invariant |
@@ -94,10 +101,10 @@ read `REPORT.md`, review, then merge:
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
 | 1.12a Manager switcher | merged into phase-1 | p1-t12a | 1112198 |
-| 1.13 Company DNA | merged into phase-1 | p1-t13b | 3cd4d99, pending integration into phase-2 |
+| 1.13 Company DNA | merged into both phases | p1-t13b | 3cd4d99 and d37eed2 |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
-| 1.14 DNA view | to do | — | after 1.13 |
-| 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
+| 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
+| 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
 | 1.17 Mock-up visual style | to do | — | after 1.16 |
 | 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
@@ -115,17 +122,18 @@ read `REPORT.md`, review, then merge:
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |
-| 5.2 Batch approval | awaiting merge | p5-t02 | cb8c310 implements updated D13. 888/889, all 35 funnel tests passed on rerun |
-| 3.6 Weekly scorecard | reviewed, awaiting merge | p3-t06 | 714 tests passed including timing limit |
+| 2.9 Guide books | merged into phase-2 | p2-t09 | e9edcea, build 7, walkthrough pending |
+| 5.2 Batch approval | merged into phase-2 | p5-t02 | cb8c310 implements updated D13. 905 passed on integration |
+| 3.6 Weekly scorecard | merged into phase-2 | p3-t06 | 714 tests passed including timing limit |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
-Phase 1 merged head: `feat/imt-v2-phase-1` after 1.13 + interim test guide (702 task tests). **Phase 2 code complete**: `feat/imt-v2-phase-2` has Phase 1 up to 1.12 + 2.1–2.8 + 3.1–3.3 + 4.4 + 4.5 (843 tests before 4.4). Sandbox build 5 includes 5.1 and the above. Guide books 2.9 pending.
+See the latest handoff above for current branch heads.
 
 ## Sandbox
 
 - https://imt.sb.zengineeringapp.com — branch `sandbox` (pushed), `Jenkinsfile.sandbox`, Jenkins job `imt-sandbox`, credential `imt-sandbox-env`, compose project `imt-sandbox`, port 8111. Built and run locally on the VPS (no Docker Hub). Setup notes: `deploy/jenkins/SANDBOX.md` on the sandbox branch.
 - To deploy: merge `feat/imt-v2-phase-1` into `sandbox`, push; the GitHub action triggers Jenkins (if the trigger times out, start job `imt-sandbox` in Jenkins).
-- Deployed now: build 5, `962e5f8`. Users: `sb-manager`, `sb-bda`, `sb-sales` (passwords given to the user), and the user's own Manager account.
+- Deployed now: build 7, `a6af4a2`. Users: `sb-manager`, `sb-bda`, `sb-sales` (passwords given to the user), and the user's own Manager account.
 
 ## Proposed, not yet approved
 
