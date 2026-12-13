@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **Docker verification test fix merged into sandbox** at cf5718e. The complete suite passed 1018 with and without the historic handbook. This release includes project archive controls, mobile guide layout and nine screenshots. Confirm the live build at /api/health and use docs/guides/README.md as the test index.
+
 - **Legacy migration test fixture merged into phase-2** at 37e0d21. Sandbox Jenkins build 14 failed at Verify on test 704. Reproduced with the handbook absent. The test now creates its historical source marker if absent, keeping all assertions intact. Lint, build and all 1018 tests passed without the handbook.
 
 - **Sandbox release checks merged** at 6b4dc7b. The previous workflow only confirmed a queued Jenkins job. Build 11 remained live after the cdb39b4 deployment request and retry. The sandbox-only workflow now waits for the exact commit and database health. Four simulated checks passed. Both phase and sandbox runs passed 1018.
