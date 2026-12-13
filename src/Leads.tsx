@@ -10,6 +10,7 @@ import {
   CircleSlash,
   CircleStop,
   ClipboardCheck,
+  Dna,
   FileText,
   Globe,
   History,
@@ -62,6 +63,8 @@ import {
 } from './analysisActivity';
 import { EnrollmentPicker, OutreachOutcomeForm } from './Funnels';
 import { CompanyOverview, missingDetails } from './CompanyOverview';
+import { CompanyDna } from './CompanyDna';
+import './CompanyDna.css';
 import {
   FitBands,
   LeadHeader,
@@ -242,7 +245,7 @@ export default function Leads({
   const [busy, setBusy] = useState(''),
     mounted = useRef(true);
   const detail = detailId;
-  const setDetail = (id: number | null, tab: LeadTab = 'overview') => {
+  const setDetail = (id: number | null, tab: LeadTab = 'dna') => {
     window.location.hash = id
       ? leadLink(project.id, id, tab, queue)
       : `#projects/${project.id}/${queue ? 'review' : 'leads'}`;
@@ -1716,7 +1719,7 @@ function LeadDetail({
 }) {
   const isSales = user.role === 'sales';
   const activeTab: LeadTab =
-    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'overview' : tab;
+    isSales && (tab === 'campaigns' || tab === 'feedback') ? 'dna' : tab;
   const base = '/projects/' + project.id + '/leads/' + leadId;
   const [lead, setLead] = useState<Lead | null>(null),
     [error, setError] = useState(''),
@@ -2099,6 +2102,7 @@ function LeadDetail({
               <div className="result-tabs" role="tablist" aria-label="Lead details">
                 {(
                   [
+                    { id: 'dna', title: 'DNA', icon: Dna },
                     { id: 'overview', title: 'Overview', icon: Globe },
                     {
                       id: 'email',
@@ -2148,6 +2152,21 @@ function LeadDetail({
                   </button>
                 ))}
               </div>
+              {activeTab === 'dna' && (
+                <CompanyDna
+                  base={base}
+                  lead={lead}
+                  user={user}
+                  readOnly={readOnly}
+                  readOnlyTip={readOnlyTip}
+                  refreshKey={refresh}
+                  notify={notify}
+                  onChanged={() => {
+                    setRefresh((n) => n + 1);
+                    onChange();
+                  }}
+                />
+              )}
               {activeTab === 'overview' && (
                 <>
                   <div ref={checkPanelRef}>

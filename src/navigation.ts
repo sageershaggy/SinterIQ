@@ -3,6 +3,7 @@ import type { View } from '../shared/project-nav';
 export type { View } from '../shared/project-nav';
 
 export const leadTabs = [
+  'dna',
   'overview',
   'reasoning',
   'evidence',
@@ -44,7 +45,7 @@ export function readRoute(hash = window.location.hash): {
       view: parts[0] === 'settings' ? 'settings' : 'projects',
       projectId: null,
       leadId: null,
-      tab: 'overview',
+      tab: 'dna',
       query,
     };
   const view = views.includes(parts[2] as View) ? (parts[2] as View) : 'today';
@@ -55,14 +56,14 @@ export function readRoute(hash = window.location.hash): {
       (view === 'leads' || view === 'review') && /^[1-9]\d*$/.test(parts[3] || '')
         ? Number(parts[3])
         : null,
-    tab: leadTabs.includes(parts[4] as LeadTab) ? (parts[4] as LeadTab) : 'overview',
+    tab: leadTabs.includes(parts[4] as LeadTab) ? (parts[4] as LeadTab) : 'dna',
     query,
   };
 }
 export function leadLink(
   projectId: number,
   leadId: number,
-  tab: LeadTab = 'overview',
+  tab: LeadTab = 'dna',
   queue = false,
 ) {
   return `#projects/${projectId}/${queue ? 'review' : 'leads'}/${leadId}/${tab}`;
