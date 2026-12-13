@@ -7,13 +7,15 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **1.12a merged into phase-1** at 1112198. Manager View as moved to the top right. The sidebar links scroll separately from the account footer. 686 task tests passed, plus Chrome desktop and mobile checks. Phase-1 post-merge suite running.
+
 - **Phase 1** branch `feat/imt-v2-phase-1`: merged through 1.12 + interim test guide (`docs/guides/phase-1/test-guide-interim.md`).
 - **Phase 2** branch `feat/imt-v2-phase-2` (worktree `SinterIQ-imt-v2-p2`, head after "merge: IMT v2 task 5.1"): Phase 1 up to 1.12 + **all of Phase 2 (2.1–2.8)** + 3.1, 3.2, 3.3 + 4.4, 4.5 + 5.1. 843+ tests pass.
-- **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Verified Jenkins `imt-sandbox` build 5 live at https://imt.sb.zengineeringapp.com/api/health on 13 Dec, SHA `962e5f8`, database connected.
+- **Sandbox:** `sandbox` = phase-2 merged and pushed (962e5f8); Verified Jenkins `imt-sandbox` build 5 and then build 6 live at https://imt.sb.zengineeringapp.com/api/health on 13 Dec, SHA `962e5f8`, database connected.
 - **In flight:**
-  - **1.13 DNA restarted** in `SinterIQ-p1-t13b` (branch `feat/imt-v2-p1-t13b`, from current phase-1). The old attempt (`SinterIQ-p1-t13`, old base) hung; its draft is copied into `.dna-draft/`. When agy finishes: review (security points in the older section) and merge into phase-1, then into phase-2. Delete the old `SinterIQ-p1-t13` worktree after.
+  - **1.13 DNA restarted** in `SinterIQ-p1-t13b` (branch `feat/imt-v2-p1-t13b`, from current phase-1). The old attempt (`SinterIQ-p1-t13`, old base) hung; its draft is copied into `.dna-draft/`. agy committed 084c4d4 and reported 702 tests passing. Review redirects and D14 before merging and merge into phase-1, then into phase-2. Delete the old `SinterIQ-p1-t13` worktree after.
   - **5.2 batch approval** in `SinterIQ-p5-t02` (merges into phase-2). **D13 decided 13 Dec**. Managers and assigned BDAs can edit drafts and publish. Keep batch approval, impact and project-wide jobs Manager-only. Check both UI and routes against this decision because agy started with the earlier brief.
-  - **3.6 scorecard** in `SinterIQ-p3-t06`: agy hung; its work is UNCOMMITTED in the worktree (scorecard server/UI + tests/scorecard.test.ts). Run `npx tsx --import ./tests/env.ts --test --test-concurrency=4 tests/scorecard.test.ts` in the foreground; if it passes and review is fine, commit there and merge into phase-2; otherwise re-run agy with a "finish 3.6" brief.
+  - **3.6 scorecard** committed 4ec8c6b. 714 tests, lint and build passed. Wire the summary into Today on integration with phase-2.
 - **agy hang:** agy sometimes starts tests as a background job and then waits forever. Every brief must say: "Run every test command in the FOREGROUND and wait for it to finish. Never start tests as a background job." If a build's log stops moving for over an hour and its CPU stays flat, stop the agy process and finish or restart the task.
 - **Next after that:** 2.9 guide books (from the sandbox build), then cleanup worktrees in sandbox (`bash docs/plans/imt-v2/cleanup-worktrees.sh <ids>`), 1.14 → 1.16 → 1.17 → 1.15, 3.4/3.5 after DNA, 5.3. 4.1 waits for the user's D15 decision (dna-brand-plan.md).
 - **User items:** revoke the Jenkins API token pasted in chat; fix the production `dockerhub-yasin` credential; sandbox needs an AI key and published training for step 3 tests.
@@ -91,7 +93,8 @@ read `REPORT.md`, review, then merge:
 | 1.9 Sales leads + deals | merged | p1-t09 | AGENTS.md scope now allows deals |
 | 1.11 Company header | merged | p1-t11 | |
 | 1.10 Today per role | merged | p1-t10 | |
-| 1.13 Company DNA | building | p1-t13b | Restarted on updated base. Review Check integration and Sales access. |
+| 1.12a Manager switcher | merged into phase-1 | p1-t12a | 1112198 |
+| 1.13 Company DNA | in review | p1-t13b | Restarted on updated base. Review Check integration and Sales access. |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | to do | — | after 1.13 |
 | 1.16 App shell + navigation from the mock-up | to do | — | after 1.12 and 1.14 merge (touches every page; do not run beside other UI tasks) |
@@ -112,8 +115,8 @@ read `REPORT.md`, review, then merge:
 | 3.3 They came to us priority | merged into phase-2 | p3-t03 | |
 | 4.4 WhatsApp opt-in + click-to-chat | merged into phase-2 | p4-t04 | no API; switch off by default |
 | 5.1 Suggested rules | merged into phase-2 | p5-t01 | |
-| 5.2 Batch approval | building | p5-t02 | See updated D13 above |
-| 3.6 Weekly scorecard | building | p3-t06 | Restarted after 14/16 passed. Fix configured lane fixture and 12.2 s query (limit 2 s). |
+| 5.2 Batch approval | awaiting merge | p5-t02 | cb8c310 implements updated D13. 888/889, all 35 funnel tests passed on rerun |
+| 3.6 Weekly scorecard | reviewed, awaiting merge | p3-t06 | 714 tests passed including timing limit |
 | 4.5 AI cost | merged into phase-2 | p4-t05 | |
 
 Phase 1 merged head: `feat/imt-v2-phase-1` after 1.12 + interim test guide (686 tests). **Phase 2 code complete**: `feat/imt-v2-phase-2` has Phase 1 up to 1.12 + 2.1–2.8 + 3.1–3.3 + 4.4 + 4.5 (843 tests before 4.4). Sandbox build 5 includes 5.1 and the above. Guide books 2.9 pending.
