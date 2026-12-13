@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
@@ -12,6 +13,8 @@ import type { User } from '../shared/types';
 import { useViewAs } from './ViewAs';
 import { useThemePreference, type ThemePreference } from './theme';
 import './AccountMenu.css';
+
+const SANDBOX_GUIDES_ORIGIN = 'https://imt.sb.zengineeringapp.com';
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: 'light', label: 'Light' },
@@ -104,6 +107,8 @@ export function AccountMenu({
     action();
   };
   const sidebar = variant === 'sidebar';
+  const showTestingGuides =
+    typeof window !== 'undefined' && window.location.origin === SANDBOX_GUIDES_ORIGIN;
   return (
     <div className={'account-menu' + (sidebar ? ' is-sidebar' : '')} ref={root}>
       <button
@@ -271,6 +276,19 @@ export function AccountMenu({
             </div>
             <div className="account-menu-sep" role="separator" />
           </div>
+          {showTestingGuides && (
+            <a
+              role="menuitem"
+              href="/api/guides"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-readonly-allow="1"
+              onClick={() => setOpen(false)}
+            >
+              <BookOpen size={16} aria-hidden="true" />
+              Testing guides
+            </a>
+          )}
           <button
             role="menuitem"
             className={active ? 'is-current' : ''}

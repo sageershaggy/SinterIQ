@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { installAuth, adminOnly } from './auth';
+import { installGuides } from './guides';
 import { salesGuard } from './roles';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
@@ -534,6 +535,8 @@ export function createApp(options: {
   stopGraceMs?: number;
   /** Optional wall clock override used by the sales module so tests can fix "now". */
   clock?: () => number;
+  /** Optional override for the sandbox guides directory (tests pass a fixture directory). */
+  guidesDir?: string;
 }) {
   const production = options.production || false;
   const build = readBuildInfo();
@@ -704,6 +707,7 @@ export function createApp(options: {
     },
   });
   installAuth(app, db, production, { secrets, deliver, origin });
+  installGuides(app, { origin, guidesDir: options.guidesDir });
   app.use('/api/projects/:projectId', salesGuard);
   installWorkspace(app, db, getProject);
   installLeadFilters(app, {

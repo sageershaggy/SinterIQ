@@ -60,6 +60,11 @@ docs/design/**
 docs/design/imt-prototype/**
 !docs/design/imt-prototype/IMT-prototype.html
 
+# Allow only reviewed guide content through the build context.
+!docs/guides
+!docs/guides/**
+docs/guides/**/*.mjs
+
 # Docker / deploy files themselves
 Dockerfile
 .dockerignore
