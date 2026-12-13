@@ -12,7 +12,7 @@ stack. Use it to review work (for example IMT v2 phases) before it goes to `main
 | Container | `innovista-research-ai-app` | `imt-sandbox-app` |
 | Database volume | `innovista-research-ai_data` | `imt-sandbox_data` (separate, starts empty) |
 | Port (localhost) | 8110 | 8111 |
-| Image tag | `app-<sha>` | `sandbox-<sha>` |
+| Image tag | `app-<sha>` | `sandbox-<sha>`, built and kept on the VPS (no Docker Hub) |
 | Env credential | `innovista-research-ai-env` | `imt-sandbox-env` |
 | nginx vhost | `innovista-research-ai.conf` | `imt-sandbox.conf` |
 

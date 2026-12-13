@@ -4,21 +4,22 @@
 // Deploys the `sandbox` branch to https://imt.sb.zengineeringapp.com so work can
 // be reviewed before it reaches production. Same mechanism as the production
 // Jenkinsfile (build -> push -> compose up via docker.sock -> health check ->
-// rollback), but a FULLY SEPARATE stack:
+// rollback), but a FULLY SEPARATE stack. The image is built on the VPS and used
+// locally: it is never pushed to or pulled from Docker Hub, so the sandbox needs no
+// registry credential.
 //
 //   * compose project  imt-sandbox          (prod: innovista-research-ai)
 //   * container        imt-sandbox-app      (prod: innovista-research-ai-app)
 //   * data volume      imt-sandbox_data     (prod: innovista-research-ai_data)
 //   * network          imt-sandbox_net
 //   * host port        127.0.0.1:8111       (prod: 8110)
-//   * image tag        sandbox-<sha>        (prod: app-<sha>), same private repo
+//   * image tag        sandbox-<sha>        (prod: app-<sha>), local to the VPS only
 //   * env credential   imt-sandbox-env      (prod: innovista-research-ai-env)
 //
 // The sandbox never reads or writes the production database. Its own database
 // starts empty: create the first Manager with the setup token in imt-sandbox-env.
 //
 // Required Jenkins credentials:
-//   - 'dockerhub-yasin'  : existing, shared with production (push only).
 //   - 'imt-sandbox-env'  : Secret file — the sandbox .env (see deploy/jenkins/SANDBOX.md).
 //   - 'github-https-pat' : existing SCM credential.
 // ============================================================
@@ -87,20 +88,6 @@ pipeline {
       }
     }
 
-    stage('Push to Docker Hub') {
-      steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-yasin',
-                         usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
-          sh '''
-            mkdir -p "$DOCKER_CONFIG"
-            echo "$REG_PASS" | docker login ${REGISTRY} -u "$REG_USER" --password-stdin
-            docker push ${REPO_REF}:sandbox-${TAG}
-            docker push ${REPO_REF}:sandbox-latest
-          '''
-        }
-      }
-    }
-
     stage('Deploy') {
       steps {
         withCredentials([file(credentialsId: 'imt-sandbox-env', variable: 'ENV_SRC')]) {
@@ -124,8 +111,12 @@ pipeline {
               exit 1
             fi
 
-            docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.deploy pull
-            docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.deploy up -d
+            # The image was built on this host in 'Build image'; never pull it.
+            docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.deploy up -d --pull never
+
+            # Keep the last 5 sandbox images for rollback, remove older ones.
+            docker images ${REPO_REF} --format '{{.Tag}}' | grep -E '^sandbox-[0-9a-f]{12}$' | tail -n +6 \
+              | while read t; do docker image rm ${REPO_REF}:$t >/dev/null 2>&1 || true; done
           '''
         }
       }
@@ -163,7 +154,7 @@ pipeline {
               else
                 echo 'IMAGE_TAG=${prevTag}' >> .env.rollback
               fi
-              docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.rollback up -d || true
+              docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.rollback up -d --pull never || true
             """
           }
         } else {
