@@ -7,6 +7,8 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **1.16 merged into phase-1** at 54870bd. 930 passed on task branch. Rechecking after merge. Sandbox 43d2637 passed 930 and was pushed separately without 1.16.
+
 - **Reviewed set merged into local sandbox** at 43d2637. Phase 2 guides 921 passed. Combined Phase 1 930 passed. Sandbox verification before push.
 
 - **Phase 2 merged back into Phase 1** at ea646ad. Combined base for 1.16 with Campaigns and Inbox. 1.14 passed 711 tests after merge. Full combined verification running.
@@ -22,7 +24,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 - **Phase 1** 1.13 merged at 3cd4d99 after redirect, D14 and concurrency fixes. 702 tests passed before and after merge. 1.14 in progress in SinterIQ-p1-t14.
 - **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
 - **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
-- **Next** Finish 1.16 review, then 1.17, sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
+- **Next** 1.17, sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
 - **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D12, D15?D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
@@ -102,7 +104,7 @@ read `REPORT.md`, review, then merge:
 | 1.13 Company DNA | merged into both phases | p1-t13b | 3cd4d99 and d37eed2 |
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
-| 1.16 App shell and navigation | in review | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
+| 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
 | 1.17 Mock-up visual style | to do | — | after 1.16 |
 | 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
