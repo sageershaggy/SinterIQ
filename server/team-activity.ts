@@ -61,10 +61,10 @@ function emptyOwnedByStatus(): Record<string, number> {
  * emails and status changes; owned counts, pipeline status breakdown and qualification breakdown
  * reflect the current owner and are not ranged.
  *
- * Attribution note: `email_messages` and `call_logs` store only `created_by` (the account's
- * display name) rather than an `account_id` column, while `email_deliveries` has no account
- * column at all. Sent emails (`email_messages.status = 'SENT'`, excluding refused/failed sends)
- * and calls are therefore matched by `accounts.name`.
+ * Attribution note: `call_logs` and `email_messages` record `created_by_id` (the sender/caller
+ * account id) alongside the display name `created_by`; rows with `created_by_id` are matched
+ * strictly by account id, falling back to `accounts.name` only for pre-existing legacy rows
+ * where `created_by_id` is NULL. Sent emails count only `email_messages.status = 'SENT'`.
  */
 export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): TeamActivityRow[] {
   const parsed = querySchema.parse(rawQuery ?? {});
@@ -91,6 +91,8 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
       qualification: { QUALIFIED: 0, NEEDS_REVIEW: 0, NOT_TARGET: 0, UNREVIEWED: 0 },
       calls: 0,
       emails_sent: 0,
+      checked: 0,
+      given_to_sales: 0,
       status_changes: 0,
       last_seen_at: account.last_seen_at,
     };
@@ -215,15 +217,15 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
     if (bucket) target.qualification[bucket] += item.n;
   }
 
-  // 5. Calls logged (ranged). Matched by accounts.name because call_logs stores created_by text.
+  // 5. Calls logged (ranged). Matched by created_by_id when present, falling back to name for legacy rows.
   const callRows = db
     .prepare(
-      `SELECT c.created_by AS actor, COUNT(*) AS n
+      `SELECT c.created_by_id AS account_id, c.created_by AS actor, COUNT(*) AS n
       FROM call_logs c
       WHERE (? IS NULL OR c.project_id = ?)
         AND (? IS NULL OR julianday(c.created_at) >= julianday(?))
         AND (? IS NULL OR julianday(c.created_at) < julianday(?))
-      GROUP BY c.created_by`,
+      GROUP BY c.created_by_id, c.created_by`,
     )
     .all(
       projectId,
@@ -232,23 +234,23 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
       fromIso,
       toExclusiveIso,
       toExclusiveIso,
-    ) as Array<{ actor: string; n: number }>;
+    ) as Array<{ account_id: number | null; actor: string; n: number }>;
   for (const item of callRows) {
-    const target = byName.get(item.actor);
+    const target =
+      item.account_id !== null ? byId.get(item.account_id) : byName.get(item.actor);
     if (target) target.calls += item.n;
   }
 
-  // 6. Emails sent (ranged). email_deliveries has no account column and email_messages stores
-  //    only created_by (the sender's display name), so match by name and count only status='SENT'.
+  // 6. Emails sent (ranged). Matched by created_by_id when present, falling back to name for legacy rows.
   const emailRows = db
     .prepare(
-      `SELECT m.created_by AS actor, COUNT(*) AS n
+      `SELECT m.created_by_id AS account_id, m.created_by AS actor, COUNT(*) AS n
       FROM email_messages m
       WHERE m.status = 'SENT'
         AND (? IS NULL OR m.project_id = ?)
         AND (? IS NULL OR julianday(m.created_at) >= julianday(?))
         AND (? IS NULL OR julianday(m.created_at) < julianday(?))
-      GROUP BY m.created_by`,
+      GROUP BY m.created_by_id, m.created_by`,
     )
     .all(
       projectId,
@@ -257,16 +259,19 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
       fromIso,
       toExclusiveIso,
       toExclusiveIso,
-    ) as Array<{ actor: string; n: number }>;
+    ) as Array<{ account_id: number | null; actor: string; n: number }>;
   for (const item of emailRows) {
-    const target = byName.get(item.actor);
+    const target =
+      item.account_id !== null ? byId.get(item.account_id) : byName.get(item.actor);
     if (target) target.emails_sent += item.n;
   }
 
-  // 7. Stage changes by a person (ranged): system and migration rows have no person.
+  // 7. Stage changes and checks (QUALIFIED / NOT_A_FIT) by a person (ranged).
   const statusChangeRows = db
     .prepare(
-      `SELECT s.created_by_id AS account_id, COUNT(*) AS n
+      `SELECT s.created_by_id AS account_id,
+        COUNT(*) AS status_changes,
+        SUM(CASE WHEN s.to_status IN ('QUALIFIED','NOT_A_FIT') THEN 1 ELSE 0 END) AS checked
       FROM lead_status_events s
       WHERE s.cause = 'person'
         AND s.created_by_id IS NOT NULL
@@ -282,10 +287,36 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
       fromIso,
       toExclusiveIso,
       toExclusiveIso,
-    ) as Array<{ account_id: number; n: number }>;
+    ) as Array<{ account_id: number; status_changes: number; checked: number }>;
   for (const item of statusChangeRows) {
     const target = byId.get(item.account_id);
-    if (target) target.status_changes += item.n;
+    if (!target) continue;
+    target.status_changes += item.status_changes;
+    target.checked += item.checked;
+  }
+
+  // 8. Companies given to Sales (ranged, by given_by_id).
+  const handoffRows = db
+    .prepare(
+      `SELECT h.given_by_id AS account_id, COUNT(*) AS n
+      FROM sales_handoffs h
+      WHERE h.given_by_id IS NOT NULL
+        AND (? IS NULL OR h.project_id = ?)
+        AND (? IS NULL OR julianday(h.given_at) >= julianday(?))
+        AND (? IS NULL OR julianday(h.given_at) < julianday(?))
+      GROUP BY h.given_by_id`,
+    )
+    .all(
+      projectId,
+      projectId,
+      fromIso,
+      fromIso,
+      toExclusiveIso,
+      toExclusiveIso,
+    ) as Array<{ account_id: number; n: number }>;
+  for (const item of handoffRows) {
+    const target = byId.get(item.account_id);
+    if (target) target.given_to_sales += item.n;
   }
 
   return rows;
@@ -311,6 +342,8 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
     'Unreviewed',
     'Calls',
     'Emails sent',
+    'Checked',
+    'Given to Sales',
     'Status changes',
     'Last active',
   ];
@@ -335,6 +368,8 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
       row.qualification.UNREVIEWED,
       row.calls,
       row.emails_sent,
+      row.checked,
+      row.given_to_sales,
       row.status_changes,
       row.last_seen_at ?? '',
     ]),
@@ -342,12 +377,12 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
   return lines.map((line) => line.map(csvCell).join(',')).join('\r\n');
 }
 
-export function installTeamActivity(app: Express, db: DB) {
+export function installTeamActivity(app: Express, db: DB, clock: () => number = Date.now) {
   app.get('/api/admin/team-activity', adminOnly, (req, res) => {
-    res.json(teamActivity(db, req.query));
+    res.json(teamActivity(db, req.query, clock()));
   });
   app.get('/api/admin/team-activity.csv', adminOnly, (req, res) => {
-    const rows = teamActivity(db, req.query);
+    const rows = teamActivity(db, req.query, clock());
     res.setHeader('Content-Disposition', 'attachment; filename="innovista-team-activity.csv"');
     res.type('text/csv').send('\uFEFF' + teamActivityCsv(rows));
   });

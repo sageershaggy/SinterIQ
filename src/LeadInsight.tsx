@@ -421,12 +421,14 @@ export function LeadHeader({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={!lead || busy || researching}
+                  disabled={!lead || readOnly || busy || researching}
                   onClick={onQualify}
                   title={
-                    ready
-                      ? 'Researches any blank details first, then checks every approved rule.'
-                      : 'Publish the project training before qualifying.'
+                    readOnly
+                      ? FLOW_READ_ONLY_TIP
+                      : ready
+                        ? 'Researches any blank details first, then checks every approved rule.'
+                        : 'Publish the project training before qualifying.'
                   }
                 >
                   {busy ? (
@@ -447,9 +449,13 @@ export function LeadHeader({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={!canResearch || busy || researching}
+                  disabled={!canResearch || readOnly || busy || researching}
                   onClick={onResearch}
-                  title="Reads the company’s own website and fills only what a page proves."
+                  title={
+                    readOnly
+                      ? FLOW_READ_ONLY_TIP
+                      : 'Reads the company’s own website and fills only what a page proves.'
+                  }
                 >
                   {researching ? (
                     <Spinner text="Reading pages…" />
@@ -466,7 +472,8 @@ export function LeadHeader({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={!lead || busy || researching}
+                  disabled={!lead || readOnly || busy || researching}
+                  title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
                   onClick={onEdit}
                 >
                   <Pencil size={15} />

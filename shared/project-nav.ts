@@ -2,6 +2,7 @@ import type { Role } from './roles';
 
 export type View =
   | 'projects'
+  | 'today'
   | 'overview'
   | 'training'
   | 'leads'
@@ -18,7 +19,7 @@ export type View =
 
 export type NavGroupId = 'prospecting' | 'outreach' | 'knowledge';
 
-export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'overview'>;
+export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'overview' | 'today'>;
 
 export interface NavChildItem {
   id: ProjectChildView;
@@ -84,7 +85,9 @@ export function visibleNavGroups(role: Role): NavGroup[] {
 }
 
 export function isProjectViewVisible(view: View, role: Role): boolean {
-  if (view === 'projects' || view === 'settings' || view === 'overview') return true;
+  if (view === 'projects' || view === 'settings' || view === 'overview' || view === 'today') {
+    return true;
+  }
   return visibleNavGroups(role).some((group) => group.items.some((item) => item.id === view));
 }
 
@@ -130,6 +133,7 @@ export function nextMenuIndex(
 }
 
 const projectScopedViews = new Set<View>([
+  'today',
   'overview',
   'leads',
   'campaigns',

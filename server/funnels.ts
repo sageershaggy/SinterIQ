@@ -2121,6 +2121,7 @@ export function createFunnels(options: {
             actor: job.created_by,
             sentByAccountId: job.account_id,
             kind: 'outreach',
+            actorId: job.account_id,
             config,
             to: sendTo,
             subject: built.subject,

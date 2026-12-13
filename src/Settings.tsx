@@ -36,6 +36,7 @@ import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
 import { TeamActivity } from './TeamActivity';
+import { useViewAs } from './ViewAs';
 
 function lastActive(value: string | null) {
   if (!value) return 'Never';
@@ -59,16 +60,19 @@ const statusBadge: Record<Account['status'], { value: string; label: string }> =
 export default function Settings({
   user,
   projects,
+  query = '',
   notify,
   onCreateProject,
   onWaitingCount,
 }: {
   user: User;
   projects: Project[];
+  query?: string;
   notify: (message: string) => void;
   onCreateProject: () => void;
   onWaitingCount?: (count: number) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [accounts, setAccounts] = useState<Account[]>([]),
     [activity30d, setActivity30d] = useState<TeamActivityRow[] | null>(null),
     [inviting, setInviting] = useState(false),
@@ -493,7 +497,7 @@ export default function Settings({
           </div>
         </section>
       )}
-      {user.role === 'admin' && <TeamActivity projects={projects} />}
+      {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (
@@ -547,7 +551,8 @@ export default function Settings({
               <div>
                 <strong>{user.name}</strong>
                 <small>
-                  @{user.username} · {roleLabels[user.role]}
+                  {user.username ? `@${user.username} · ` : ''}
+                  {roleLabels[user.role]}
                 </small>
               </div>
             </div>
@@ -597,7 +602,11 @@ export default function Settings({
                 <small>At least 15 characters. Other sessions will be signed out.</small>
               </label>
               <div className="form-actions">
-                <button className="button secondary" disabled={!!busy}>
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
                   {busy === 'password' ? <Spinner /> : 'Update password'}
                 </button>
               </div>

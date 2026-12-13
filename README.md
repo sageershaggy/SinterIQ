@@ -1,6 +1,6 @@
 # Innovista Research AI
 
-A project-based workspace for training analysis, lead research and evidence-led qualification. Sintertechnik is the starter project; create additional projects for other businesses or research briefs.
+A project-based workspace for lead generation, company DNA and evidence-led qualification, branded outreach, Sales hand-offs and deals across three roles (Manager, BDA, Sales).
 
 ## Start locally
 
@@ -48,7 +48,7 @@ Fit scores are computed from the proportion of positive criteria that match with
 
 While some leads carry results from earlier training, Lead research and the Training page say how many and offer **Requalify N leads** to administrators. The job runs on the server, one lead at a time, on the live training version: the leads needing requalification, those plus leads never analysed, or every lead in the project (for after the rules themselves change). Everyone on the project sees its progress; the person who started it or an administrator can **Stop qualification** at any time. It skips leads that are already current, stops by itself if the training changes, and posts a summary of qualified, not-a-target and needs-review results to the project updates. A restart resumes it. Project members can also queue an explicit list of their leads (`POST /api/projects/:projectId/qualification-jobs` with `scope: "ids"`), up to 500.
 
-Training here means approved project context and qualification rules supplied to the AI, not model fine-tuning. No fabricated demo results are used in the live app. Calling assignments, append-only call logs and email outreach accompany qualification; commissions, orders and CRM pipelines remain outside the product.
+Training here means approved project context and qualification rules supplied to the AI, not model fine-tuning. No fabricated demo results are used in the live app. Calling assignments, append-only call logs, email outreach and Sales deals accompany qualification; commissions, orders and payments remain outside the product.
 
 ## Email funnels and responses
 

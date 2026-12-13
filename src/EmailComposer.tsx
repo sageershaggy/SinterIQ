@@ -41,6 +41,7 @@ import {
   formatSize,
   uploadEmailFile,
 } from './emailFiles';
+import { useViewAs } from './ViewAs';
 import './EmailComposer.css';
 
 interface Offer {
@@ -140,6 +141,7 @@ export function EmailComposer({
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const locked = isLeadLocked(lead);
   const projectBase = base.split('/leads/')[0];
   const projectId = Number(projectBase.split('/').pop());
@@ -182,9 +184,7 @@ export function EmailComposer({
       html: string;
       notes: string;
       warning?: string;
-    } | null>(
-      null,
-    );
+    } | null>(null);
   const [templateMenu, setTemplateMenu] = useState(false),
     [templateDialog, setTemplateDialog] = useState(false),
     [templateName, setTemplateName] = useState('');
@@ -325,18 +325,18 @@ export function EmailComposer({
     });
   }
   // Autosave: the draft is created the moment the email opens, then follows every change a
-  // moment after typing stops.
+  // moment after typing stops. Never writes while viewing as someone else.
   useEffect(() => {
-    if (stage === 'loading' || stage === 'sent' || conflict || !offer) return;
+    if (readOnly || stage === 'loading' || stage === 'sent' || conflict || !offer) return;
     if (documentJson === savedJson.current) return;
     const timer = setTimeout(() => save(documentJson), savedJson.current ? 900 : 0);
     return () => clearTimeout(timer);
-  }, [documentJson, stage, conflict, offer]);
+  }, [readOnly, documentJson, stage, conflict, offer]);
 
   const attachmentKey = attachments.map((file) => file.id).join(',');
   // The preview is rendered by the server, so what is shown is what will be delivered.
   useEffect(() => {
-    if (stage !== 'edit') return;
+    if (readOnly || stage !== 'edit') return;
     let cancelled = false;
     setPreviewPending(true);
     const attachmentIds = attachmentKey ? attachmentKey.split(',').map(Number) : [];
@@ -386,7 +386,12 @@ export function EmailComposer({
     if (!touched) await seed(id, offer, templates);
     else {
       setCampaignId(id);
-      setFollowups(defaultFollowups(offer.campaigns.find((item) => item.id === id), lead.country));
+      setFollowups(
+        defaultFollowups(
+          offer.campaigns.find((item) => item.id === id),
+          lead.country,
+        ),
+      );
     }
   }
   function applyTemplate(template: EmailTemplate) {
@@ -1050,9 +1055,13 @@ export function EmailComposer({
           <button
             type="button"
             className="button secondary"
-            disabled={draftingAi || improving}
+            disabled={readOnly || draftingAi || improving}
             onClick={() => void draftWithAi()}
-            title="Drafts a fresh evidence-backed email for your review. Nothing is sent or saved until you accept it."
+            title={
+              readOnly
+                ? readOnlyTip
+                : 'Drafts a fresh evidence-backed email for your review. Nothing is sent or saved until you accept it.'
+            }
           >
             {draftingAi ? (
               <Spinner text="Drafting…" />
@@ -1067,9 +1076,13 @@ export function EmailComposer({
         <button
           type="button"
           className="button secondary"
-          disabled={improving || draftingAi || !doc.html}
+          disabled={readOnly || improving || draftingAi || !doc.html}
           onClick={() => void improve()}
-          title="Suggests a clearer subject and message. Nothing is sent or saved until you accept it."
+          title={
+            readOnly
+              ? readOnlyTip
+              : 'Suggests a clearer subject and message. Nothing is sent or saved until you accept it.'
+          }
         >
           {improving ? (
             <Spinner text="Thinking…" />
@@ -1083,6 +1096,8 @@ export function EmailComposer({
         <button
           type="button"
           className="text-button"
+          disabled={readOnly}
+          title={readOnly ? readOnlyTip : undefined}
           onClick={async () => {
             if (!window.confirm('Discard this draft and start again?')) return;
             try {
@@ -1102,8 +1117,9 @@ export function EmailComposer({
         <button
           type="button"
           className="button primary"
-          title={!offer.mailbox ? mailboxError : undefined}
+          title={readOnly ? readOnlyTip : !offer.mailbox ? mailboxError : undefined}
           disabled={
+            readOnly ||
             sending ||
             previewPending ||
             !preview ||

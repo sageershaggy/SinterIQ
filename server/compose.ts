@@ -605,6 +605,7 @@ export function installCompose(
       actor: req.user.name,
       sentByAccountId: req.user.id,
       kind: mailKind,
+      actorId: req.user.id,
       config,
       to,
       subject,

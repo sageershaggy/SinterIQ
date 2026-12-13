@@ -12,6 +12,7 @@ import {
   type BrowserAnalysis,
 } from './analysisActivity';
 import { Alert } from './ui';
+import { useViewAs } from './ViewAs';
 import './AnalysisIndicator.css';
 
 /** How often the server's jobs are read: often while one runs, rarely otherwise. */
@@ -151,6 +152,7 @@ const statusIcon = (status: Row['status'], size: number): ReactNode =>
  * dismissed. On a phone it is an icon with a count.
  */
 export function AnalysisIndicator() {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [server, setServer] = useState<RunningAnalyses>({ running: [], recent: [] }),
     [dismissed, setDismissed] = useState<number[]>([]),
     [stopping, setStopping] = useState<number[]>([]),
@@ -405,7 +407,8 @@ export function AnalysisIndicator() {
                       <button
                         type="button"
                         className="button danger"
-                        disabled={row.stopping}
+                        disabled={readOnly || row.stopping}
+                        title={readOnly ? readOnlyTip : undefined}
                         onClick={row.stop}
                       >
                         <CircleStop size={15} />

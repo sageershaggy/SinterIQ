@@ -16,6 +16,7 @@ export const leadTabs = [
 export type LeadTab = (typeof leadTabs)[number];
 const views: View[] = [
   'projects',
+  'today',
   'overview',
   'training',
   'leads',
@@ -48,7 +49,7 @@ export function readRoute(hash = window.location.hash): {
       tab: 'overview',
       query,
     };
-  const view = views.includes(parts[2] as View) ? (parts[2] as View) : 'overview';
+  const view = views.includes(parts[2] as View) ? (parts[2] as View) : 'today';
   return {
     view,
     projectId: Number(parts[1]),

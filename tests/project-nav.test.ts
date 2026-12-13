@@ -11,6 +11,7 @@ import {
   switchProjectHash,
   visibleNavGroups,
 } from '../shared/project-nav';
+import { readRoute } from '../src/navigation';
 
 test('visibleNavGroups exposes mailbox only to admins without mutating base groups', () => {
   const adminGroups = visibleNavGroups('admin');
@@ -171,4 +172,15 @@ test('nextMenuIndex wraps cleanly and handles Home, End, and empty lists', () =>
 test('selectedProjectStorageKey scopes persistence per user ID', () => {
   assert.equal(selectedProjectStorageKey(12), 'innovista_selected_project:12');
   assert.notEqual(selectedProjectStorageKey(1), selectedProjectStorageKey(2));
+});
+
+test('readRoute defaults #projects/:id to today and keeps #projects/:id/overview', () => {
+  assert.equal(readRoute('#projects/3').view, 'today');
+  assert.equal(readRoute('#projects/3').projectId, 3);
+  assert.equal(readRoute('#projects/3/today').view, 'today');
+  assert.equal(readRoute('#projects/3/overview').view, 'overview');
+  assert.equal(groupForView('today'), null);
+  assert.equal(switchProjectHash(7, 'today', 'admin'), 'projects/7/today');
+  assert.equal(switchProjectHash(7, 'today', 'researcher'), 'projects/7/today');
+  assert.equal(switchProjectHash(7, 'today', 'sales'), 'projects/7/today');
 });

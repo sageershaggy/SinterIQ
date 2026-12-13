@@ -5,6 +5,7 @@ import { lockedStages } from '../shared/stages';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { Alert } from './ui';
+import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 
 function isBeforeCheck(lead: Lead): boolean {
@@ -60,6 +61,7 @@ export function BrandPanel({
   onSaved: (lead: Lead) => void;
   notify?: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [suggestion, setSuggestion] = useState<BrandSuggestionResponse | null>(null);
@@ -186,7 +188,8 @@ export function BrandPanel({
                       <button
                         type="button"
                         className="button secondary small"
-                        disabled={busy !== null}
+                        disabled={readOnly || busy !== null}
+                        title={readOnly ? readOnlyTip : undefined}
                         onClick={() => void chooseBrand(brand)}
                       >
                         Use this brand

@@ -134,6 +134,7 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/campaigns/:id/form-stats',
     pattern: new RegExp(`^/campaigns/${id}/form-stats$`, 'i'),
   },
+  { method: 'GET', path: '/today', pattern: /^\/today$/i },
 ];
 
 /**

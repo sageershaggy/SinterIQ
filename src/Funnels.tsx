@@ -87,6 +87,7 @@ import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
 import { Alert, Badge, Empty, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
+import { useViewAs } from './ViewAs';
 import './Funnels.css';
 
 const starterSteps: FunnelStep[] = [
@@ -202,6 +203,7 @@ export default function Funnels({
   notify: (message: string) => void;
   onSettings: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id + '/funnels';
   const [items, setItems] = useState<Funnel[]>([]),
     [selected, setSelected] = useState<number | null>(null);
@@ -389,7 +391,12 @@ export default function Funnels({
             </div>
             <Badge value={active.status} />
             {funnelCompleted(active) && <Badge value="completed">Completed</Badge>}
-            <button className="button secondary" onClick={() => setEnrolling(true)}>
+            <button
+              className="button secondary"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => setEnrolling(true)}
+            >
               <Users size={15} />
               Add qualified leads
             </button>
@@ -2230,6 +2237,7 @@ function FunnelQueue({
   refresh: number;
   onChange: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [rows, setRows] = useState<Enrollment[]>([]),
     [page, setPage] = useState(1),
     [total, setTotal] = useState(0),
@@ -2317,7 +2325,12 @@ function FunnelQueue({
                     )}
                   </td>
                   <td>
-                    <button className="button secondary small" onClick={() => setOutcomeFor(row)}>
+                    <button
+                      className="button secondary small"
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => setOutcomeFor(row)}
+                    >
                       Record response / stop
                     </button>
                   </td>
@@ -2371,6 +2384,7 @@ export function OutreachOutcomeForm({
   lead?: Lead;
   onSaved: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [outcome, setOutcome] = useState<OutreachOutcome>('REPLIED'),
     [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false),
@@ -2434,7 +2448,11 @@ export function OutreachOutcomeForm({
           />
         </label>
         {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
-        <button className="button primary" disabled={busy}>
+        <button
+          className="button primary"
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : undefined}
+        >
           {busy ? <Spinner /> : 'Save outcome & stop follow-ups'}
         </button>
       </form>

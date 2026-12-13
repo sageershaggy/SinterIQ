@@ -642,6 +642,264 @@ function readLeadSales(
 }
 
 /**
+ * Shared project Sales-leads listing used by `GET /api/projects/:projectId/sales` and
+ * `GET /api/projects/:projectId/today` so Today and Sales leads never diverge on `salesStep`.
+ */
+export function listSalesLeads(
+  db: DB,
+  projectId: number,
+  options: {
+    who?: string;
+    filterOwnerId?: number | null;
+    clock?: () => number;
+  } = {},
+): SalesLeads {
+  const who = options.who ?? 'all';
+  const filterOwnerId = options.filterOwnerId ?? null;
+  const clock = options.clock ?? Date.now;
+  const hours = readWorkingHours(db);
+  const currencies = readDealCurrencies(db);
+  const nowMs = clock();
+  const currentIso = new Date(nowMs).toISOString();
+  const today = calendarDayInWorkingHours(nowMs, hours);
+
+  const allBrandRows = db
+    .prepare(
+      'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands ORDER BY sort_order ASC, id ASC',
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    services_json: string;
+    colour: string;
+    sort_order: number;
+    archived_at: string | null;
+  }>;
+  const allBrands: Brand[] = allBrandRows.map(serializeBrandRow);
+  const activeBrands = allBrands.filter((b) => !b.archived_at);
+  const brandById = new Map(allBrands.map((b) => [b.id, b]));
+
+  const rawRows = db
+    .prepare(
+      `SELECT
+         h.id AS handoff_id,
+         h.lead_id,
+         l.name,
+         l.contact_name,
+         l.contact_role,
+         l.contact_phone,
+         l.contact_email,
+         l.brand_id,
+         l.service_fit,
+         l.score,
+         (${stageSql}) AS stage,
+         h.note,
+         h.source,
+         h.requested_owner_id,
+         req_acc.name AS requested_owner_name,
+         h.owner_id,
+         own_acc.name AS owner_name,
+         h.given_by,
+         h.given_at,
+         h.taken_at,
+         h.later_on,
+         h.updated_at
+       FROM sales_handoffs h
+       JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
+       LEFT JOIN accounts req_acc ON req_acc.id = h.requested_owner_id
+       LEFT JOIN accounts own_acc ON own_acc.id = h.owner_id
+       WHERE h.project_id = ?
+         AND l.archived_at IS NULL`,
+    )
+    .all(projectId) as Array<{
+    handoff_id: number;
+    lead_id: number;
+    name: string;
+    contact_name: string;
+    contact_role: string;
+    contact_phone: string;
+    contact_email: string;
+    brand_id: number | null;
+    service_fit: string;
+    score: number | null;
+    stage: string;
+    note: string;
+    source: HandoffSource;
+    requested_owner_id: number | null;
+    requested_owner_name: string | null;
+    owner_id: number | null;
+    owner_name: string | null;
+    given_by: string;
+    given_at: string;
+    taken_at: string | null;
+    later_on: string | null;
+    updated_at: string | null;
+  }>;
+
+  const openCalls = new Map<number, SalesCall>();
+  const openCallRows = db
+    .prepare(
+      `SELECT c.id, c.lead_id, c.scheduled_at, c.channel, c.caller_id, a.name AS caller_name,
+              c.status, c.result, c.call_log_id, c.created_by, c.created_at, c.closed_at
+       FROM sales_calls c
+       LEFT JOIN accounts a ON a.id = c.caller_id
+       WHERE c.project_id = ? AND c.status = 'SCHEDULED'`,
+    )
+    .all(projectId) as RawCallRow[];
+  for (const c of openCallRows) openCalls.set(c.lead_id, serializeCall(c));
+
+  const dealsByLead = new Map<number, Deal>();
+  const dealRows = db
+    .prepare(
+      `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
+              currency, lost_reason, created_by, created_at, updated_by, updated_at
+       FROM deals
+       WHERE project_id = ?`,
+    )
+    .all(projectId) as RawDealRow[];
+  for (const d of dealRows) dealsByLead.set(d.lead_id, serializeDeal(d));
+
+  const lostReasonByLead = new Map<number, string>();
+  const lostRows = db
+    .prepare(
+      `SELECT e.lead_id, e.reason
+       FROM lead_status_events e
+       WHERE e.project_id = ? AND e.to_status = 'LOST'
+         AND e.id = (
+           SELECT MAX(e2.id) FROM lead_status_events e2
+           WHERE e2.project_id = e.project_id AND e2.lead_id = e.lead_id AND e2.to_status = 'LOST'
+         )`,
+    )
+    .all(projectId) as Array<{ lead_id: number; reason: string }>;
+  for (const r of lostRows) lostReasonByLead.set(r.lead_id, r.reason);
+
+  const byStep: Record<SalesStep, SalesLeadRow[]> = {
+    new: [],
+    schedule: [],
+    call: [],
+    offer: [],
+    later: [],
+    closed: [],
+  };
+
+  for (const raw of rawRows) {
+    if (filterOwnerId !== null && raw.owner_id !== filterOwnerId && raw.owner_id !== null) {
+      continue;
+    }
+    const stage: Stage = normalizeStageParam(raw.stage) ?? defaultStage;
+    const open_call = openCalls.get(raw.lead_id) ?? null;
+    const deal = dealsByLead.get(raw.lead_id) ?? null;
+    const step = salesStep(
+      {
+        stage,
+        owner_id: raw.owner_id,
+        later_on: raw.later_on,
+        has_open_call: open_call !== null,
+      },
+      today,
+    );
+    const waiting_minutes = raw.taken_at
+      ? workingMinutesBetween(raw.given_at, raw.taken_at, hours)
+      : step === 'new'
+        ? workingMinutesBetween(raw.given_at, currentIso, hours)
+        : 0;
+    const locked = !stageOpen(stage);
+    const effectiveBrandId =
+      raw.brand_id ?? suggestedBrand(storedServiceFit(raw.service_fit), activeBrands);
+    const brand = effectiveBrandId !== null ? brandById.get(effectiveBrandId) : undefined;
+    const lost_reason = deal
+      ? deal.lost_reason
+      : stage === 'LOST'
+        ? (lostReasonByLead.get(raw.lead_id) ?? '')
+        : '';
+
+    byStep[step].push({
+      lead_id: raw.lead_id,
+      name: raw.name,
+      stage,
+      step,
+      handoff_id: raw.handoff_id,
+      note: raw.note,
+      source: raw.source,
+      requested:
+        raw.requested_owner_id !== null
+          ? { id: raw.requested_owner_id, name: raw.requested_owner_name ?? '' }
+          : null,
+      owner: raw.owner_id !== null ? { id: raw.owner_id, name: raw.owner_name ?? '' } : null,
+      given_by: raw.given_by,
+      given_at: raw.given_at,
+      taken_at: raw.taken_at ?? null,
+      later_on: raw.later_on ?? null,
+      updated_at: raw.updated_at ?? null,
+      waiting_minutes,
+      wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
+      open_call,
+      deal,
+      lost_reason,
+      contact_name: raw.contact_name,
+      contact_role: raw.contact_role,
+      contact_phone: locked ? '' : raw.contact_phone,
+      contact_email: locked ? '' : raw.contact_email,
+      brand_id: brand?.id ?? null,
+      brand_name: brand?.name ?? '',
+      brand_colour: brand?.colour ?? '',
+      score: raw.score ?? null,
+    });
+  }
+
+  // Order each tab per spec:
+  // new: waiting_minutes DESC, given_at ASC, score DESC
+  byStep.new.sort(
+    (a, b) =>
+      b.waiting_minutes - a.waiting_minutes ||
+      a.given_at.localeCompare(b.given_at) ||
+      (b.score ?? -1) - (a.score ?? -1),
+  );
+  // call: call time ASC
+  byStep.call.sort((a, b) =>
+    (a.open_call?.scheduled_at ?? '').localeCompare(b.open_call?.scheduled_at ?? ''),
+  );
+  // later: date ASC
+  byStep.later.sort((a, b) => (a.later_on ?? '').localeCompare(b.later_on ?? ''));
+  // schedule, offer, closed: hand-off time DESC, newest first
+  const byNewestHandoff = (a: SalesLeadRow, b: SalesLeadRow) =>
+    b.given_at.localeCompare(a.given_at) || b.handoff_id - a.handoff_id;
+  byStep.schedule.sort(byNewestHandoff);
+  byStep.offer.sort(byNewestHandoff);
+  byStep.closed.sort(byNewestHandoff);
+
+  const counts: Record<SalesStep, number> = {
+    new: byStep.new.length,
+    schedule: byStep.schedule.length,
+    call: byStep.call.length,
+    offer: byStep.offer.length,
+    later: byStep.later.length,
+    closed: byStep.closed.length,
+  };
+  const open_count = counts.new + counts.schedule + counts.call + counts.offer + counts.later;
+
+  const rows: SalesLeadRow[] = [];
+  for (const step of salesSteps) {
+    if (step === 'closed') {
+      rows.push(...byStep.closed.slice(0, 200));
+    } else {
+      rows.push(...byStep[step]);
+    }
+  }
+
+  return {
+    rows,
+    counts,
+    open_count,
+    who,
+    today,
+    working_hours: hours,
+    currencies,
+    sales_people: listSalesPeople(db, projectId),
+  };
+}
+
+/**
  * Step 7: Sales leads (take, schedule, call result, deal, lost reason, later) and workspace
  * working-hours settings.
  */
@@ -792,248 +1050,7 @@ export function installSales(
       filterOwnerId = Number(who);
     }
 
-    const hours = readWorkingHours(db);
-    const currencies = readDealCurrencies(db);
-    const nowMs = clock();
-    const currentIso = new Date(nowMs).toISOString();
-    const today = calendarDayInWorkingHours(nowMs, hours);
-
-    const allBrandRows = db
-      .prepare(
-        'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands ORDER BY sort_order ASC, id ASC',
-      )
-      .all() as Array<{
-      id: number;
-      name: string;
-      services_json: string;
-      colour: string;
-      sort_order: number;
-      archived_at: string | null;
-    }>;
-    const allBrands: Brand[] = allBrandRows.map(serializeBrandRow);
-    const activeBrands = allBrands.filter((b) => !b.archived_at);
-    const brandById = new Map(allBrands.map((b) => [b.id, b]));
-
-    const rawRows = db
-      .prepare(
-        `SELECT
-           h.id AS handoff_id,
-           h.lead_id,
-           l.name,
-           l.contact_name,
-           l.contact_role,
-           l.contact_phone,
-           l.contact_email,
-           l.brand_id,
-           l.service_fit,
-           l.score,
-           (${stageSql}) AS stage,
-           h.note,
-           h.source,
-           h.requested_owner_id,
-           req_acc.name AS requested_owner_name,
-           h.owner_id,
-           own_acc.name AS owner_name,
-           h.given_by,
-           h.given_at,
-           h.taken_at,
-           h.later_on,
-           h.updated_at
-         FROM sales_handoffs h
-         JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
-         LEFT JOIN accounts req_acc ON req_acc.id = h.requested_owner_id
-         LEFT JOIN accounts own_acc ON own_acc.id = h.owner_id
-         WHERE h.project_id = ?
-           AND l.archived_at IS NULL`,
-      )
-      .all(project.id) as Array<{
-      handoff_id: number;
-      lead_id: number;
-      name: string;
-      contact_name: string;
-      contact_role: string;
-      contact_phone: string;
-      contact_email: string;
-      brand_id: number | null;
-      service_fit: string;
-      score: number | null;
-      stage: string;
-      note: string;
-      source: HandoffSource;
-      requested_owner_id: number | null;
-      requested_owner_name: string | null;
-      owner_id: number | null;
-      owner_name: string | null;
-      given_by: string;
-      given_at: string;
-      taken_at: string | null;
-      later_on: string | null;
-      updated_at: string | null;
-    }>;
-
-    const openCalls = new Map<number, SalesCall>();
-    const openCallRows = db
-      .prepare(
-        `SELECT c.id, c.lead_id, c.scheduled_at, c.channel, c.caller_id, a.name AS caller_name,
-                c.status, c.result, c.call_log_id, c.created_by, c.created_at, c.closed_at
-         FROM sales_calls c
-         LEFT JOIN accounts a ON a.id = c.caller_id
-         WHERE c.project_id = ? AND c.status = 'SCHEDULED'`,
-      )
-      .all(project.id) as RawCallRow[];
-    for (const c of openCallRows) openCalls.set(c.lead_id, serializeCall(c));
-
-    const dealsByLead = new Map<number, Deal>();
-    const dealRows = db
-      .prepare(
-        `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-                currency, lost_reason, created_by, created_at, updated_by, updated_at
-         FROM deals
-         WHERE project_id = ?`,
-      )
-      .all(project.id) as RawDealRow[];
-    for (const d of dealRows) dealsByLead.set(d.lead_id, serializeDeal(d));
-
-    const lostReasonByLead = new Map<number, string>();
-    const lostRows = db
-      .prepare(
-        `SELECT e.lead_id, e.reason
-         FROM lead_status_events e
-         WHERE e.project_id = ? AND e.to_status = 'LOST'
-           AND e.id = (
-             SELECT MAX(e2.id) FROM lead_status_events e2
-             WHERE e2.project_id = e.project_id AND e2.lead_id = e.lead_id AND e2.to_status = 'LOST'
-           )`,
-      )
-      .all(project.id) as Array<{ lead_id: number; reason: string }>;
-    for (const r of lostRows) lostReasonByLead.set(r.lead_id, r.reason);
-
-    const byStep: Record<SalesStep, SalesLeadRow[]> = {
-      new: [],
-      schedule: [],
-      call: [],
-      offer: [],
-      later: [],
-      closed: [],
-    };
-
-    for (const raw of rawRows) {
-      if (filterOwnerId !== null && raw.owner_id !== filterOwnerId && raw.owner_id !== null) {
-        continue;
-      }
-      const stage: Stage = normalizeStageParam(raw.stage) ?? defaultStage;
-      const open_call = openCalls.get(raw.lead_id) ?? null;
-      const deal = dealsByLead.get(raw.lead_id) ?? null;
-      const step = salesStep(
-        {
-          stage,
-          owner_id: raw.owner_id,
-          later_on: raw.later_on,
-          has_open_call: open_call !== null,
-        },
-        today,
-      );
-      const waiting_minutes = raw.taken_at
-        ? workingMinutesBetween(raw.given_at, raw.taken_at, hours)
-        : step === 'new'
-          ? workingMinutesBetween(raw.given_at, currentIso, hours)
-          : 0;
-      const locked = !stageOpen(stage);
-      const effectiveBrandId =
-        raw.brand_id ?? suggestedBrand(storedServiceFit(raw.service_fit), activeBrands);
-      const brand = effectiveBrandId !== null ? brandById.get(effectiveBrandId) : undefined;
-      const lost_reason = deal
-        ? deal.lost_reason
-        : stage === 'LOST'
-          ? (lostReasonByLead.get(raw.lead_id) ?? '')
-          : '';
-
-      byStep[step].push({
-        lead_id: raw.lead_id,
-        name: raw.name,
-        stage,
-        step,
-        handoff_id: raw.handoff_id,
-        note: raw.note,
-        source: raw.source,
-        requested:
-          raw.requested_owner_id !== null
-            ? { id: raw.requested_owner_id, name: raw.requested_owner_name ?? '' }
-            : null,
-        owner: raw.owner_id !== null ? { id: raw.owner_id, name: raw.owner_name ?? '' } : null,
-        given_by: raw.given_by,
-        given_at: raw.given_at,
-        taken_at: raw.taken_at ?? null,
-        later_on: raw.later_on ?? null,
-        updated_at: raw.updated_at ?? null,
-        waiting_minutes,
-        wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
-        open_call,
-        deal,
-        lost_reason,
-        contact_name: raw.contact_name,
-        contact_role: raw.contact_role,
-        contact_phone: locked ? '' : raw.contact_phone,
-        contact_email: locked ? '' : raw.contact_email,
-        brand_id: brand?.id ?? null,
-        brand_name: brand?.name ?? '',
-        brand_colour: brand?.colour ?? '',
-        score: raw.score ?? null,
-      });
-    }
-
-    // Order each tab per spec:
-    // new: waiting_minutes DESC, given_at ASC, score DESC
-    byStep.new.sort(
-      (a, b) =>
-        b.waiting_minutes - a.waiting_minutes ||
-        a.given_at.localeCompare(b.given_at) ||
-        (b.score ?? -1) - (a.score ?? -1),
-    );
-    // call: call time ASC
-    byStep.call.sort((a, b) =>
-      (a.open_call?.scheduled_at ?? '').localeCompare(b.open_call?.scheduled_at ?? ''),
-    );
-    // later: date ASC
-    byStep.later.sort((a, b) => (a.later_on ?? '').localeCompare(b.later_on ?? ''));
-    // schedule, offer, closed: hand-off time DESC, newest first
-    const byNewestHandoff = (a: SalesLeadRow, b: SalesLeadRow) =>
-      b.given_at.localeCompare(a.given_at) || b.handoff_id - a.handoff_id;
-    byStep.schedule.sort(byNewestHandoff);
-    byStep.offer.sort(byNewestHandoff);
-    byStep.closed.sort(byNewestHandoff);
-
-    const counts: Record<SalesStep, number> = {
-      new: byStep.new.length,
-      schedule: byStep.schedule.length,
-      call: byStep.call.length,
-      offer: byStep.offer.length,
-      later: byStep.later.length,
-      closed: byStep.closed.length,
-    };
-    const open_count =
-      counts.new + counts.schedule + counts.call + counts.offer + counts.later;
-
-    const rows: SalesLeadRow[] = [];
-    for (const step of salesSteps) {
-      if (step === 'closed') {
-        rows.push(...byStep.closed.slice(0, 200));
-      } else {
-        rows.push(...byStep[step]);
-      }
-    }
-
-    const body: SalesLeads = {
-      rows,
-      counts,
-      open_count,
-      who,
-      today,
-      working_hours: hours,
-      currencies,
-      sales_people: listSalesPeople(db, project.id),
-    };
-    res.json(body);
+    res.json(listSalesLeads(db, project.id, { who, filterOwnerId, clock }));
   });
 
   // -------------------------------------------------------------------------
@@ -1321,6 +1338,7 @@ export function installSales(
           { id: lead.id, name: lead.name },
           { outcome: callLogOutcome, notes: input.notes, next_action_at: nextActionAt },
           req.user.name,
+          req.user.id,
         );
 
         db.prepare(

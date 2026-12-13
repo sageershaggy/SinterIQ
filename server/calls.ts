@@ -46,6 +46,7 @@ export function recordCall(
   lead: { id: number; name: string },
   input: { outcome: CallOutcome; notes: string; next_action_at: string | null },
   actor: string,
+  actorId?: number | null,
 ) {
   if (input.next_action_at && !datedCallOutcomes.includes(input.outcome))
     throw new HttpError(400, 'Only a call back or a follow-up carries a next-action date.');
@@ -55,10 +56,18 @@ export function recordCall(
     const inserted = Number(
       db
         .prepare(
-          'INSERT INTO call_logs (project_id,lead_id,outcome,notes,next_action_at,created_by,created_at) VALUES (?,?,?,?,?,?,?)',
+          'INSERT INTO call_logs (project_id,lead_id,outcome,notes,next_action_at,created_by_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)',
         )
-        .run(project.id, lead.id, input.outcome, input.notes, input.next_action_at, actor, stamp)
-        .lastInsertRowid,
+        .run(
+          project.id,
+          lead.id,
+          input.outcome,
+          input.notes,
+          input.next_action_at,
+          actorId ?? null,
+          actor,
+          stamp,
+        ).lastInsertRowid,
     );
     db.prepare('UPDATE leads SET updated_at=? WHERE id=? AND project_id=?').run(
       stamp,
@@ -265,7 +274,7 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
       .get(positiveId(req.params.leadId), project.id) as { id: number; name: string } | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     const input = statusSchema.parse(req.body);
-    recordCall(db, project, lead, input, req.user.name);
+    recordCall(db, project, lead, input, req.user.name, req.user.id);
     res.status(201).json(queueRow(project.id, lead.id));
   });
 }

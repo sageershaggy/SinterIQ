@@ -9,6 +9,7 @@ import {
 import { api, json } from './api';
 import { GateLock, isGateMessage } from './GateLock';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './CallStatus.css';
 
 /** A call status as a coloured pill. Unknown values still render, as their raw name. */
@@ -69,6 +70,7 @@ export function CallStatusForm({
   autoFocus?: boolean;
 }) {
   const id = useId();
+  const { readOnly, readOnlyTip } = useViewAs();
   const [outcome, setOutcome] = useState<CallOutcome>(
     initial && options.includes(initial) ? initial : options[0],
   );
@@ -157,7 +159,11 @@ export function CallStatusForm({
           <Alert>{error}</Alert>
         ))}
       <div className="call-status-actions">
-        <button className="button primary" disabled={busy}>
+        <button
+          className="button primary"
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : undefined}
+        >
           {busy ? <Spinner text="Saving…" /> : 'Save call status'}
         </button>
         {onCancel && (

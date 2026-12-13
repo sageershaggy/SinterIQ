@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine } from 'lucide-react';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import {
@@ -20,7 +20,7 @@ import { leadsFilterLink } from './navigation';
 import { Alert, Spinner } from './ui';
 import './TeamActivity.css';
 
-type RangePreset = '7' | '30' | '90' | 'custom';
+type RangePreset = 'today' | '7' | '30' | '90' | 'custom';
 
 function browserTimeZone(): ParsedTimeZone {
   try {
@@ -31,7 +31,7 @@ function browserTimeZone(): ParsedTimeZone {
   }
 }
 
-function presetDates(days: 7 | 30 | 90, tz: ParsedTimeZone): { from: string; to: string } {
+function presetDates(days: 1 | 7 | 30 | 90, tz: ParsedTimeZone): { from: string; to: string } {
   const nowMs = Date.now();
   return {
     from: calendarDayInTimeZone(nowMs, tz, -(days - 1)),
@@ -58,20 +58,46 @@ const qualificationLabels: Array<{ key: TeamQualificationBucket; label: string }
   { key: 'UNREVIEWED', label: 'Unreviewed' },
 ];
 
-export function TeamActivity({ projects }: { projects: Project[] }) {
+export function TeamActivity({ projects, query = '' }: { projects: Project[]; query?: string }) {
   const viewerTz = browserTimeZone();
   const initial = presetDates(30, viewerTz);
+  const panelRef = useRef<HTMLElement | null>(null);
   const [preset, setPreset] = useState<RangePreset>('30');
   const [customFrom, setCustomFrom] = useState(initial.from);
   const [customTo, setCustomTo] = useState(initial.to);
   const [projectId, setProjectId] = useState('');
+  const [highlightPersonId, setHighlightPersonId] = useState<number | null>(null);
   const [rows, setRows] = useState<TeamActivityRow[]>();
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!query) return;
+    const params = new URLSearchParams(query.replace(/^\?/, ''));
+    const activity = params.get('activity');
+    const rawPerson = params.get('person') ?? '';
+    const rawProject = params.get('project') ?? '';
+    if (activity === 'today') {
+      setPreset('today');
+      if (/^[1-9]\d*$/.test(rawProject)) {
+        setProjectId(rawProject);
+      }
+      if (/^[1-9]\d*$/.test(rawPerson)) {
+        setHighlightPersonId(Number(rawPerson));
+      } else {
+        setHighlightPersonId(null);
+      }
+      requestAnimationFrame(() => {
+        panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [query]);
 
   const range =
     preset === 'custom'
       ? { from: customFrom, to: customTo }
-      : presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
+      : preset === 'today'
+        ? presetDates(1, viewerTz)
+        : presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
   const invalidCustom =
     preset === 'custom' && Boolean(range.from && range.to && range.from > range.to);
 
@@ -176,7 +202,7 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
   const csvHref = '/api/admin/team-activity.csv' + (queryString ? '?' + queryString : '');
 
   return (
-    <section className="panel team-panel">
+    <section className="panel team-panel" ref={panelRef}>
       <div className="section-title">
         <h2>
           <Activity size={19} />
@@ -196,8 +222,8 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
         </a>
       </div>
       <p className="muted">
-        Created leads, captures, calls, sent emails and stage changes reflect the chosen date
-        range. Owned leads, stage and qualification show current ownership.
+        Created leads, captures, calls, sent emails, checks, hand-offs and stage changes reflect the
+        chosen date range. Owned leads, stage and qualification show current ownership.
       </p>
       <div className="team-activity-controls">
         <label>
@@ -207,13 +233,17 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
             onChange={(e) => {
               const next = e.target.value as RangePreset;
               if (next === 'custom' && preset !== 'custom') {
-                const current = presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
+                const current =
+                  preset === 'today'
+                    ? presetDates(1, viewerTz)
+                    : presetDates(Number(preset) as 7 | 30 | 90, viewerTz);
                 setCustomFrom(current.from);
                 setCustomTo(current.to);
               }
               setPreset(next);
             }}
           >
+            <option value="today">Today</option>
             <option value="7">Last 7 days</option>
             <option value="30">Last 30 days</option>
             <option value="90">Last 90 days</option>
@@ -274,6 +304,8 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                 <th scope="col">Qualification</th>
                 <th scope="col">Calls</th>
                 <th scope="col">Emails sent</th>
+                <th scope="col">Checked</th>
+                <th scope="col">Given to Sales</th>
                 <th scope="col">Stage changes</th>
                 <th scope="col">Last active</th>
               </tr>
@@ -287,7 +319,12 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                   (stage) => (row.owned_by_status[stage] ?? 0) > 0,
                 );
                 return (
-                  <tr key={row.account_id}>
+                  <tr
+                    key={row.account_id}
+                    className={
+                      highlightPersonId === row.account_id ? 'team-activity-highlighted' : undefined
+                    }
+                  >
                     <th scope="row">
                       <strong>{row.name}</strong>
                     </th>
@@ -360,6 +397,8 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                     </td>
                     <td className="team-activity-num">{row.calls}</td>
                     <td className="team-activity-num">{row.emails_sent}</td>
+                    <td className="team-activity-num">{row.checked}</td>
+                    <td className="team-activity-num">{row.given_to_sales}</td>
                     <td className="team-activity-num">{row.status_changes}</td>
                     <td
                       title={

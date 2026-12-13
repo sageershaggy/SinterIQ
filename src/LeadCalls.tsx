@@ -6,6 +6,7 @@ import type { Stage } from '../shared/stages';
 import { date } from './api';
 import { CallStatusBadge, CallStatusForm, formatDay } from './CallStatus';
 import { ContactLockedInfo, GateLock, isLeadLocked, lockMessageFor } from './GateLock';
+import { useViewAs } from './ViewAs';
 import './LeadCalls.css';
 
 /**
@@ -29,6 +30,7 @@ export function LeadCalls({
   onGiveToSales?: (info: { callId: number | null; notes: string; stage?: Stage }) => void;
   highlightCallId?: number | null;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const locked = isLeadLocked(lead);
   useEffect(() => {
     if (!highlightCallId) return;
@@ -122,6 +124,8 @@ export function LeadCalls({
                   <button
                     type="button"
                     className="button secondary small"
+                    disabled={readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => onGiveToSales({ callId: call.id, notes: call.notes })}
                   >
                     <ArrowRight size={13} />
