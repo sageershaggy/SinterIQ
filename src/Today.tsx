@@ -43,6 +43,7 @@ import {
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { Alert, Spinner } from './ui';
+import { TodayWhatChanged } from './TodayWhatChanged';
 import { useViewAs } from './ViewAs';
 import './AssignDialog.css';
 import './BrandPanel.css';
@@ -463,6 +464,14 @@ export default function Today({
           onDialog={setSalesDialog}
         />
       ) : null}
+
+      {data && (
+        <TodayWhatChanged
+          projectId={project.id}
+          kind={data.kind}
+          refreshKey={localRefresh}
+        />
+      )}
 
       {assigning && (
         <AssignDialog

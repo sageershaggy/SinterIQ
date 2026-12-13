@@ -10,7 +10,14 @@ import {
 import { roleLabels } from '../shared/roles';
 import type { User } from '../shared/types';
 import { useViewAs } from './ViewAs';
+import { useThemePreference, type ThemePreference } from './theme';
 import './AccountMenu.css';
+
+const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'system', label: 'System' },
+];
 
 export const initials = (name: string) =>
   name
@@ -45,6 +52,7 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const { realUser, viewAs, people, switching, startViewAs, endViewAs } = useViewAs();
+  const [themePref, setThemePref] = useThemePreference();
   const role = roleLabels[user.role];
   const canViewAs = realUser.role === 'admin';
   const bdaPeople = canViewAs
@@ -243,6 +251,26 @@ export function AccountMenu({
               <div className="account-menu-sep" role="separator" />
             </div>
           )}
+          <div className="account-theme-section" role="none">
+            <div className="account-menu-heading" role="none">
+              Theme
+            </div>
+            <div className="theme-seg" role="group" aria-label="Theme">
+              {THEME_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={themePref === option.value ? 'is-selected' : ''}
+                  aria-pressed={themePref === option.value}
+                  data-readonly-allow="1"
+                  onClick={() => setThemePref(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <div className="account-menu-sep" role="separator" />
+          </div>
           <button
             role="menuitem"
             className={active ? 'is-current' : ''}

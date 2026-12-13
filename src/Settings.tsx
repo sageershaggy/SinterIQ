@@ -25,6 +25,8 @@ import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
 import { ImtListsSettings } from './ImtListsSettings';
 import { DnaQuestionsSettings } from './DnaQuestionsSettings';
+import { DnaRefreshSettings } from './DnaRefreshSettings';
+import './DnaRefreshSettings.css';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
@@ -529,6 +531,13 @@ export default function Settings({
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}
+          {user.role === 'admin' && (
+            <DnaRefreshSettings
+              notify={notify}
+              readOnly={readOnly}
+              readOnlyTip={readOnlyTip}
+            />
+          )}
           {user.role === 'admin' && <QualifySettings notify={notify} />}
           {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
           {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}

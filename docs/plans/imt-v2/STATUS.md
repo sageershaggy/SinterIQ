@@ -7,6 +7,17 @@ Updated after every merge. Last update: 13 Dec 2026.
 
 ## Latest handoff (13 Dec 2026, read this before the older section below)
 
+- **2.6b merged into local sandbox** at d5d5e6c. Phase 1 and sandbox each running their own full post-merge suite before push.
+
+- **2.6b merged into phase-1** at 5378bbc. Single creation timestamp fixes a 1 ms mismatch in the sandbox run. Task branch passed 934 with no test changes. 3.4 a6e9e0b and 5.3 eec4d1b reviewed, awaiting integration.
+
+- **Navigation and styling merged into local sandbox** at 3d346d7. Phase 1 passed 934 after merge. Sandbox recheck pending. 3.4 passed 940 and 5.3 passed 946 on their task branches. 3.5 server checks passed 33, pending integration after 3.4.
+
+- **1.17 merged into phase-1** at 355ac71. Navigation passed 930 after merge. Styling passed 934 before merge. Chrome verified self-hosted fonts and mobile layout for Manager, BDA and Sales. Recheck before sandbox.
+
+- **Sandbox build 8** verified via health at 43d2637 with connected database. Includes 1.13, 1.14, 5.2 and 3.6. All 930 tests passed before push. 1.16 is local.
+- **Parallel tasks** 1.17, 3.4, 3.5 server logic and 5.3 in separate worktrees. Integrate 3.5 after 3.4. User decision for 3.5 on 13 Dec: refresh off until enabled. Start at 25 daily and 2 million tokens monthly, 22:00 to 06:00 Dubai. Suggest requalification to the owner and wait for an authorised click. No automatic requalification.
+
 - **1.16 merged into phase-1** at 54870bd. 930 passed on task branch. Rechecking after merge. Sandbox 43d2637 passed 930 and was pushed separately without 1.16.
 
 - **Reviewed set merged into local sandbox** at 43d2637. Phase 2 guides 921 passed. Combined Phase 1 930 passed. Sandbox verification before push.
@@ -24,7 +35,7 @@ Updated after every merge. Last update: 13 Dec 2026.
 - **Phase 1** 1.13 merged at 3cd4d99 after redirect, D14 and concurrency fixes. 702 tests passed before and after merge. 1.14 in progress in SinterIQ-p1-t14.
 - **Phase 2** merged DNA at d37eed2 (891 passed), 5.2 at e157a44 (905 passed), 3.6 at b35a18b (920/921, unrelated open-image test assumes a 100 ms setup time). Task 2.6a fixes that fixture in SinterIQ-p2-t06a.
 - **Guides** 2.9 drafted in SinterIQ-p2-t09 against build 7, 38/38 acceptance items mapped with eight screenshots. Live walkthrough pending AI key, published training, test mail and reviewer sign-off. Sixteen merged task worktrees removed. Keep old p1-t13 draft until safe to remove.
-- **Next** 1.17, sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
+- **Next** Sandbox verification and 1.15. Follow with 3.4, 3.5 and 5.3. Keep Brand DNA on hold and wait for D15 before 4.1.
 - **D13 decided** Manager and assigned BDA may edit and publish rules. Only Managers batch approve, see impact and start project-wide jobs. Open D1 names, D4 second brand, D8?D12, D15?D18. Production credentials and Jenkins token revocation are user tasks.
 
 ## Handoff to Codex (13 Dec 2026): start here
@@ -105,7 +116,7 @@ read `REPORT.md`, review, then merge:
 | 1.12 View as | merged | p1-t12 | global read-only guard after CSRF |
 | 1.14 DNA view | merged into phase-1 | p1-t14 | 8e04945, 711 tests passed |
 | 1.16 App shell and navigation | merged into phase-1 | p1-t16 | Chrome checked all three roles at 1440, 1024 and 390 |
-| 1.17 Mock-up visual style | to do | — | after 1.16 |
+| 1.17 Mock-up visual style | merged into phase-1 | p1-t17 | 934 passed before merge. All roles checked in Chrome. |
 | 1.15 Guide books (Phase 1) | to do | — | last: after 1.16, 1.17 and Phase 1 on the sandbox |
 | 0.3 AGENTS.md v2 scope | merged | p0-t03 | |
 | 0.4 Rename to IMT, archive Sintertechnik | to do | — | touches many files; do after Phase 1 merges |

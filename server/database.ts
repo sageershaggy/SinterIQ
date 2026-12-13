@@ -49,6 +49,7 @@ import { installContactRhythmSchema } from './contact-rhythm';
 import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
+import { installDnaRefreshSchema } from './dna-refresh-schema';
 import { installScorecardSchema } from './scorecard-schema';
 
 export const now = () => new Date().toISOString();
@@ -231,6 +232,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       applyCameToUsBackfill(db);
     }
     installDnaSchema(db);
+    installDnaRefreshSchema(db);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);

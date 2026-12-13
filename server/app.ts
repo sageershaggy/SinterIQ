@@ -165,7 +165,8 @@ import {
 } from './lead-filters';
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
-import { pruneSupersededDnaSources } from './dna-sources';
+import { pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
+import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
 import {
   HttpError,
@@ -509,6 +510,8 @@ export function createApp(options: {
   fetchJson?: FetchJson;
   fetchText?: FetchText;
   fetchPage?: FetchPage;
+  /** Optional publicRequest-compatible robots.txt transport seam for offline tests. */
+  robotsRequest?: RobotsRequestFn;
   discoverAtsBoards?: DiscoverAtsBoardsFn;
   googlePlacesSearch?: GooglePlacesSearchFn;
   tavilySearch?: TavilySearchFn;
@@ -532,6 +535,8 @@ export function createApp(options: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  /** Interval for the scheduled DNA refresh timer (defaults to 5 minutes). Tests shorten it. */
+  dnaRefreshIntervalMs?: number;
   /** Optional wall clock override used by the sales module so tests can fix "now". */
   clock?: () => number;
 }) {
@@ -2856,6 +2861,17 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
+        if (reading?.pages.length) {
+          const alreadySnapshotted = Boolean(
+            dnaCollected &&
+              db
+                .prepare('SELECT 1 FROM company_page_snapshots WHERE project_id=? AND lead_id=? LIMIT 1')
+                .get(project.id, lead.id),
+          );
+          if (!alreadySnapshotted) {
+            saveSnapshot(db, project.id, lead.id, reading.pages);
+          }
+        }
         audit(
           db,
           project.id,
@@ -2883,12 +2899,53 @@ export function createApp(options: {
     hasFakeAi: Boolean(options.generate),
     fetchWebsite: readWebsite,
     fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
     findWebsite: async (project, lead, actor, config) => {
       await leadResearch.run({ project, lead, actor, origin: 'manual', config });
     },
     single,
     limit: expensiveLimit,
   });
+  // Scheduled DNA refresh & "What changed" (Task 3.5): starts disabled by default,
+  // never queues or runs automatic requalification, and enforces daily/monthly caps.
+  const dnaRefresh = createDnaRefresh({
+    db,
+    getProject,
+    generate: callAi,
+    wrapGenerate: (ctx) => {
+      const metered = meteredGenerate(db, callAi, {
+        feature: ctx.feature,
+        get projectId() {
+          if (!db.open || ctx.projectId === null) return null;
+          return db.prepare('SELECT 1 FROM projects WHERE id=?').get(ctx.projectId)
+            ? ctx.projectId
+            : null;
+        },
+        get leadId() {
+          if (!db.open || ctx.projectId === null || ctx.leadId === null) return null;
+          return db
+            .prepare('SELECT 1 FROM leads WHERE id=? AND project_id=?')
+            .get(ctx.leadId, ctx.projectId)
+            ? ctx.leadId
+            : null;
+        },
+        actor: ctx.actor,
+      });
+      return async (config, system, input, genOpts) => {
+        if (!db.open) throw new Error('Workspace closed.');
+        return metered(config, system, input, genOpts);
+      };
+    },
+    getAiConfig: () => getAiConfig(db, secrets),
+    hasFakeAi: Boolean(options.generate),
+    fetchPage: readWebsite,
+    fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
+    now: clock,
+    limit: expensiveLimit,
+    timerIntervalMs: options.dnaRefreshIntervalMs,
+  });
+  dnaRefresh.install(app);
   installCheckDecision(app, {
     db,
     getProject,
@@ -3896,6 +3953,7 @@ export function createApp(options: {
   qualificationJobs.resume();
   if (options.runJobs !== false) {
     signalPulls.resume();
+    dnaRefresh.resume();
     const dnaRetentionTimer = setInterval(() => {
       if (db.open) {
         try {
@@ -3903,9 +3961,22 @@ export function createApp(options: {
         } catch {
           // ignore transient lock
         }
+      } else {
+        clearInterval(dnaRetentionTimer);
       }
     }, 24 * 60 * 60_000);
     dnaRetentionTimer.unref?.();
   }
-  return { app, db, secrets, errorHandler, outreach, funnels, mailbox, qualificationJobs, signalPulls };
+  return {
+    app,
+    db,
+    secrets,
+    errorHandler,
+    outreach,
+    funnels,
+    mailbox,
+    qualificationJobs,
+    signalPulls,
+    dnaRefresh,
+  };
 }

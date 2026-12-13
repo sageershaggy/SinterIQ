@@ -125,10 +125,12 @@ export function CompanyProfileFacts({
   dna,
   lockedMessage,
   onOpenCheck,
+  whatChangedCard,
 }: {
   dna: CompanyDnaSummary;
   lockedMessage?: string;
   onOpenCheck?: () => void;
+  whatChangedCard?: ReactNode;
 }) {
   return (
     <div className="company-profile-facts" aria-label="Company DNA facts">
@@ -139,6 +141,9 @@ export function CompanyProfileFacts({
       )}
       <div className="company-profile-cards">
         {DNA_SECTIONS.map((section) => {
+          if (section.key === 'what_changed' && whatChangedCard) {
+            return <div key={section.key}>{whatChangedCard}</div>;
+          }
           const items = (dna.facts[section.key] ?? []).filter(validFact);
           return (
             <article
