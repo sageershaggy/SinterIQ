@@ -1,0 +1,123 @@
+.brand-chip {
+  --brand-colour: #2f6f4e;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.brand-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--brand-colour);
+  flex-shrink: 0;
+}
+
+.brand-chip.is-none {
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface-subtle);
+}
+
+.brand-panel {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.brand-panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.brand-panel-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.brand-panel-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.brand-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.brand-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+
+.brand-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.brand-row-score {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  justify-self: end;
+}
+
+.brand-row-services {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.brand-row-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.brand-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.brand-meta-chip.is-active {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.brand-fixed-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+}

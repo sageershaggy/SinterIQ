@@ -2,10 +2,12 @@ import Database from 'better-sqlite3';
 import path from 'node:path';
 import {
   planStageMigration,
+  STAGE_MIGRATION_META_KEY,
   stageMigrationRules,
   stageMigrationRuleTarget,
   summarizeStageMigration,
 } from '../server/stage-migration';
+import { planBrandAdoption } from '../server/brand-schema';
 import { stages, type Stage } from '../shared/stages';
 
 const USAGE = 'Usage: npm run stages:dry-run -- <path-to-innovista.db>';
@@ -80,6 +82,31 @@ function run() {
     console.log('');
     console.log(
       `Total leads: ${counts.total}, rows to write: ${counts.written}, unchanged: ${counts.total - counts.written}`,
+    );
+
+    const hasMeta = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").get(),
+    );
+    const stagesAlreadyApplied =
+      hasMeta && Boolean(db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY));
+    const plannedStages = stagesAlreadyApplied
+      ? undefined
+      : new Map<string, Stage>(plan.map((row) => [`${row.projectId}:${row.leadId}`, row.to]));
+    const brands = planBrandAdoption(db, plannedStages);
+    console.log('');
+    console.log('Brand adoption dry run (D7, after stage mapping):');
+    if (brands.projects.length === 0) {
+      console.log('  (no leads)');
+    } else {
+      for (const proj of brands.projects) {
+        const mailbox = proj.from_email || '(no mailbox configured)';
+        console.log(
+          `Project #${proj.project_id} — ${proj.project_name} [mailbox: ${mailbox}]: fixed=${proj.fixed}, default_not_fixed=${proj.default_not_fixed}, untouched=${proj.untouched}`,
+        );
+      }
+    }
+    console.log(
+      `Brand adoption totals: fixed=${brands.fixed}, default_not_fixed=${brands.default_not_fixed}, untouched=${brands.untouched}`,
     );
   } finally {
     db.close();

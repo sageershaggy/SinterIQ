@@ -1330,3 +1330,21 @@ test('bulk assign sends one summary notification per assignee and skips self-ass
     .all(adminId);
   assert.equal(selfNotes.length, 0);
 });
+
+test('project lead brand route answers 404 for a project the caller cannot reach', async () => {
+  const f = await systemEmailFixture();
+  const project = (await f.admin('post', '/projects', { name: 'Hidden Brand Project' })).body as {
+    id: number;
+  };
+  const lead = (
+    await f.admin('post', `/projects/${project.id}/leads`, { name: 'Hidden Co' })
+  ).body as { id: number };
+  const brands = (await f.admin('get', '/brands')).body as Array<{ id: number }>;
+  assert.ok(brands.length >= 1);
+
+  // Researcher is NOT a member of this project -> 404 (membership cannot be probed).
+  const res = await f.researcher('put', `/projects/${project.id}/leads/${lead.id}/brand`, {
+    brand_id: brands[0].id,
+  });
+  assert.equal(res.status, 404, res.text);
+});

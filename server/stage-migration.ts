@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { now, type DB } from './database';
+import { applyBrandAdoption, BRAND_ADOPTION_META_KEY } from './brand-schema';
 import { snapshotDatabase } from './snapshot';
 import { defaultStage, stages, type Stage } from '../shared/stages';
 
@@ -196,7 +197,20 @@ export function assertStageMigrationAllowed(db: DB) {
  * `installStageSchema`).
  */
 export function runStageMigration(db: DB, dataDir: string): StageMigrationCounts | null {
-  if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY)) return null;
+  if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY)) {
+    if (
+      process.env.IMT_STAGE_MIGRATION === 'apply' &&
+      !db.prepare('SELECT 1 FROM meta WHERE key=?').get(BRAND_ADOPTION_META_KEY)
+    ) {
+      const adopted = applyBrandAdoption(db);
+      if (adopted.applied) {
+        console.log(
+          `[brands] Applied D7 brand adoption: fixed=${adopted.fixed} default_not_fixed=${adopted.default_not_fixed} untouched=${adopted.untouched}`,
+        );
+      }
+    }
+    return null;
+  }
   const leadCount = (db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n;
   if (leadCount === 0) {
     return applyStageMigration(db, []);
@@ -215,5 +229,11 @@ export function runStageMigration(db: DB, dataDir: string): StageMigrationCounts
     `[stages] Applied stage migration: total=${counts.total} written=${counts.written}` +
       (perRule ? ' ' + perRule : ''),
   );
+  const adopted = applyBrandAdoption(db);
+  if (adopted.applied) {
+    console.log(
+      `[brands] Applied D7 brand adoption: fixed=${adopted.fixed} default_not_fixed=${adopted.default_not_fixed} untouched=${adopted.untouched}`,
+    );
+  }
   return counts;
 }

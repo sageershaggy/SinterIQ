@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
 import { advanceStage } from './stages';
+import { assertBrandMailboxAndFix } from './brands';
 import { assertAddress, RecipientRejected, type Send, type SmtpConfig } from './email';
 import { HttpError } from './validation';
 import { notifyLead } from './workspace';
@@ -191,6 +192,7 @@ export function createOutreach(db: DB, deliver: Send, publicOrigin: string) {
         )
           throw new HttpError(409, 'A message is already being sent to this recipient.');
         options.beforeSend?.();
+        assertBrandMailboxAndFix(db, options.projectId, options.leadId);
         const id = Number(
           db
             .prepare(
