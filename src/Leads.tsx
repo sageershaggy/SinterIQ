@@ -75,7 +75,14 @@ import { LeadCalls } from './LeadCalls';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip, BrandPanel } from './BrandPanel';
 import { CheckCompany, ContactLockedCard } from './CheckCompany';
+import { FlowLine } from './FlowLine';
 import type { Brand } from '../shared/brands';
+import {
+  flowActionHref,
+  flowGuide,
+  flowInputFromLead,
+  type FlowAction,
+} from '../shared/flow';
 import { LeadComments } from './LeadComments';
 import {
   FitQualification,
@@ -1669,6 +1676,11 @@ function LeadDetail({
     [decision, setDecision] = useState<Decision>('NEEDS_REVIEW'),
     [reviewNotes, setReviewNotes] = useState('');
   const [enrolling, setEnrolling] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [nextBusy, setNextBusy] = useState(false);
+  const [scrollTarget, setScrollTarget] = useState<'check' | 'brand' | null>(null);
+  const checkPanelRef = useRef<HTMLDivElement | null>(null);
+  const brandPanelRef = useRef<HTMLDivElement | null>(null);
   const [givingToSales, setGivingToSales] = useState<{
     origin: HandoffOrigin;
     fromStage?: Stage;
@@ -1720,9 +1732,89 @@ function LeadDetail({
     return () => clearTimeout(timer);
   }, [tab, composeReady]);
 
+  useEffect(() => {
+    if (!scrollTarget || activeTab !== 'overview') return;
+    const node = scrollTarget === 'check' ? checkPanelRef.current : brandPanelRef.current;
+    const timer = setTimeout(() => {
+      node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setScrollTarget(null);
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [scrollTarget, activeTab]);
+
   function openEmailComposer() {
     setComposeReady(true);
     setTab('email');
+  }
+  const guide = lead ? flowGuide(flowInputFromLead(lead, brands), user) : null;
+  async function handleNextAction(action: FlowAction) {
+    if (!lead) return;
+    const href = flowActionHref(action, project.id);
+    if (href) {
+      window.location.hash = href;
+      return;
+    }
+    switch (action) {
+      case 'assign':
+        setAssigning(true);
+        return;
+      case 'take':
+        setNextBusy(true);
+        setError('');
+        try {
+          await api('/projects/' + project.id + '/leads/' + lead.id + '/assignment', {
+            method: 'PUT',
+            body: json({ account_id: user.id }),
+          });
+          setRefresh((n) => n + 1);
+          onChange();
+          notify('You have ' + lead.name + ' now. Next: check it.');
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setNextBusy(false);
+        }
+        return;
+      case 'check':
+        if (!ready) {
+          onTraining();
+          return;
+        }
+        void qualifyLead();
+        return;
+      case 'qualify_or_not':
+        setTab('overview');
+        setScrollTarget('check');
+        return;
+      case 'choose_brand':
+        setTab('overview');
+        setScrollTarget('brand');
+        return;
+      case 'send_first_email':
+      case 'contact_again':
+        openEmailComposer();
+        return;
+      case 'give_to_sales':
+        setGivingToSales({ origin: null });
+        return;
+      case 'reopen':
+        setNextBusy(true);
+        setError('');
+        try {
+          await api<Lead>(base + '/reopen', {
+            method: 'POST',
+            body: json({ from_stage: 'NOT_A_FIT' }),
+          });
+          setRefresh((n) => n + 1);
+          onChange();
+          notify(lead.name + ' reopened.');
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setNextBusy(false);
+        }
+        return;
+    }
   }
   const run = lead?.runs?.find((r) => r.id === runId);
   async function qualifyLead() {
@@ -1875,6 +1967,9 @@ function LeadDetail({
         ready={!!ready}
         busy={busy}
         researching={researching}
+        next={guide}
+        onNext={(action) => void handleNextAction(action)}
+        nextBusy={nextBusy}
         onEdit={isSales ? undefined : () => setEditing(true)}
         onResearch={isSales ? undefined : () => void researchLead()}
         onQualify={isSales ? undefined : ready ? () => void qualifyLead() : onTraining}
@@ -1926,6 +2021,7 @@ function LeadDetail({
           />
         )}
       </LeadHeader>
+      {guide && <FlowLine guide={guide} />}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
         {researchNext && (
@@ -2001,25 +2097,27 @@ function LeadDetail({
               </div>
               {activeTab === 'overview' && (
                 <>
-                  <CheckCompany
-                    projectId={project.id}
-                    base={base}
-                    lead={lead}
-                    user={user}
-                    ready={!!ready}
-                    onTraining={onTraining}
-                    notify={notify}
-                    onChanged={() => {
-                      setRefresh((n) => n + 1);
-                      onChange();
-                    }}
-                    onQualified={(updated) => {
-                      setLead((current) => (current ? { ...current, ...updated } : current));
-                      setRefresh((n) => n + 1);
-                      onChange();
-                      setTab('email');
-                    }}
-                  />
+                  <div ref={checkPanelRef}>
+                    <CheckCompany
+                      projectId={project.id}
+                      base={base}
+                      lead={lead}
+                      user={user}
+                      ready={!!ready}
+                      onTraining={onTraining}
+                      notify={notify}
+                      onChanged={() => {
+                        setRefresh((n) => n + 1);
+                        onChange();
+                      }}
+                      onQualified={(updated) => {
+                        setLead((current) => (current ? { ...current, ...updated } : current));
+                        setRefresh((n) => n + 1);
+                        onChange();
+                        setTab('email');
+                      }}
+                    />
+                  </div>
                   {lead.handoff && (
                     <WithSalesPanel
                       handoff={lead.handoff}
@@ -2033,17 +2131,19 @@ function LeadDetail({
                       }}
                     />
                   )}
-                  <BrandPanel
-                    base={base}
-                    lead={lead}
-                    brands={brands}
-                    user={user}
-                    notify={notify}
-                    onSaved={(updated) => {
-                      setLead((current) => (current ? { ...current, ...updated } : current));
-                      onChange();
-                    }}
-                  />
+                  <div ref={brandPanelRef}>
+                    <BrandPanel
+                      base={base}
+                      lead={lead}
+                      brands={brands}
+                      user={user}
+                      notify={notify}
+                      onSaved={(updated) => {
+                        setLead((current) => (current ? { ...current, ...updated } : current));
+                        onChange();
+                      }}
+                    />
+                  </div>
                   <CompanyOverview
                     base={base}
                     lead={lead}
@@ -2520,6 +2620,21 @@ function LeadDetail({
           </>
         )}
       </div>
+      {assigning && lead && (
+        <AssignDialog
+          projectId={project.id}
+          leadIds={[lead.id]}
+          leadName={lead.name}
+          currentAssigneeId={lead.assigned_to}
+          onClose={() => setAssigning(false)}
+          onAssigned={(toast) => {
+            setAssigning(false);
+            setRefresh((n) => n + 1);
+            onChange();
+            notify(toast);
+          }}
+        />
+      )}
       {givingToSales && lead && (
         <GiveToSalesDialog
           projectId={project.id}
