@@ -33,6 +33,7 @@ import { installSignalPullsSchema } from './signal-pulls-schema';
 import { installAlertsSchema } from './alerts-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
+import { installIntakeSchema } from './intake-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -196,6 +197,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAlertsSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
+  installIntakeSchema(db);
     installAccountSchema(db, dataDir);
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);

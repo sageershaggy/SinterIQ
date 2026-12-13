@@ -7,6 +7,7 @@ import type {
   ImportLead,
   ImportPreview,
   ImportRowsResult,
+  MissingContactField,
   ScreenVerdict,
 } from '../../shared/lead-import';
 
@@ -57,6 +58,7 @@ const rows = Array.from({ length: 120 }, (_, i) => {
       lead.list_data.Stand ?? '',
       i % 4 ? '' : '=HYPERLINK("x")',
     ],
+    missing: ['contact_name', 'contact_email', 'contact_phone'] as MissingContactField[],
     // Where the existing lead stands, which the import keeps (one qualified, one not yet).
     duplicate:
       i === 7
@@ -80,6 +82,10 @@ const preview: ImportPreview = {
     'linkedin',
   ],
   rows,
+  missing_counts: {
+    contact_email: rows.filter((r) => !r.duplicate && !r.repeat_of).length,
+    contact_phone: rows.filter((r) => !r.duplicate && !r.repeat_of).length,
+  },
   owned_by_others: 0,
   problems: [
     {

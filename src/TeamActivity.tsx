@@ -308,6 +308,9 @@ export function TeamActivity({ projects }: { projects: Project[] }) {
                         <span>
                           Discovery {renderCount(row.created.discovery, cHref)}
                         </span>
+                        <span>
+                          Inquiry {renderCount(row.created.inquiry, cHref)}
+                        </span>
                       </div>
                     </td>
                     <td className="team-activity-num">

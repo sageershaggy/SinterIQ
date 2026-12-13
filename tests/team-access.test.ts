@@ -707,6 +707,7 @@ test('manual and imported leads record creator and source', async () => {
 
   // Rows import.
   const importedRows = await f.member1('post', `${base}/leads/import/rows`, {
+    list_name: 'Rows Test',
     leads: [{ name: 'Imported Row Co', website: 'https://imported-row.example.com' }],
   });
   assert.equal(importedRows.status, 200, importedRows.text);
@@ -946,6 +947,7 @@ test('admin imports a CSV assigned to a member', async () => {
 
   // Chosen-rows import also assigns and sends one notification.
   const rowsRes = await f.admin('post', `${base}/rows`, {
+    list_name: 'Assigned Rows Test',
     leads: [
       { name: 'Gamma Row Co', website: 'https://gamma-row.example.com' },
       { name: 'Delta Row Co', website: 'https://delta-row.example.com' },
@@ -996,6 +998,7 @@ test('duplicates owned by others stay unless reassign_existing', async () => {
 
   // Update import without reassign_existing: owned duplicate keeps member 1; free duplicate and new lead go to member 2.
   const first = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Dup Update Test',
     leads: [
       { name: 'Owned Pumps GmbH', country: 'Germany' },
       { name: 'Free Pumps GmbH', country: 'Germany' },
@@ -1018,6 +1021,7 @@ test('duplicates owned by others stay unless reassign_existing', async () => {
 
   // With reassign_existing: true, the duplicate owned by member 1 moves to member 2.
   const second = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Dup Reassign Test',
     leads: [{ name: 'Owned Pumps GmbH', country: 'Germany' }],
     on_duplicate: 'update',
     assign_to: f.member2Id,
@@ -1067,6 +1071,7 @@ test('assigning to a non-member is refused with 400 and imports nothing', async 
   assert.equal(countLeads(), 0);
 
   const rowsRes = await f.admin('post', `${importBase}/rows`, {
+    list_name: 'Outsider Test',
     leads: [{ name: 'Blocked NonMember Row Co' }],
     assign_to: outsiderId,
   });
@@ -1206,12 +1211,14 @@ test('a researcher cannot use assign_to', async () => {
   assert.equal(r2.status, 403, r2.text);
 
   const r3 = await f.member1('post', `${importBase}/rows`, {
+    list_name: 'Researcher Test',
     leads: [{ name: 'Researcher Rows Co' }],
     assign_to: f.member1Id,
   });
   assert.equal(r3.status, 403, r3.text);
 
   const r4 = await f.member1('post', `${importBase}/rows`, {
+    list_name: 'Researcher Test',
     leads: [{ name: 'Researcher Reassign Co' }],
     reassign_existing: true,
   });

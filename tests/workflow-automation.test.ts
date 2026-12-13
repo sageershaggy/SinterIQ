@@ -151,6 +151,7 @@ test('Apollo CSV import: First+Last name, Category, Designation, LinkedIn, UAE c
 
   // Import the primary row
   const importRes = await admin('post', `/projects/${project.id}/leads/import/rows`).send({
+    list_name: 'Apollo Test List',
     leads: [primaryRow.lead],
     on_duplicate: 'skip',
   });
@@ -170,6 +171,7 @@ test('Apollo CSV import: First+Last name, Category, Designation, LinkedIn, UAE c
 
   // Duplicate update with a 3rd decision-maker appends contact without duplicating lead
   const updateRes = await admin('post', `/projects/${project.id}/leads/import/rows`).send({
+    list_name: 'Apollo Test List',
     leads: [
       {
         ...primaryRow.lead,

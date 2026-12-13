@@ -266,7 +266,9 @@ export interface Lead {
   assigned_at: string | null;
   assigned_to_name?: string | null;
   created_by?: number | null;
-  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | null;
+  created_via?: 'manual' | 'import' | 'extension' | 'discovery' | 'inquiry' | null;
+  intake_channel?: 'database' | 'inquiry' | 'campaign' | '';
+  intake_detail?: string;
   call_count?: number;
   next_step: NextStep;
   stale: boolean;
