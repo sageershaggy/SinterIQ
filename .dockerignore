@@ -68,13 +68,16 @@ Dockerfile
 docker-compose*.yml
 Jenkinsfile
 deploy/**
-# The build-stage dry runs read these three tracked, non-secret files.
+# The build-stage dry runs read these tracked, non-secret files.
 # The runtime image copies no deployment tooling.
 !deploy/customer
 deploy/customer/**
 !deploy/customer/imt-customer
 !deploy/customer/env.customer.tpl
 !deploy/customer/docker-compose.customer.yml
+!deploy/customer/nginx-bootstrap.conf.tpl
+!deploy/customer/nginx-customer.conf.tpl
+!deploy/customer/nginx-suspended.conf.tpl
 
 # Agent/dev tooling. None of it is part of the running app, and it is large:
 # .claude alone is ~240 files of skill markdown as of b7c9bcb. The manual deploy
