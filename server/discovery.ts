@@ -2,7 +2,7 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
-import { screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
+import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
 import type {
   DiscoveryCandidate,
   DiscoveryCapabilities,
@@ -11,7 +11,7 @@ import type {
   DiscoveryPreviewResponse,
   DiscoveryProvider,
 } from '../shared/discovery';
-import { discoveryQuery, isServiceProviderTitle } from '../shared/discovery';
+import { discoveryPlan, discoveryQueryLimit, isServiceProviderTitle } from '../shared/discovery';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
 import { assertWithinMonthlyCap, recordApiUsage, remainingMonthlyBudget } from './api-usage';
 import { apolloIndexStats } from './apollo-index';
@@ -31,7 +31,24 @@ import { HttpError, leadSchema, positiveId, requiredText, text, webUrl } from '.
 const DIRECTORY_DOMAINS =
   /(^|\.)(linkedin\.com|xing\.com|facebook\.com|fb\.com|instagram\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com|pinterest\.com|wikipedia\.org|crunchbase\.com|zoominfo\.com|dnb\.com|bloomberg\.com|reuters\.com|kompass\.com|yelp\.[a-z.]+|yellowpages\.[a-z.]+|clutch\.co|goodfirms\.co|sortlist\.com|trustpilot\.com|europages\.[a-z.]+|alibaba\.com|made-in-china\.com|indiamart\.com|reddit\.com|quora\.com|medium\.com|tripadvisor\.[a-z.]+|booking\.com|google\.[a-z.]+|bing\.com|duckduckgo\.com|dubaionline\.ae|arabplaces\.com|sooqpages\.com|hidubai\.com|2gis\.ae|atninfo\.com|dubaiyellowpagesonline\.com|uaeresults\.com|reachuae\.com|yellowpages-uae\.com|bayut\.com|dubizzle\.com|glassdoor\.[a-z.]+|indeed\.[a-z.]+)$/i;
 
+// Bid aggregators, template libraries and directories frequently outrank the buyer.
+const THIRD_PARTY_LISTINGS = [
+  'slideshare.net',
+  'studocu.vn',
+  'civiciq.com',
+  'publichealthupdate.com',
+  'tendersontime.com',
+  'tenderdetail.com',
+  'tender247.com',
+  'scribd.com',
+  'pdffiller.com',
+  'justdial.com',
+  'indiankanoon.org',
+  'casemine.com',
+  'websiteredesignrfp.com',
+];
 const EXCLUDE_TAVILY_DOMAINS = [
+  ...THIRD_PARTY_LISTINGS,
   'linkedin.com',
   'facebook.com',
   'instagram.com',
@@ -66,6 +83,13 @@ const LISTING_PATH =
   /\/(?:blog|blogs|news|article|articles|post|posts|magazine|directory|directories|listing|listings|category|categories|tag|tags|jobs?|careers?|vacanc(?:y|ies))(?:\/|$)|\/(?:top|best)-\d|-jobs-in-/i;
 
 export function looksLikeListingPage(title: string, url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  if (
+    THIRD_PARTY_LISTINGS.some((domain) => host === domain || host.endsWith('.' + domain)) ||
+    /^(?:[\w-]*-)?(?:cdn|assets|objectstorage|static)\./.test(host) ||
+    /^\/public-rfp\//i.test(url.pathname)
+  )
+    return true;
   if (JOB_BOARD_DOMAINS.test(url.hostname.replace(/^www\./i, ''))) return true;
   if (/^(?:jobs|careers)\./i.test(url.hostname)) return true;
   return LISTING_TITLE.test(title) || LISTING_PATH.test(url.pathname);
@@ -144,6 +168,8 @@ function publishedServices(db: DB, project: Project): string[] {
 
 const discoverSchema = z
   .object({
+    separate_services: z.boolean().default(false),
+    buyer_briefs: z.boolean().default(false),
     ai_screen: z.boolean().default(false),
     query: text(120).default(''),
     services: z.array(requiredText(80)).max(12).default([]),
@@ -314,8 +340,15 @@ export function installDiscovery(
         );
       }
     }
-    const search = discoveryQuery(services, input.other_service, input.query);
-    if (!search) throw new HttpError(400, 'Choose a service or enter a business type.');
+    const plan = discoveryPlan(
+      services,
+      input.other_service,
+      input.query,
+      zones,
+      input.separate_services,
+      input.buyer_briefs,
+    );
+    if (!plan.length) throw new HttpError(400, 'Choose a service or enter a business type.');
     if (input.ai_screen && useProvider !== 'tavily')
       throw new HttpError(400, 'AI screening requires web search.');
     if (useProvider === 'tavily') {
@@ -333,7 +366,9 @@ export function installDiscovery(
         );
       }
       const evidence = new Map<string, DiscoveryEvidence>();
-      if (zones.some((zone) => search.length + 1 + zone.length > 380)) {
+      if (plan.length > discoveryQueryLimit)
+        throw new HttpError(400, 'Use fewer services or zones, or combine the searches.');
+      if (plan.some(({ query }) => query.length > 380)) {
         throw new HttpError(
           400,
           'Shorten the search or select fewer services. Each query can have up to 380 characters.',
@@ -345,7 +380,7 @@ export function installDiscovery(
           'Configure a free Tavily API key in Workspace Settings → Tavily Web Search first (1,000 free credits/month, no credit card).',
         );
       }
-      assertWithinMonthlyCap(db, 'tavily', zones.length);
+      assertWithinMonthlyCap(db, 'tavily', plan.length);
 
       const candidates: DiscoveryCandidate[] = [];
       const seenHosts = new Set<string>();
@@ -354,92 +389,112 @@ export function installDiscovery(
       let filteredListings = 0;
       const filteredProviders = new Set<string>();
 
-      for (const zone of zones) {
+      const ranked: {
+        zone: string;
+        hit: Awaited<ReturnType<TavilySearchFn>>[number];
+        rank: number;
+      }[] = [];
+      const maxPerSearch = Math.min(20, input.max_results);
+      for (const { zone, query } of plan) {
+        assertWithinMonthlyCap(db, 'tavily');
         const hits = await tavilySearch({
           apiKey: tavilyKey,
-          query: `${search} ${zone}`,
-          maxResults: Math.min(20, input.max_results),
+          query,
+          maxResults: maxPerSearch,
           excludeDomains: EXCLUDE_TAVILY_DOMAINS,
         });
-        creditsUsed += 1;
+        creditsUsed++;
         recordApiUsage(db, {
           provider: 'tavily',
           action: 'discovery',
           units: 1,
           projectId: project.id,
           actor: req.user.name,
-          detail: `${search} · ${zone}`,
+          detail: query,
         });
-
-        const place = parseZonePlace(zone);
-        for (const hit of hits) {
-          let origin = '';
-          let host = '';
-          let parsed: URL;
-          try {
-            parsed = checkedUrl(hit.url);
-            if (!parsed.hostname.includes('.')) continue;
-            host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-            origin = parsed.origin;
-          } catch {
-            continue;
-          }
-          if (!host || DIRECTORY_DOMAINS.test(host) || seenHosts.has(host)) continue;
-          if (looksLikeListingPage(hit.title, parsed)) {
-            filteredListings += 1;
-            continue;
-          }
-
-          if (isServiceProviderTitle(services, hit.title)) {
-            filteredProviders.add(host);
-            continue;
-          }
-          const name = cleanTitleToCompanyName(hit.title, host);
-          const normName = name
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, ' ')
-            .trim();
-          if (!normName || seenNames.has(normName)) continue;
-          seenHosts.add(host);
-          seenNames.add(normName);
-
-          const dup = findDuplicate(db, project.id, { name, website: origin });
-          let existingStatus: string | null = null;
-          let existingScore: number | null = null;
-          if (dup) {
-            const row = db
-              .prepare('SELECT status, score FROM leads WHERE id=? AND project_id=?')
-              .get(dup.id, project.id) as { status: string; score: number | null } | undefined;
-            existingStatus = row?.status ?? null;
-            existingScore = row?.score ?? null;
-          }
-
-          if (config && !dup)
-            evidence.set(origin, {
-              snippet: hit.content,
-              page: '',
-              url: parsed.origin + parsed.pathname,
-            });
-          candidates.push({
-            place_id: 'tavily:' + host,
-            name,
-            website: origin,
-            phone: extractPhoneFromText(hit.content),
-            city: place.city,
-            country: place.country,
-            address: zone,
-            industry: input.query.trim().slice(0, 120),
-            rating: null,
-            review_count: null,
-            google_maps_url: '',
-            existing_lead_id: dup?.id ?? null,
-            existing_status: existingStatus,
-            existing_score: existingScore,
-            site_health_findings: [],
-            site_health_checked: false,
-          });
-        }
+        for (const hit of hits)
+          ranked.push({ zone, hit, rank: buyerEvidenceRank(hit.title, hit.content, zone) });
       }
+      // Deduplicate after ranking so a stronger snippet from a later search wins.
+      const counts = new Map<string, number>();
+      for (const { zone, hit } of ranked.sort((a, b) => b.rank - a.rank)) {
+        const place = parseZonePlace(zone);
+        if ((counts.get(zone) ?? 0) >= maxPerSearch) continue;
+        let origin = '';
+        let host = '';
+        let parsed: URL;
+        try {
+          parsed = checkedUrl(hit.url);
+          if (!parsed.hostname.includes('.')) continue;
+          host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+          origin = parsed.origin;
+        } catch {
+          continue;
+        }
+        if (!host || DIRECTORY_DOMAINS.test(host) || seenHosts.has(host)) continue;
+        if (looksLikeListingPage(hit.title, parsed)) {
+          filteredListings += 1;
+          continue;
+        }
+
+        if (isServiceProviderTitle(services, hit.title)) {
+          filteredProviders.add(host);
+          continue;
+        }
+        // A hosted form title often identifies the document, not the company.
+        const name = cleanTitleToCompanyName(
+          /\.(pdf|docx?)$/i.test(parsed.pathname) ? '' : hit.title,
+          host,
+        );
+        const normName = name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+        if (!normName || seenNames.has(normName)) continue;
+        seenHosts.add(host);
+        seenNames.add(normName);
+
+        const dup = findDuplicate(db, project.id, { name, website: origin });
+        let existingStatus: string | null = null;
+        let existingScore: number | null = null;
+        if (dup) {
+          const row = db
+            .prepare('SELECT status, score FROM leads WHERE id=? AND project_id=?')
+            .get(dup.id, project.id) as { status: string; score: number | null } | undefined;
+          existingStatus = row?.status ?? null;
+          existingScore = row?.score ?? null;
+        }
+
+        if (config && !dup)
+          evidence.set(origin, {
+            snippet: hit.content,
+            page: '',
+            url: parsed.origin + parsed.pathname,
+          });
+        counts.set(zone, (counts.get(zone) ?? 0) + 1);
+        candidates.push({
+          place_id: 'tavily:' + host,
+          name,
+          website: origin,
+          phone: extractPhoneFromText(hit.content),
+          city: place.city,
+          country: place.country,
+          address: zone,
+          industry: input.query.trim().slice(0, 120),
+          rating: null,
+          review_count: null,
+          google_maps_url: '',
+          existing_lead_id: dup?.id ?? null,
+          existing_status: existingStatus,
+          existing_score: existingScore,
+          site_health_findings: [],
+          site_health_checked: false,
+        });
+      }
+      if (config)
+        candidates.sort(
+          (a, b) => Number(a.existing_lead_id !== null) - Number(b.existing_lead_id !== null),
+        );
 
       if (input.check_site_health) {
         const toCheck = candidates.filter((c) => Boolean(c.website)).slice(0, 20);

@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
+import { looksLikeListingPage } from '../server/discovery';
+import { buyerEvidenceRank } from '../server/discovery-screen';
+import { discoveryPlan } from '../shared/discovery';
 import { createApp } from '../server/app';
 import type { PlaceResult } from '../server/google-places';
 import type { LeadContact } from '../shared/research';
@@ -247,10 +250,7 @@ test('Local Apollo Contact Index auto-matches newly discovered leads & on-demand
 
   // Confirmed no-website marker stored on Google Places lead without website
   const barakaLead = (await admin('get', `/projects/${project.id}/leads/${barakaId}`)).body;
-  assert.equal(
-    barakaLead.list_data['Website presence'],
-    'Confirmed no website (Google Places)',
-  );
+  assert.equal(barakaLead.list_data['Website presence'], 'Confirmed no website (Google Places)');
 
   // Clear index removes contacts cleanly
   const clearRes = await admin('delete', '/settings/apollo-index');
@@ -269,7 +269,9 @@ test('Tavily-first waterfall powers Lead Research and falls back to OpenRouter w
     generate: async () => ({ fields: [], contacts: [], facts: [], opportunities: [], notes: [] }),
     tavilySearch: async () => {
       tavilyCalls++;
-      return [{ url: 'https://kestrel-uae.example.ae/', title: 'Kestrel Trading UAE', content: '' }];
+      return [
+        { url: 'https://kestrel-uae.example.ae/', title: 'Kestrel Trading UAE', content: '' },
+      ];
     },
     webSearch: async () => {
       openRouterCalls++;
@@ -290,7 +292,9 @@ test('Tavily-first waterfall powers Lead Research and falls back to OpenRouter w
   });
 
   app.db
-    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_provider', 'openai_compatible')")
+    .prepare(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_provider', 'openai_compatible')",
+    )
     .run();
   app.db
     .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_api_key', 'test-dummy-key')")
@@ -388,7 +392,13 @@ test('Tavily discovery drops list articles, directories and job pages, and never
         html: '<html><head><meta name="viewport" content="width=device-width"></head><body><a href="https://instagram.com/brightsmile">ig</a> © 2026</body></html>',
         bytes: 2000,
         durationMs: 200,
-        health: { viewport: true, socialLink: true, bytes: 2000, durationMs: 200, copyrightYear: 2026 },
+        health: {
+          viewport: true,
+          socialLink: true,
+          bytes: 2000,
+          durationMs: 200,
+          copyrightYear: 2026,
+        },
       } as never;
     },
   });
@@ -419,7 +429,9 @@ test('Tavily discovery drops list articles, directories and job pages, and never
   assert.deepEqual(names, ['Bright Smile Dental Clinic', 'Pearl Dental Centre']);
   assert.equal(res.body.filtered_out_listings, 4);
 
-  const blocked = res.body.candidates.find((c: { name: string }) => c.name === 'Pearl Dental Centre');
+  const blocked = res.body.candidates.find(
+    (c: { name: string }) => c.name === 'Pearl Dental Centre',
+  );
   assert.equal(blocked.site_unreachable, true);
   assert.deepEqual(blocked.site_health_findings, []);
   assert.equal(blocked.site_health_checked, true);
@@ -438,7 +450,7 @@ test('Discover uses published project services, buyer queries and one credit per
       prompts.push(JSON.stringify(input));
       options?.onUsage?.({ input_tokens: 400, output_tokens: 50 });
       if (input && typeof input === 'object' && 'proposed' in input)
-        return { checks: [{id:0, supported:confirmBuyer,reason:'Checked quote'}] };
+        return { checks: [{ id: 0, supported: confirmBuyer, reason: 'Checked quote' }] };
       if (!answer) throw new Error('private provider failure');
       return answer;
     },
@@ -542,7 +554,7 @@ test('Discover uses published project services, buyer queries and one credit per
   const result = await admin('post', base).send(requestBody).expect(200);
   assert.equal(result.body.credits_used, 2);
   assert.equal(searches.length, 2);
-  assert.match(searches[0], /new branch.*request a quote.*Dubai/);
+  assert.match(searches[0], /new branch.*submit the completed form.*Dubai/);
   assert.match(searches[1], /Sharjah$/);
   assert.equal(result.body.candidates.length, 1);
   assert.equal(result.body.filtered_out_providers, 1);
@@ -565,6 +577,21 @@ test('Discover uses published project services, buyer queries and one credit per
     .send({ other_service: 'shops opening soon', location: 'Dubai' })
     .expect(200);
   assert.equal(searches[3], 'businesses (shops opening soon) Dubai');
+  const begin = searches.length;
+  const focused = { ...requestBody, separate_services: true, buyer_briefs: true };
+  const splitResult = await admin('post', base).send(focused).expect(200);
+  assert.equal(splitResult.body.credits_used, 4);
+  assert.equal(splitResult.body.candidates.length, 1);
+  const plan = discoveryPlan(names.slice(0, 2), '', '', ['Dubai', 'Sharjah', 'Dubai'], true, true);
+  assert.deepEqual(
+    searches.slice(begin),
+    plan.map((p) => p.query),
+  );
+  assert.match(searches[begin], /invites proposals.*digital marketing agency/);
+  await admin('post', base)
+    .send({ ...focused, services: names, locations: ['A', 'B', 'C', 'D', 'E'] })
+    .expect(400);
+  assert.equal(searches.length, begin + 4);
   assert.equal(prompts.length, 0);
   const screened = () =>
     admin('post', base)
@@ -613,4 +640,34 @@ test('Discover uses published project services, buyer queries and one credit per
       .get(project.id),
     4400,
   );
+});
+
+test('Buyer signals favour explicit demand over agency templates and generic calls to action', () => {
+  const plan = discoveryPlan(
+    ['AI Workflow Automation & Integration'],
+    '',
+    'insurance',
+    ['Mumbai'],
+    false,
+    false,
+  );
+  assert.match(plan[0].query, /duly filled.*claim form/);
+  assert.equal(
+    discoveryPlan(['Digital Marketing & SEO', 'SEO'], '', '', ['Mumbai'], true, false).length,
+    1,
+  );
+  for (const host of ['civiciq.com', 'customer-portal-assets.example.com', 'forms.pdffiller.com']) {
+    assert.equal(
+      looksLikeListingPage('Request for proposals', new URL('https://' + host + '/brief')),
+      true,
+    );
+  }
+  assert.equal(
+    looksLikeListingPage('Request for proposals', new URL('https://buyer.example/brief')),
+    false,
+  );
+  const generic = buyerEvidenceRank('Example Ltd', 'Request a quote in Mumbai', 'Mumbai');
+  assert.ok(buyerEvidenceRank('Example Ltd', 'Email the completed form', 'Mumbai') > generic);
+  assert.ok(buyerEvidenceRank('How to write an RFP template', 'Mumbai', 'Mumbai') < generic);
+  assert.ok(buyerEvidenceRank('Company', 'Invites proposals for Mumbai', 'Mumbai') > generic);
 });

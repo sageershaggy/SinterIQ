@@ -115,34 +115,40 @@ export interface DiscoveryImportResponse {
 const buyerPatterns = [
   {
     service: /\b(?:ui|ux|user experience|product design)\b/i,
-    signal: '"product launch" OR "start free trial"',
+    signal: '"launching our app" OR "redesigning our platform"',
+    brief: 'user experience redesign',
     seller: /\b(?:ui[ /-]*ux|ux|product design) (?:design )?(?:agency|studio|consultancy)\b/i,
   },
   {
     service: /\b(?:web(?:site)? (?:design|development)|e-?commerce)\b/i,
-    signal: '"product catalog" OR "order by email"',
+    signal: '"order by email" OR "new website coming soon"',
+    brief: 'website redesign',
     seller:
       /\b(?:web(?:site)? (?:design|development)|e-?commerce development) (?:agency|studio|company)\b/i,
   },
   {
     service: /\b(?:seo|digital marketing|search engine optimi[sz]ation)\b/i,
-    signal: '"new branch" OR "opening soon"',
+    signal: '"opening our new" OR "launching our new branch"',
+    brief: 'digital marketing agency',
     seller: /\b(?:seo|digital marketing) (?:agency|company|consultancy)\b/i,
   },
   {
     service: /\b(?:ai agents?|chatbots?)\b/i,
-    signal: '"customer support" OR "help center"',
+    signal: '"high volume of enquiries" OR "longer wait times"',
+    brief: 'customer support chatbot',
     seller: /\b(?:ai agents?|chatbot) (?:development )?(?:agency|provider|company)\b/i,
   },
   {
     service: /\b(?:workflow automation|business automation|crm integration)\b/i,
-    signal: '"request a quote" OR "download form"',
+    signal: '"submit the completed form" OR "email the completed"',
+    brief: 'workflow automation',
     seller:
       /\b(?:ai automation|workflow automation|crm integration) (?:agency|provider|company)\b/i,
   },
   {
     service: /\bproject management\b/i,
-    signal: '"expansion project" OR "vendor registration"',
+    signal: '"expanding our operations" OR "implementing a new ERP"',
+    brief: 'digital transformation project management',
     seller: /\bproject management (?:agency|consultancy|consultants)\b/i,
   },
 ];
@@ -156,11 +162,50 @@ export function isServiceProviderTitle(services: string[], title: string) {
   return services.some((name) => patternFor(name)?.seller.test(title));
 }
 
-export function discoveryQuery(services: string[], other: string, niche: string) {
+export function discoveryQuery(services: string[], other: string, niche: string, briefs = false) {
   const signals = [
-    ...new Set(services.map((name) => patternFor(name)?.signal ?? 'seeking ' + name)),
+    ...new Set(
+      services.map((name) => {
+        const pattern = patternFor(name);
+        if (briefs) return '"invites proposals" "' + (pattern?.brief ?? name) + '"';
+        if (
+          pattern?.brief === 'workflow automation' &&
+          /\b(?:insurance|insurer|insurers|claims)\b/i.test(niche)
+        )
+          return '"duly filled" "email" "claim form"';
+        if (
+          pattern?.brief === 'workflow automation' &&
+          /\b(?:logistics|shipping|freight)\b/i.test(niche)
+        )
+          return '"bill of lading" "duly signed" "email"';
+        return pattern?.signal ?? 'seeking ' + name;
+      }),
+    ),
   ];
   if (other.trim()) signals.push(other.trim());
   if (!signals.length) return niche.trim();
   return (niche.trim() || 'businesses') + ' (' + signals.join(' OR ') + ')';
+}
+
+export const discoveryQueryLimit = 12;
+
+// Both preview and server use this plan. Custom text stays literal.
+export function discoveryPlan(
+  services: string[],
+  other: string,
+  niche: string,
+  zones: string[],
+  separate: boolean,
+  briefs: boolean,
+) {
+  const inputs =
+    separate && services.length
+      ? [
+          ...services.map((name) => discoveryQuery([name], '', niche, briefs)),
+          ...(other.trim() ? [discoveryQuery([], other, niche)] : []),
+        ]
+      : [discoveryQuery(services, other, niche, briefs)];
+  return [...new Set(zones)].flatMap((zone) =>
+    [...new Set(inputs)].filter(Boolean).map((search) => ({ zone, query: search + ' ' + zone })),
+  );
 }

@@ -7,7 +7,7 @@ import type {
   DiscoveryMode,
   DiscoveryPreviewResponse,
 } from '../shared/discovery';
-import { discoveryQuery } from '../shared/discovery';
+import { discoveryPlan, discoveryQueryLimit } from '../shared/discovery';
 import type { Project } from '../shared/types';
 import { api, json, label, safeHref } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
@@ -39,6 +39,8 @@ export function LeadDiscovery({
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [maxResults, setMaxResults] = useState<10 | 20 | 40 | 60>(20);
+  const [separate, setSeparate] = useState(false);
+  const [briefs, setBriefs] = useState(false);
   const [screen, setScreen] = useState(true);
   const [checkHealth, setCheckHealth] = useState(true);
   const [preview, setPreview] = useState<DiscoveryPreviewResponse | null>(null);
@@ -80,21 +82,29 @@ export function LeadDiscovery({
         .filter(Boolean),
     ),
   ];
-  const search = web ? discoveryQuery(services, custom, query) : query.trim();
-  const queries = zones.map((zone) => (web ? search + ' ' + zone : search + ' in ' + zone));
-  const units = zones.length * (web ? 1 : Math.ceil(maxResults / 20));
+  const split = separate && services.length + Number(!!custom) > 1;
+  const queries = web
+    ? discoveryPlan(services, custom, query, zones, split, briefs).map((x) => x.query)
+    : zones.map((zone) => query.trim() + ' in ' + zone);
+  const units = web ? queries.length : zones.length * Math.ceil(maxResults / 20);
   const remaining = (web ? caps?.tavily : caps?.google_places)?.usage.remaining;
   const invalid =
     zones.length > 6 || zones.some((zone) => zone.length > 120)
       ? 'Enter up to six locations of 120 characters each.'
-      : web && queries.some((q) => q.length > 380)
-        ? 'Shorten the search or select fewer services. Each search can have up to 380 characters.'
-        : remaining != null && units > remaining
-          ? 'This search exceeds the remaining monthly allowance.'
-          : '';
+      : web && units > discoveryQueryLimit
+        ? 'Use up to 12 queries. Combine searches or choose fewer zones.'
+        : web && queries.some((q) => q.length > 380)
+          ? 'Shorten the search or select fewer services. Each search can have up to 380 characters.'
+          : remaining != null && units > remaining
+            ? 'This search exceeds the remaining monthly allowance.'
+            : '';
   const needsService = web && available.length > 0 && !services.length && !otherSelected;
   const canSearch =
-    !invalid && !needsService && !!search && !!zones.length && !(web && otherSelected && !custom);
+    !invalid &&
+    !needsService &&
+    (web ? !!queries.length : !!query.trim()) &&
+    !!zones.length &&
+    !(web && otherSelected && !custom);
   const selectedNames = [...services, ...(otherSelected ? ['Other'] : [])];
 
   async function runSearch(event: FormEvent) {
@@ -110,6 +120,7 @@ export function LeadDiscovery({
         method: 'POST',
         body: json({
           mode,
+          ...(web ? { buyer_briefs: briefs, separate_services: split } : {}),
           ...(screening ? { ai_screen: true, training_version: caps?.training_version } : {}),
           query: query.trim(),
           ...(web && services.length ? { services, training_version: caps?.training_version } : {}),
@@ -514,6 +525,34 @@ export function LeadDiscovery({
                 <span>Run free website health &amp; phone check (first 20 websites)</span>
               </label>
             )}
+            {web && services.length > 0 && (
+              <>
+                <label className="discovery-check">
+                  <input
+                    type="checkbox"
+                    checked={briefs}
+                    onChange={(e) => setBriefs(e.target.checked)}
+                  />
+                  <span>
+                    Look for requests for proposals instead of operational needs. Custom terms stay
+                    unchanged.
+                  </span>
+                </label>
+                {services.length + Number(!!custom) > 1 && (
+                  <label className="discovery-check">
+                    <input
+                      type="checkbox"
+                      checked={separate}
+                      onChange={(e) => setSeparate(e.target.checked)}
+                    />
+                    <span>
+                      Search each service separately in every zone. Each query costs one Tavily
+                      credit.
+                    </span>
+                  </label>
+                )}
+              </>
+            )}
             {web &&
               caps &&
               (caps.screening_model && caps.training_version ? (
@@ -555,7 +594,8 @@ export function LeadDiscovery({
                 ))}
                 {web && selectedNames.length > 0 && (
                   <small>
-                    We look for signs of buyer needs. Confirm the fit during qualification.
+                    Results with evidence of buyer needs appear first. Confirm the fit during
+                    qualification.
                   </small>
                 )}
               </div>

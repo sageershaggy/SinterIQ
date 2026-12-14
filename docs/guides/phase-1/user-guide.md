@@ -65,7 +65,11 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 
 Open **Companies** and choose **Add companies**, then **Find online**. In **Find service buyers (Tavily)**, open **Services to sell** and tick one or more services from this project's published training. Select **Other** to type a requirement, on its own or alongside the published services. Click **Done**. If there are no published services, you can use **Other** or search by niche.
 
-Add an optional buyer niche such as `freight forwarders` and enter up to six locations separated by semicolons. Review the search wording and credit count before clicking **Search companies**. Multiple services share one search per distinct location. For example, workflow automation looks for quote requests and downloadable forms. These are clues to investigate during qualification. Some likely providers of the selected service are removed based on their page titles.
+Add a buyer niche such as `freight forwarders` and enter up to six locations separated by semicolons. The niche is optional. For workflow automation, try `insurance` to look for claim forms and email handoffs. Select **Look for requests for proposals** to search for invitations to bid on published services. The **Other** field keeps your wording.
+
+The default combines services into one search per location. **Search each service separately** runs focused searches at one Tavily credit per distinct query, up to 12 queries total. Check the preview before clicking **Search companies**. Results are ranked by buyer signals and location clues before duplicates are removed. The results limit still applies per zone.
+
+With AI configured and training published, **AI buyer screening** checks up to 20 new companies and rechecks proposed buyers against quoted evidence. Only likely buyers are preselected. Use **Review** to inspect unclear matches or failed checks. A form, location keyword or launch announcement alone cannot confirm buying intent. Verify each lead during qualification before outreach.
 
 The separate **Website Design** mode uses Google Places and searches by business type for companies without a website or with a weak site.
 
