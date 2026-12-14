@@ -1,0 +1,26 @@
+import type { DB } from './database';
+import { hasPostalAddress } from '../shared/mailbox-status';
+
+export function installWorkspaceProfileSchema(db: DB) {
+  db.exec(`CREATE TABLE IF NOT EXISTS workspace_profile (
+ id INTEGER PRIMARY KEY CHECK(id=1), company_name TEXT NOT NULL DEFAULT '',
+ product_name TEXT NOT NULL DEFAULT 'IMT', support_email TEXT NOT NULL DEFAULT '',
+ footer_address TEXT NOT NULL DEFAULT '', footer_note TEXT NOT NULL DEFAULT '',
+ logo BLOB, logo_type TEXT, stage_labels_json TEXT NOT NULL DEFAULT '{}',
+ onboarded_at TEXT, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+ );
+ INSERT OR IGNORE INTO workspace_profile(id) VALUES(1);`);
+}
+
+export function workspaceFooter(db: DB, signature: string) {
+  if (hasPostalAddress(signature)) return [];
+  const row = db
+    .prepare('SELECT company_name,footer_address,footer_note FROM workspace_profile WHERE id=1')
+    .get() as { company_name: string; footer_address: string; footer_note: string };
+  return [row.company_name, row.footer_address, row.footer_note].filter(Boolean);
+}
+export function workspaceProductName(db: DB) {
+  return String(
+    db.prepare('SELECT product_name FROM workspace_profile WHERE id=1').pluck().get() || 'IMT',
+  );
+}

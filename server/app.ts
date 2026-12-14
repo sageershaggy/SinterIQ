@@ -10,6 +10,8 @@ import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { createVideoAudit, installAudits } from './audit-routes';
+import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './workspace-profile';
+import { workspaceProductName } from './workspace-profile-schema';
 import { installAuth, adminOnly } from './auth';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -159,6 +161,7 @@ import {
   type TavilySearchFn,
 } from './tavily';
 import { ensureTemplates } from './discovery-plan';
+import { createRequestTelemetry } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import {
   facetWhere,
@@ -557,6 +560,8 @@ export function createApp(options: {
   const readDocument = options.extractDocument || extractDocument;
   const deliver = options.sendMail || sendMail;
   const app = express();
+  const requestTelemetry = createRequestTelemetry(db);
+  app.use(requestTelemetry.middleware);
   app.disable('x-powered-by');
   if (production && !options.origin?.startsWith('https://'))
     throw new Error('Production requires INNOVISTA_ORIGIN with an HTTPS origin.');
@@ -719,7 +724,10 @@ export function createApp(options: {
       );
     },
   });
+  installPublicWorkspace(app, db);
   installAuth(app, db, production, { secrets, deliver, origin });
+  installWorkspaceProfile(app, db);
+  requestTelemetry.install(app);
   installGuides(app, { origin, guidesDir: options.guidesDir });
   app.use('/api/projects/:projectId', salesGuard);
   // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
@@ -2360,6 +2368,7 @@ export function createApp(options: {
       return void res.type('text/csv').send('\uFEFF' + contactCsv);
     }
 
+    const labels = getProfile(db).stage_labels;
     const csv = [
       [
         'name',
@@ -2374,6 +2383,7 @@ export function createApp(options: {
         'employee_count',
         'assigned_to',
         'stage',
+        'stage_label',
         'calls_logged',
         'last_call_outcome',
         'last_call_notes',
@@ -2447,6 +2457,7 @@ export function createApp(options: {
           row.employee_count,
           row.assigned_to_name || '',
           row.stage || 'NEW',
+          labels[row.stage || 'NEW'],
           calls.total,
           calls.last?.outcome || '',
           calls.last?.notes || '',
@@ -4021,7 +4032,7 @@ export function createApp(options: {
       await single('email-test:' + project.id, () =>
         deliver(config, {
           to: config.from_email,
-          subject: 'IMT — mailbox test',
+          subject: workspaceProductName(db) + ' — mailbox test',
           text: 'The mailbox for ' + project.name + ' is configured correctly.',
           html: '<p>This project mailbox is configured correctly.</p>',
           replyTo: config.reply_to || config.from_email,

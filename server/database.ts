@@ -37,6 +37,7 @@ import { installListDataSchema } from './list-data-schema';
 import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
 import { installAiUsageSchema } from './ai-usage-schema';
+import { installWorkspaceProfileSchema } from './workspace-profile-schema';
 import { installAiCostSchema } from './ai-cost';
 import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
@@ -226,6 +227,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
   installAiCostSchema(db);
+  installWorkspaceProfileSchema(db);
   installSignalsSchema(db);
   installSiteHealthSchema(db);
   installExtensionUsageSchema(db);

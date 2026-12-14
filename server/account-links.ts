@@ -1,3 +1,4 @@
+import { workspaceProductName } from './workspace-profile-schema';
 import crypto from 'node:crypto';
 import type { Express, Request } from 'express';
 import { z } from 'zod';
@@ -95,12 +96,12 @@ export async function sendAccountLink(
   const token = issueLink(ctx.db, account.id, purpose);
   const link = linkUrl(ctx.origin, token);
   const subject =
-    purpose === 'invite' ? 'Set your IMT password' : 'Reset your IMT password';
+    (purpose === 'invite' ? 'Set your ' : 'Reset your ') + workspaceProductName(ctx.db) + ' password';
   const expiry = purpose === 'invite' ? '72 hours' : '60 minutes';
   const lead = [
     'Hello,',
     '',
-    `Use this link to set your password and open IMT. It works once and expires in ${expiry}.`,
+    `Use this link to set your password and open ${workspaceProductName(ctx.db)}. It works once and expires in ${expiry}.`,
     '',
   ];
   const tail = ['', 'If you did not ask for this, ignore this email.'];

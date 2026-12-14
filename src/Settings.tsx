@@ -1,3 +1,4 @@
+import { WorkspaceSettings } from './WorkspaceSettings';
 import { AuditSettings } from './Audits';
 import { useEffect, useState } from 'react';
 import {
@@ -23,6 +24,7 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { RequestHistory } from './RequestHistory';
 import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
@@ -518,6 +520,7 @@ export default function Settings({
         </section>
       )}
       {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
+      {user.role === 'admin' && <WorkspaceSettings notify={notify} readOnly={readOnly} />}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (
@@ -603,6 +606,7 @@ export default function Settings({
           {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <AiProviderSettings notify={notify} />}
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
+          {user.role === 'admin' && !readOnly && <RequestHistory projects={projects} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}

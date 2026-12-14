@@ -1,3 +1,4 @@
+import { currentTraceId } from './request-telemetry';
 import type {
   AiCostFeatureRow,
   AiCostProjectRow,
@@ -74,6 +75,9 @@ export function installAiCostSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS ai_usage_lead
       ON ai_usage_events(project_id, lead_id);
   `);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='trace_id'").get())
+    db.exec('ALTER TABLE ai_usage_events ADD COLUMN trace_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL');
 }
 
 function microsToUsd(micros: number): number {
@@ -175,8 +179,8 @@ export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
   const res = db
     .prepare(
       `INSERT INTO ai_usage_events
-        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       month,
@@ -192,6 +196,7 @@ export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
       costSource,
       actor,
       createdAt,
+      currentTraceId(),
     );
   return Number(res.lastInsertRowid);
 }

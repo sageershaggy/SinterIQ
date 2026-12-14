@@ -1,3 +1,4 @@
+import { workspaceProductName } from './workspace-profile-schema';
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -345,7 +346,7 @@ export function installAlerts(
       throw new HttpError(400, 'Save a webhook URL before sending a test alert.');
     }
     const payload: AlertWebhookPayload = {
-      text: `[${project.name}] Test alert from IMT. Real-time alerts are connected.`,
+      text: `[${project.name}] Test alert from ${workspaceProductName(db)}. Real-time alerts are connected.`,
       event: 'test',
       project_id: project.id,
       project_name: project.name,

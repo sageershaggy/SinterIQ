@@ -1,3 +1,4 @@
+import { workspaceProductName } from './workspace-profile-schema';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -157,7 +158,7 @@ export function installSystemEmail(
       secrets,
       deliver,
       address,
-      'IMT — system email test',
+      workspaceProductName(db) + ' — system email test',
       'The system email is configured correctly.',
       '<p>The system email is configured correctly.</p>',
     );

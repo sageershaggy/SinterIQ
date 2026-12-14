@@ -48,6 +48,8 @@ import {
   type NavChildItem,
   type NavGroupId,
 } from '../shared/project-nav';
+import { stageLabels } from '../shared/stages';
+import type { WorkspaceProfile } from '../shared/workspace-profile';
 import { api, date, json, setApiViewAs, type Session } from './api';
 import {
   VIEW_AS_READ_ONLY_TIP,
@@ -179,6 +181,20 @@ export default function App({
   initialViewAs?: ViewAsTarget | null;
   onLogout: () => Promise<void>;
 }) {
+  const [identity, setIdentity] = useState<WorkspaceProfile>();
+  useEffect(() => {
+    let current = true;
+    const load = () => api<WorkspaceProfile>('/workspace').then((profile) => {
+      if (!current) return;
+      // One browser session belongs to one install. Refresh display names without changing keys.
+      Object.assign(stageLabels, profile.stage_labels);
+      setIdentity(profile);
+    }).catch(() => undefined);
+    void load();
+    window.addEventListener('imt:workspace', load);
+    return () => { current = false; window.removeEventListener('imt:workspace', load); };
+  }, []);
+  const product = identity?.product_name || 'IMT';
   const [build, setBuild] = useState<BuildInfo>();
   const [projects, setProjects] = useState<Project[]>([]),
     [loading, setLoading] = useState(true),
@@ -252,8 +268,8 @@ export default function App({
     setApiViewAs(Boolean(viewAs));
   }, [viewAs]);
   useEffect(() => {
-    document.title = pageTitleFor(view);
-  }, [view]);
+    document.title = pageTitleFor(view).replace(/^IMT/, () => product);
+  }, [view, product]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -568,10 +584,10 @@ export default function App({
           type="button"
           className="sidebar-brand-btn"
           data-readonly-allow="1"
-          aria-label="IMT home"
+          aria-label={product + " home"}
           onClick={() => navigate('today')}
         >
-          <Brand compact />
+          <Brand compact product={product} logo={identity?.has_logo} />
         </button>
 
         <div className="sidebar-scroll">
@@ -761,7 +777,7 @@ export default function App({
             >
               <Menu size={21} />
             </button>
-            <span>IMT</span>
+            <span>{product}</span>
             <span className="crumb-slash">/</span>
             {activeProject && onProjectView && (
               <>

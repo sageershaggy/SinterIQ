@@ -1,0 +1,35 @@
+.request-history {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.request-history fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.request-history :is(label, input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.request-history details {
+  padding: 12px 0;
+  border-top: 1px solid var(--line, #ddd);
+}
+.request-history summary {
+  cursor: pointer;
+}
+.request-history small,
+.request-usage span {
+  display: block;
+  margin-top: 4px;
+}
+.request-usage {
+  padding: 8px 12px;
+  border-left: 3px solid currentColor;
+  margin-bottom: 8px;
+}

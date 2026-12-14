@@ -20,9 +20,14 @@ const HEADINGS: Record<Mode, { title: string; lead: string }> = {
 const SENT = 'Check your inbox. If that address can sign up, a link is on its way.';
 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+  const [product, setProduct] = useState('IMT');
   useEffect(() => {
-    document.title = 'IMT — Sign in';
+    void api<{ product_name: string }>('/workspace/public')
+      .then(data => setProduct(data.product_name)).catch(() => undefined);
   }, []);
+  useEffect(() => {
+    document.title = product + ' — Sign in';
+  }, [product]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [mode, setMode] = useState<Mode>('signin'),
@@ -77,11 +82,11 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
     }
   }
   return (
-    <LoginShell>
+    <LoginShell product={product}>
       <div className="login-card-head">
         <span className="eyebrow">LET’S GET TO WORK</span>
         <h2>{HEADINGS[mode].title}</h2>
-        <p className="muted">{HEADINGS[mode].lead}</p>
+        <p className="muted">{mode === 'signin' ? 'Welcome to ' + product + '.' : HEADINGS[mode].lead}</p>
       </div>
       {mode !== 'signin' && sent ? (
         <div className="login-sent" role="status">
@@ -180,11 +185,11 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 }
 
 /** The two-panel page that sign-in and set-password share. */
-export function LoginShell({ children }: { children: ReactNode }) {
+export function LoginShell({ children, product = 'IMT' }: { children: ReactNode; product?: string }) {
   return (
     <div className="login-page">
       <section className="login-story">
-        <Brand />
+        <Brand product={product} />
         <div className="login-story-main">
           <span className="eyebrow light">INNOVISTA MARKETING TOOL</span>
           <h1>
@@ -213,7 +218,7 @@ export function LoginShell({ children }: { children: ReactNode }) {
       <section className="login-form">
         <div className="login-card">
           <div className="login-mobile-brand">
-            <Brand />
+            <Brand product={product} />
           </div>
           {children}
           <p className="fine-print">

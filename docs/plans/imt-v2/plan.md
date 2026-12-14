@@ -335,6 +335,8 @@ people, using today's single mailbox.
 | 6.3 | One install per customer: a deploy script and per-install keys and limits |
 | 6.4 | Platform administration (create, suspend, export) |
 | 6.5 | Data export and delete, suppression per customer |
+| 6.7 | [AI cost planner](phase-6/task-07-ai-cost-planner.md) (optional). Compare projected monthly costs by model and feature with a pinned live summary. |
+| 6.8 | [Manager request history with OpenTelemetry](phase-6/task-08-opentelemetry.md). Trace online requests and AI calls, inspect sanitized prompts and responses, and reconcile input and output tokens and cost. |
 | 6.6 | **Guide books:** a user guide per role for the team and a test guide for the testing team on the sandbox (task file `phase-6/task-06-guide-book.md`) |
 
 **Gate:** Innovista reaches 2 to 3 interested companies a day with IMT.

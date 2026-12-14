@@ -20,16 +20,18 @@ import type { WorkingHours } from '../shared/sales';
 import type { Stage } from '../shared/stages';
 import { label, safeHref } from './api';
 
-export function Brand({ compact = false }: { compact?: boolean } = {}) {
+export function Brand({ compact = false, product = 'IMT', logo = false }: {
+  compact?: boolean; product?: string; logo?: boolean;
+} = {}) {
   return (
     <div className={'brand' + (compact ? ' is-compact' : '')}>
-      <span className="brand-mark" aria-hidden="true">
+      {logo ? <img alt="" width={36} height={36} style={{objectFit:"contain"}} src="/api/workspace/logo" /> : <span className="brand-mark" aria-hidden="true">
         <span className="brand-bar" />
         <span className="brand-bar" />
         <span className="brand-bar" />
-      </span>
+      </span>}
       <div>
-        <strong>IMT</strong>
+        <strong>{product}</strong>
         {!compact && <small>INNOVISTA MARKETING TOOL</small>}
       </div>
     </div>

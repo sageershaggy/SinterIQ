@@ -1,4 +1,5 @@
-import { isFirstEmail } from './first-email-guards';
+import { workspaceFooter } from './workspace-profile-schema';
+import { firstEmailProblems, isFirstEmail, placeholderProblems } from './first-email-guards';
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
@@ -191,6 +192,7 @@ export function createOutreach(
       );
     };
     let plainTextOnly = false;
+    let workspaceLines: string[] = [];
     let deliveryId: number;
     let mailboxBrandId: number | undefined;
     try {
@@ -204,6 +206,16 @@ export function createOutreach(
         // Determine the format before this reservation counts as a delivery.
         plainTextOnly = mailKind === 'outreach' && isFirstEmail(db, options.projectId, options.leadId);
         assertStageOpen(db, options.projectId, options.leadId);
+        workspaceLines = workspaceFooter(db, options.config.signature || '');
+        if (workspaceLines.length) {
+          const text = workspaceLines.join('\n');
+          const problems = plainTextOnly
+            ? firstEmailProblems({ subject: '', text: options.text + '\n' + text, html: null,
+                attachments: 0, inline_images: 0, designed: false })
+            : placeholderProblems({ subject: '', text, html: null });
+          const problem = problems.find((item) => item.severity === 'error');
+          if (problem) throw new HttpError(409, problem.message);
+        }
         for (const file of options.files || []) {
           const stored=db.prepare('SELECT generated FROM email_files WHERE project_id=? AND id=?').get(options.projectId,file.fileId) as {generated:number}|undefined;
           if (!stored) throw new HttpError(409,'File unavailable for this project.');
@@ -329,6 +341,7 @@ export function createOutreach(
     const footer =
       '\n\n' +
       (options.config.signature ? options.config.signature + '\n' : '') +
+      workspaceLines.map((line) => line + '\n').join('') +
       options.config.from_name +
       ' <' +
       sender +
@@ -338,6 +351,7 @@ export function createOutreach(
         : 'Reply with "unsubscribe" to stop further emails.');
     const footerHtml =
       '<p style="font:12px sans-serif;color:#59644f;padding:16px">' +
+      workspaceLines.map((line) => escapeHtml(line) + '<br>').join('') +
       escapeHtml(options.config.from_name) +
       ' &lt;' +
       escapeHtml(sender) +

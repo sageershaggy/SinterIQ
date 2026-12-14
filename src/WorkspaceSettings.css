@@ -1,0 +1,39 @@
+.workspace-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+.workspace-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  align-items: start;
+}
+.workspace-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.workspace-fields input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+}
+.workspace-fields input[type='checkbox'] {
+  justify-self: start;
+}
+.workspace-fields img {
+  max-width: 160px;
+  max-height: 72px;
+  object-fit: contain;
+}
+.workspace-fields > div {
+  grid-column: 1/-1;
+}
+.workspace-profile {
+  margin-block: 18px;
+}
