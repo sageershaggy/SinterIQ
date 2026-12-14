@@ -661,7 +661,13 @@ test('Discover uses published project services, buyer queries and one credit per
     queries: [
       suggestion,
       { ...suggestion, id: 4 },
-      { ...suggestion, id: 5, industry: 'Insurance', phrase: 'claim documents' },
+      {
+        ...suggestion,
+        id: 5,
+        industry: 'Insurance',
+        phrase: 'claim documents',
+        terms: 'automate data entry',
+      },
       { ...suggestion, id: 7, phrase: 'invites proposals' },
       { ...suggestion, id: 8 },
     ],
@@ -680,10 +686,19 @@ test('Discover uses published project services, buyer queries and one credit per
   const reused = await admin('post', base)
     .send({ ...planRequest, query: 'Hospitals', locations: ['India', 'USA'] })
     .expect(200);
-  assert.equal(
-    reused.body.queries[0].query,
-    'Hospitals "credit application" email completed form India',
-  );
+  assert.equal(reused.body.queries.length, 2);
+  assert.match(reused.body.queries[0].query, /^Hospitals .* India$/);
+  assert.doesNotMatch(reused.body.queries[0].query, /credit application|claim documents/);
+  const freight = await admin('post', base)
+    .send({ ...planRequest, query: 'Freight forwarders' })
+    .expect(200);
+  assert.match(freight.body.queries[0].query, /bill of lading/);
+  const matched = await admin('post', base)
+    .send({ ...planRequest, query: 'Insurance agencies' })
+    .expect(200);
+  assert.equal(matched.body.queries.length, 1);
+  assert.match(matched.body.queries[0].query, /claim documents/);
+  assert.doesNotMatch(matched.body.queries[0].query, /automate data entry/);
   assert.match(reused.body.queries[1].query, /USA$/);
   const brief = await admin('post', base)
     .send({ ...planRequest, buyer_briefs: true })
