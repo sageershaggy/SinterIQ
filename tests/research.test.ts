@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { HttpError, parseJson } from '../server/validation';
 import { emailDomainCandidate, isSharedMailDomain } from '../server/enrich';
 import { specificBlocker, validateQualification, type Generate } from '../server/ai';
 import type { WebsitePage } from '../server/network';
@@ -463,6 +464,116 @@ test('a rule left out is asked for again once, by name, instead of failing', asy
     // Every field was filled, so no research ran at all.
     assert.equal(f.calls.extract.length, 0);
     assert.equal(result.research, undefined);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('malformed qualification is repaired once from the same research without echoing rejected fields', async (t) => {
+  const logs = t.mock.method(console, 'error', () => {});
+  const home = 'https://repair-pumps.example.com';
+  const f = fixture(
+    {
+      qualify(input, attempt) {
+        const result = complete(input);
+        if (!attempt) return { ...result, score: '90%', 'private@example.org': 'private-value' };
+        return result;
+      },
+    },
+    { 'https://example.org': trainingSite, [home]: 'Repair Pumps manufactures pumps.' },
+  );
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Repair Pumps', website: home });
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 200);
+    assert.equal(f.calls.qualify.length, 2);
+    const [first, second] = f.calls.qualify as Array<Record<string, unknown>>;
+    assert.deepEqual(second.evidence, first.evidence);
+    assert.deepEqual(second.format_issues, [
+      'score is missing or has the wrong type',
+      'response has unexpected fields',
+    ]);
+    assert.doesNotMatch(JSON.stringify(second), /private@example|private-value/);
+    assert.equal((await f.get(base)).body.runs.length, 1);
+    const diagnostics = JSON.stringify(logs.mock.calls.map((c) => c.arguments));
+    assert.match(diagnostics, /Qualification repair/);
+    assert.doesNotMatch(
+      diagnostics,
+      /private@example|private-value|Repair Pumps|manufactures pumps/i,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('invalid JSON and a bad rule entry share the retry budget and never replace a prior result', async (t) => {
+  const logs = t.mock.method(console, 'error', () => {});
+  const home = 'https://prior-pumps.example.com';
+  const f = fixture(
+    {
+      qualify(input, attempt) {
+        const result = complete(input);
+        if (attempt === 0) return result;
+        if (attempt === 1) return parseJson('secret invalid model text');
+        result.criteria[1].outcome = 'secret claim';
+        return result;
+      },
+    },
+    { 'https://example.org': trainingSite, [home]: 'Prior Pumps manufactures pumps.' },
+  );
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Prior Pumps', website: home });
+    assert.equal((await f.post(base + '/qualify')).status, 200);
+    const before = (await f.get(base)).body;
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 502);
+    assert.match(response.body.error, /criteria\[2\]\.outcome has an unsupported value/);
+    assert.doesNotMatch(response.body.error, /secret/);
+    assert.equal(f.calls.qualify.length, 3);
+    assert.deepEqual((f.calls.qualify[2] as { format_issues: string[] }).format_issues, [
+      'response is not readable JSON',
+    ]);
+    const after = (await f.get(base)).body;
+    assert.equal(after.runs.length, 1);
+    assert.equal(after.latest_run_id, before.latest_run_id);
+    assert.equal(after.score, before.score);
+    assert.equal(after.status, before.status);
+    const diagnostics = JSON.stringify(logs.mock.calls.map((c) => c.arguments));
+    assert.match(diagnostics, /rejected after repair/);
+    assert.doesNotMatch(diagnostics, /secret|Prior Pumps|manufactures pumps/i);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('lossless formatting needs no retry and a provider error never triggers format repair', async () => {
+  const home = 'https://format-pumps.example.com';
+  const f = fixture(
+    {
+      qualify(input, attempt) {
+        if (attempt) throw new HttpError(502, 'AI provider authentication failed.');
+        const result = complete(input);
+        result.criteria[0].outcome = ' match ';
+        return { ...result, score: '90', confidence: ' 80 ', decision: 'qualified' };
+      },
+    },
+    { 'https://example.org': trainingSite, [home]: 'Format Pumps manufactures pumps.' },
+  );
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Format Pumps', website: home });
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.result.confidence, 80);
+    assert.equal(response.body.result.criteria[0].outcome, 'MATCH');
+    assert.equal(f.calls.qualify.length, 1);
+    assert.equal((await f.post(base + '/qualify')).status, 502);
+    assert.equal(f.calls.qualify.length, 2);
   } finally {
     f.dispose();
   }

@@ -190,6 +190,8 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
    - Read each question card. Click any source chip (`<page title> · <date>`) to read the exact quote and open the page link. Questions with no verified quote show `Not found in what we have`.
    - If **LinkedIn not added yet** appears, click **Open LinkedIn page**, save the company page using **Save to company DNA** in the IMT Chrome extension, and click **Run again**.
 
+**If the AI returns an incomplete answer**, IMT asks for one correction using the same research. This extra model call may incur a charge. A second failure leaves any earlier qualification intact and shows up to three problems. For example, `criteria[2].outcome` means the second criterion has a missing or invalid outcome. Research already saved remains available. If this repeats, share the field names and the lead link with a Manager. Avoid repeated manual attempts.
+
 #### 3. Decide: Qualified or Not a fit
 
 1. On the check decision card (**Do we contact `<company>`?**), review each criterion (`Met` / `Not met`) and the final point **Score of `<threshold>` or more**.

@@ -44,6 +44,10 @@ function transports() {
       };
     },
     generate: async (_config, _system, input, opts) => {
+      if (web.evaluate) {
+        if (input.approved_training) return web.evaluate(input, opts);
+        if (_system.includes('extract company facts')) return { fields: [], notes: [] };
+      }
       if (Array.isArray(input.questions) && typeof input.sources === 'string') {
         const match = /<source id="(\d+)"[^>]*>([\s\S]*?)<\/source>/.exec(input.sources);
         const quote = match?.[2].trim().slice(0, 70) || '';
@@ -140,6 +144,14 @@ export async function withWorkspace({ browser, root, out, check, withEvidence },
       page.setDefaultTimeout(12000);
       page.on('pageerror', (e) => errors.push(e.name));
       page.on('response', (r) => {
+        if (
+          r.status() === 502 &&
+          r.url() === web.expectedFailure &&
+          r.request().method() === 'POST'
+        ) {
+          web.expectedFailure = undefined;
+          return;
+        }
         if (r.status() >= 500) errors.push(r.status());
       });
       let token = '';
@@ -220,7 +232,11 @@ export async function withWorkspace({ browser, root, out, check, withEvidence },
       out,
       randomPassword,
     });
-    check('No uncaught browser errors or HTTP 5xx responses', errors.length === 0, errors.length);
+    check(
+      'No uncaught browser errors or unexpected HTTP 5xx responses',
+      errors.length === 0,
+      errors.length,
+    );
   } finally {
     await Promise.allSettled(contexts.map((ctx) => ctx.close()));
     if (server) {

@@ -17,6 +17,8 @@ import {
 } from '../shared/types';
 import {
   HttpError,
+  InvalidModelJson,
+  QualificationFormatError,
   categoryKey,
   leadSchema,
   parseJson,
@@ -469,38 +471,43 @@ export async function qualify(
     evidence_index: evidence.map(({ id, kind, title, url }) => ({ id, kind, title, url })),
     evidence,
   };
-  let result = await call(config, system, input);
-  // Two recoverable faults get one more chance, told exactly what was wrong: rules left out,
-  // and evidence ids cited that were never supplied. Both are the model misreading the task
-  // rather than a bad answer worth keeping, and both are far likelier on the leads that carry
-  // little evidence — a lead with no website may supply no ids at all to cite.
-  //
-  // One combined repair pass, not one per fault: the cost stays at a single extra call, and an
-  // answer with both problems is fixed in one go instead of failing on the second. A citation
-  // that only writes a supplied id differently ("[E2]", the page URL) is not a fault and costs
-  // no call. After the repair, rules still missing save nothing; a citation still invented is
-  // dropped and its claim goes unverified (validateQualification), so the run is kept.
-  const missing = missingRules(result, snapshot);
-  const invented = invalidCitations(result, evidence);
-  if (missing.length || invented.length) {
+  // Format failures, missing rules and invented citations share one repair budget.
+  // Retry only the evaluation, using the original research and the same metered caller.
+  async function evaluate(prompt: string, payload: unknown, retried = false) {
+    try {
+      const raw = await call(config, prompt, payload);
+      const parsed = qualificationSchema.safeParse(raw);
+      return parsed.success ? parsed.data : new QualificationFormatError(parsed.error, retried);
+    } catch (error) {
+      if (error instanceof InvalidModelJson) return new QualificationFormatError(error, retried);
+      throw error;
+    }
+  }
+  let result = await evaluate(system, input);
+  const format = result instanceof QualificationFormatError ? result.issues : [];
+  const missing = format.length ? [] : missingRules(result, snapshot);
+  const invented = format.length ? [] : invalidCitations(result, evidence);
+  if (format.length || missing.length || invented.length) {
     const faults = [
+      format.length ? 'did not match the required JSON format' : '',
       missing.length ? 'did not evaluate every approved rule' : '',
       invented.length ? 'cited evidence ids that were never supplied' : '',
     ].filter(Boolean);
-    // Counts only: rule text and evidence are the caller's data, not ours to log.
-    console.error(
-      '[ai] Qualification repair pass for lead ' +
-        lead.id +
-        ': ' +
-        (missing.length ? missing.length + ' rule(s) missing ' : '') +
-        (invented.length ? invented.length + ' invented citation(s)' : ''),
-    );
-    result = await call(
-      config,
+    console.error('[ai] Qualification repair', {
+      projectId: lead.project_id,
+      leadId: lead.id,
+      format,
+      missingRules: missing.length,
+      invalidCitations: invented.length,
+    });
+    result = await evaluate(
       system +
         ' Your previous answer ' +
         faults.join(' and ') +
         '.' +
+        (format.length
+          ? ' Correct the errors in format_issues (list positions start at 1). Return only the JSON object with the specified keys and types. Include every criterion and exclusion in order, with a nonempty evidence explanation and a source_ids array. For unverifiable claims use UNKNOWN, explain the evidence gap and use an empty source_ids array. Never invent evidence.'
+          : '') +
         (missing.length
           ? ' missing_rules lists the rules it left out: evaluate every criterion and every exclusion in order, including these.'
           : '') +
@@ -510,12 +517,22 @@ export async function qualify(
         ' Return the complete JSON again.',
       {
         ...input,
+        ...(format.length ? { format_issues: format } : {}),
         ...(missing.length ? { missing_rules: missing } : {}),
         ...(invented.length
           ? { invalid_source_ids: invented, valid_source_ids: evidence.map((e) => e.id) }
           : {}),
       },
+      true,
     );
+  }
+  if (result instanceof QualificationFormatError) {
+    console.error('[ai] Qualification rejected after repair', {
+      projectId: lead.project_id,
+      leadId: lead.id,
+      format: result.issues,
+    });
+    throw result;
   }
   // A website on record that could not be read at all is a research blocker, not a low score:
   // nobody has been able to look at the company yet. Any other website evidence (research
@@ -747,8 +764,7 @@ export function validateQualification(
   } = {},
 ): Qualification {
   const parsed = qualificationSchema.safeParse(raw);
-  if (!parsed.success)
-    throw new HttpError(502, 'The AI returned an incomplete qualification. No result was saved.');
+  if (!parsed.success) throw new QualificationFormatError(parsed.error);
   const { blocker, service_fit: rated, conflicts, ...answer } = parsed.data;
   const result: Qualification = answer;
   const cite = citationReader(evidence);
@@ -777,8 +793,8 @@ export function validateQualification(
     if (missing.length)
       throw new HttpError(
         502,
-        'The AI did not evaluate every approved training rule, even after a retry that named the ' +
-          (missing.length === 1 ? 'missing rule' : missing.length + ' missing rules') +
+        'The AI did not evaluate every approved training rule, even after a retry. ' +
+          (missing.length === 1 ? 'One rule was missing' : missing.length + ' rules were missing') +
           '. No result was saved. Please retry.',
       );
     result[kind] = aligned as CriterionResult[];

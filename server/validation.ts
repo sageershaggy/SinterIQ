@@ -122,10 +122,18 @@ export const emailSendSchema = z
   })
   .strict();
 export const decisionSchema = z.enum(['QUALIFIED', 'NOT_A_TARGET', 'NEEDS_REVIEW']);
+// Normalize only lossless formatting differences in model output. Never round, clamp,
+// infer a missing score or accept a numeric prefix followed by arbitrary text.
+const modelEnum = (value: unknown) =>
+  typeof value === 'string' ? value.trim().toUpperCase() : value;
+const modelPercent = z.preprocess(
+  (v) => (typeof v === 'string' && /^\d{1,3}$/.test(v.trim()) ? Number(v.trim()) : v),
+  z.number().int().min(0).max(100),
+);
 const criterionSchema = z
   .object({
     criterion: requiredText(800),
-    outcome: z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN']),
+    outcome: z.preprocess(modelEnum, z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN'])),
     evidence: requiredText(2000),
     source_ids: z.array(requiredText(100)).max(12),
   })
@@ -171,9 +179,9 @@ const conflictSchema = z.object({
 export const qualificationSchema = z
   .object({
     // Advisory only: the server sets the final decision (validateQualification in server/ai.ts).
-    decision: decisionSchema,
-    score: z.number().int().min(0).max(100),
-    confidence: z.number().int().min(0).max(100),
+    decision: z.preprocess(modelEnum, decisionSchema),
+    score: modelPercent,
+    confidence: modelPercent,
     summary: requiredText(6000),
     criteria: z.array(criterionSchema).min(1).max(20),
     exclusions: z.array(criterionSchema).max(20),
@@ -204,6 +212,58 @@ export const qualificationSchema = z
     conflicts: lenientList(conflictSchema, 8),
   })
   .strict();
+// Never include Zod messages, unknown keys or model-supplied values in logs or API errors.
+// Only fixed fields in the qualification schema and numeric list positions are displayable.
+const qualificationFields = new Set([
+  ...Object.keys(qualificationSchema.shape),
+  ...Object.keys(criterionSchema.shape),
+  ...Object.keys(outreachSchema.shape),
+]);
+export class InvalidModelJson extends HttpError {
+  constructor() {
+    super(502, 'The AI returned an invalid response. No qualification was saved. Please retry.');
+  }
+}
+
+export class QualificationFormatError extends HttpError {
+  readonly issues: string[];
+  constructor(error: z.ZodError | InvalidModelJson, retried = false) {
+    const issues = new Set<string>();
+    if (error instanceof InvalidModelJson) issues.add('response is not readable JSON');
+    else
+      for (const issue of error.issues) {
+        let field = '';
+        for (const part of issue.path) {
+          if (typeof part === 'number') field += '[' + (part + 1) + ']';
+          else if (typeof part === 'string' && qualificationFields.has(part))
+            field += (field ? '.' : '') + part;
+          else break;
+        }
+        const reason =
+          issue.code === 'unrecognized_keys'
+            ? 'has unexpected fields'
+            : issue.code === 'too_big'
+              ? 'exceeds its limit'
+              : issue.code === 'too_small'
+                ? 'is empty or below its minimum'
+                : issue.code === 'invalid_value'
+                  ? 'has an unsupported value'
+                  : 'is missing or has the wrong type';
+        issues.add((field || 'response') + ' ' + reason);
+        if (issues.size === 3) break;
+      }
+    super(
+      502,
+      'The AI returned an incomplete answer' +
+        (retried ? ' after one retry' : '') +
+        '. No qualification was saved. ' +
+        [...issues].join('. ') +
+        '.',
+    );
+    this.issues = [...issues];
+  }
+}
+
 export const feedbackSchema = z
   .object({
     run_id: z.number().int().positive().nullable().default(null),
@@ -259,9 +319,5 @@ export function parseJson(text: string): unknown {
       // Fall through to error
     }
   }
-  throw new HttpError(
-    502,
-    'The AI returned an invalid response. No qualification was saved. Please retry.',
-  );
+  throw new InvalidModelJson();
 }
-

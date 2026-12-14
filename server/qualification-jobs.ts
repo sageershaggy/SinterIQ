@@ -1,7 +1,7 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
-import { HttpError, positiveId } from './validation';
+import { HttpError, positiveId, QualificationFormatError } from './validation';
 import { notifyProject } from './notifications';
 import { leadSummary, qualificationStateSql } from './lead-filters';
 import {
@@ -140,6 +140,7 @@ function retryable(error: unknown) {
  * own error text, so they are reduced to what happened; our own refusals are already plain.
  */
 function shortReason(error: unknown) {
+  if (error instanceof QualificationFormatError) return error.message;
   const message = error instanceof HttpError ? error.message : '';
   if (/configure an ai provider/i.test(message)) return 'No AI provider is configured.';
   if (/authentication failed|api key|permission denied/i.test(message))

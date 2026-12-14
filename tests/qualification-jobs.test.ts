@@ -828,6 +828,8 @@ test('failures are recorded per lead; three provider failures in a row stop the 
       ['Broken Pumps'],
     );
     assert.match(progress.failures[0].error, /incomplete answer/);
+    assert.match(progress.failures[0].error, /score is missing/);
+    assert.equal(f.ai.calls.filter(name => name === 'Broken Pumps').length, 2);
 
     for (const name of ['Delta Pumps', 'Epsilon Pumps', 'Zeta Pumps', 'Eta Pumps', 'Theta Pumps'])
       await f.lead(project, name);
