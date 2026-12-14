@@ -389,6 +389,42 @@ test('Fowler regression: new website evidence invalidates the old score and feed
   }
 });
 
+for (const available of [true, false]) {
+  test('dealer page missed by the crawl ' + (available ? 'uses independent evidence' : 'remains unverified when unavailable'), async () => {
+    const home = 'https://outdoors.example/';
+    const page = home + 'pages/dealer-application';
+    const instructions = 'Download the dealer application and email it to our team for approval.';
+    const f = fixture({}, {
+      'https://example.org': trainingSite,
+      [home]: 'Outdoor goods for retailers.',
+      ...(available ? { [page]: instructions } : {}),
+    });
+    try {
+      await f.setup();
+      const project = await readyProject(f);
+      const { base } = await addLead(f, project.id, { name: 'Outdoor Goods', website: home });
+      for (const url of [page, home + 'unsubscribe/abc', home + 'form?private=secret']) {
+        assert.equal((await f.post(base + '/dna/capture', {
+          url, title: 'Dealer application', text: 'Edited text claiming instant approval for dealer applications at ' + new URL(url).pathname,
+        })).status, 201);
+      }
+      const res = await f.post(base + '/qualify');
+      assert.equal(res.status, 200, res.text);
+      const run = (await f.get(base)).body.runs[0] as Run;
+      assert.deepEqual(f.fetched.filter((url) => url.startsWith(home) && url !== home), [page]);
+      const entries = run.evidence.filter((e) => e.url === page);
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].kind, available ? 'website' : 'dna_capture');
+      if (available) assert.equal(entries[0].content, instructions);
+      assert.doesNotMatch(JSON.stringify(run.evidence.filter((e) => e.kind === 'website')), /Edited text/);
+      assert.doesNotMatch(JSON.stringify(run.evidence), /private=secret/);
+      assert.equal(JSON.stringify(run.result.pages_read ?? []).includes(page), available);
+    } finally {
+      f.dispose();
+    }
+  });
+}
+
 // --- The email address as a website clue -------------------------------------------------
 
 test('an email domain is a website candidate, but a free-mail or provider domain never is', () => {

@@ -2858,7 +2858,9 @@ export function createApp(options: {
           content: previous,
         });
       if (found.evidence) evidence.push({ ...found.evidence, id: 'E' + (evidence.length + 1) });
-      addDnaCaptures(db, project.id, lead, evidence);
+      await addDnaCaptures(db, project.id, lead, evidence, read, {
+        fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
+      });
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });

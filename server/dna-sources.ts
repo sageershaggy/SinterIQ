@@ -295,32 +295,84 @@ export function dnaEvidenceVersion(db: DB, projectId: number, leadId: number): n
     .pluck().get(projectId, leadId));
 }
 
-// A capture is selected and editable by a person. It is useful context, never
-// equivalent to a server-fetched page for contacts, identity or exclusions.
-export function addDnaCaptures(db: DB, projectId: number, lead: Lead, evidence: Evidence[]) {
+// A team capture is a clue, not proof. If the regular crawl missed the URL,
+// retrieve it independently. Never elevate the editable text to website evidence.
+export async function addDnaCaptures(
+  db: DB,
+  projectId: number,
+  lead: Lead,
+  evidence: Evidence[],
+  pages: { url: string; category: string }[],
+  options: Pick<GuardedCompanyFetchOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>,
+) {
   const captures = db.prepare(`SELECT url,title,text,fetched_at FROM dna_sources
     WHERE project_id=? AND lead_id=? AND kind='capture' AND superseded_at IS NULL
     ORDER BY id DESC LIMIT 12`).all(projectId, lead.id) as
     { url: string; title: string; text: string; fetched_at: string }[];
-  let count = 0;
+  if (!captures.length || !lead.website) return;
+  const limits = getDnaLimits(db);
+  const seen = new Set(pages.map((page) => page.url));
+  const attempts = Math.min(2, Math.max(0, limits.pageLimit - pages.length));
+  let count = 0, tried = 0;
+  let guarded: GuardedCompanyFetch | undefined;
+  let requestedPath = '';
   for (const row of captures) {
     let url: URL;
     try {
-      url = new URL(row.url);
-      if (!sameCompanyHost(new URL(lead.website), url)) continue;
+      url = checkedUrl(row.url);
+      if (!sameCompanyHost(checkedUrl(lead.website), url)) continue;
     } catch {
       continue;
     }
-    if (evidence.some((item) => item.kind === 'website' && item.url === row.url)) continue;
+    if (seen.has(url.href) || evidence.some((e) => e.kind === 'website' && e.url === url.href)) continue;
+    seen.add(url.href);
+    let verified: WebsitePage | undefined;
+    // Never replay a query string or follow a browser action link. Do not
+    // fetch a public profile, another domain or a downgrade from HTTPS.
+    if (!url.search && !url.pathname.includes('%') && url.protocol === 'https:' && !isDnaExampleWebsite(url.href) &&
+        !/\/(?:logout|signout|unsubscribe|opt-out|delete|remove)(?:[/.]|$)/i.test(url.pathname) &&
+        tried < attempts) {
+      tried++;
+      requestedPath = url.pathname.replace(/\/$/, '');
+      try {
+        guarded ??= await createGuardedCompanyFetch(lead.website, {
+          ...options,
+          allowTarget: (target) => target.protocol === 'https:' && !target.search &&
+            target.pathname.replace(/\/$/, '') === requestedPath,
+          maxBytes: limits.maxHtmlBytes,
+          maxContentLength: Math.min(7000, limits.maxSourceChars),
+          timeout: 6000,
+        });
+        const page = await guarded.fetchPage(url.href);
+        const final = checkedUrl(page.url);
+        if (final.protocol === 'https:' && !final.search && page.content.trim() &&
+            (!page.status || (page.status >= 200 && page.status < 300)) &&
+            !pages.some((p) => p.url === page.url)) verified = page;
+      } catch {
+        // An unavailable or disallowed page stays unverified.
+      }
+    }
     url.search = '';
-    evidence.push({
-      id: 'E' + (evidence.length + 1),
-      kind: 'dna_capture',
-      title: 'Company DNA capture (team provided) · ' + scrubContactDetails(row.title),
-      url: url.href,
-      content: scrubContactDetails(row.text).slice(0, 5000),
-      captured_at: row.fetched_at,
-    });
+    if (verified) {
+      pages.push({ url: verified.url, category: categorize(verified.url) });
+      evidence.push({
+        id: 'E' + (evidence.length + 1),
+        kind: 'website',
+        title: 'Verified company page · ' + new URL(verified.url).pathname,
+        url: verified.url,
+        content: verified.content.slice(0, 7000),
+        captured_at: now(),
+      });
+    } else {
+      evidence.push({
+        id: 'E' + (evidence.length + 1),
+        kind: 'dna_capture',
+        title: 'Company DNA capture (team provided) · ' + scrubContactDetails(row.title),
+        url: url.href,
+        content: scrubContactDetails(row.text).slice(0, 5000),
+        captured_at: row.fetched_at,
+      });
+    }
     if (++count === 3) break;
   }
 }
@@ -385,6 +437,7 @@ export async function fetchRobotsPolicy(
 }
 
 export interface GuardedCompanyFetchOptions {
+  allowTarget?: (target: URL) => boolean;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   /** Optional publicRequest-compatible transport for robots.txt when fetchText is omitted. */
@@ -432,7 +485,7 @@ export async function createGuardedCompanyFetch(
     } catch {
       return false;
     }
-    return sameCompanyHost(start, target) && isAllowed(target.href);
+    return sameCompanyHost(start, target) && (options.allowTarget?.(target) ?? true) && isAllowed(target.href);
   };
   const baseFetch = options.fetchWebsite ?? fetchWebsite;
   const maxBytes = options.maxBytes ?? DNA_MAX_HTML_BYTES;
