@@ -11,6 +11,7 @@ import type { Send, SmtpConfig } from '../server/email';
 import { emailDomainAllowed } from '../server/account-links';
 import { sendSystemEmail } from '../server/system-email';
 
+process.env.INNOVISTA_SIGNUP_DOMAINS = 'innovista.com,zengineering.in';
 process.env.GEMINI_API_KEY = '';
 process.env.LLM_API_KEY = '';
 process.env.OPENAI_API_KEY = '';

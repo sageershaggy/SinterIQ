@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Activity } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api } from './api';
@@ -6,6 +6,7 @@ import { Alert } from './ui';
 import './RequestHistory.css';
 
 type Usage = {
+  run_id?: number;
   feature: string;
   provider: string;
   model: string;
@@ -14,23 +15,146 @@ type Usage = {
   cost_micros: number | null;
   cost_source: string;
 };
+
+interface HistoryRow {
+  id: number;
+  trace_id: string;
+  span_id?: string | null;
+  parent_trace_id: string | null;
+  started_at: string;
+  duration_ms: number;
+  method: string;
+  route: string;
+  status: number;
+  actor_id: number | null;
+  project_id: number | null;
+  lead_id: number | null;
+  usage: Usage[];
+  usage_truncated: boolean;
+}
+
 interface Page {
-  items: Array<{
-    id: number;
-    trace_id: string;
-    started_at: string;
-    duration_ms: number;
-    method: string;
-    route: string;
-    status: number;
-    actor_id: number | null;
-    project_id: number | null;
-    lead_id: number | null;
-    usage: Usage[];
-    usage_truncated: boolean;
-  }>;
+  items: HistoryRow[];
   next_before: number | null;
   dropped: number;
+}
+
+type OperationPayload = {
+  system?: string;
+  input?: unknown;
+  result?: unknown;
+};
+
+type OperationRow = {
+  span_id: string;
+  parent_span_id: string | null;
+  started_at: string;
+  attempt: number;
+  operation: string;
+  feature: string | null;
+  provider: string | null;
+  model: string | null;
+  destination: string | null;
+  ok: number;
+  duration_ms: number;
+  status: number | null;
+  error_code: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cached_tokens: number | null;
+  reasoning_tokens: number | null;
+  cost_micros: number | null;
+  units: number | null;
+  payload?: OperationPayload;
+};
+
+type OperationTotals = {
+  calls: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_micros: number | null;
+  units: number | null;
+};
+
+type OperationsData = {
+  items: OperationRow[];
+  truncated: boolean;
+  totals?: OperationTotals;
+};
+
+const ESTIMATE_SOURCE = 'configured prices estimate';
+
+function formatCount(value: number | null | undefined) {
+  return value === null || value === undefined ? 'unknown' : value.toLocaleString();
+}
+
+function formatUsd(micros: number) {
+  return '$' + (micros / 1e6).toFixed(6) + ' USD';
+}
+
+function formatCostSource(source: string) {
+  if (source === 'price_table') return ESTIMATE_SOURCE;
+  if (source === 'manual') return 'manual entry';
+  if (source === 'none') return 'no price source';
+  return source ? source.replace(/_/g, ' ') : 'unknown source';
+}
+
+function formatCost(micros: number | null, source: string) {
+  if (micros === null) return 'unknown';
+  return formatUsd(micros) + ' (' + formatCostSource(source) + ')';
+}
+
+function formatTimestamp(value: string) {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : value || 'unknown';
+}
+
+function formatPayload(value: unknown) {
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+
+function renderSanitizedText(text: string): ReactNode {
+  const parts = text.split(/(\[redacted\]|\[truncated\])/g);
+  return parts.map((part, index) =>
+    part === '[redacted]' || part === '[truncated]' ? (
+      <mark key={index} className={part === '[redacted]' ? 'rh-redacted' : 'rh-truncated'}>
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
+function orderOperations(items: OperationRow[]) {
+  const bySpan = new Map<string, OperationRow>();
+  const children = new Map<string, OperationRow[]>();
+  for (const item of items) bySpan.set(item.span_id, item);
+  const roots: OperationRow[] = [];
+  for (const item of items) {
+    if (
+      item.parent_span_id &&
+      item.parent_span_id !== item.span_id &&
+      bySpan.has(item.parent_span_id)
+    ) {
+      const list = children.get(item.parent_span_id) ?? [];
+      list.push(item);
+      children.set(item.parent_span_id, list);
+    } else {
+      roots.push(item);
+    }
+  }
+  const ordered: Array<{ item: OperationRow; depth: number; parent: OperationRow | null }> = [];
+  const seen = new Set<string>();
+  function visit(item: OperationRow, depth: number, parent: OperationRow | null) {
+    if (seen.has(item.span_id)) return;
+    seen.add(item.span_id);
+    ordered.push({ item, depth: Math.min(depth, 4), parent });
+    for (const child of children.get(item.span_id) ?? []) visit(child, depth + 1, item);
+  }
+  for (const root of roots) visit(root, 0, null);
+  for (const item of items) visit(item, 0, null);
+  return ordered;
 }
 
 export function RequestHistory({ projects }: { projects: Project[] }) {
@@ -45,7 +169,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
     if (!capture || busy) return;
     if (
       capture.enabled &&
-      !window.confirm('Turn off capture and permanently remove all saved discovery payloads?')
+      !window.confirm('Turn off capture and permanently remove all saved AI payloads?')
     )
       return;
     setBusy(true);
@@ -74,6 +198,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
     provider: '',
     model: '',
     trace_id: '',
+    parent_trace_id: '',
     actor_id: '',
     lead_id: '',
     since: '',
@@ -95,6 +220,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
       }
       if (before) params.set('before', String(before));
       const data = await api<Page>('/admin/request-history?' + params);
+      setCapture(await api<{ enabled: boolean; dropped: number }>(captureUrl));
       setPage(data);
     } catch {
       setError('Could not load request history. Check the filters and try again.');
@@ -106,24 +232,31 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
     <section className="panel request-history" aria-labelledby="request-history-heading">
       <div className="section-title">
         <h2 id="request-history-heading">
-          <Activity size={19} />
+          <Activity size={19} aria-hidden="true" />
           Request history
         </h2>
       </div>
-      <p>Application requests and linked AI usage. Missing usage is shown as unknown.</p>
+      <p>
+        Application requests, background jobs and linked AI usage. Metadata is kept for 30 days up
+        to 50,000 requests, 50,000 project operations and 50,000 workspace operations. Missing usage
+        is shown as unknown.
+      </p>
       {capture && (
         <div className="request-usage">
-          <strong>Discovery prompt and response capture is {capture.enabled ? 'on' : 'off'}</strong>
+          <strong>Sanitized project AI capture is {capture.enabled ? 'on' : 'off'}</strong>
           <p>
-            When enabled, Managers can inspect encrypted, filtered searches and discovery AI
-            exchanges across projects for 24 hours. Up to 1,000 records, 24 KB each. Viewing details
-            is audited. Turning capture off clears the saved content.
+            When enabled, Managers can inspect encrypted payloads for all sanitized project AI
+            interactions for 24 hours, up to 1,000 records and 24 KB each. Capture stores discovery
+            prompts, safe AI templates and allowlisted response fields only, and unknown fields are
+            dropped. No raw authentication, private names, documents or contact data are kept. Use
+            only approved data. Viewing details is audited. Turning capture off clears saved
+            payloads.
           </p>
           {capture.dropped > 0 && (
             <Alert>{capture.dropped} operations or payloads could not be recorded or read.</Alert>
           )}
           <button type="button" className="secondary" disabled={busy} onClick={toggleCapture}>
-            {capture.enabled ? 'Turn off and clear capture' : 'Enable discovery capture'}
+            {capture.enabled ? 'Turn off and clear capture' : 'Enable AI capture'}
           </button>
         </div>
       )}
@@ -160,7 +293,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
             AI usage
             <select value={filters.ai_only} onChange={(e) => update('ai_only', e.target.value)}>
               <option value="">All requests</option>
-              <option value="1">With linked AI usage</option>
+              <option value="1">With AI operations or linked usage</option>
             </select>
           </label>
           {(['feature', 'provider', 'model'] as const).map((key) => (
@@ -180,6 +313,14 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
               value={filters.trace_id}
               pattern="[0-9a-f]{32}"
               onChange={(e) => update('trace_id', e.target.value)}
+            />
+          </label>
+          <label>
+            Parent trace ID
+            <input
+              value={filters.parent_trace_id}
+              pattern="[0-9a-f]{32}"
+              onChange={(e) => update('parent_trace_id', e.target.value)}
             />
           </label>
           <label>
@@ -228,43 +369,80 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
         <div aria-live="polite">
           {page.dropped > 0 && <Alert>{page.dropped} requests could not be recorded.</Alert>}
           {!page.items.length && <p>No matching requests.</p>}
-          {page.items.map((r) => (
-            <details key={r.id}>
-              <summary>
-                <b>
-                  {r.status} {r.method}
-                </b>{' '}
-                {r.route}{' '}
-                <small>
-                  {new Date(r.started_at).toLocaleString()} &middot; {r.duration_ms} ms &middot;{' '}
-                  {r.usage.length}
-                  {r.usage_truncated ? '+' : ''} linked AI calls
-                </small>
-              </summary>
-              <p>
-                Trace <code>{r.trace_id}</code> &middot; Account {r.actor_id ?? 'unknown'} &middot;
-                Project{' '}
-                {projects.find((p) => p.id === r.project_id)?.name ?? r.project_id ?? 'unknown'}{' '}
-                {r.lead_id && ' / Company ' + r.lead_id}
-              </p>
-              {r.project_id && <Operations project={r.project_id} trace={r.trace_id} />}
-              {r.usage_truncated && <p>Showing the first 100 usage entries.</p>}
-              {r.usage.map((u, i) => (
-                <div key={i} className="request-usage">
-                  <strong>
-                    {u.feature} &middot; {u.provider} / {u.model}
-                  </strong>
-                  <span>
-                    Input tokens {u.input_tokens ?? 'unknown'} &middot; Output tokens{' '}
-                    {u.output_tokens ?? 'unknown'} &middot; Cost{' '}
-                    {u.cost_micros === null
-                      ? 'unknown'
-                      : '$' + (u.cost_micros / 1e6).toFixed(6) + ' (' + u.cost_source + ')'}
+          {page.items.map((r) => {
+            const isJob = r.method === 'JOB';
+            const projectName =
+              r.project_id === null
+                ? 'Workspace'
+                : (projects.find((p) => p.id === r.project_id)?.name ?? String(r.project_id));
+            return (
+              <details key={r.id}>
+                <summary>
+                  <span className="rh-summary-main">
+                    <span
+                      className={
+                        'rh-method' +
+                        (isJob ? ' is-job' : '') +
+                        (r.status >= 400 ? ' is-error' : ' is-ok')
+                      }
+                    >
+                      {r.status} {r.method}
+                    </span>
+                    <span className="rh-route">{r.route}</span>
                   </span>
+                  <small>
+                    {formatTimestamp(r.started_at)} &middot; {r.duration_ms} ms &middot;{' '}
+                    {r.usage.length}
+                    {r.usage_truncated ? '+' : ''} linked usage records
+                    {r.parent_trace_id ? ' · Child trace' : ''}
+                  </small>
+                </summary>
+                <div className="rh-meta">
+                  <span>
+                    Trace <code>{r.trace_id}</code>
+                  </span>
+                  {r.span_id && (
+                    <span>
+                      Span <code>{r.span_id}</code>
+                    </span>
+                  )}
+                  {r.parent_trace_id && (
+                    <span>
+                      Parent trace <code>{r.parent_trace_id}</code>
+                    </span>
+                  )}
+                  <span>Account {r.actor_id ?? 'unknown'}</span>
+                  <span>Project {projectName}</span>
+                  {r.lead_id && <span>Company {r.lead_id}</span>}
                 </div>
-              ))}
-            </details>
-          ))}
+                <Operations
+                  project={r.project_id ?? 0}
+                  trace={r.trace_id}
+                  rootSpanId={r.span_id ?? null}
+                />
+                {(r.usage.length > 0 || r.usage_truncated) && (
+                  <div className="rh-ledger">
+                    <h3>Linked AI usage ledger</h3>
+                    {r.usage_truncated && <p>Showing the first 100 usage entries.</p>}
+                    {r.usage.map((u, i) => (
+                      <div key={i} className="request-usage">
+                        <strong>
+                          {u.feature}
+                          {u.run_id ? ' · Saved run ' + u.run_id : ''} &middot;{' '}
+                          {u.provider || 'unknown provider'} / {u.model || 'unknown model'}
+                        </strong>
+                        <span>
+                          Input tokens {formatCount(u.input_tokens)} &middot; Output tokens{' '}
+                          {formatCount(u.output_tokens)} &middot; Cost{' '}
+                          {formatCost(u.cost_micros, u.cost_source)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </details>
+            );
+          })}
           {page.next_before && (
             <button
               type="button"
@@ -281,21 +459,17 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
   );
 }
 
-type OperationRow = {
-  span_id: string;
-  operation: string;
-  model: string;
-  provider: string;
-  ok: number;
-  duration_ms: number;
-  status: number | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  units: number | null;
-  payload?: { system?: string; input?: unknown; result?: unknown };
-};
-function Operations({ project, trace }: { project: number; trace: string }) {
-  const [data, setData] = useState<{ items: OperationRow[]; truncated: boolean }>();
+function Operations({
+  project,
+  trace,
+  rootSpanId,
+}: {
+  project: number;
+  trace: string;
+  rootSpanId: string | null;
+}) {
+  const panelId = useId();
+  const [data, setData] = useState<OperationsData>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   async function inspect() {
@@ -303,7 +477,7 @@ function Operations({ project, trace }: { project: number; trace: string }) {
     setFailed(false);
     try {
       setData(
-        await api<{ items: OperationRow[]; truncated: boolean }>(
+        await api<OperationsData>(
           '/admin/request-history/' + project + '/' + trace + '/operations',
         ),
       );
@@ -313,12 +487,15 @@ function Operations({ project, trace }: { project: number; trace: string }) {
       setLoading(false);
     }
   }
+  const ordered = data ? orderOperations(data.items) : [];
   return (
-    <div>
+    <div className="rh-operations">
       <button
         type="button"
         className="secondary"
         disabled={loading}
+        aria-expanded={Boolean(data)}
+        aria-controls={panelId}
         onClick={() => {
           if (data) setData(undefined);
           else void inspect();
@@ -328,47 +505,195 @@ function Operations({ project, trace }: { project: number; trace: string }) {
       </button>
       {failed && <Alert>Request details unavailable.</Alert>}
       {data && (
-        <>
-          <p>
-            Operations are shown in start order. HTTP attempts can belong to an AI call. Only the
-            linked usage entries below contribute to recorded costs.
+        <div id={panelId} className="rh-operations-panel">
+          {data.totals && (
+            <div className="rh-totals-card" aria-label="Operation totals">
+              <h3>Operation totals</h3>
+              <p>
+                Totals include incomplete and failed attempts and stay separate from the linked AI
+                usage ledger below so costs are not double counted. Cost estimates use USD from
+                configured prices and show unknown when usage or price data is incomplete.
+              </p>
+              <dl className="rh-totals">
+                <div>
+                  <dt>Calls</dt>
+                  <dd>{formatCount(data.totals.calls)}</dd>
+                </div>
+                <div>
+                  <dt>Input tokens</dt>
+                  <dd>{formatCount(data.totals.input_tokens)}</dd>
+                </div>
+                <div>
+                  <dt>Output tokens</dt>
+                  <dd>{formatCount(data.totals.output_tokens)}</dd>
+                </div>
+                <div>
+                  <dt>Estimated cost</dt>
+                  <dd>
+                    {data.totals.cost_micros === null
+                      ? 'unknown'
+                      : formatUsd(data.totals.cost_micros) + ' (' + ESTIMATE_SOURCE + ')'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Search units</dt>
+                  <dd>{formatCount(data.totals.units)}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+          <p className="rh-ops-note">
+            Operations are grouped by parent span in start order. HTTP attempts can belong to an AI
+            call. Operation estimates are not added to the linked AI usage ledger below.
           </p>
           {!data.items.length && <p>No recorded operations.</p>}
           {data.truncated && <p>Showing the first 200 operations.</p>}
-          {data.items.map((item) => (
-            <div className="request-usage" key={item.span_id}>
-              <strong>
-                {item.operation} {item.provider} {item.model} &middot;{' '}
-                {item.ok ? 'Completed' : 'Failed'} {item.status} &middot; {item.duration_ms} ms
-              </strong>
-              {item.input_tokens !== null && (
-                <p>
-                  Input tokens {item.input_tokens} &middot; Output tokens{' '}
-                  {item.output_tokens ?? 'unknown'}
-                </p>
-              )}
-              {item.units !== null && <p>Search credits {item.units}</p>}
-              {item.payload && (
-                <>
-                  <small>
-                    Filtered content. Private fields, page text and training rules are omitted. The
-                    discovery preview shows the decisions after validation.
-                  </small>
-                  {item.payload.system && (
-                    <>
-                      <h4>System prompt</h4>
-                      <pre>{item.payload.system}</pre>
-                    </>
+          <div className="rh-op-list">
+            {ordered.map(({ item, depth, parent }) => {
+              const target = [item.provider, item.model].filter(Boolean).join(' / ');
+              const hasUsage =
+                item.input_tokens !== null ||
+                item.output_tokens !== null ||
+                item.cached_tokens !== null ||
+                item.reasoning_tokens !== null ||
+                item.cost_micros !== null;
+              const systemText = item.payload?.system ?? '';
+              const inputText =
+                item.payload && item.payload.input !== undefined
+                  ? formatPayload(item.payload.input)
+                  : null;
+              const resultText =
+                item.payload && item.payload.result !== undefined
+                  ? formatPayload(item.payload.result)
+                  : null;
+              const combinedPayload = [systemText, inputText ?? '', resultText ?? ''].join('\n');
+              const hasRedaction = combinedPayload.includes('[redacted]');
+              const hasTruncation = combinedPayload.includes('[truncated]');
+              return (
+                <article
+                  key={item.span_id}
+                  className={'request-usage rh-op-card ' + (item.ok ? 'is-ok' : 'is-failed')}
+                  data-child={depth > 0 ? 'true' : undefined}
+                  style={depth > 0 ? ({ '--rh-depth': String(depth) } as CSSProperties) : undefined}
+                >
+                  <div className="rh-op-header">
+                    <strong>
+                      {item.operation}
+                      {target ? ' · ' + target : ''}
+                    </strong>
+                    <div className="rh-tags">
+                      <span className={'rh-tag ' + (item.ok ? 'is-ok' : 'is-bad')}>
+                        {item.ok ? 'Completed' : 'Failed'}
+                      </span>
+                      {item.status !== null && <span className="rh-tag">HTTP {item.status}</span>}
+                      {item.error_code && (
+                        <span className="rh-tag is-bad">Error {item.error_code}</span>
+                      )}
+                      {typeof item.attempt === 'number' && (
+                        <span className="rh-tag">Attempt {item.attempt}</span>
+                      )}
+                      {item.feature && <span className="rh-tag">{item.feature}</span>}
+                      <span className="rh-tag">{item.duration_ms} ms</span>
+                    </div>
+                  </div>
+                  <div className="rh-op-meta">
+                    <span title={item.started_at}>Started {formatTimestamp(item.started_at)}</span>
+                    <span>
+                      Span <code>{item.span_id}</code>
+                    </span>
+                    {item.parent_span_id && (
+                      <span>
+                        {parent
+                          ? 'Child of ' + parent.operation + ' '
+                          : rootSpanId && item.parent_span_id === rootSpanId
+                            ? 'Parent request '
+                            : 'Parent span '}
+                        <code>{item.parent_span_id}</code>
+                      </span>
+                    )}
+                    {item.destination && (
+                      <span>
+                        Destination <code>{item.destination}</code>
+                      </span>
+                    )}
+                  </div>
+                  {(hasUsage || item.units !== null || (!item.ok && item.model)) && (
+                    <div className="rh-op-usage">
+                      {hasUsage && (
+                        <>
+                          <span>Input tokens {formatCount(item.input_tokens)}</span>
+                          <span>Output tokens {formatCount(item.output_tokens)}</span>
+                          {item.cached_tokens !== null && (
+                            <span>Cached tokens {formatCount(item.cached_tokens)}</span>
+                          )}
+                          {item.reasoning_tokens !== null && (
+                            <span>Reasoning tokens {formatCount(item.reasoning_tokens)}</span>
+                          )}
+                          <span>
+                            Estimated cost{' '}
+                            {item.cost_micros === null
+                              ? 'unknown'
+                              : formatUsd(item.cost_micros) + ' (' + ESTIMATE_SOURCE + ')'}
+                          </span>
+                        </>
+                      )}
+                      {!hasUsage && !item.ok && item.model && <span>Usage unknown</span>}
+                      {item.units !== null && (
+                        <span>
+                          {item.provider === 'google_places' ? 'Places pages' : 'Search credits'}{' '}
+                          {formatCount(item.units)}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  <h4>Request</h4>
-                  <pre>{JSON.stringify(item.payload.input, null, 2)}</pre>
-                  <h4>Response</h4>
-                  <pre>{JSON.stringify(item.payload.result, null, 2)}</pre>
-                </>
-              )}
-            </div>
-          ))}
-        </>
+                  {item.payload && (
+                    <div className="rh-payload">
+                      <div className="rh-payload-note">
+                        <small>
+                          Sanitized payload showing discovery prompts, safe AI templates and
+                          allowlisted response fields only. Unknown fields are dropped. No raw
+                          authentication, private names, documents or contact data are included.
+                        </small>
+                        {(hasRedaction || hasTruncation) && (
+                          <div className="rh-tags">
+                            {hasRedaction && (
+                              <span className="rh-tag is-warn">Redacted fields present</span>
+                            )}
+                            {hasTruncation && <span className="rh-tag">Long text truncated</span>}
+                          </div>
+                        )}
+                      </div>
+                      {systemText && (
+                        <div className="rh-payload-panel">
+                          <h4>System prompt</h4>
+                          <pre tabIndex={0}>{renderSanitizedText(systemText)}</pre>
+                        </div>
+                      )}
+                      <div className="rh-payload-grid">
+                        <div className="rh-payload-panel">
+                          <h4>Request</h4>
+                          {inputText === null ? (
+                            <p className="rh-empty-panel">No request payload recorded.</p>
+                          ) : (
+                            <pre tabIndex={0}>{renderSanitizedText(inputText)}</pre>
+                          )}
+                        </div>
+                        <div className="rh-payload-panel">
+                          <h4>Response</h4>
+                          {resultText === null ? (
+                            <p className="rh-empty-panel">No response payload recorded.</p>
+                          ) : (
+                            <pre tabIndex={0}>{renderSanitizedText(resultText)}</pre>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { parseLimits, installLimits } from './limits';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,6 +39,7 @@ import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
 import { installAiUsageSchema } from './ai-usage-schema';
 import { installWorkspaceProfileSchema } from './workspace-profile-schema';
+import { installExportSchema } from './export-schema';
 import { installAiCostSchema } from './ai-cost';
 import { installSignalsSchema } from './signals-schema';
 import { installSiteHealthSchema } from './site-health-schema';
@@ -80,6 +82,8 @@ export function websiteKey(website: string) {
 export type DB = Database.Database;
 export type Secrets = ReturnType<typeof secretStore>;
 export function openDatabase(dataDir: string, legacyPath?: string) {
+  const limits = parseLimits(process.env.INNOVISTA_LIMITS);
+  if (limits) legacyPath = undefined; // A new customer must never adopt the operator's legacy database.
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secrets = secretStore(dataDir);
   const db = new Database(path.join(dataDir, 'innovista.db'));
@@ -87,6 +91,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     db.pragma('busy_timeout = 5000');
+    installLimits(db, limits);
     db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -228,6 +233,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installAiUsageSchema(db);
   installAiCostSchema(db);
   installWorkspaceProfileSchema(db);
+  installExportSchema(db);
   installSignalsSchema(db);
   installSiteHealthSchema(db);
   installExtensionUsageSchema(db);

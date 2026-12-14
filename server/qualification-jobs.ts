@@ -1,3 +1,4 @@
+import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
@@ -46,6 +47,7 @@ type QualifyLead = (
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
+  parent_trace_id?:string|null;
   id: number;
   project_id: number;
   status: QualificationJobStatus;
@@ -294,6 +296,7 @@ export function createQualificationJobs(deps: {
             at,
           ).lastInsertRowid,
       );
+      db.prepare('UPDATE qualification_jobs SET parent_trace_id=? WHERE project_id=? AND id=?').run(currentTraceId(),project.id,jobId);
       const insert = db.prepare(
         "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')",
       );
@@ -514,7 +517,7 @@ export function createQualificationJobs(deps: {
     try {
       // Read again for every lead: the project row carries the revision qualifyLead checks.
       const project = deps.getProject(db, job.project_id);
-      const { result } = await deps.qualifyLead(project, lead.id, job.created_by);
+      const { result } = await tracedJob(db,{project:job.project_id,lead:lead.id,name:'qualification',parent:job.parent_trace_id??null},()=>deps.qualifyLead(project, lead.id, job.created_by));
       settle(job, item.id, 'DONE', { decision: result.decision });
     } catch (error) {
       const current = jobById(job.id);

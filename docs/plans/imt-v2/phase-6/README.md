@@ -18,9 +18,13 @@ plan §8): **one install per customer**, no shared multi-company workspace.
 - **6.1 Workspace.** Settings > Workspace covers identity, logo, stage labels, email footer, targets and lists. The registry validates 29 keys. Advanced controls remain with their feature. Viewer time zones still take precedence.
 - **6.2 Onboarding.** Open setup guide in Settings to resume the five-step checklist. Only Managers can change setup. Training publication is always explicit.
 - **6.7 Cost planner.** Settings > AI cost planner simulates six scenarios. The defaults represent 550 leads and 2,750 candidates per month. Simulations neither change provider settings nor call a provider.
-- **6.8 In progress.** Settings > Request history lists authenticated API metadata. Filter by project, company, account, time range, outcome, trace ID, usage feature, model or provider. The first 100 linked project usage records are shown per request. Inspect operations shows up to 200 operations, including shared HTTP client calls, discovery searches and AI generation. HTTP attempts and higher-level operations overlap. Use the usage ledger for costs.
-- Discovery content capture defaults to off. Enabling it stores filtered discovery requests, provider responses and preview decisions separately as encrypted records for up to 24 hours, limited to 1,000 records of 24 KB each before encryption. Inspection is audited. Turning it off clears stored payloads. It excludes page text, raw documents, contacts, headers and training criteria. Free text can still contain identifying information. Use only approved data.
-- Request history excludes its own endpoints and read-only DNA views. The queues hold up to 256 pending records each. Drop counters reset on restart. Background jobs, independent SDK retries, other AI payloads, complete provider coverage, automatic metadata retention and external export remain open.
+- **6.3 Customer installation.** The local candidate adds a first Manager link, separate install configuration, customer limits and usage counters. Managed AI limits use reported token counts. A final request may exceed its remaining allowance.
+- **6.4 Operations.** The customer CLI includes lifecycle, audit and status commands. Three isolated script checks passed. Real installation, rollback and removal still require a separate disposable host.
+- **6.5 Export.** Manager downloads are available for 24 hours. The customer ZIP excludes credential columns and diagnostic payloads. Treat files and free text as private. Suppressions are local to each installation.
+- **6.6 Guides.** See the [team guide](../../../guides/phase-6/user-guide.md) and [acceptance cases](../../../guides/phase-6/test-guide.md). Run node scripts/check-phase-six-guides.mjs to check coverage. The team walkthrough is pending.
+- **6.8 Operations and inspection.** The local update links jobs, failed requests and saved qualification usage to Manager history. See [capture limits and trace coverage](task-08-opentelemetry.md). Content capture is opt-in. Upgrading resets older discovery-only consent. No external collector is configured.
+
+Sandbox build 29 predates the local additions. Verify the new code on a separate candidate before making any release decision. The isolated sandbox exercise recorded two failed checks without project attribution. The candidate records matched route IDs earlier and links saved-run usage separately. Existing unlinked rows are unchanged.
 
 ## Tasks, in build order
 
@@ -79,6 +83,9 @@ plan §8): **one install per customer**, no shared multi-company workspace.
   from inside the app; a customer's own settings can only tighten them.
 - A customer install never seeds, shares or reads another company's data, keys, sign-up domains,
   suppressions or sender domains.
+- Workspace exports use explicit columns, exclude stored credentials, password hashes, sessions and
+  access tokens, and protect every CSV cell from spreadsheet formulas. Treat message text and files
+  as private customer data.
 - The platform tools never read leads. The only way company data leaves an install is the customer's
   own export, or a logged export run for a written request.
 - Deleting an install is a platform action: suspended first, a final encrypted export kept for a

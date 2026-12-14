@@ -4,6 +4,8 @@ import { stageLabels, stages } from '../shared/stages';
 import type { WorkspaceProfile, WorkspaceSetting } from '../shared/workspace-profile';
 import { api, json } from './api';
 import { Alert } from './ui';
+import { YourPlan } from './YourPlan';
+import { YourData } from './YourData';
 import './WorkspaceSettings.css';
 
 export function WorkspaceSettings({
@@ -14,20 +16,22 @@ export function WorkspaceSettings({
   readOnly: boolean;
 }) {
   const [profile, setProfile] = useState<WorkspaceProfile>();
+  const [showPlan, setShowPlan] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSetting[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [logoVersion, setLogoVersion] = useState(0);
-  const [tab, setTab] = useState<'Identity' | 'Pipeline' | 'Targets' | 'Lists'>('Identity');
+  const [tab, setTab] = useState<'Identity' | 'Pipeline' | 'Targets' | 'Lists' | 'Your data'>('Identity');
   useEffect(() => {
     let ignore = false;
     Promise.all([
-      api<WorkspaceProfile>('/workspace'),
+      api<WorkspaceProfile & { has_plan?:boolean }>('/workspace'),
       api<WorkspaceSetting[]>('/workspace/settings'),
     ])
       .then(([p, s]) => {
         if (!ignore) {
           setProfile(p);
+          setShowPlan(p.has_plan === true);
           setSettings(s);
         }
       })
@@ -117,8 +121,9 @@ export function WorkspaceSettings({
           Workspace
         </h2>
       </div>
+      {showPlan && <YourPlan />}
       <div className="workspace-choices">
-        {(['Identity', 'Pipeline', 'Targets', 'Lists'] as const).map((name) => (
+        {(['Identity', 'Pipeline', 'Targets', 'Lists', 'Your data'] as const).map((name) => (
           <button
             key={name}
             type="button"
@@ -132,7 +137,8 @@ export function WorkspaceSettings({
         ))}
       </div>
       {error && <Alert>{error}</Alert>}
-      {profile && (
+      {tab === 'Your data' && <YourData notify={notify} readOnly={readOnly} />}
+      {profile && tab !== 'Your data' && (
         <form key={tab} onSubmit={save}>
           <fieldset disabled={busy || readOnly} className="workspace-fields">
             {tab === 'Identity' && (

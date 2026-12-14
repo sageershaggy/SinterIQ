@@ -1,0 +1,476 @@
+#!/bin/sh
+# Install this directory as root. Real operations use fixed host paths.
+set -eu
+umask 077
+export LC_ALL=C
+here=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+die() { echo "$*" >&2; exit 1; }
+wrong_state() { echo "$*" >&2; exit 2; }
+utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+valid_slug() {
+  case "$1" in *[!a-z0-9-]*|'') die "Invalid slug";; esac
+  printf '%s\n' "$1" | grep -Eq '^[a-z][a-z0-9-]{2,30}$' || die "Invalid slug"
+}
+valid_domain() {
+  case "$1" in
+    *[!a-z0-9.-]*|innovista.com|*.innovista.com|zengineering.in|*.zengineering.in|zengineeringapp.com|*.zengineeringapp.com)
+      die "Invalid or reserved domain";;
+  esac
+  [ "${#1}" -le 253 ] && printf '%s\n' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$' ||
+    die "Invalid domain"
+}
+valid_image() {
+  case "$1" in *[!a-zA-Z0-9._:/-]*) die "Invalid image";; esac
+  printf '%s\n' "$1" | grep -Eq '^([a-z0-9][a-z0-9./_-]*:)?app-[a-f0-9]{7,40}$' ||
+    die "Supply registry/repository:app-<commit> or app-<commit> with IMT_IMAGE_REPO"
+}
+resolve_image() {
+  valid_image "$1"
+  case "$1" in
+    *:*) image=$1;;
+    *) image="${IMT_IMAGE_REPO:-}:$1"
+       if [ "$dry" = 1 ] && [ -z "${IMT_IMAGE_REPO:-}" ]; then image="imt:$1"; fi
+       valid_image "$image";;
+  esac
+}
+single_line() {
+  if printf '%s' "$1" | grep -q '[[:cntrl:]]'; then die "Control characters not permitted"; fi
+  case "$1" in *'
+'*) die "Single-line values only";; esac
+}
+dry=0 yes=0 own=0 confirmed=0
+cmd= slug= tag= domain= request= reason= confirm= limits_file= mem=512m days=30 signup=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1;;
+    --yes) yes=1;;
+    --use-our-ai-key) own=1;;
+    --customer-has-export) confirmed=1;;
+    --domain|--image|--request|--reason|--confirm|--limits-file|--mem|--retain-days|--signup-domains)
+      [ "$#" -gt 1 ] || die "$1 requires a value"
+      single_line "$2"
+      case "$2" in --*|'') die "Missing option value";; esac
+      case "$1" in
+        --domain) domain=$2;; --image) tag=$2;; --request) request=$2;; --reason) reason=$2;;
+        --confirm) confirm=$2;; --limits-file) limits_file=$2;; --mem) mem=$2;;
+        --retain-days) days=$2;; --signup-domains) signup=$2;;
+      esac
+      shift;;
+    -*) die "Unknown option";;
+    *) if [ -z "$cmd" ]; then cmd=$1
+       elif [ -z "$slug" ]; then slug=$1
+       elif [ "$cmd" = upgrade ] && [ -z "$tag" ]; then tag=$1
+       else die "Unexpected argument"; fi;;
+  esac
+  shift
+done
+case "$cmd" in
+  list) [ -z "$slug" ] || die "Unexpected slug";;
+  create|status|upgrade|suspend|resume|export|delete) valid_slug "$slug";;
+  *) die "Usage: imt-customer create|list|status|upgrade|suspend|resume|export|delete [slug] [options]";;
+esac
+root=/srv/imt-platform
+if [ "$dry" = 1 ]; then
+  root=${IMT_DRY_ROOT:-$root}
+else
+  [ "$(id -u)" = 0 ] || die "Only root can operate customer installs."
+  [ -d "$root/customers" ] && [ "$(stat -c %u:%a "$root")" = 0:700 ] || die "Check host prerequisites."
+  exec 8>"$root/lock"
+  flock -n 8 || die "Another platform action is in progress."
+  command -v jq >/dev/null || die "Install jq."
+  # Use the same local daemon for compose, health, cleanup and inspection.
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  docker info >/dev/null || die "Local Docker unavailable."
+fi
+customers="$root/customers"
+paths() {
+  valid_slug "$slug"
+  name="imt-$slug"
+  dir="$customers/$slug"
+  meta="$dir/instance.json"
+  backups="$root/backups/$slug"
+  vhost="/etc/nginx/http.d/$name.conf"
+}
+field() {
+  if [ "$dry" = 1 ] && ! command -v jq >/dev/null; then
+    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\{0,1\}\([a-zA-Z0-9._:/-]*\).*/\1/p' "$meta"
+  else jq -er ".$1" "$meta"; fi
+}
+load_install() {
+  paths
+  [ -f "$meta" ] || wrong_state "Unknown customer"
+  state=$(field state)
+  domain=$(field domain)
+  port=$(field port)
+  image=$(field image_tag)
+  valid_domain "$domain"
+  printf '%s\n' "$port" | grep -Eq '^82[0-9]{2}$' || die "Invalid port"
+  valid_image "$image"
+  if [ "$dry" != 1 ] && [ "$state" != deleted ]; then
+    [ "$(field slug)" = "$slug" ] && [ "$(stat -c %u:%a "$dir/env")" = 0:600 ] || die "Check customer configuration."
+    grep -Fxq "INSTANCE=$name" "$dir/env" && grep -Fxq "SLUG=$slug" "$dir/env" &&
+      grep -Fxq "APP_PORT=$port" "$dir/env" && grep -Fxq "IMAGE=$image" "$dir/env" || die "Inconsistent instance."
+  fi
+}
+allocate_port() {
+  used=${IMT_DRY_PORTS:-}
+  if [ "$dry" != 1 ]; then
+    ports=$(docker ps --format '{{.Ports}}')
+    listeners=$(ss -ltn)
+    used=$(printf '%s\n' "$ports" "$listeners" | awk '{
+      while (match($0, /:82[0-9][0-9]($|->|[[:space:]])/)) {
+        print substr($0,RSTART+1,4); $0=substr($0,RSTART+5)
+      }
+    }')
+  fi
+  # A suspended install owns its port too.
+  for meta in "$customers"/*/instance.json; do
+    [ -f "$meta" ] || continue
+    s=$(field state)
+    [ "$s" != deleted ] || continue
+    reserved=$(field port)
+    d=$(field domain)
+    [ "$domain" != "$d" ] || die "Domain already allocated."
+    used="$used $reserved"
+  done
+  p=8200
+  while [ "$p" -lt 8300 ]; do
+    if ! printf '%s\n' "$used" | tr ' ' '\n' | grep -Fxq "$p"; then echo "$p"; return; fi
+    p=$((p+1))
+  done
+  die "No free port in 8200-8299"
+}
+
+if [ "$cmd" = create ]; then
+  paths
+  valid_domain "$domain"
+  resolve_image "$tag"
+  printf '%s\n' "$mem" | grep -Eq '^[1-9][0-9]{0,5}[mg]$' || die "Invalid memory limit"
+  case "$signup" in *[!a-z0-9.,-]*) die "Invalid signup domains";; esac
+  [ ! -e "$dir" ] && [ ! -L "$dir" ] || wrong_state "Customer already exists."
+  port=$(allocate_port)
+  limits='{"features":{"extension":false},"blocked_sender_domains":["innovista.com","zengineering.in","zengineeringapp.com"]}'
+  if [ -n "$limits_file" ]; then
+    limits=$(jq -ec 'if type=="object" then .features.extension=false |
+      .blocked_sender_domains=((.blocked_sender_domains//[])+["innovista.com","zengineering.in","zengineeringapp.com"]|unique)
+      else error("Invalid limits file") end' "$limits_file")
+    case "$limits" in *[!a-zA-Z0-9,:.\{\}\"\[\]_-]*) die "Unsupported limits syntax";; esac
+  fi
+  if [ "$own" = 1 ]; then
+    printf '%s\n' "$limits" | jq -e '.ai_tokens_month > 0 and (.ai_tokens_month|type=="number")' >/dev/null ||
+      die "A managed AI key requires a token allowance."
+  fi
+elif [ "$cmd" != list ]; then
+  load_install
+  case "$cmd:$state" in
+    status:*|upgrade:active|suspend:active|resume:suspended|export:active|delete:suspended) ;;
+    *) wrong_state "Cannot $cmd when state is $state";;
+  esac
+fi
+case "$cmd" in
+  upgrade) previous=$image; resolve_image "$tag";;
+  suspend|export) printf '%s\n' "$reason" | grep -q '[^[:space:]]' || die "Supply --reason";;
+esac
+case "$cmd" in
+  export|delete) printf '%s\n' "$request" | grep -q '[^[:space:]]' || die "Supply --request";;
+esac
+if [ "$cmd" = delete ]; then
+  [ "$confirm" = "$slug" ] || die "Supply --confirm matching the slug."
+  printf '%s\n' "$days" | grep -Eq '^(0|[1-9][0-9]{0,3})$' || die "Invalid retention."
+  if [ "$days" = 0 ] && [ "$confirmed" != 1 ]; then die "Confirm the customer has their export with --customer-has-export."; fi
+fi
+render_env() {
+  # No passwords or keys in command-line arguments or temporary templates.
+  while IFS= read -r line; do
+    case "$line" in
+      INSTANCE=*) echo "INSTANCE=$name";;
+      SLUG=*) echo "SLUG=$slug";;
+      IMAGE=*) echo "IMAGE=$image";;
+      APP_PORT=*) echo "APP_PORT=$port";;
+      MEM_LIMIT=*) echo "MEM_LIMIT=$mem";;
+      CPUS=*) echo "CPUS=1.0";;
+      INNOVISTA_ORIGIN=*) echo "INNOVISTA_ORIGIN=https://$domain";;
+      INNOVISTA_ENCRYPTION_KEY=*) printf 'INNOVISTA_ENCRYPTION_KEY=%s\n' "$key";;
+      INNOVISTA_SETUP_TOKEN=*) printf 'INNOVISTA_SETUP_TOKEN=%s\n' "$setup";;
+      INNOVISTA_LIMITS=*) printf "INNOVISTA_LIMITS='%s'\n" "$limits";;
+      INNOVISTA_SIGNUP_DOMAINS=*) echo "INNOVISTA_SIGNUP_DOMAINS=$signup";;
+      GEMINI_API_KEY=*) printf 'GEMINI_API_KEY=%s\n' "$gemini";;
+      *@*@*) die "Unresolved template value.";;
+      *) printf '%s\n' "$line";;
+    esac
+  done <"$here/env.customer.tpl"
+}
+render_vhost() {
+  sed -e "s/@DOMAIN@/$domain/g" -e "s/@PORT@/$port/g" -e "s/@CUSTOMER_NAME@/$slug/g" \
+    -e "s/@SUPPORT_EMAIL@/support@innovista.com/g" "$here/nginx-$1.conf.tpl"
+}
+compose() {
+  env -i PATH="$PATH" HOME=/root DOCKER_HOST="$DOCKER_HOST" docker compose -p "$name" -f "$here/docker-compose.customer.yml" --env-file "$dir/env" "$@"
+}
+reload() { nginx -t && nginx -s reload; }
+switch_vhost() {
+  render_vhost "$1" >"$vhost.tmp" || return 1
+  if grep -Eq '@[A-Z_]+@' "$vhost.tmp"; then return 1; fi
+  mv "$vhost.tmp" "$vhost" && reload
+}
+health() {
+  expected=${image##*app-}
+  response=$(curl -fsS --resolve "$domain:443:127.0.0.1" --max-time 6 "https://$domain/api/health") || return 1
+  printf '%s\n' "$response" | jq -e --arg sha "$expected" \
+    '.ok==true and .database=="connected" and (.build.sha|startsWith($sha))' >/dev/null
+}
+poll_health() {
+  n=0
+  while [ "$n" -lt 20 ]; do
+    if health; then return 0; fi
+    sleep 3; n=$((n+1))
+  done
+  return 1
+}
+status_row() {
+  printf '%s %s %s %s %s ' "$slug" "$domain" "$state" "$port" "$image"
+  if [ "$dry" = 1 ]; then echo 'check health and platform-summary.ts'; return; fi
+  if [ "$state" != active ]; then echo 'offline'; return; fi
+  if health; then printf 'healthy '; else printf 'unhealthy '; fi
+  docker exec "$name-app" node --import tsx scripts/platform-summary.ts || echo 'summary unavailable'
+}
+if [ "$cmd" = list ]; then
+  for entry in "$customers"/*/instance.json; do
+    [ -f "$entry" ] || continue
+    slug=$(basename "$(dirname "$entry")")
+    load_install
+    status_row
+  done
+  exit 0
+fi
+if [ "$cmd" = status ]; then
+  status_row
+  if [ "$dry" != 1 ]; then
+    if [ "$state" != deleted ]; then
+      docker inspect --format '{{.State.Status}} since {{.State.StartedAt}}' "$name-app"
+      if [ "$state" = active ]; then docker stats --no-stream "$name-app"; fi
+      mount=$(docker volume inspect -f '{{.Mountpoint}}' "${name}_data")
+      du -sh "$mount"
+    fi
+    awk -v s="$slug" '$4==s' "$root/audit.log" | tail -5
+  fi
+  exit 0
+fi
+echo "Will $cmd $slug ($domain)."
+if [ "$dry" = 1 ]; then
+  case "$cmd" in
+    create)
+      key='<masked-64-hex>'; setup='<masked-48-hex>'; gemini='<masked>'
+      render_env
+      render_vhost customer
+      echo "docker compose -p $name --env-file $dir/env up -d"
+      echo "nginx -t, reload, certbot and verify database + build SHA. On failure roll back this install only.";;
+    suspend) echo "docker stop $name-app, swap vhost to suspended 503, nginx -t and reload";;
+    resume) echo "docker start $name-app, restore vhost, reload and verify health";;
+    upgrade) echo "backup.ts before compose up -d $image, verify health, rollback to $previous on failure";;
+    export) echo "scripts/export-all.ts --stdout to private ZIP, sha256sum";;
+    delete) echo "Final export + backup and key, encrypt, verify, remove container, network, volume, vhost, env, backups and exports, verify removal. Retain $days days.";;
+  esac
+  echo "Append audit.log"
+  exit 0
+fi
+if [ "$yes" != 1 ]; then
+  printf 'Type the slug to continue: '
+  IFS= read -r typed
+  [ "$typed" = "$slug" ] || die "Aborted"
+fi
+actor="${SUDO_USER:-$(whoami)}@$(hostname)"
+single_line "$actor"
+exec 9>>"$root/audit.log"
+chmod 600 "$root/audit.log"
+audit() { printf '%s %s %s %s %s\n' "$(utc)" "$actor" "$cmd" "$slug" "$1" >&9; }
+save_state() {
+  jq --arg state "$1" --arg image "$image" --arg reason "$reason" --arg now "$(utc)" \
+    '.state=$state | .image_tag=$image | .suspended_at=(if $state=="suspended" then $now else null end) |
+     .suspended_reason=(if $state=="suspended" then $reason else null end)' "$meta" >"$meta.tmp"
+  mv "$meta.tmp" "$meta"
+}
+temp=
+clean_temp() {
+  case "$temp" in "$root/final/.staging."*) rm -rf "$temp";; "$root/exports/$slug/.zip."*) rm -f "$temp";; esac
+}
+rollback=
+finish() {
+  rc=$?
+  trap - EXIT HUP INT TERM
+  set +e
+  case "$rollback" in
+    create)
+      compose down --volumes
+      rm -f "$vhost" "$vhost.tmp"
+      reload
+      save_state failed;;
+    upgrade)
+      mv "$dir/previous" "$dir/env"
+      image=$previous
+      compose up -d
+      poll_health || echo 'Rollback health failed. Inspect immediately.' >&2;;
+    resume)
+      docker stop "$name-app"
+      switch_vhost suspended;;
+    suspend)
+      docker start "$name-app"
+      switch_vhost customer;;
+  esac
+  clean_temp
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+# Sourced by imt-customer after slug, mode, root and state validation.
+# A stopped customer must stay stopped. One-shot containers use no service ports
+# and run the export or backup directly, never server.ts and its mail jobs.
+offline() {
+  compose run --rm --no-deps -T app node --import tsx "$@"
+}
+
+final_archive() {
+  [ -s "$root/final.pass" ] && [ "$(stat -c %u:%a "$root/final.pass")" = 0:600 ] ||
+    die "Provide root-only final.pass before deletion."
+  [ "$(docker inspect -f '{{.State.Running}}' "$name-app")" = false ] || die "Stop the install first."
+  mkdir -p "$root/final"
+  temp=$(mktemp -d "$root/final/.staging.XXXXXXXX")
+  archive="$root/final/$slug-$stamp.tar.enc"
+  [ ! -e "$archive" ] || die "Archive already exists."
+  # Copy a consistent live-database snapshot and its specific key only.
+  # The archive excludes the setup token and platform provider credentials.
+  offline scripts/backup.ts /app/backups --keep=7 >"$temp/backup.log"
+  snap=$(sed -n 's|^Wrote /app/backups/||p' "$temp/backup.log")
+  single_line "$snap"
+  printf '%s\n' "$snap" | grep -Eq '^innovista-backup-[0-9]{8}T[0-9]{6}Z$' || die "Snapshot failed."
+  cp "$backups/$snap/innovista.db" "$temp/innovista.db"
+  sed -n 's/^INNOVISTA_ENCRYPTION_KEY=//p' "$dir/env" >"$temp/.innovista-encryption-key"
+  grep -Eq '^[0-9a-f]{64}$' "$temp/.innovista-encryption-key" || die "Missing encryption key."
+  offline scripts/export-all.ts --stdout >"$temp/export.zip"
+  [ -s "$temp/export.zip" ] || die "Missing export."
+  tar -cf "$temp/archive.tar" -C "$temp" innovista.db .innovista-encryption-key export.zip
+  openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass "file:$root/final.pass" \
+    -in "$temp/archive.tar" -out "$temp/sealed"
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$root/final.pass" \
+    -in "$temp/sealed" -out "$temp/verify"
+  cmp "$temp/archive.tar" "$temp/verify" || die "Archive verification failed."
+  digest=$(sha256sum "$temp/sealed" | cut -d' ' -f1)
+  [ "${#digest}" -eq 64 ] || die "Checksum failed."
+  mv "$temp/sealed" "$archive"
+  expires=$(( $(date +%s) + days * 86400 ))
+  printf '%s\n' "$expires" >"$archive.expires"
+  clean_temp
+}
+
+delete_install() {
+  final_archive
+  # Keep the suspension page until the application resources are gone.
+  audit "delete request=$request retain_days=$days sha256=$digest"
+  compose down --volumes
+  rm -f "$vhost"
+  reload
+  rm -rf "$backups" "$root/exports/$slug"
+  rm -f "$dir/env"
+  save_state deleted
+  docker ps -a --format '{{.Names}}' >"$root/.containers"
+  docker volume ls --format '{{.Name}}' >"$root/.volumes"
+  docker network ls --format '{{.Name}}' >"$root/.networks"
+  failed=0
+  for file in "$root/.containers" "$root/.volumes" "$root/.networks"; do
+    if grep -Ex "$name(-app|_data|_net)?" "$file"; then failed=1; fi
+    rm -f "$file"
+  done
+  for file in "$vhost" "$backups" "$root/exports/$slug" "$dir"/* "$dir"/.[!.]*; do
+    [ "$file" = "$dir/instance.json" ] && continue
+    if [ -e "$file" ] || [ -L "$file" ]; then printf 'Leftover %s\n' "$file" >&2; failed=1; fi
+  done
+  [ "$failed" -eq 0 ] || die "Removal needs inspection."
+  # Verify no other enabled server block still claims this exact domain.
+  nginx -T >"$root/.nginx"
+  if awk -v d="$domain" '$1=="server_name" { for(i=2;i<=NF;i++){ sub(/;$/, "", $i); if ($i==d) found=1 } } END {exit !found}' "$root/.nginx"; then
+    rm -f "$root/.nginx"
+    die "A vhost still serves this domain."
+  fi
+  rm -f "$root/.nginx"
+  if [ "$days" -eq 0 ]; then rm -f "$archive" "$archive.expires"; fi
+  printf 'Removal verified for %s. Final SHA-256 %s\n' "$slug" "$digest"
+}
+
+case "$cmd" in
+  create)
+    [ ! -e "$vhost" ] && [ ! -e "$backups" ] || die "Existing vhost or backups require inspection."
+    containers=$(docker ps -a --format '{{.Names}}')
+    volumes=$(docker volume ls --format '{{.Name}}')
+    networks=$(docker network ls --format '{{.Name}}')
+    if printf '%s\n' "$containers" "$volumes" "$networks" | grep -Eq "^$name(-app|_data|_net)$"; then
+      die "Docker resources already exist."
+    fi
+    key=$(openssl rand -hex 32)
+    setup=$(openssl rand -hex 24)
+    [ "${#key}" = 64 ] && [ "${#setup}" = 48 ] || die "Secret generation failed."
+    gemini=
+    if [ "$own" = 1 ]; then
+      [ "$(stat -c %u:%a "$root/platform.env")" = 0:600 ] || die "Protect platform.env."
+      gemini=$(sed -n 's/^GEMINI_API_KEY=//p' "$root/platform.env")
+      case "$gemini" in ''|*[!a-zA-Z0-9_-]*) die "Missing or invalid platform key.";; esac
+    fi
+    audit "domain=$domain image=$image request=$request"
+    mkdir "$dir"
+    mkdir -p "$backups"
+    chown 1000:1000 "$backups"
+    render_env >"$dir/env"
+    if grep -Eq '@[A-Z_]+@' "$dir/env"; then die "Unresolved template."; fi
+    jq -n --arg slug "$slug" --arg domain "$domain" --arg image "$image" --arg created "$(utc)" \
+      --argjson port "$port" --argjson limits "$limits" \
+      '{slug:$slug,domain:$domain,port:$port,image_tag:$image,state:"creating",created_at:$created,limits:$limits,plan_note:""}' >"$meta"
+    rollback=create
+    compose up -d
+    switch_vhost bootstrap
+    certbot certonly --non-interactive --webroot -w /var/www/certbot --cert-name "$domain" -d "$domain"
+    switch_vhost customer
+    poll_health || die "Health or version mismatch."
+    save_state active
+    rollback=
+    echo "https://$domain/"
+    printf 'One-time Manager setup https://%s/#setup/%s\n' "$domain" "$setup"
+    echo "Copy the encryption key into the password manager now. It is in $dir/env. Without it the database cannot be read.";;
+  suspend)
+    audit "reason=$reason"
+    rollback=suspend
+    docker stop "$name-app"
+    switch_vhost suspended
+    save_state suspended
+    rollback=;;
+  resume)
+    audit "reason=${reason:-resume requested}"
+    rollback=resume
+    docker start "$name-app"
+    switch_vhost customer
+    poll_health || die "Resume failed."
+    save_state active
+    rollback=;;
+  upgrade)
+    audit "previous=$previous image=$image"
+    docker exec "$name-app" node --import tsx scripts/backup.ts /app/backups --keep=7
+    cp "$dir/env" "$dir/previous"
+    sed "s|^IMAGE=.*|IMAGE=$image|" "$dir/env" >"$dir/env.new"
+    rollback=upgrade
+    mv "$dir/env.new" "$dir/env"
+    compose up -d
+    poll_health || die "Upgrade failed."
+    save_state active
+    rollback=
+    rm -f "$dir/previous";;
+  export)
+    audit "request=$request reason=$reason"
+    dest="$root/exports/$slug"
+    mkdir -p "$dest"
+    temp=$(mktemp "$dest/.zip.XXXXXXXX")
+    docker exec "$name-app" node --import tsx scripts/export-all.ts --stdout >"$temp"
+    [ -s "$temp" ] || die "No export produced."
+    mv "$temp" "$dest/$stamp.zip"
+    sha256sum "$dest/$stamp.zip";;
+  delete) delete_install;;
+esac

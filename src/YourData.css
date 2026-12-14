@@ -1,0 +1,39 @@
+.workspace-data,
+.workspace-data form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.workspace-data :is(h3, h4, p, .workspace-choices) {
+  margin: 0;
+}
+.workspace-data h4 {
+  margin-top: 12px;
+}
+.workspace-data form {
+  justify-items: start;
+}
+.workspace-data input {
+  max-width: 100%;
+}
+.workspace-data small {
+  display: block;
+  line-height: 1.5;
+}
+.data-export-row {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-bottom: 1px solid var(--border, #d8dde6);
+  padding-block: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.data-export-row details {
+  margin-top: 5px;
+  font-size: 0.84rem;
+}
+.data-export-row summary {
+  cursor: pointer;
+}

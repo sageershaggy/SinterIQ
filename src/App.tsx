@@ -359,7 +359,7 @@ export default function App({
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [refresh, viewAs?.id]);
+  }, [refresh, viewAs?.id, route.projectId]);
   useEffect(() => {
     if (user.role !== 'admin') {
       setAccounts([]);

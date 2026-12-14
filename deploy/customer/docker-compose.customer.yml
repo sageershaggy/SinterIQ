@@ -1,0 +1,45 @@
+name: ${INSTANCE}
+
+services:
+  app:
+    image: ${IMAGE}
+    container_name: ${INSTANCE}-app
+    init: true
+    restart: unless-stopped
+    mem_limit: ${MEM_LIMIT:-512m}
+    cpus: ${CPUS:-1.0}
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${APP_PORT}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      INNOVISTA_ORIGIN: ${INNOVISTA_ORIGIN}
+      INNOVISTA_ENCRYPTION_KEY: ${INNOVISTA_ENCRYPTION_KEY}
+      INNOVISTA_SETUP_TOKEN: ${INNOVISTA_SETUP_TOKEN:-}
+      INNOVISTA_TRUST_PROXY: ${INNOVISTA_TRUST_PROXY:-1}
+      INNOVISTA_DATA_DIR: /app/data
+      INNOVISTA_LIMITS: ${INNOVISTA_LIMITS:-}
+      INNOVISTA_SIGNUP_DOMAINS: ${INNOVISTA_SIGNUP_DOMAINS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - app_data:/app/data
+      - /srv/imt-platform/backups/${SLUG}:/app/backups
+    networks:
+      - app_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  app_data:
+    name: ${INSTANCE}_data
+
+networks:
+  app_net:
+    name: ${INSTANCE}_net
+    driver: bridge

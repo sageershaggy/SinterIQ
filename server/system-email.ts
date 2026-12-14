@@ -1,3 +1,4 @@
+import { assertSenderAllowed } from './limits';
 import { workspaceProductName } from './workspace-profile-schema';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -125,6 +126,7 @@ export function installSystemEmail(
       throw new HttpError(400, 'Enter the mailbox password.');
     await assertMailHost(input.host, input.port);
     const fromEmail = assertAddress(input.from_email, 'The sender address');
+    assertSenderAllowed(db,fromEmail);
     const fromName = input.from_name.replace(/[\r\n]+/g, ' ').trim();
     db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO system_email (id) VALUES (1)').run();

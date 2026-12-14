@@ -19,6 +19,7 @@ set -eu
 
 CONTAINER=innovista-research-ai-app
 KEEP=7
+failed=0
 say() { logger -t innovista "$1"; echo "innovista: $1"; }
 
 # ---- 1. Backup ---------------------------------------------------------------
@@ -32,11 +33,51 @@ if docker ps --filter "name=^${CONTAINER}$" --filter status=running --quiet | gr
     say "backup ok"
   else
     say "BACKUP FAILED — investigate today; there may be no recent copy of the database"
-    exit 1
+    failed=1
   fi
 else
   say "BACKUP SKIPPED — ${CONTAINER} is not running"
-  exit 1
+  failed=1
+fi
+
+# Running registered installs only. A stopped customer must remain stopped.
+platform=/srv/imt-platform
+if [ -d "$platform/customers" ]; then
+  umask 077
+  exec 8>"$platform/lock"
+  flock -w 180 8
+  running=$(docker ps --format '{{.Names}}')
+  for entry in "$platform/customers"/*/instance.json; do
+    [ -f "$entry" ] || continue
+    slug=$(basename "$(dirname "$entry")")
+    printf '%s\n' "$slug" | grep -Eq '^[a-z][a-z0-9-]{2,30}$' || continue
+    if [ "$(jq -r '.state' "$entry")" != active ]; then continue; fi
+    app="imt-$slug-app"
+    if printf '%s\n' "$running" | grep -Fxq "$app" &&
+       docker exec "$app" node --import tsx scripts/backup.ts /app/backups --keep="$KEEP"; then
+      say "$slug backup ok"
+    else
+      say "$slug backup failed"
+      failed=1
+    fi
+  done
+
+  # No implicit retention. Only purge an archive with a valid expiry marker.
+  now=$(date +%s)
+  for marker in "$platform/final"/*.tar.enc.expires; do
+    [ -f "$marker" ] || continue
+    archive=${marker%.expires}
+    slug=$(basename "$archive" | sed 's/-[0-9]\{8\}T[0-9]\{6\}Z\.tar\.enc$//')
+    printf '%s\n' "$slug" | grep -Eq '^[a-z][a-z0-9-]{2,30}$' || continue
+    expiry=$(cat "$marker")
+    case "$expiry" in *[!0-9]*|'') say "Invalid expiry for $slug"; failed=1; continue;; esac
+    if [ "$expiry" -le "$now" ]; then
+      printf '%s root@%s purge-final %s expired\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(hostname)" "$slug" >>"$platform/audit.log"
+      rm -f "$archive" "$marker"
+      say "$slug final retention ended"
+    fi
+  done
+  exec 8>&-
 fi
 
 # ---- 2. TLS renewal ----------------------------------------------------------
@@ -54,3 +95,4 @@ if command -v certbot >/dev/null 2>&1; then
 else
   say "certbot is not installed; skipping renewal"
 fi
+exit "$failed"

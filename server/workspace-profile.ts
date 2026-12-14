@@ -14,6 +14,7 @@ import {
 } from './workspace-settings';
 export { workspaceSettings } from './workspace-settings';
 import { stages, stageLabels, type Stage } from '../shared/stages';
+import { hasPlan } from './limits';
 import type { WorkspaceProfile } from '../shared/workspace-profile';
 import { getAuditSettings } from './audit-routes';
 
@@ -79,7 +80,7 @@ export function installPublicWorkspace(app: Express, db: DB) {
 }
 export function installWorkspaceProfile(app: Express, db: DB) {
   app.get(route, (req, res) =>
-    res.json(req.user.role === 'admin' ? getProfile(db) : profileForViewer(db)),
+    res.json(req.user.role === 'admin' ? { ...getProfile(db), ...(hasPlan(db) ? { has_plan:true } : {}) } : profileForViewer(db)),
   );
   app.put(route, adminOnly, (req, res) => {
     const data = fields.parse(req.body);

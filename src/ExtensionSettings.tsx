@@ -9,7 +9,7 @@ import './ExtensionSettings.css';
 
 export function ExtensionSettings({ title = 'Chrome extension' }: { title?: string } = {}) {
   const [installed, setInstalled] = useState<boolean>();
-  const [installLinks, setInstallLinks] = useState<{ store_url: string; download_url: string }>();
+  const [installLinks, setInstallLinks] = useState<{ enabled?: boolean; store_url: string; download_url: string }>();
   useEffect(() => {
     let active = true;
     void pingExtension().then((installed) => {
@@ -24,6 +24,7 @@ export function ExtensionSettings({ title = 'Chrome extension' }: { title?: stri
       active = false;
     };
   }, []);
+  if (installLinks?.enabled === false) return null;
   const store = safeHref(installLinks?.store_url ?? '');
   return (
     <section className="panel">
@@ -72,6 +73,7 @@ export function ExtensionSettings({ title = 'Chrome extension' }: { title?: stri
 
 export function ExtensionUsage({ projects }: { projects: Project[] }) {
   const [days, setDays] = useState('30');
+  const [available, setAvailable] = useState(true);
   const [projectId, setProjectId] = useState('');
   const [rows, setRows] = useState<ExtensionUsageRow[]>();
   const [error, setError] = useState('');
@@ -81,9 +83,12 @@ export function ExtensionUsage({ projects }: { projects: Project[] }) {
     setError('');
     const query = new URLSearchParams({ days });
     if (projectId) query.set('project_id', projectId);
-    void api<{ rows: ExtensionUsageRow[] }>('/admin/extension/usage?' + query)
-      .then(({ rows }) => {
-        if (active) setRows(rows);
+    void api<{ enabled?:boolean; rows: ExtensionUsageRow[] }>('/admin/extension/usage?' + query)
+      .then(({ rows,enabled }) => {
+        if (active) {
+          setAvailable(enabled!==false);
+          setRows(rows);
+        }
       })
       .catch((e: Error) => {
         if (active) setError(e.message);
@@ -92,6 +97,7 @@ export function ExtensionUsage({ projects }: { projects: Project[] }) {
       active = false;
     };
   }, [days, projectId]);
+  if (!available) return null;
   return (
     <section className="panel">
       <div className="section-title">

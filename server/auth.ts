@@ -1,3 +1,4 @@
+import { assertCanAdd } from './limits';
 import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -111,6 +112,7 @@ export async function createInitialAdministrator(db: DB, value: unknown): Promis
   const encoded = await passwordHash(input.password);
   return db.transaction(() => {
     ensureEmpty();
+    assertCanAdd(db,'seats');
     const id = Number(
       db
         .prepare(
@@ -287,6 +289,7 @@ export function installAuth(
     db.prepare(
       'INSERT INTO sessions (token_hash,account_id,csrf_token,expires_at) VALUES (?,?,?,?)',
     ).run(hash(token), user.id, csrfToken, Date.now() + lifetime);
+    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('last_sign_in_at',?)").run(now());
     res.cookie(COOKIE, token, { ...cookieOptions, maxAge: lifetime });
     return {
       user: publicUser(user),
@@ -491,6 +494,11 @@ export function installAuth(
       } catch {
         // Unreadable credentials cannot deliver a link. Keep the public response uniform.
         return null;
+      }
+      // Preserve the same public response for every address at capacity.
+      try { assertCanAdd(db, 'seats'); } catch (error) {
+        if (error instanceof HttpError) return null;
+        throw error;
       }
       const name = input.name.replace(/\p{Cc}+/gu, ' ').trim();
       db.prepare(
@@ -704,6 +712,7 @@ export function installAuth(
       for (const projectId of wanted)
         if (!db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId))
           throw new HttpError(404, 'Project ' + projectId + ' not found.');
+      assertCanAdd(db, 'seats');
       const createdId = Number(
         db
           .prepare(
@@ -781,6 +790,7 @@ export function installAuth(
         .get(input.username, input.username)
     )
       throw new HttpError(409, 'That username already exists.');
+    assertCanAdd(db, 'seats');
     const id = db
       .prepare(
         'INSERT INTO accounts (username,name,password_hash,role,created_at) VALUES (?,?,?,?,?)',
@@ -875,6 +885,7 @@ export function installAuth(
       if (id === req.user.id && input.role !== undefined && input.role !== account.role)
         throw new HttpError(400, 'You cannot change your own role.');
       if (input.active !== undefined) {
+        if (input.active && !account.active) assertCanAdd(db,'seats');
         db.prepare('UPDATE accounts SET active=? WHERE id=?').run(Number(input.active), id);
         db.prepare('DELETE FROM sessions WHERE account_id=?').run(id);
         if (!input.active) voidLinks(db, id);

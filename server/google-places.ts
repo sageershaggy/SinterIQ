@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
 import type { GooglePlacesSettings } from '../shared/discovery';
 import { adminOnly } from './auth';
-import { recordApiUsage } from './api-usage';
+import { recordApiUsage, assertWithinMonthlyCap } from './api-usage';
 import { audit, hash, type DB, type Secrets } from './database';
 import { publicRequest, type NetworkResponse } from './network';
 import { HttpError } from './validation';
@@ -221,6 +221,7 @@ export function installGooglePlacesSettings(
     if (!key) {
       throw new HttpError(409, 'Save a Google Places API key before testing.');
     }
+    assertWithinMonthlyCap(db, 'google_places');
     const checkedAt = new Date().toISOString();
     try {
       const places = await search({

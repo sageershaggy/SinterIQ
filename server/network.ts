@@ -1,4 +1,4 @@
-import { traceNetwork } from './operations';
+import { traceNetwork, markRedirect } from './operations';
 import { profileSiteInfo } from '../shared/dna';
 import http from 'node:http';
 import https from 'node:https';
@@ -50,7 +50,7 @@ export interface NetworkResponse {
 export async function publicRequest(
   ...args: Parameters<typeof performPublicRequest>
 ): Promise<NetworkResponse> {
-  return traceNetwork(args[1]?.method ?? 'GET', () => performPublicRequest(...args));
+  return traceNetwork(args[1]?.method ?? 'GET', () => performPublicRequest(...args), args[0]);
 }
 async function performPublicRequest(
   raw: string,
@@ -160,6 +160,7 @@ async function performPublicRequest(
     request.end(options.body);
   });
   if (response.status >= 300 && response.status < 400) {
+    markRedirect(response.status);
     if (
       options.method === 'POST' ||
       options.followRedirects === false ||

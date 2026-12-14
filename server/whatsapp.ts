@@ -1,3 +1,4 @@
+import { enabled as featureEnabled } from './limits';
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -91,6 +92,7 @@ export function chatLink(phone: string, message: string): string {
 }
 
 export function isWhatsAppEnabled(db: DB): boolean {
+  if (!featureEnabled(db, 'whatsapp')) return false;
   const row = db
     .prepare("SELECT value FROM settings WHERE key='whatsapp_enabled'")
     .get() as { value: string } | undefined;
@@ -389,6 +391,7 @@ export function installWhatsAppRoutes(
 
   app.put('/api/settings/whatsapp', adminOnly, (req, res) => {
     const parsed = settingsBodySchema.parse(req.body ?? {});
+    if (parsed.enabled && !featureEnabled(db, 'whatsapp')) throw new HttpError(409, 'WhatsApp is not part of your plan.');
     const value = parsed.enabled ? '1' : '0';
     db.transaction(() => {
       db.prepare(

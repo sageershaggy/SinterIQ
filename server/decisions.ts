@@ -1,3 +1,4 @@
+import { traceProviderUsage } from './operations';
 import { z } from 'zod';
 import { HttpError } from './validation';
 import { publicRequest } from './network';
@@ -101,6 +102,7 @@ export async function createDecision(options: {
   } catch {
     throw new HttpError(502, 'OpenRouter did not return valid JSON for the decision.');
   }
+    traceProviderUsage(parsed,model);
   const data = decisionsResponse.safeParse(parsed);
   if (!data.success)
     throw new HttpError(502, 'OpenRouter returned an unexpected decisions response.');

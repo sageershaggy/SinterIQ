@@ -12,6 +12,7 @@ import { readBuildInfo } from './build-info';
 import { createVideoAudit, installAudits } from './audit-routes';
 import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './workspace-profile';
 import { workspaceProductName } from './workspace-profile-schema';
+import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -151,7 +152,7 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, recordApiUsage } from './api-usage';
-import { costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
+import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
@@ -162,9 +163,10 @@ import {
 } from './tavily';
 import { ensureTemplates } from './discovery-plan';
 import { installOnboarding, createWorkspaceProject } from './onboarding';
-import { traceGeneration } from './operations';
-import { installInspection } from './inspection';
-import { createRequestTelemetry } from './request-telemetry';
+import { guardGeneration, reserveSearch, enabled as featureEnabled, hasPlan, limitsFor } from './limits';
+import { traceGeneration, traceDecisions, tracePlaces, traceQualification, traceWebSearch, withFeature, traceSend, traceModels, traceSearch } from './operations';
+import { installInspection, eraseInspection } from './inspection';
+import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import {
   facetWhere,
@@ -557,11 +559,11 @@ export function createApp(options: {
   const production = options.production || false;
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
-  const callAi = traceGeneration(options.generate || generate);
-  const decide = options.createDecision || createDecision;
+  const callAi = guardGeneration(db, traceGeneration(options.generate || generate));
+  const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
   const readDocument = options.extractDocument || extractDocument;
-  const deliver = options.sendMail || sendMail;
+  const deliver = traceSend(options.sendMail || sendMail);
   const app = express();
   const requestTelemetry = createRequestTelemetry(db);
   app.use(requestTelemetry.middleware);
@@ -730,8 +732,12 @@ export function createApp(options: {
   installPublicWorkspace(app, db);
   installAuth(app, db, production, { secrets, deliver, origin });
   installWorkspaceProfile(app, db);
-  requestTelemetry.install(app);
-  installInspection(app, db, secrets);
+  requestTelemetry.install(app,()=>{
+    const prices=getAiPriceTable(db);
+    return (model,input,output)=>computeCostMicros(input,output,model,prices);
+  });
+  installWorkspaceExport(app, db, options.dataDir);
+  installInspection(app, db, secrets, requestTelemetry);
   installGuides(app, { origin, guidesDir: options.guidesDir });
   app.use('/api/projects/:projectId', salesGuard);
   // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
@@ -837,7 +843,15 @@ export function createApp(options: {
     getAiModel: () => getAiConfig(db, secrets).model,
   });
   installScorecard(app, { db, getProject, clock: options.clock });
+  app.get('/api/workspace/limits', adminOnly, (_req, res) => {
+    if (!hasPlan(db)) throw new HttpError(404, 'No plan configured.');
+    res.json(limitsFor(db));
+  });
   app.get('/api/account/extension', (_req, res) => {
+    if (!featureEnabled(db,'extension')) {
+      res.json({enabled:false,store_url:'',download_url:''});
+      return;
+    }
     res.json({
       store_url: extensionStoreUrl(),
       download_url:
@@ -845,6 +859,7 @@ export function createApp(options: {
     });
   });
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
+    if (!featureEnabled(db, 'extension')) return void res.json({enabled:false, rows:[]});
     res.json({ rows: extensionUsage(db, req.query) });
   });
   installTeamActivity(app, db, options.clock);
@@ -933,7 +948,7 @@ export function createApp(options: {
       ),
     });
   });
-  const searchWeb = options.webSearch || webSearch;
+  const searchWeb = traceWebSearch(input => reserveSearch(db, 1, () => (options.webSearch || webSearch)(input)));
   const upworkTokenExchange = options.upworkTokenExchange ?? defaultUpworkTokenExchange;
   const upworkGraphql = options.upworkGraphql ?? defaultUpworkGraphql;
   const upworkPullLimit = rateLimit({
@@ -946,7 +961,8 @@ export function createApp(options: {
       error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.',
     },
   });
-  const tavilySearch: TavilySearchFn = options.tavilySearch ?? ((params) => searchTavily(params));
+  const rawTavilySearch: TavilySearchFn = params => reserveSearch(db, 1, () => (options.tavilySearch ?? searchTavily)(params));
+  const tavilySearch=traceSearch(rawTavilySearch,false);
   const signalPulls = createSignalPulls({
     db,
     getProject,
@@ -970,6 +986,8 @@ export function createApp(options: {
         return res.map((r) => ({ url: r.url, title: r.title }));
       }
       const orKey = getJevKey(db, secrets).key;
+      if (!canSpendWithinCap(db, 'openrouter_web', 1))
+        throw new HttpError(409, 'Monthly search allowance reached.');
       const hits = await searchWeb({ query, apiKey: orKey });
       if (orKey) {
         recordApiUsage(db, {
@@ -1073,7 +1091,7 @@ export function createApp(options: {
   installAiSettings(app, {
     db,
     secrets,
-    list: options.listModels || listModels,
+    list: traceModels(options.listModels || listModels),
     limit: expensiveLimit,
   });
   // Fast decisions (TypeSafe Jev): its own budget, since one call is a fraction of a cent and a
@@ -2689,14 +2707,14 @@ export function createApp(options: {
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
       const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
       const meteredGenerate: Generate = (config, system, input, options) =>
-        callAi(config, system, input, {
+        withFeature('qualification',()=>callAi(config, system, input, {
           ...options,
           onUsage: (usage) => {
             tokens.input_tokens = (tokens.input_tokens ?? 0) + usage.input_tokens;
             tokens.output_tokens = (tokens.output_tokens ?? 0) + usage.output_tokens;
             options?.onUsage?.(usage);
           },
-        });
+        }));
       /*
        * Research before judging: a blank field is a reason to look, never evidence that the fact
        * does not exist. The pass writes only what it proves, so the record is re-read.
@@ -2889,7 +2907,7 @@ export function createApp(options: {
           qualified.gaps.push('Research checked: ' + checked);
         }
       }
-      return db.transaction(() => {
+      const committed = db.transaction(() => {
         const current = getProject(db, project.id),
           currentLead = getInternalLead(db, current, lead.id);
         if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
@@ -2993,6 +3011,9 @@ export function createApp(options: {
         );
         return { run_id: id, result: qualified };
       })();
+      linkQualification(committed.run_id);
+      await traceQualification(qualified);
+      return committed;
     });
   }
   const dnaRoutes = installDnaRoutes(app, {
@@ -3086,7 +3107,7 @@ export function createApp(options: {
   });
   qualificationJobs.install(app);
   const googlePlacesSearch: GooglePlacesSearchFn =
-    options.googlePlacesSearch ?? ((params) => searchGooglePlaces(params));
+    tracePlaces(params => reserveSearch(db, Math.ceil(params.maxResults / 20), () => (options.googlePlacesSearch ?? searchGooglePlaces)(params)));
   installApiUsageRoutes(app, { db });
   installAiCostRoutes(app, { db, getProject });
   installTavilySettings(app, {
@@ -3117,7 +3138,7 @@ export function createApp(options: {
     secrets,
     getProject,
     searchPlaces: googlePlacesSearch,
-    searchTavily: tavilySearch,
+    searchTavily: rawTavilySearch,
     fetchPage: options.fetchPage ?? readWebsite,
     startQualificationJob: (project, user, leadIds) =>
       qualificationJobs.start(project, user, {
@@ -3726,6 +3747,7 @@ export function createApp(options: {
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, lead.id, project.id);
+      eraseInspection(db,project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.
       db.prepare(
@@ -3918,7 +3940,7 @@ export function createApp(options: {
       model,
       base_url,
       api_key,
-      source: 'test',
+      source: input.api_key ? 'test' : current.source,
     };
     // Testing exactly what is saved is what the status on the settings page reports.
     const savedSetup =
@@ -3928,7 +3950,7 @@ export function createApp(options: {
       base_url === current.base_url;
     const start = Date.now();
     try {
-      await callAi(
+      await meteredGenerate(db, callAi, {projectId:null, actor:req.user.name, feature:'other'})(
         testConfig,
         'You are a health check assistant. Return only strict JSON: {"ok":true}',
         { ping: true },
@@ -4070,10 +4092,12 @@ export function createApp(options: {
     const dnaRetentionTimer = setInterval(() => {
       if (db.open) {
         try {
-          pruneSupersededDnaSources(db);
+          maintainExports(db, options.dataDir);
         } catch {
-          // ignore transient lock
+          // Retry cleanup on the next maintenance cycle.
         }
+        void tracedJob(db,{name:'dna-retention',project:null},async()=>pruneSupersededDnaSources(db))
+          .catch(()=>{ /* ignore transient lock */ });
       } else {
         clearInterval(dnaRetentionTimer);
       }

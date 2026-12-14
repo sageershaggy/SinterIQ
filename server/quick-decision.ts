@@ -1,6 +1,7 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { DB, Secrets } from './database';
+import { claimScreening } from './limits';
 import { createDecision, type DecisionAnswers, type DecisionQuestions } from './decisions';
 import { getJevKey } from './jev';
 import { isSharedMailDomain } from './enrich';
@@ -356,6 +357,7 @@ export function installQuickDecisions(
   async function screenWithJev(rubric: Rubric, leads: ImportLead[]): Promise<ScreenResult[] | null> {
     const { key, model } = getJevKey(db, secrets);
     if (!key) return null;
+    claimScreening(db);
     const questions = ruleQuestions(rubric);
     const results: ScreenResult[] = new Array(leads.length);
     let next = 0;

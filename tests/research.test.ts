@@ -54,6 +54,7 @@ interface Calls {
   systems: string[];
 }
 interface Model {
+  qualificationUsage?: { input_tokens: number; output_tokens: number };
   discover?: (input: Record<string, unknown>) => unknown;
   extract?: (input: Record<string, unknown>) => unknown;
   /** Answers the nth qualification call (0-based). */
@@ -94,17 +95,20 @@ function fixture(
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-research-'));
   const calls: Calls = { discover: [], extract: [], qualify: [], systems: [] };
-  const generate: Generate = async (_config, system, input) => {
+  const generate: Generate = async (_config, system, input, options) => {
     calls.systems.push(system);
     if (system.includes('proposed qualification rubric')) return rubric;
     if (system.includes('candidate official website domains')) {
+      if (model.qualificationUsage) options?.onUsage?.({ input_tokens: 0, output_tokens: 0 });
       calls.discover.push(input);
       return model.discover?.(input as Record<string, unknown>) ?? { domains: [] };
     }
     if (system.includes('extract company facts')) {
+      if (model.qualificationUsage) options?.onUsage?.({ input_tokens: 0, output_tokens: 0 });
       calls.extract.push(input);
       return model.extract?.(input as Record<string, unknown>) ?? { fields: [], notes: [] };
     }
+    if (model.qualificationUsage) options?.onUsage?.(model.qualificationUsage);
     calls.qualify.push(input);
     const typed = input as { approved_training: TrainingSnapshot };
     return model.qualify
@@ -196,6 +200,62 @@ async function addLead(f: Fixture, projectId: number, lead: Partial<Lead> & { na
     base: '/projects/' + projectId + '/leads/' + created.body.id,
   };
 }
+
+test('Qualification history keeps project and company on a 502, then links the saved run token totals exactly once', async () => {
+  const home = 'https://history-pumps.example.com';
+  const f = fixture({
+    qualificationUsage: { input_tokens: 37, output_tokens: 11 },
+    qualify(input, attempt) {
+      return attempt < 2 ? {} : complete(input);
+    },
+  }, { 'https://example.org': trainingSite, [home]: 'History Pumps manufactures pumps.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { lead, base } = await addLead(f, project.id, { name: 'History Pumps', website: home });
+    const query = '/admin/request-history?project_id=' + project.id + '&lead_id=' + lead.id +
+      '&feature=qualification&ai_only=1';
+    const failed = await f.post(base + '/qualify');
+    assert.equal(failed.status, 502, failed.text);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const errors = await f.get(query + '&outcome=error');
+    assert.equal(errors.body.items.length, 1);
+    const row = errors.body.items[0];
+    assert.equal(row.status, 502);
+    assert.equal(row.route, '/api/projects/:projectId/leads/:leadId/qualify');
+    assert.equal(row.qualification_run_id, null);
+    assert.equal(row.project_id, project.id);
+    assert.equal(row.lead_id, lead.id);
+    assert.deepEqual(row.usage, []);
+    const inspect = (trace: string) =>
+      f.get('/admin/request-history/' + project.id + '/' + trace + '/operations');
+    const timeline = await inspect(row.trace_id);
+    assert.equal(timeline.status, 200);
+    assert.ok(timeline.body.items.some((x: {operation: string}) => x.operation === 'Qualification repair'));
+    assert.equal(timeline.body.totals.input_tokens, 74);
+    assert.equal(timeline.body.totals.output_tokens, 22);
+    const success = await f.post(base + '/qualify');
+    assert.equal(success.status, 200, success.text);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const completed = await f.get(query + '&outcome=success');
+    assert.equal(completed.body.items.length, 1);
+    const linked = completed.body.items[0];
+    assert.equal(linked.qualification_run_id, success.body.run_id);
+    assert.equal(linked.usage.length, 1);
+    assert.equal(linked.usage[0].feature, 'qualification');
+    assert.equal(linked.usage[0].run_id, success.body.run_id);
+    assert.equal(linked.usage[0].input_tokens, 37);
+    assert.equal(linked.usage[0].output_tokens, 11);
+    assert.equal(f.db.prepare('SELECT COUNT(*) FROM ai_usage_events WHERE project_id=? AND trace_id=?')
+      .pluck().get(project.id, linked.trace_id), 0);
+    const totals = (await inspect(linked.trace_id)).body.totals;
+    assert.equal(totals.input_tokens, 37);
+    assert.equal(totals.output_tokens, 11);
+    assert.deepEqual((await f.get(query + '&trace_id=' + row.trace_id)).body.items[0].usage, []);
+  } finally {
+    f.dispose();
+  }
+});
 
 test('a reversed exclusion is repaired against the same evidence without changing the human stage', async () => {
   const home = 'https://repair-pumps.example.com';

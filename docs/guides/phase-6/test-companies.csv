@@ -1,0 +1,6 @@
+name,website,country,industry,notes
+Alder Depot,https://alder.example/,United States,Wholesale,Practice only. No contact.
+Alder Duplicate,https://alder.example/apply,United States,Wholesale,Duplicate domain.
+"Nova, Trading",https://nova.example/,United Arab Emirates,Distribution,Quoted company name.
+Orchid Claims,,India,Insurance,Missing website.
+Müller Sales,not a URL,Germany,Distribution,Invalid website for preview.

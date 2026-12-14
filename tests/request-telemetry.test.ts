@@ -7,7 +7,18 @@ import { randomBytes } from 'node:crypto';
 import { setImmediate as turn } from 'node:timers/promises';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { currentTraceId } from '../server/request-telemetry';
+import { pruneInspection } from '../server/inspection';
+import type { AiConfig } from '../server/ai';
+import {
+  extraTokens,
+  markRedirect,
+  tracePlaces,
+  traceGeneration,
+  traceNetwork,
+  traceQualification,
+  withFeature,
+} from '../server/operations';
+import { currentTraceId, tracedJob } from '../server/request-telemetry';
 import { recordAiUsage } from '../server/ai-cost';
 
 const historyPath = '/api/admin/request-history';
@@ -45,7 +56,23 @@ async function fixture(t: TestContext) {
     password: password(),
   }).expect(201);
   const write = (url: string, body: object) => post(url, body, setup.body.csrf_token);
-  return { app, db, agent, write, traces, actor: setup.body.user.id };
+  const toggle = (enabled: boolean) =>
+    agent
+      .put(historyPath + '/capture')
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', setup.body.csrf_token)
+      .send({ enabled })
+      .expect(200);
+  return {
+    app,
+    db,
+    agent,
+    write,
+    traces,
+    toggle,
+    csrf: setup.body.csrf_token,
+    actor: setup.body.user.id,
+  };
 }
 
 test('Manager-only request history refuses unauthenticated, BDA, Sales and View as', async (t) => {
@@ -197,4 +224,343 @@ test('A failed local history write leaves business reads available and reports l
   const result = await agent.get(historyPath).expect(200);
   assert.ok(result.body.dropped >= 1);
   assert.ok(!result.text.includes('private failure text'));
+});
+
+const testConfig: AiConfig = {
+  provider: 'gemini',
+  preset: 'gemini',
+  api_key: 'not-a-real-key',
+  model: 'fixture-model',
+  source: 'fixture',
+  base_url: '',
+};
+const operationsPath = (project: number, trace: string) =>
+  historyPath + '/' + project + '/' + trace + '/operations';
+const canary = 'private-canary@example.org';
+test('Worker traces group fallback HTTP attempts under the right model calls and reconcile usage without double charging', async (t) => {
+  const { db, agent, write, toggle } = await fixture(t);
+  const project = (await write('/projects', { name: 'Worker one' })).body.id;
+  const second = (await write('/projects', { name: 'Worker two' })).body.id;
+  const lead = (await write('/projects/' + project + '/leads', { name: 'Alpha' })).body.id;
+  const { body: settings } = await toggle(true);
+  assert.equal(settings.enabled, true);
+  db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(
+    'ai_price_table',
+    JSON.stringify({ 'fixture-model': { in_per_m: 1, out_per_m: 3 } }),
+  );
+  const parent = 'b'.repeat(32);
+  let i = 0;
+  const invoke = traceGeneration(async (_provider, _template, _input, opts) => {
+    await traceNetwork(
+      'POST',
+      async () => ({ status: 429 }),
+      'https://api.openai.com/query?secret=' + canary,
+    );
+    await traceNetwork(
+      'POST',
+      async () => ({ status: 200 }),
+      'https://api.openai.com/v1/responses',
+    );
+    extraTokens(3, 1);
+    opts?.onUsage?.({ input_tokens: 10, output_tokens: 5 });
+    if (i++ === 0) throw new Error('Invalid JSON ' + canary);
+    return {
+      decision: 'QUALIFIED',
+      score: 86,
+      thoughts: canary,
+      notes: '<script>alert(1)</script>',
+      criteria: [{ outcome: 'MATCH', source_ids: ['E1'], quote: canary }],
+    };
+  });
+  const input = {
+    lead: { contact_name: 'Sensitive person' },
+    documents: ['Secret report'],
+    evidence_index: [{ id: 'E1', kind: 'website', url: canary }],
+  };
+  const trace = await tracedJob(db, { name: 'qualification', project, lead, parent }, async () => {
+    const call = () =>
+      withFeature('qualification', () =>
+        invoke(testConfig, 'Plan short public web searches ' + canary, input),
+      );
+    await assert.rejects(call(), /Invalid JSON/);
+    await call();
+    await traceQualification({ score: 50, decision: 'NEEDS_REVIEW', criteria: [], exclusions: [] });
+    return currentTraceId()!;
+  });
+  await turn();
+  assert.notEqual(trace, parent);
+  assert.equal(currentTraceId(), null);
+  const { body: list } = await agent
+    .get(historyPath)
+    .query({
+      project_id: project,
+      lead_id: lead,
+      ai_only: 1,
+      model: 'fixture-model',
+      provider: 'gemini',
+      feature: 'qualification',
+    })
+    .expect(200);
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].parent_trace_id, parent);
+  assert.equal(list.items[0].method, 'JOB');
+  const children = await agent
+    .get(historyPath)
+    .query({ project_id: project, parent_trace_id: parent })
+    .expect(200);
+  assert.equal(children.body.items.length, 1);
+  assert.equal(children.body.items[0].trace_id, trace);
+  await agent.get(historyPath).query({ parent_trace_id: 'bad' }).expect(400);
+  assert.equal(list.items[0].trace_id, trace);
+  await agent.get(operationsPath(second, trace)).expect(404);
+  await agent.get(operationsPath(0, trace)).expect(404);
+  const { body, text } = await agent.get(operationsPath(project, trace)).expect(200);
+  assert.deepEqual(body.totals, {
+    calls: 2,
+    input_tokens: 20,
+    output_tokens: 10,
+    cost_micros: 50,
+    units: null,
+  });
+  const models = body.items.filter((x: { operation: string }) => x.operation === 'AI generation');
+  assert.equal(models.length, 2);
+  assert.equal(models[0].error_code, 'invalid_response');
+  assert.equal(models[1].attempt, 2);
+  assert.equal(models[1].reasoning_tokens, 1);
+  assert.equal(models[1].cached_tokens, 3);
+  assert.equal(models[1].payload.result.decision, 'QUALIFIED');
+  assert.equal(models[1].payload.input.evidence_index[0].id, 'E1');
+  assert.equal(
+    body.items.find((x: { operation: string }) => x.operation === 'Saved qualification').payload
+      .result.decision,
+    'NEEDS_REVIEW',
+  );
+  for (const model of models) {
+    const http = body.items.filter(
+      (x: { parent_span_id: string }) => x.parent_span_id === model.span_id,
+    );
+    assert.deepEqual(
+      http.map((x: { status: number }) => x.status),
+      [429, 200],
+    );
+    assert.equal(http[0].error_code, 'throttled');
+    assert.equal(http[1].destination, 'api.openai.com');
+    assert.equal(http[1].attempt, 2);
+  }
+  assert.doesNotMatch(text, /private-canary|Secret report|Sensitive person|<script>|thoughts/);
+  const stored = db
+    .prepare('SELECT ciphertext FROM inspection_payloads WHERE project_id=? AND trace_id=?')
+    .pluck()
+    .all(project, trace);
+  assert.equal(stored.length, 3);
+  assert.ok(stored.every((x) => String(x).startsWith('enc:v1:')));
+  await toggle(false);
+  assert.equal(
+    db.prepare('SELECT COUNT(*) FROM inspection_payloads WHERE project_id=?').pluck().get(project),
+    0,
+  );
+  assert.doesNotMatch((await agent.get(operationsPath(project, trace))).text, /"payload"/);
+});
+
+test('Missing attempt usage stays unknown even when another attempt reported zero and a timeout still has a trace', async (t) => {
+  const { db, agent, write } = await fixture(t);
+  const project = (await write('/projects', { name: 'Timeout fixture' })).body.id;
+  let trace = '';
+  await assert.rejects(
+    tracedJob(db, { project, name: 'signals' }, async () => {
+      trace = currentTraceId()!;
+      await traceGeneration(async (_c, _s, _i, options) => {
+        options?.onUsage?.({ input_tokens: 0, output_tokens: 0 });
+        return {};
+      })(testConfig, 'first', {});
+      await traceGeneration(async () => {
+        throw new Error('Timeout ' + canary);
+      })(testConfig, 'second', {});
+    }),
+    /Timeout/,
+  );
+  await turn();
+  const { body } = await agent
+    .get(historyPath)
+    .query({ project_id: project, outcome: 'error', trace_id: trace })
+    .expect(200);
+  assert.equal(body.items.length, 1);
+  const details = await agent.get(operationsPath(project, trace)).expect(200);
+  assert.equal(details.body.totals.calls, 2);
+  assert.equal(details.body.totals.input_tokens, null);
+  assert.equal(details.body.totals.output_tokens, null);
+  assert.equal(details.body.totals.cost_micros, null);
+  assert.equal(details.body.items[0].input_tokens, 0);
+  assert.equal(details.body.items[1].error_code, 'timeout');
+  assert.doesNotMatch(details.text, /private-canary|payload/);
+});
+
+test('Workspace calls cannot expose content, including when workspace capture is enabled', async (t) => {
+  const { db, agent, toggle } = await fixture(t);
+  await toggle(true);
+  const trace = await tracedJob(db, { project: null, name: 'mail-sync' }, async () => {
+    await traceGeneration(async () => ({ ok: true, subject: canary }))(testConfig, 'inbox', {
+      body: canary,
+    });
+    return currentTraceId()!;
+  });
+  await turn();
+  const details = await agent.get(operationsPath(0, trace)).expect(200);
+  assert.equal(details.body.totals.calls, 1);
+  assert.doesNotMatch(details.text, /private-canary|payload/);
+  assert.equal(details.headers['cache-control'], 'no-store');
+});
+
+test('Contact erasure invalidates pending batch captures only inside the affected project', async (t) => {
+  const { db, agent, write, toggle, csrf } = await fixture(t);
+  const project = (await write('/projects', { name: 'Erasure fixture' })).body.id;
+  const second = (await write('/projects', { name: 'Unaffected fixture' })).body.id;
+  const lead = (await write('/projects/' + project + '/leads', { name: 'Example supplier' })).body
+    .id;
+  await toggle(true);
+  const record = (project: number) =>
+    tracedJob(db, { project, name: 'signals' }, async () => {
+      await traceGeneration(async () => ({ score: 80 }))(testConfig, 'fixture', {});
+    });
+  const count = (id: number) =>
+    db.prepare('SELECT count(*) FROM inspection_payloads WHERE project_id=?').pluck().get(id);
+  await Promise.all([record(project), record(second)]);
+  await turn();
+  assert.equal(count(project), 1);
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const active = tracedJob(db, { project, name: 'qualification' }, async () => {
+    await paused;
+    await traceGeneration(async () => ({ score: 90 }))(testConfig, 'fixture', {});
+  });
+  await agent
+    .delete('/api/projects/' + project + '/leads/' + lead + '/contact')
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', csrf)
+    .expect(200);
+  resume();
+  await active;
+  await turn();
+  assert.equal(count(project), 0);
+  assert.equal(count(second), 1);
+  await record(project);
+  await turn();
+  assert.equal(count(project), 1);
+});
+
+test('Disable then re-enable never republishes an in-flight response from the previous consent session', async (t) => {
+  const { db, write, toggle } = await fixture(t);
+  const project = (await write('/projects', { name: 'Consent fixture' })).body.id;
+  await toggle(true);
+  let resume!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const active = tracedJob(db, { project, name: 'dna-refresh' }, async () => {
+    await wait;
+    await traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {});
+  });
+  await toggle(false);
+  await toggle(true);
+  resume();
+  await active;
+  await turn();
+  assert.equal(
+    db.prepare('SELECT count(*) FROM inspection_payloads WHERE project_id=?').pluck().get(project),
+    0,
+  );
+  assert.equal(
+    db.prepare('SELECT count(*) FROM request_operations WHERE project_id=?').pluck().get(project),
+    1,
+  );
+});
+
+test('History truncates its timeline but still accounts for all stored attempts and expires metadata with payloads', async (t) => {
+  const { agent, db, write, toggle } = await fixture(t);
+  const project = (await write('/projects', { name: 'Retention fixture' })).body.id;
+  await toggle(true);
+  const trace = await tracedJob(db, { project, name: 'signals' }, async () => {
+    const generate = traceGeneration(async (_c, _s, _i, opts) => {
+      opts?.onUsage?.({ input_tokens: 2, output_tokens: 1 });
+      return { ok: true };
+    });
+    for (let i = 0; i < 201; i++) await generate(testConfig, 'fixture', {});
+    return currentTraceId()!;
+  });
+  await turn();
+  const details = await agent.get(operationsPath(project, trace)).expect(200);
+  assert.equal(details.body.items.length, 200);
+  assert.equal(details.body.truncated, true);
+  assert.equal(details.body.totals.calls, 201);
+  assert.equal(details.body.totals.input_tokens, 402);
+  pruneInspection(db, Date.now() + 2 * 86400000);
+  const afterExpiry = await agent.get(operationsPath(project, trace)).expect(200);
+  assert.doesNotMatch(afterExpiry.text, /"payload"/);
+  pruneInspection(db, Date.now() + 31 * 86400000);
+  await agent.get(operationsPath(project, trace)).expect(404);
+  for (const table of ['request_operations', 'inspection_payloads'])
+    assert.equal(
+      db
+        .prepare('SELECT count(*) FROM ' + table + ' WHERE project_id=? AND trace_id=?')
+        .pluck()
+        .get(project, trace),
+      0,
+    );
+});
+
+test('A failed operation collector leaves business output intact and exposes only a dropped counter', async (t) => {
+  const { db, write, agent } = await fixture(t);
+  const project = (await write('/projects', { name: 'Unavailable collector' })).body.id;
+  db.exec(
+    "CREATE TRIGGER outage BEFORE INSERT ON request_operations BEGIN SELECT RAISE(ABORT,'sensitive failure'); END",
+  );
+  const result = await tracedJob(db, { project, name: 'signals' }, () =>
+    traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {}),
+  );
+  await turn();
+  assert.deepEqual(result, { ok: true });
+  const health = await agent.get(historyPath + '/capture').expect(200);
+  assert.ok(health.body.dropped > 0);
+  assert.doesNotMatch(health.text, /sensitive failure/);
+});
+
+test('Redirect metadata preserves the first status and Places page units agree with the API ledger', async (t) => {
+  const { agent, db, write, toggle } = await fixture(t);
+  const project = (await write('/projects', { name: 'Redirect fixture' })).body.id;
+  await toggle(true);
+  const trace = await tracedJob(db, { project, name: 'signals' }, async () => {
+    const response = await traceNetwork(
+      'GET',
+      async () => {
+        markRedirect(302);
+        return traceNetwork(
+          'GET',
+          async () => ({ status: 200 }),
+          'https://private-canary.example/destination',
+        );
+      },
+      'https://private-canary.example/?token=abc',
+    );
+    assert.equal(response.status, 200);
+    await tracePlaces(async () =>
+      Array.from({ length: 21 }, () => ({ websiteUri: 'https://supplier.example/path' })),
+    )({
+      query: 'Suppliers',
+      location: 'Dubai',
+      maxResults: 40,
+      apiKey: canary,
+    });
+    return currentTraceId()!;
+  });
+  await turn();
+  const { body, text } = await agent.get(operationsPath(project, trace)).expect(200);
+  const redirect = body.items.find((item: { status: number }) => item.status === 302);
+  const final = body.items.find((item: { status: number }) => item.status === 200);
+  assert.equal(final.parent_span_id, redirect.span_id);
+  assert.equal(body.totals.units, 2);
+  assert.equal(body.totals.calls, 0);
+  assert.match(text, /Suppliers in Dubai/);
+  assert.doesNotMatch(text, /private-canary|token=abc|destination\//);
 });

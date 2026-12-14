@@ -1,3 +1,4 @@
+import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
@@ -684,7 +685,7 @@ export function createSignalPulls(deps: {
           group.source === 'upwork'
             ? claimUpworkQueries(group.project_id, stamp, nowMs)
             : claim(group.project_id, group.source, stamp, nowMs);
-        for (const query of dueQueries) await runQuery(query);
+        for (const query of dueQueries) await tracedJob(db,{name:'signals',project:group.project_id},()=>runQuery(query));
       }
     } finally {
       running = false;

@@ -7,6 +7,7 @@ import type {
   ApiUsageSummary,
   ProviderUsageCard,
 } from '../shared/api-usage';
+import { assertCanAdd, searchLimit, searchRemaining } from './limits';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
 import { HttpError } from './validation';
@@ -74,9 +75,10 @@ export function getMonthlyCap(db: DB, provider: ApiUsageProvider): number {
   const row = db
     .prepare('SELECT value FROM settings WHERE key=?')
     .get(capSettingKey(provider)) as { value: string } | undefined;
-  if (!row) return DEFAULT_MONTHLY_CAPS[provider];
-  const parsed = Number(row.value);
-  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MONTHLY_CAPS[provider];
+  const parsed = Number(row?.value);
+  const saved = Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MONTHLY_CAPS[provider];
+  const limit = searchLimit(db);
+  return limit === undefined ? saved : Math.min(saved || Infinity, limit);
 }
 
 export function setMonthlyCap(db: DB, provider: ApiUsageProvider, cap: number) {
@@ -106,8 +108,9 @@ export function remainingMonthlyBudget(
 ): { used: number; cap: number; remaining: number | null; capped: boolean } {
   const used = getMonthlyUsage(db, provider, month);
   const cap = getMonthlyCap(db, provider);
-  if (cap <= 0) return { used, cap: 0, remaining: null, capped: false };
-  const remaining = Math.max(0, cap - used);
+  const available = searchRemaining(db, month);
+  if (cap <= 0 && available === Infinity) return { used, cap: 0, remaining: null, capped: false };
+  const remaining = Math.min(available, Math.max(0, cap - used));
   return { used, cap, remaining, capped: remaining <= 0 };
 }
 
@@ -118,6 +121,7 @@ export function assertWithinMonthlyCap(
   units = 1,
 ): void {
   const { used, cap } = remainingMonthlyBudget(db, provider);
+  assertCanAdd(db, 'search_calls_month', units);
   if (cap > 0 && used + units > cap) {
     const meta = PROVIDER_META[provider];
     throw new HttpError(
@@ -133,7 +137,7 @@ export function canSpendWithinCap(
   units = 1,
 ): boolean {
   const { used, cap } = remainingMonthlyBudget(db, provider);
-  return cap <= 0 || used + units <= cap;
+  return searchRemaining(db) >= units && (cap <= 0 || used + units <= cap);
 }
 
 export function recordApiUsage(

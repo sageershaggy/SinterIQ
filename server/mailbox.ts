@@ -1,3 +1,5 @@
+import { traceInbox } from './operations';
+import { tracedJob } from './request-telemetry';
 import type { Express, Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -86,7 +88,7 @@ export function createMailbox(options: {
   }) => void;
 }) {
   const { db, secrets, getProject } = options;
-  const receive = options.readInbox || readInbox;
+  const receive = traceInbox(options.readInbox || readInbox);
   const callAi = options.generate || defaultGenerate;
   // Single-flight per mailbox: one mailbox's slow provider must not block another's poll.
   const running = new Map<
@@ -493,7 +495,7 @@ export function createMailbox(options: {
     const failures: string[] = [];
     for (const { id, project_id } of mailboxes)
       try {
-        received += (await syncMailbox(id)).received;
+        received += (await tracedJob(db,{name:'mail-sync',project:project_id},()=>syncMailbox(id))).received;
       } catch (error) {
         failures.push(
           'project ' + project_id + ': ' + (error instanceof Error ? error.message : 'sync failed'),

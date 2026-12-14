@@ -1,3 +1,4 @@
+import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
@@ -151,7 +152,9 @@ export function createLeadResearch(deps: {
       lead,
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
-      generate: options.generate ?? deps.generate,
+      generate: options.generate ?? meteredGenerate(db, deps.generate, {
+        projectId: project.id, leadId: lead.id, actor, feature: 'research',
+      }),
       fetchPage: options.dnaCollected
         ? async () => { throw new HttpError(422, 'No stored website evidence.'); }
         : deps.fetchPage,

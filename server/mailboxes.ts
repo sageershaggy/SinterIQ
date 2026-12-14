@@ -1,3 +1,4 @@
+import { assertCanAdd, assertSenderAllowed } from './limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -380,6 +381,8 @@ export function installMailboxes(
   app.post(base, adminOnly, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = createMailboxSchema.parse(req.body);
+    assertCanAdd(db, 'mailboxes');
+    assertSenderAllowed(db, input.from_email ?? '');
     const policy = readSendingPolicy(db);
     const dailyCap = input.daily_cap ?? policy.default_daily_cap;
     const warmupStartedOn = validateWarmupStartDate(input.warmup_started_on, policy, clock());
@@ -411,6 +414,7 @@ export function installMailboxes(
     }
 
     const createdId = db.transaction(() => {
+      assertCanAdd(db, 'mailboxes');
       assertBrand(input.brand_id);
       assertOwner(project.id, input.owner_id);
       if (fromEmail) {
@@ -503,6 +507,7 @@ export function installMailboxes(
     const nextFromName = input.from_name !== undefined ? input.from_name : current.from_name;
     const nextFromEmailRaw =
       input.from_email !== undefined ? input.from_email : current.from_email;
+    assertSenderAllowed(db, nextFromEmailRaw);
     const nextReplyToRaw = input.reply_to !== undefined ? input.reply_to : current.reply_to;
     const nextCopyToRaw = input.copy_to !== undefined ? input.copy_to : current.copy_to;
     const nextSignature = input.signature !== undefined ? input.signature : current.signature;

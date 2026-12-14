@@ -1,3 +1,4 @@
+import { traceProviderUsage } from './operations';
 import { publicRequest } from './network';
 import { HttpError } from './validation';
 
@@ -110,6 +111,7 @@ export function createWebSearch(request: typeof publicRequest = publicRequest): 
     } catch {
       throw new HttpError(502, 'Web search returned an unreadable answer.');
     }
+    traceProviderUsage(parsed,searchModel);
     return searchCitations(parsed);
   };
 }

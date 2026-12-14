@@ -1,3 +1,4 @@
+import { initialDomains } from './limits';
 import path from 'node:path';
 import { roles } from '../shared/roles';
 import { now, type DB } from './database';
@@ -99,7 +100,7 @@ export function installAccountSchema(db: DB, dataDir?: string) {
     const insert = db.prepare(
       'INSERT OR IGNORE INTO signup_domains (domain, added_by, added_at) VALUES (?,?,?)',
     );
-    for (const domain of ['innovista.com', 'zengineering.in']) insert.run(domain, 'system', now());
+    for (const domain of initialDomains(process.env.INNOVISTA_SIGNUP_DOMAINS)) insert.run(domain, 'system', now());
     db.prepare("INSERT INTO meta (key,value) VALUES ('signup_domains_v1', '1')").run();
   }
   widenAccountRoles(db, dataDir);

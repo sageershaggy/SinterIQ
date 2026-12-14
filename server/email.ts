@@ -1,3 +1,4 @@
+import { assertSenderAllowed, assertCanAdd } from './limits';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import nodemailer, { type SendMailOptions } from 'nodemailer';
@@ -78,6 +79,7 @@ export function primaryMailboxId(db: DB, projectId: number): number | null {
 export function ensurePrimaryMailbox(db: DB, projectId: number, createdBy = 'Admin'): number {
   const existing = primaryMailboxId(db, projectId);
   if (existing !== null) return existing;
+  assertCanAdd(db,'mailboxes');
   const def = getDefaultBrand(db);
   if (!def) throw new HttpError(409, 'Create an active brand before configuring a mailbox.');
   return Number(
@@ -189,6 +191,7 @@ export function saveEmailConfig(
   },
   createdBy = 'Admin',
 ) {
+  assertSenderAllowed(db,values.from_email);
   const mailboxId = ensurePrimaryMailbox(db, projectId, createdBy);
   if (values.from_email) {
     const dup = db

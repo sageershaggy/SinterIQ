@@ -1,7 +1,8 @@
-﻿import type { Express } from 'express';
+import type { Express } from 'express';
 import { z } from 'zod';
 import type { Project } from '../shared/types';
 import type { SetupState, SetupKey } from '../shared/onboarding';
+import { assertCanAdd } from './limits';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
 import { checkedUrl } from './network';
@@ -17,6 +18,7 @@ export function createWorkspaceProject(
   getProject: ReadProject,
 ) {
   const input = projectSchema.parse(body);
+  assertCanAdd(db, 'projects');
   if (input.website) checkedUrl(input.website);
   const id = Number(
     db

@@ -1,3 +1,5 @@
+import { tracedJob } from "./server/request-telemetry";
+import { enabled as featureEnabled } from './server/limits';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -35,6 +37,14 @@ if (!production) {
   const dist = path.resolve('dist');
   if (!fs.existsSync(path.join(dist, 'index.html')))
     throw new Error('Run npm run build before starting production.');
+  if (!featureEnabled(db, 'extension')) {
+    app.use((req,res,next) => {
+      let file: string;
+      try { file=decodeURIComponent(req.path); } catch { res.sendStatus(400); return; }
+      if (path.basename(file).toLowerCase()==='dist-extension.zip') { res.sendStatus(404); return; }
+      next();
+    });
+  }
   app.use(express.static(dist, { dotfiles: 'deny', index: 'index.html' }));
   app.get('/', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
@@ -54,11 +64,11 @@ const funnelTimer = setInterval(() => {
   pendingDelivery = pendingDelivery
     // Every project with an enabled mailbox is polled. syncAll reports a failing provider
     // instead of throwing, so one project's mailbox cannot pause delivery for the rest.
-    .then(() => mailbox.syncAll())
+    .then(() => tracedJob(db,{name:'mail-sync',project:null},()=>mailbox.syncAll()))
     .then((result) => {
       if (result.failures.length) console.error('[mail] ' + result.failures.join(' · '));
     })
-    .then(() => funnels.tick())
+    .then(() => tracedJob(db,{name:'funnel-delivery',project:null},async()=>funnels.tick()))
     .catch((error) =>
       console.error(
         '[mail] Processing paused. Check incoming settings and the outbox.',

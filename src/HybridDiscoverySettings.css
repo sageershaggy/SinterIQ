@@ -109,6 +109,8 @@
   gap: 10px;
 }
 .usage-breakdown {
+  min-width: 0;
+  overflow-x: auto;
   margin-top: 14px;
 }
 .usage-breakdown h3 {
@@ -155,7 +157,10 @@
   align-items: center;
   gap: 10px;
 }
-.apollo-upload-btn {
+.apollo-upload-row .apollo-upload-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   position: relative;
   cursor: pointer;
 }

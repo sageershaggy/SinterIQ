@@ -1,8 +1,38 @@
 # Task 6.8 · Manager request history with OpenTelemetry
 
-**Phase 6 backlog · On hold · Size L.** Include in the [Phase 6 guides](task-06-guide-book.md) when shipped.
+**Phase 6 · Local development, sandbox verification pending · Size L.** Include in the [Phase 6 guides](task-06-guide-book.md) when shipped.
 
 Managers need to answer which query went to a search provider, what evidence reached the AI, what it returned, why IMT accepted or rejected the response and how many tokens each attempt consumed. Start from a company, project, workspace activity or trace ID.
+
+## Local implementation and sandbox handoff
+
+The checklist below remains open until the sandbox evidence is recorded. No provider or external collector is required for the scripted fixtures in `tests/request-telemetry.test.ts` and `tests/hybrid-discovery-apollo.test.ts`. Keep verification on the approved sandbox host.
+
+A Manager opens **Settings → Request history**. Use **Enable AI capture** only for approved data. Existing discovery-only consent is reset on upgrade. **Load requests** lists authenticated metadata. Select the row and **Inspect operations**. The application uses a private OpenTelemetry provider with local storage. Filter **Trace ID** for the operation itself or **Parent trace ID** for a queued child. For example, a bulk qualification request starts a job and each attempted company receives a separate trace, linked even after the queue is resumed.
+
+- Project content capture is off by default. It retains only registered application instructions, selected discovery fields and domains, safe evidence identifiers and structured outcome fields. The qualification template replaces the project name. The timeline separates model output, repair counts and the final saved decision. It does not retain hidden reasoning, raw fetched pages, full uploads, unregistered instructions, drafts, message bodies or authentication inputs. Free-form discovery strings are filtered but may still contain identifying details. Use synthetic data.
+- Workspace operations are metadata-only. Requests for history itself, read-only company DNA, public tracking links, static files and anonymous requests are excluded from the persisted list. BDA, Sales and View as cannot inspect captures. The customer ZIP excludes diagnostic payloads and trace tables.
+- Captures are encrypted and expire after 24 hours. The workspace cap is 1,000 records of at most 24 KiB before encryption. Turning off capture clears payloads. Erasing a contact or deleting a lead clears all captured payloads for its project because a batch can describe several companies. Pending writes from before erasure or a change in consent cannot restore content. Metadata cleanup runs at startup and every minute, keeping up to 30 days, 50,000 requests, 50,000 workspace operations and 50,000 project operations. Each queue accepts up to 256 pending entries. Drop counters reset on process restart.
+- The timeline displays up to 200 operations in start order grouped by parent, and the ledger lists up to 100 linked project events. The totals use all recorded provider operations, including failed calls and retries with reported usage. They exclude child transports. An absent token count or price makes that total unknown. Operation estimates use the configured USD model price at recording time. A saved-run estimate uses the current price table, matching the usage report. Never add these estimates to the usage ledger. A saved qualification run contributes one linked usage record, using the tokens stored on the run. The run remains the accounting source. Failed qualifications still have a scoped timeline with no saved-run entry. Historical records predating trace linkage are left untouched. An operation sequence number distinguishes repeated requests, including separate pages and batches.
+- The shared HTTP client records every hop. SDK calls have their own operation. Gemini currently uses the SDK's single-request mode without an automatic retry configuration. If SDK retries are enabled in the future, inspect the transport again. DNS lookups and individual protocol packets are outside the scope of the timeline. A worker status describes the worker function's completion. Check its child operations for failures the worker handled.
+
+### Expected outcomes before sandbox validation
+
+| ID | Action in an isolated project | Expected result |
+|---|---|---|
+| TR-01 | Sign in as Manager, BDA, Sales, and a Manager using View as. Try automatic history retrieval, direct inspection and capture settings. | Only the signed-in Manager outside View as can access history or capture controls. Anonymous requests require sign-in. |
+| TR-02 | Leave capture off. Perform a test provider call with synthetic settings, then inspect its workspace trace. | No prompt or key. The timeline displays the model, operation outcome and usage if present. |
+| TR-03 | Enable capture. Run discovery, inspect proposal and screening traces, import two accepted companies and filter by parent trace. | Search requests, returned domains and screening outcomes are distinguishable. Each attempted qualification has its own linked trace. |
+| TR-04 | Simulate a throttled transport, a successful retry and malformed model output followed by repair. | Separate attempts, safe error categories, independent model and saved outcomes. Charges count reported model usage exactly once. |
+| TR-05 | Return a zero usage report, omit usage on the next call and time it out. | Zero stays zero for the first operation. The incomplete total is unknown and the timed-out call is marked failed. |
+| TR-06 | Supply fake contact details, HTML, long tokens, copied documents, mailbox fields and an untrusted instruction prefix. Inspect the timeline, encrypted table and audit metadata. | No sensitive raw fields or executable markup. Filtered fields are marked. No plaintext payload storage. |
+| TR-07 | Try opening another project's trace using a different project ID, then erase a contact while a batch is pending. | Wrong-project lookup returns 404. The affected project loses its captures, the pending write cannot restore them, and the other project is unchanged. |
+| TR-08 | Disable and re-enable capture while a response is pending. | Earlier content and pending responses from the old consent session stay unavailable. |
+| TR-09 | Produce 201 operations and advance the fixture clock beyond 24 hours, then beyond 30 days. | First 200 visible, totals include all 201. Payloads expire first, then the trace and operations disappear. |
+| TR-10 | Refuse metadata writes in the disposable database. | Business processing continues and the Manager sees a drop counter without collector error text. |
+| TR-11 | Compare separate tabs at desktop width and 390 px. Inspect long model IDs and nested operations. | Request, response, usage and warnings wrap or scroll inside the panel. No horizontal page overflow. |
+| TR-12 | Run the same operation on two separate installs and inspect the customer archive. | Each Manager sees only their install. No diagnostic payload or key appears in the archive. |
+| TR-13 | Simulate two malformed qualification attempts and reload using project, company, feature and error filters. Run the same lead again with valid evidence. | The 502 retains both IDs and its attempt costs. Success shows one linked qualification run with the same tokens as its saved record. No second ledger charge appears. |
 
 ## Trace coverage
 

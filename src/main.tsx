@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState, Component, type R
 import { createRoot } from 'react-dom/client';
 import { api, setSession, type Session } from './api';
 import { Brand, Spinner, Alert } from './ui';
+import { InitialManager } from './InitialManager';
 import { Login } from './Login';
 import { SetPassword, SET_PASSWORD_HASH } from './SetPassword';
 import App from './App';
@@ -33,6 +34,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 function Root() {
+  const [setup,setSetup] = useState(() => /^#setup\/([a-f0-9]{48})$/.exec(window.location.hash)?.[1]);
+  useEffect(() => {
+    if (setup) history.replaceState(null, '', window.location.pathname);
+  },[setup]);
   const [session, updateSession] = useState<Session | null>(null);
   const [error, setError] = useState('');
   const [capturing, setCapturing] = useState(() => window.location.hash === captureHash);
@@ -97,6 +102,8 @@ function Root() {
         <Spinner text="Opening your research workspace" />
       </div>
     );
+  if (!session.user && setup && session.setup_required)
+    return <InitialManager token={setup} onReady={(result)=>{setSetup(undefined);loaded(result);}} />;
   if (!session.user) return <Login onLogin={loaded} />;
   if (capturing) return <ExtensionCapture claim={claim} />;
   return (

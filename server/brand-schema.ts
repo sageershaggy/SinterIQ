@@ -1,3 +1,4 @@
+import { hasPlan } from './limits';
 import type Database from 'better-sqlite3';
 import { now, type DB } from './database';
 import {
@@ -84,7 +85,7 @@ export function installBrandSchema(db: DB) {
       if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(BRANDS_SEED_META_KEY)) return;
       const existing = (db.prepare('SELECT COUNT(*) n FROM brands').get() as { n: number }).n;
       const stamp = now();
-      if (existing === 0) {
+      if (existing === 0 && !hasPlan(db)) {
         const insert = db.prepare(
           `INSERT INTO brands (name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at)
            VALUES (?,?,?,?,NULL,'IMT',?,?)`,

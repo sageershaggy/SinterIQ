@@ -10,6 +10,7 @@
 #
 # Anything with a shebang, or parsed by a shell on the host, belongs here.
 deploy/host/*   text eol=lf
+deploy/customer/* text eol=lf
 *.sh            text eol=lf
 
 # Same reasoning: these are read by Linux tooling, not by Windows.

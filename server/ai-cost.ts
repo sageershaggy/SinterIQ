@@ -1,3 +1,5 @@
+import { withFeature } from './operations';
+import { guardGeneration } from './limits';
 import { currentTraceId } from './request-telemetry';
 import type {
   AiCostFeatureRow,
@@ -211,17 +213,18 @@ export function meteredGenerate(
   ctx: MeteredGenerateContext,
 ): Generate {
   return async (config, system, input, options) => {
+    const generate = guardGeneration(db, base);
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
     try {
-      return await base(config, system, input, {
+      return await withFeature(ctx.feature,()=>generate(config, system, input, {
         ...options,
         onUsage: (usage) => {
           inputTokens = (inputTokens ?? 0) + usage.input_tokens;
           outputTokens = (outputTokens ?? 0) + usage.output_tokens;
           options?.onUsage?.(usage);
         },
-      });
+      }));
     } finally {
       recordAiUsage(db, {
         feature: ctx.feature,

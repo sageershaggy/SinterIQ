@@ -4,6 +4,9 @@
   gap: 16px;
 }
 
+.mailboxes-panel > .section-title {
+  flex-wrap: wrap;
+}
 .mailboxes-panel {
   display: flex;
   flex-direction: column;
