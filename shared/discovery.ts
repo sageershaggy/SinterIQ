@@ -66,6 +66,7 @@ export interface DiscoveryUsageSnapshot {
 
 export interface DiscoveryCapabilities {
   screening_model?: string;
+  templates_ready?: boolean;
   training_version: number | null;
   services: string[];
   tavily: { configured: boolean; usage: DiscoveryUsageSnapshot };

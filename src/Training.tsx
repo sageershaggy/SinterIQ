@@ -1124,6 +1124,10 @@ export default function Training({
           onClose={() => busy !== 'publish' && setPublishOpen(false)}
         >
           <div className="form-stack">
+            <p>
+              With AI configured, publishing services creates reusable search templates in one paid
+              AI call for this version.
+            </p>
             {!isManager ? (
               <p>Publish these rules for future checks? Existing results will need requalification.</p>
             ) : impactLoading ? (

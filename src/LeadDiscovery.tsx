@@ -88,9 +88,9 @@ export function LeadDiscovery({
   ];
   const canPlan = !!(
     web &&
-    caps?.screening_model &&
+    (caps?.screening_model || caps?.templates_ready) &&
     caps.training_version &&
-    (services.length || custom)
+    services.length
   );
   const planning = canPlan && aiPlanning;
   const generating = planning && !proposal;
@@ -158,6 +158,7 @@ export function LeadDiscovery({
       };
       if (generating) {
         const p = await api<DiscoveryProposal>(path, request);
+        setCaps((prev) => (prev ? { ...prev, templates_ready: true } : prev));
         setProposal(p);
         setChosenQueries(p.queries.map((_, i) => i));
         return;
@@ -573,9 +574,11 @@ export function LeadDiscovery({
                   onChange={(e) => setAiPlanning(e.target.checked)}
                 />
                 <span>
-                  AI search planning with {caps?.screening_model}. One paid AI call suggests
-                  industries and buyer signals using published training. Review queries before
-                  spending Tavily credits.
+                  Use AI search templates from training v{caps?.training_version}.{' '}
+                  {caps?.templates_ready
+                    ? 'Preview different locations and niches at no extra AI cost.'
+                    : 'Creating missing templates takes one paid AI call for the whole project version.'}{' '}
+                  Review searches before spending Tavily credits.
                 </span>
               </label>
             )}
@@ -726,7 +729,11 @@ export function LeadDiscovery({
               {busy === 'plan' ? (
                 <Spinner text="Planning searches..." />
               ) : generating ? (
-                'Generate AI searches'
+                caps?.templates_ready ? (
+                  'Preview searches'
+                ) : (
+                  'Create templates & preview'
+                )
               ) : busy === 'search' ? (
                 <Spinner text="Searching…" />
               ) : (

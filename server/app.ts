@@ -158,6 +158,7 @@ import {
   searchTavily,
   type TavilySearchFn,
 } from './tavily';
+import { ensureTemplates } from './discovery-plan';
 import { installDiscovery } from './discovery';
 import {
   facetWhere,
@@ -1748,6 +1749,25 @@ export function createApp(options: {
       );
       notifyProject(db, project.id, 'training_published', 'Training v' + version + ' published');
     })();
+    if (snapshot.rubric.categories?.length) {
+      // Publication is complete. A failed generation can be retried explicitly in Discover.
+      void Promise.resolve()
+        .then(() => {
+          const config = getAiConfig(db, secrets);
+          if (config.api_key)
+            return ensureTemplates({
+              db,
+              projectId: project.id,
+              version,
+              actor: req.user.name,
+              config,
+              generate: callAi,
+            });
+        })
+        .catch(() => {
+          /* Never fail publication for an optional template request. */
+        });
+    }
     res.json(getProject(db, project.id));
   });
   app.get('/api/projects/:projectId/training/versions/:version', (req, res) => {

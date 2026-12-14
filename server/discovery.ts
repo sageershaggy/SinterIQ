@@ -1,6 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
-import { mentionsMarket, proposeSearches, searchPlanCache } from './discovery-plan';
+import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
 import type { AiConfig, Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
@@ -306,6 +306,7 @@ export function installDiscovery(
     const body: DiscoveryCapabilities = {
       screening_model: deps.screeningConfig()?.model,
       training_version: project.active_version,
+      templates_ready: templatesReady(db, project.id, project.active_version),
       services: publishedServices(db, project),
       tavily: {
         configured: tavilyKey,
@@ -393,7 +394,7 @@ export function installDiscovery(
     if (useProvider === 'tavily') {
       const config = input.ai_screen || input.prepare_queries ? deps.screeningConfig() : null;
       const rubric = input.ai_screen || planning ? publishedRubric(db, project) : undefined;
-      if ((input.ai_screen || input.prepare_queries) && !config)
+      if (input.ai_screen && !input.prepare_queries && !config)
         throw new HttpError(409, 'Configure AI in Settings or turn off AI screening.');
       if (
         (input.ai_screen || planning) &&
@@ -408,18 +409,17 @@ export function installDiscovery(
         if (!tavilyKey) throw new HttpError(409, 'Configure Tavily before planning searches.');
         assertWithinMonthlyCap(db, 'tavily', 1);
         const suggestions = await proposeSearches({
-          rubric: rubric!,
+          db,
+          projectId: project.id,
+          version: project.active_version!,
+          actor: req.user.name,
           services,
           other: input.other_service,
           niche: input.query,
           zones,
           briefs: input.buyer_briefs,
-          config: config!,
-          generate: meteredGenerate(db, deps.generate, {
-            feature: 'other',
-            projectId: project.id,
-            actor: req.user.name,
-          }),
+          config,
+          generate: deps.generate,
         });
         if (getProject(db, project.id, req.user).active_version !== project.active_version)
           throw new HttpError(409, 'Training changed. Reopen Discover companies.');

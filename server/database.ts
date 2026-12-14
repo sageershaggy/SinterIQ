@@ -116,6 +116,12 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL,
       UNIQUE(project_id, version)
     );
+    CREATE TABLE IF NOT EXISTS discovery_templates (
+      project_id INTEGER NOT NULL REFERENCES projects(id), training_version INTEGER NOT NULL,
+      templates_json TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY(project_id,training_version),
+      FOREIGN KEY(project_id,training_version) REFERENCES training_versions(project_id,version) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS training_analyses (
       id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), revision INTEGER NOT NULL,
       result_json TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL

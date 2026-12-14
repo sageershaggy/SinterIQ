@@ -660,13 +660,36 @@ test('Discover uses published project services, buyer queries and one credit per
   answer = {
     queries: [
       suggestion,
-      { ...suggestion, id: 1, industry: 'Insurance', phrase: 'claim documents' },
+      { ...suggestion, id: 4 },
+      { ...suggestion, id: 5, industry: 'Insurance', phrase: 'claim documents' },
+      { ...suggestion, id: 7, phrase: 'invites proposals' },
+      { ...suggestion, id: 8 },
     ],
   };
   const generated = await admin('post', base).send(planRequest).expect(200);
   assert.equal(searches.length, queryCount);
   assert.match(prompts.at(-1)!, /Private training text/);
-  assert.doesNotMatch(prompts.at(-1)!, /Other project service|Draft service|Warehouse leasing/);
+  assert.doesNotMatch(prompts.at(-1)!, /Other project service|Draft service|Dubai/);
+  const calls = prompts.length;
+  assert.match(prompts.at(-1)!, /Warehouse leasing/);
+  assert.equal((await admin('get', base + '/status')).body.templates_ready, true);
+  assert.equal(
+    (await admin('get', '/projects/' + other.id + '/leads/discover/status')).body.templates_ready,
+    false,
+  );
+  const reused = await admin('post', base)
+    .send({ ...planRequest, query: 'Hospitals', locations: ['India', 'USA'] })
+    .expect(200);
+  assert.equal(
+    reused.body.queries[0].query,
+    'Hospitals "credit application" email completed form India',
+  );
+  assert.match(reused.body.queries[1].query, /USA$/);
+  const brief = await admin('post', base)
+    .send({ ...planRequest, buyer_briefs: true })
+    .expect(200);
+  assert.match(brief.body.queries[0].query, /invites proposals/);
+  assert.equal(prompts.length, calls);
   const proposed = generated.body;
   assert.equal(proposed.queries.length, 2);
   assert.equal(
@@ -699,6 +722,15 @@ test('Discover uses published project services, buyer queries and one credit per
   const selected = await admin('post', base).send(chosen).expect(200);
   assert.equal(selected.body.credits_used, 1);
   assert.deepEqual(searches.slice(queryCount), [proposed.queries[1].query]);
+  app.db
+    .prepare(
+      'INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) SELECT project_id,2,2,snapshot_json,created_at,created_by FROM training_versions WHERE project_id=? AND version=1',
+    )
+    .run(project.id);
+  app.db.prepare('UPDATE projects SET active_version=2 WHERE id=?').run(project.id);
+  await admin('post', base).send(chosen).expect(409);
+  planRequest.training_version = 2;
+  assert.equal((await admin('get', base + '/status')).body.templates_ready, false);
   for (const bad of [
     [suggestion, suggestion],
     [{ ...suggestion, terms: 'name@example.org' }],
