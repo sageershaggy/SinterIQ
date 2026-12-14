@@ -13,7 +13,8 @@ import { api, json, label, safeHref } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import './LeadDiscovery.css';
 
-type DiscoveryFilter = 'all' | 'no_website' | 'weak_website' | 'new_only';
+type DiscoveryFilter =
+  'likely' | 'review' | 'unlikely' | 'all' | 'no_website' | 'weak_website' | 'new_only';
 
 function isWeakSite(candidate: DiscoveryCandidate): boolean {
   if (!candidate.website) return false;
@@ -38,6 +39,7 @@ export function LeadDiscovery({
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [maxResults, setMaxResults] = useState<10 | 20 | 40 | 60>(20);
+  const [screen, setScreen] = useState(true);
   const [checkHealth, setCheckHealth] = useState(true);
   const [preview, setPreview] = useState<DiscoveryPreviewResponse | null>(null);
   const [filter, setFilter] = useState<DiscoveryFilter>('all');
@@ -67,6 +69,7 @@ export function LeadDiscovery({
   }, [project.id]);
 
   const web = mode === 'web_services';
+  const screening = !!(web && screen && caps?.screening_model && caps.training_version);
   const available = caps?.services ?? [];
   const custom = web && otherSelected ? other.trim() : '';
   const zones = [
@@ -98,6 +101,8 @@ export function LeadDiscovery({
     event.preventDefault();
     if (!canSearch || busy) return;
     setBusy('search');
+    setPreview(null);
+    setSelected(new Set());
     setError('');
     setWarning('');
     try {
@@ -105,6 +110,7 @@ export function LeadDiscovery({
         method: 'POST',
         body: json({
           mode,
+          ...(screening ? { ai_screen: true, training_version: caps?.training_version } : {}),
           query: query.trim(),
           ...(web && services.length ? { services, training_version: caps?.training_version } : {}),
           ...(custom ? { other_service: custom } : {}),
@@ -128,9 +134,16 @@ export function LeadDiscovery({
             : prev,
         );
       }
-      setFilter('all');
+      setFilter(res.screening ? 'likely' : 'all');
       setSelected(
-        new Set(res.candidates.filter((c) => c.existing_lead_id === null).map((c) => c.place_id)),
+        new Set(
+          res.candidates
+            .filter(
+              (c) =>
+                c.existing_lead_id === null && (!res.screening || c.screen?.decision === 'likely'),
+            )
+            .map((c) => c.place_id),
+        ),
       );
     } catch (e) {
       setError((e as Error).message);
@@ -140,7 +153,21 @@ export function LeadDiscovery({
   }
 
   const allCandidates = preview?.candidates ?? [];
+  const screenedFilters = preview?.screening
+    ? (['likely', 'review', 'unlikely'] as const).map(
+        (key) =>
+          [
+            key,
+            { likely: 'Likely buyers', review: 'Review', unlikely: 'Unlikely' }[key] +
+              ' (' +
+              allCandidates.filter((c) => c.screen?.decision === key).length +
+              ')',
+          ] as const,
+      )
+    : [];
   const visible = allCandidates.filter((c) => {
+    if (filter === 'likely' || filter === 'review' || filter === 'unlikely')
+      return c.screen?.decision === filter;
     if (filter === 'no_website') return !c.website;
     if (filter === 'weak_website') return isWeakSite(c);
     if (filter === 'new_only') return c.existing_lead_id === null;
@@ -487,6 +514,29 @@ export function LeadDiscovery({
                 <span>Run free website health &amp; phone check (first 20 websites)</span>
               </label>
             )}
+            {web &&
+              caps &&
+              (caps.screening_model && caps.training_version ? (
+                <label className="discovery-check">
+                  <input
+                    type="checkbox"
+                    checked={screen}
+                    onChange={(e) => setScreen(e.target.checked)}
+                  />
+                  <span>
+                    AI buyer screening with {caps.screening_model} (paid). Checks the first 20 new
+                    companies against published training using search snippets and available website
+                    text. Only likely buyers are preselected.
+                  </span>
+                </label>
+              ) : (
+                <small>
+                  AI screening is off.{' '}
+                  {caps.training_version
+                    ? 'Configure a model in AI settings.'
+                    : 'Publish project training first.'}
+                </small>
+              ))}
           </fieldset>
           {invalid ? (
             <Alert>{invalid}</Alert>
@@ -573,6 +623,23 @@ export function LeadDiscovery({
               </div>
             )}
 
+            {preview.screening && (
+              <div className="discovery-tip">
+                <strong>
+                  AI screening with {preview.screening.model} using training v
+                  {preview.screening.version}.{' '}
+                </strong>
+                A likely buyer still needs qualification. Review other matches before selecting
+                them.
+                {preview.screening.unavailable > 0 && (
+                  <strong>
+                    {' '}
+                    Screening was unavailable for {preview.screening.unavailable} companies. See
+                    Review.
+                  </strong>
+                )}
+              </div>
+            )}
             <div className="discovery-toolbar">
               <div
                 className="discovery-pills"
@@ -581,6 +648,7 @@ export function LeadDiscovery({
               >
                 {(
                   [
+                    ...screenedFilters,
                     ['all', `All (${allCandidates.length})`],
                     ['no_website', `No website (${noWebsiteCount})`],
                     ['weak_website', `Weak website (${weakWebsiteCount})`],
@@ -606,7 +674,11 @@ export function LeadDiscovery({
             </div>
 
             {visible.length === 0 ? (
-              <p className="muted">No discovered businesses match this filter.</p>
+              <p className="muted">
+                {filter === 'likely'
+                  ? 'No new likely buyers found. Check Review for evidence gaps or try another search.'
+                  : 'No discovered businesses match this filter.'}
+              </p>
             ) : (
               <ul className="discovery-list">
                 {visible.map((c) => {
@@ -637,6 +709,26 @@ export function LeadDiscovery({
                             </Badge>
                           )}
                         </div>
+                        {c.screen && (
+                          <div className="discovery-screen">
+                            <strong>
+                              {
+                                {
+                                  likely: 'Likely buyer',
+                                  review: 'Review',
+                                  unlikely: 'Unlikely buyer',
+                                }[c.screen.decision]
+                              }
+                              {c.screen.service && ' - ' + c.screen.service}
+                            </strong>
+                            <div>{c.screen.reason}</div>
+                            {c.screen.quote && (
+                              <small>
+                                {c.screen.source} <q>{c.screen.quote}</q>
+                              </small>
+                            )}
+                          </div>
+                        )}
                         <div className="discovery-row-meta">
                           {(c.city || c.country || c.address) && (
                             <span>

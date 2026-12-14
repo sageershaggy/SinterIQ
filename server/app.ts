@@ -3083,6 +3083,11 @@ export function createApp(options: {
     limit: upworkPullLimit,
   });
   installDiscovery(app, {
+    screeningConfig: () => {
+      const config = getAiConfig(db, secrets);
+      return config.api_key || options.generate ? config : null;
+    },
+    generate: callAi,
     db,
     secrets,
     getProject,

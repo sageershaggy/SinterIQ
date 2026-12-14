@@ -9,7 +9,16 @@ export interface GooglePlacesSettings {
   } | null;
 }
 
+export interface DiscoveryScreen {
+  decision: 'likely' | 'review' | 'unlikely';
+  reason: string;
+  quote?: string;
+  source?: 'Website' | 'Tavily snippet';
+  service?: string;
+}
+
 export interface DiscoveryCandidate {
+  screen?: DiscoveryScreen;
   place_id: string;
   name: string;
   website: string;
@@ -42,6 +51,7 @@ export interface DiscoveryUsageSnapshot {
 }
 
 export interface DiscoveryCapabilities {
+  screening_model?: string;
   training_version: number | null;
   services: string[];
   tavily: { configured: boolean; usage: DiscoveryUsageSnapshot };
@@ -51,6 +61,7 @@ export interface DiscoveryCapabilities {
 }
 
 export interface DiscoveryPreviewResponse {
+  screening?: { model: string; version: number; unavailable: number };
   candidates: DiscoveryCandidate[];
   total: number;
   weak_site_opportunity: boolean;

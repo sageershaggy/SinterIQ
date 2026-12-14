@@ -428,9 +428,17 @@ test('Tavily discovery drops list articles, directories and job pages, and never
 test('Discover uses published project services, buyer queries and one credit per unique zone', async (t: TestContext) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-discovery-services-'));
   const searches: string[] = [];
+  let answer: unknown;
+  const prompts: string[] = [];
   const app = createApp({
     dataDir,
     runJobs: false,
+    generate: async (_config, _system, input, options) => {
+      prompts.push(JSON.stringify(input));
+      options?.onUsage?.({ input_tokens: 400, output_tokens: 50 });
+      if (!answer) throw new Error('private provider failure');
+      return answer;
+    },
     tavilySearch: async ({ query }) => {
       searches.push(query);
       return [
@@ -554,4 +562,48 @@ test('Discover uses published project services, buyer queries and one credit per
     .send({ other_service: 'shops opening soon', location: 'Dubai' })
     .expect(200);
   assert.equal(searches[3], 'businesses (shops opening soon) Dubai');
+  assert.equal(prompts.length, 0);
+  const screened = () =>
+    admin('post', base)
+      .send({ ...requestBody, locations: ['Dubai'], ai_screen: true })
+      .expect(200);
+  const unavailable = await screened();
+  assert.equal(unavailable.body.screening.unavailable, 1);
+  assert.equal(unavailable.body.candidates[0].screen.decision, 'review');
+  assert.doesNotMatch(unavailable.text, /private provider failure/);
+  const row = {
+    id: 0,
+    decision: 'likely',
+    reason: 'Example signal',
+    service: names[0],
+    quote: 'Request a quote today.',
+  };
+  answer = { results: [row] };
+  const success = await screened();
+  assert.equal(success.body.candidates[0].screen.source, 'Tavily snippet');
+  assert.equal(success.body.candidates[0].screen.decision, 'likely');
+  assert.match(prompts[1], /Private training text/);
+  assert.doesNotMatch(prompts[1], /Other project service|Draft service|Warehouse leasing/);
+  for (const invalid of [
+    [row, row],
+    [{ ...row, id: 9 }],
+    [{ ...row, quote: 'Invented buyer need' }],
+    [{ ...row, service: names[2] }],
+  ]) {
+    answer = { results: invalid };
+    assert.equal((await screened()).body.candidates[0].screen.decision, 'review');
+  }
+  assert.equal(
+    app.db.prepare('SELECT count(*) FROM leads WHERE project_id=?').pluck().get(project.id),
+    0,
+  );
+  assert.equal(
+    app.db
+      .prepare(
+        "SELECT sum(input_tokens) FROM ai_usage_events WHERE project_id=? AND feature='other'",
+      )
+      .pluck()
+      .get(project.id),
+    2400,
+  );
 });

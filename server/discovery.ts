@@ -1,5 +1,8 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
+import type { AiConfig, Generate } from './ai';
+import { meteredGenerate } from './ai-cost';
+import { screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
 import type {
   DiscoveryCandidate,
   DiscoveryCapabilities,
@@ -124,19 +127,24 @@ function assertPublicWebsite(url: string) {
   }
 }
 
-function publishedServices(db: DB, project: Project): string[] {
-  if (!project.active_version) return [];
+function publishedRubric(db: DB, project: Project) {
+  if (!project.active_version) return;
   const raw = db
     .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
     .pluck()
     .get(project.id, project.active_version) as string | undefined;
-  if (!raw) return [];
+  if (!raw) return;
   const snapshot = JSON.parse(raw) as TrainingSnapshot;
-  return (snapshot.rubric.categories ?? []).map((service) => service.name);
+  return snapshot.rubric;
+}
+
+function publishedServices(db: DB, project: Project): string[] {
+  return (publishedRubric(db, project)?.categories ?? []).map((service) => service.name);
 }
 
 const discoverSchema = z
   .object({
+    ai_screen: z.boolean().default(false),
     query: text(120).default(''),
     services: z.array(requiredText(80)).max(12).default([]),
     other_service: text(120).default(''),
@@ -229,6 +237,8 @@ export function installDiscovery(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user?: User) => Project;
+    screeningConfig: () => AiConfig | null;
+    generate: Generate;
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;
     fetchPage: typeof fetchWebsite;
@@ -249,6 +259,7 @@ export function installDiscovery(
     const pBudget = remainingMonthlyBudget(db, 'google_places');
     const apollo = apolloIndexStats(db);
     const body: DiscoveryCapabilities = {
+      screening_model: deps.screeningConfig()?.model,
       training_version: project.active_version,
       services: publishedServices(db, project),
       tavily: {
@@ -305,7 +316,23 @@ export function installDiscovery(
     }
     const search = discoveryQuery(services, input.other_service, input.query);
     if (!search) throw new HttpError(400, 'Choose a service or enter a business type.');
+    if (input.ai_screen && useProvider !== 'tavily')
+      throw new HttpError(400, 'AI screening requires web search.');
     if (useProvider === 'tavily') {
+      const config = input.ai_screen ? deps.screeningConfig() : null;
+      const rubric = input.ai_screen ? publishedRubric(db, project) : undefined;
+      if (input.ai_screen && !config)
+        throw new HttpError(409, 'Configure AI in Settings or turn off AI screening.');
+      if (
+        input.ai_screen &&
+        (!rubric || !project.active_version || input.training_version !== project.active_version)
+      ) {
+        throw new HttpError(
+          409,
+          'Publish training and reopen Discover companies before screening.',
+        );
+      }
+      const evidence = new Map<string, DiscoveryEvidence>();
       if (zones.some((zone) => search.length + 1 + zone.length > 380)) {
         throw new HttpError(
           400,
@@ -387,6 +414,7 @@ export function installDiscovery(
             existingScore = row?.score ?? null;
           }
 
+          if (config && !dup) evidence.set(origin, { snippet: hit.content, page: '' });
           candidates.push({
             place_id: 'tavily:' + host,
             name,
@@ -416,6 +444,13 @@ export function installDiscovery(
             const item = toCheck[cursor++];
             try {
               const page = await fetchWithTimeout(fetchPage, item.website, 5_000);
+              const text = evidence.get(item.website);
+              if (
+                text &&
+                new URL(page.url).hostname.replace(/^www\./, '') ===
+                  new URL(item.website).hostname.replace(/^www\./, '')
+              )
+                text.page = page.content;
               const report = siteHealth(page);
               item.site_health_findings = report.findings.map((f) => findingLabels[f.id] || f.text);
               if (!item.phone) item.phone = extractPhoneFromText(page.content.slice(0, 6000));
@@ -431,8 +466,32 @@ export function installDiscovery(
         await Promise.all(Array.from({ length: Math.min(4, toCheck.length) }, worker));
       }
 
+      let screening: DiscoveryPreviewResponse['screening'];
+      if (config && rubric && project.active_version) {
+        const unavailable = await screenDiscovery({
+          config,
+          generate: meteredGenerate(db, deps.generate, {
+            feature: 'other',
+            projectId: project.id,
+            actor: req.user.name,
+          }),
+          candidates,
+          evidence,
+          rubric,
+          services,
+          other: input.other_service,
+          niche: input.query,
+        });
+        if (getProject(db, project.id, req.user).active_version !== project.active_version)
+          throw new HttpError(
+            409,
+            'Published training changed during screening. Reopen Discover companies.',
+          );
+        screening = { model: config.model, version: project.active_version, unavailable };
+      }
       const usage = remainingMonthlyBudget(db, 'tavily');
       const body: DiscoveryPreviewResponse = {
+        screening,
         candidates,
         total: candidates.length,
         weak_site_opportunity: Boolean(project.weak_site_opportunity),
