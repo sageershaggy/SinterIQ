@@ -79,6 +79,7 @@ function Criteria({
             <Badge value={item.outcome}>{ruleOutcomeLabel(item.outcome, kind)}</Badge>
           </div>
           <p>{item.evidence}</p>
+          {item.outcome === 'MATCH' && item.trigger_quote && <blockquote>{item.trigger_quote}</blockquote>}
           <SourceLinks ids={item.source_ids} evidence={evidence} />
         </div>
       ))}
@@ -398,6 +399,22 @@ export function CompanyQualification({
       />
       <section className="reasoning-summary">
         <span className="eyebrow">WHY THIS DECISION</span>
+        {run.result.score === 0 && run.result.exclusions.some((rule) => rule.outcome === 'MATCH') ? (
+          <div className="gaps-box">
+            <strong>Why the score is zero</strong>
+            <p>The following exclusions overrode {run.result.criteria.filter((rule) => rule.outcome === 'MATCH').length} of {run.result.criteria.length} positive matches.</p>
+            <ul>
+              {run.result.exclusions.filter((rule) => rule.outcome === 'MATCH').map((rule, i) => (
+                <li key={i}>{rule.criterion} <SourceLinks ids={rule.source_ids} evidence={run.evidence} /></li>
+              ))}
+            </ul>
+          </div>
+        ) : run.result.score === 0 && (
+          <p>No positive criteria were verified. Check the evidence gaps below.</p>
+        )}
+        {run.result.decision === 'NEEDS_REVIEW' && (
+          <p><strong>Review needed.</strong> Check the evidence before making a decision.</p>
+        )}
         <p>{run.result.summary}</p>
         <small>
           {run.created_by} · {date(run.created_at)} · {run.model}

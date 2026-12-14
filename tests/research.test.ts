@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { collectSources } from '../server/dna-sources';
+import { installDnaSchema } from '../server/dna-schema';
 import { HttpError, parseJson } from '../server/validation';
 import { emailDomainCandidate, isSharedMailDomain } from '../server/enrich';
 import { specificBlocker, validateQualification, type Generate } from '../server/ai';
@@ -194,6 +196,198 @@ async function addLead(f: Fixture, projectId: number, lead: Partial<Lead> & { na
     base: '/projects/' + projectId + '/leads/' + created.body.id,
   };
 }
+
+test('a reversed exclusion is repaired against the same evidence without changing the human stage', async () => {
+  const home = 'https://repair-pumps.example.com';
+  const f = fixture({
+    qualify(input, attempt) {
+      const result = complete(input);
+      return attempt ? result : {
+        ...result,
+        exclusions: [{
+          ...result.exclusions[0], outcome: 'MATCH',
+          evidence: 'The company is a pump maker, not a bearing manufacturer.',
+          trigger_quote: 'Repair Pumps manufactures pumps.',
+        }],
+      };
+    },
+  }, { 'https://example.org': trainingSite, [home]: 'Repair Pumps manufactures pumps.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base, lead } = await addLead(f, project.id, { name: 'Repair Pumps', website: home });
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.body.result.decision, 'QUALIFIED');
+    assert.equal(response.body.result.score, 100);
+    assert.equal(f.calls.qualify.length, 2);
+    const [first, repair] = f.calls.qualify as Record<string, unknown>[];
+    assert.deepEqual(repair.disputed_exclusions, ['Manufactures bearings']);
+    assert.deepEqual(first.evidence, repair.evidence);
+    assert.equal((await f.get(base)).body.stage, lead.stage);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a fabricated exclusion quote cannot zero the score or clear the lead for outreach', async () => {
+  const home = 'https://example-pumps.example.com';
+  const f = fixture({
+    qualify(input) {
+      const result = complete(input);
+      return {
+        ...result,
+        exclusions: [{
+          ...result.exclusions[0], outcome: 'MATCH',
+          evidence: 'This company makes bearings.',
+          trigger_quote: 'We manufacture bearings and pumps.',
+        }],
+      };
+    },
+  }, { 'https://example.org': trainingSite, [home]: 'Our factory makes pumps.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Example Pumps', website: home });
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 200, response.text);
+    const result = response.body.result;
+    assert.equal(result.exclusions[0].outcome, 'UNKNOWN');
+    assert.equal(result.exclusions[0].trigger_quote, undefined);
+    assert.equal(result.decision, 'NEEDS_REVIEW');
+    assert.equal(result.score, 100);
+    assert.equal(f.calls.qualify.length, 2);
+    assert.match(result.blockers.join(' '), /second check/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a missing application page can change the verdict, while verified mismatches still count', () => {
+  const result = answer(2);
+  result.criteria[2].evidence = 'The credit application page was unreachable.';
+  assert.equal(judge(result).decision, 'NEEDS_REVIEW');
+  assert.equal(judge(result).score, 40);
+  for (const rule of result.criteria.slice(2)) {
+    rule.outcome = 'NO_MATCH';
+    rule.source_ids = ['E2'];
+  }
+  assert.equal(judge(result).decision, 'NOT_A_TARGET');
+});
+
+test('new same-site captures stale the previous verdict, duplicates stay current and other leads are isolated', async () => {
+  const home = 'https://capture-pumps.example.com';
+  const f = fixture({}, { 'https://example.org': trainingSite, [home]: 'Capture Pumps manufactures pumps.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base } = await addLead(f, project.id, { name: 'Capture Pumps', website: home });
+    const secondProject = await readyProject(f, 'Separate Project');
+    const other = await addLead(f, secondProject.id, { name: 'Other Pumps', website: home });
+    const capture = {
+      title: 'Dealer application',
+      text: 'Email the signed application for review to dealer@example.com.',
+      url: home + '/apply?private=token',
+    };
+    assert.equal((await f.post(base + '/qualify')).status, 200);
+    const first = (await f.get(base)).body;
+    assert.equal((await f.post(base + '/dna/capture', capture)).status, 201);
+    const changed = (await f.get(base)).body;
+    assert.equal(changed.stale, true);
+    assert.equal(changed.latest_run_id, first.latest_run_id);
+    assert.equal(changed.stage, first.stage);
+    assert.equal(changed.next_step, 'NONE');
+    assert.equal((await f.post(base + '/check-decision', {
+      from_stage: changed.stage, decision: 'QUALIFIED',
+    })).status, 409);
+    const second = await f.post(base + '/qualify');
+    assert.equal(second.status, 200, second.text);
+    const after = (await f.get(base)).body;
+    assert.equal(after.stale, false);
+    const entries = after.runs[0].evidence.filter((e: Evidence) => e.kind === 'dna_capture');
+    assert.equal(entries.length, 1);
+    assert.match(entries[0].content, /signed application/);
+    assert.doesNotMatch(JSON.stringify(entries), /dealer@example|private=token/);
+    assert.equal(after.runs.length, 2);
+    assert.deepEqual(after.runs[1].result, first.runs[0].result);
+    assert.equal((await f.post(base + '/dna/capture', capture)).status, 200);
+    assert.equal((await f.get(base)).body.stale, false);
+    assert.equal((await f.post(other.base + '/qualify')).status, 200);
+    assert.doesNotMatch(JSON.stringify(f.calls.qualify.at(-1)), /signed application/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a capture arriving during the model call prevents saving a stale qualification', async () => {
+  const home = 'https://race-pumps.example.com';
+  let base = '';
+  const f = fixture({
+    async qualify(input) {
+      const saved = await f.post(base + '/dna/capture', {
+        title: 'New evidence', text: 'Trade application instructions', url: home + '/trade',
+      });
+      assert.equal(saved.status, 201);
+      return complete(input);
+    },
+  }, { 'https://example.org': trainingSite, [home]: 'Race Pumps manufactures pumps.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    base = (await addLead(f, project.id, { name: 'Race Pumps', website: home })).base;
+    const response = await f.post(base + '/qualify');
+    assert.equal(response.status, 409);
+    assert.match(response.body.error, /DNA changed/);
+    assert.equal((await f.get(base)).body.runs.length, 0);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('Fowler regression: new website evidence invalidates the old score and feeds the next check without a second crawl', async () => {
+  const home = 'https://fowler.example/';
+  const form = home + 'credit-application';
+  const f = fixture({}, { 'https://example.org': trainingSite, [home]: 'Building materials distributor.' });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { base, lead } = await addLead(f, project.id, { name: 'Fowler Supply', website: home });
+    assert.equal((await f.post(base + '/qualify')).status, 200);
+    let instructions = 'Download the completed application and email the signed form, or apply online.';
+    const refresh = () => collectSources(f.db, project.id, lead.id, {
+      fetchText: async () => '',
+      fetchWebsite: async (url) => ({
+        url,
+        content: url === home ? 'Building materials distributor.' : instructions,
+        links: url === home ? [form] : [],
+        truncated: false,
+      }),
+    });
+    assert.equal((await refresh()).website_pages, 2);
+    assert.equal((await f.get(base)).body.stale, true);
+    // Simulate a pre-upgrade record and verify backfill occurs once.
+    f.db.prepare('UPDATE leads SET qualified_revision=revision WHERE project_id=? AND id=?').run(project.id, lead.id);
+    f.db.prepare("DELETE FROM meta WHERE key='dna_qualification_freshness_v1'").run();
+    installDnaSchema(f.db);
+    assert.equal((await f.get(base)).body.stale, true);
+    f.fetched.length = 0;
+    assert.equal((await f.post(base + '/qualify')).status, 200);
+    assert.equal(f.fetched.length, 0);
+    const latest = (await f.get(base)).body.runs[0] as Run;
+    assert.ok(latest.evidence.some((e) => e.url === form && e.content === instructions));
+    await refresh();
+    installDnaSchema(f.db);
+    assert.equal((await f.get(base)).body.stale, false);
+    instructions = 'Applicants must now submit the application through our secure web portal.';
+    await refresh();
+    assert.equal((await f.get(base)).body.stale, true);
+    assert.equal((await f.post(base + '/qualify')).status, 200);
+    const revised = (await f.get(base)).body.runs[0] as Run;
+    assert.deepEqual(revised.evidence.filter((e) => e.url === form).map((e) => e.content), [instructions]);
+  } finally {
+    f.dispose();
+  }
+});
 
 // --- The email address as a website clue -------------------------------------------------
 

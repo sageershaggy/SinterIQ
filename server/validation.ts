@@ -184,7 +184,7 @@ export const qualificationSchema = z
     confidence: modelPercent,
     summary: requiredText(6000),
     criteria: z.array(criterionSchema).min(1).max(20),
-    exclusions: z.array(criterionSchema).max(20),
+    exclusions: z.array(criterionSchema.extend({ trigger_quote: text(800).optional() })).max(20),
     gaps: z.array(requiredText(1000)).max(30),
     next_steps: z.array(requiredText(1000)).max(20),
     outreach: outreachSchema.default(() => ({

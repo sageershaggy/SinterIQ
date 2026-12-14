@@ -175,7 +175,7 @@ import {
 } from './lead-filters';
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
-import { pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
+import { addDnaCaptures, dnaEvidenceVersion, pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
 import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
 import {
@@ -2683,6 +2683,7 @@ export function createApp(options: {
       .get(project.id, project.active_version) as { snapshot_json: string };
     const snapshot = JSON.parse(version.snapshot_json) as TrainingSnapshot;
     return single('lead:' + before.id, async () => {
+      const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
       const config = getAiConfig(db, secrets);
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
@@ -2857,6 +2858,7 @@ export function createApp(options: {
           content: previous,
         });
       if (found.evidence) evidence.push({ ...found.evidence, id: 'E' + (evidence.length + 1) });
+      addDnaCaptures(db, project.id, lead, evidence);
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
@@ -2888,6 +2890,8 @@ export function createApp(options: {
       return db.transaction(() => {
         const current = getProject(db, project.id),
           currentLead = getInternalLead(db, current, lead.id);
+        if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
+          throw new HttpError(409, 'Company DNA changed during this check. Run qualification again to include the new evidence.');
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||

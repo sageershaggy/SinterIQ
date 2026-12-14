@@ -211,8 +211,9 @@ async function createFixture(options: { forceDecision?: 'QUALIFIED' | 'NOT_A_TAR
       })),
       exclusions: snapshot.rubric.exclusions.map((criterion) => ({
         criterion,
-        outcome: isTarget ? 'NO_MATCH' : 'MATCH',
-        evidence: isTarget ? 'No exclusion met.' : 'Website states exclusion applies.',
+        outcome: !isTarget && criterion.includes('retail') ? 'MATCH' : 'NO_MATCH',
+        ...(!isTarget && criterion.includes('retail') ? { trigger_quote: 'We operate in the retail industry.' } : {}),
+        evidence: !isTarget && criterion.includes('retail') ? 'The company operates in retail.' : 'No exclusion met.',
         source_ids: ['E2'],
       })),
       gaps: [],
@@ -234,7 +235,7 @@ async function createFixture(options: { forceDecision?: 'QUALIFIED' | 'NOT_A_TAR
     generate,
     fetchWebsite: async (url) => ({
       url,
-      content: 'Industrial pump manufacturer with in-house engineering team. ' + url,
+      content: 'Industrial pump manufacturer with in-house engineering team. We operate in the retail industry. ' + url,
       truncated: false,
       links: [],
     }),

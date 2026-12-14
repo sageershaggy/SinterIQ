@@ -53,6 +53,7 @@ const generated: Generate = async (_config, system, input) => {
     exclusions: snapshot.rubric.exclusions.map((criterion) => ({
       criterion,
       outcome: bearings ? 'MATCH' : 'NO_MATCH',
+      ...(bearings ? { trigger_quote: 'The company makes ball bearings.' } : {}),
       evidence: bearings ? 'The company makes ball bearings.' : 'The company buys its bearings.',
       source_ids: ['E2'],
     })),
@@ -76,6 +77,7 @@ function fixture() {
     fetchWebsite: async (url) => ({
       url,
       content:
+        (url.includes('bearings-works') ? 'The company makes ball bearings. ' : '') +
         'Example company designs and manufactures industrial pumps with its own engineering team. ' +
         url,
       truncated: false,

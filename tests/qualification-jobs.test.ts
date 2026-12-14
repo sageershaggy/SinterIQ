@@ -105,6 +105,7 @@ function model() {
           exclusions: snapshot.rubric.exclusions.map((criterion) => ({
             criterion,
             outcome: bearing ? 'MATCH' : 'NO_MATCH',
+            ...(bearing ? { trigger_quote: 'The company manufactures bearings.' } : {}),
             evidence: bearing
               ? 'The website says the company manufactures bearings.'
               : 'The website says it buys third-party bearings.',
@@ -145,6 +146,7 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
     fetchWebsite: async (url) => ({
       url,
       content:
+        (url.includes('bearings') ? 'The company manufactures bearings. ' : '') +
         'The company designs and manufactures industrial pumps with its own engineering team. ' +
         url,
       truncated: false,
@@ -219,7 +221,7 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
     async lead(project: Project, name: string) {
       const created = await send(admin, 'post', '/projects/' + project.id + '/leads', {
         name,
-        website: 'https://company' + ++leadCount + '.example',
+        website: 'https://' + (/bearings/i.test(name) ? 'bearings' : 'company') + ++leadCount + '.example',
       });
       assert.equal(created.status, 201, created.text);
       return created.body as Lead;

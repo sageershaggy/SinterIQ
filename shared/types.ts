@@ -156,6 +156,7 @@ export interface TrainingSnapshot {
   }>;
 }
 export interface CriterionResult {
+  trigger_quote?: string;
   criterion: string;
   outcome: 'MATCH' | 'NO_MATCH' | 'UNKNOWN';
   evidence: string;
@@ -218,7 +219,7 @@ export interface Evidence {
    * job_posting: an accepted buying signal, citable for the need its text states.
    * site_health: server-observed website conditions, citable for the website opportunity.
    */
-  kind: 'website' | 'lead_record' | 'provided_list' | 'job_posting' | 'site_health';
+  kind: 'website' | 'lead_record' | 'provided_list' | 'job_posting' | 'site_health' | 'dna_capture';
 }
 export interface Run {
   id: number;

@@ -63,6 +63,7 @@ function makeQualifyAi(decision: 'QUALIFIED' | 'NOT_A_TARGET' = 'QUALIFIED'): Ge
       exclusions: snapshot.rubric.exclusions.map((criterion) => ({
         criterion,
         outcome: isTarget ? 'NO_MATCH' : 'MATCH',
+        ...(!isTarget ? { trigger_quote: 'We manufacture bearings as our primary product.' } : {}),
         evidence: isTarget
           ? 'The official website states it buys third-party bearings.'
           : 'The official website states it manufactures bearings.',
@@ -120,6 +121,7 @@ async function createFixture(options?: {
   dataDir?: string;
   origin?: string;
   generate?: Generate;
+  competitor?: boolean;
   sendMail?: Send;
   readInbox?: ReadInbox;
   runJobs?: boolean;
@@ -135,7 +137,9 @@ async function createFixture(options?: {
     haltPollMs: 20,
     stopGraceMs: 2000,
     generate: options?.generate ?? makeQualifyAi('QUALIFIED'),
-    fetchWebsite: fetchPumpSite,
+    fetchWebsite: options?.competitor
+      ? async (url) => ({ url, content: 'We manufacture bearings as our primary product.', truncated: false })
+      : fetchPumpSite,
     readInbox: options?.readInbox,
     sendMail:
       options?.sendMail ??
@@ -1050,7 +1054,7 @@ test('11. AI runs (QUALIFIED or NOT_A_TARGET) and qualification jobs never move 
     f.dispose();
   }
 
-  const fNot = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET') });
+  const fNot = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET'), competitor: true });
   try {
     const project = await fNot.createPublishedProject('AI Not Target');
     const bda = await fNot.createUser('ai-not-bda', 'AI Not BDA', 'researcher', bdaPassword, [project.id]);
@@ -1196,7 +1200,7 @@ test('11e. no AI or job path can qualify: source scan + qualification job behavi
 });
 
 test('11b. person Not a fit (decision DISQUALIFIED, review NOT_A_TARGET), no-op past Qualified, AI NOT_A_TARGET moves nothing', async () => {
-  const f = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET') });
+  const f = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET'), competitor: true });
   try {
     const project = await f.createPublishedProject('Not A Fit');
     const bda = await f.createUser('naf-bda', 'NAF BDA', 'researcher', bdaPassword, [project.id]);
@@ -1256,7 +1260,7 @@ test('11b. person Not a fit (decision DISQUALIFIED, review NOT_A_TARGET), no-op 
 });
 
 test('11c. markQualified rules: Qualify anyway allowed; no run / stale / NOT_A_FIT refused; CONTACTED no-op', async () => {
-  const f = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET') });
+  const f = await createFixture({ generate: makeQualifyAi('NOT_A_TARGET'), competitor: true });
   try {
     const project = await f.createPublishedProject('Mark Qualified Rules');
     const bda = await f.createUser('mq-bda', 'MQ BDA', 'researcher', bdaPassword, [project.id]);

@@ -21,7 +21,7 @@ import {
   type DnaSourceKind,
   type DnaSourceSummary,
 } from '../shared/dna';
-import type { Lead } from '../shared/types';
+import type { Evidence, Lead } from '../shared/types';
 
 export interface DnaLimits {
   pageLimit: number;
@@ -241,6 +241,11 @@ function upsertDnaSource(
     | undefined;
 
   if (existing && existing.content_hash === contentHash) {
+    // Revalidating identical content renews the crawl cache without invalidating a verdict.
+    if (input.kind === 'website') {
+      db.prepare(`UPDATE dna_sources SET fetched_at=? WHERE project_id=? AND lead_id=? AND id=?
+        AND fetched_at < ?`).run(input.fetchedAt, input.projectId, input.leadId, existing.id, input.fetchedAt);
+    }
     return { id: existing.id, inserted: false, superseded: false };
   }
 
@@ -271,10 +276,53 @@ function upsertDnaSource(
       input.capturedById ?? null,
     );
 
+  // The previous run is immutable. Use the existing stale gate for lists,
+  // check decisions, jobs and delivery without changing the lead's stage.
+  if (input.kind === 'website' || input.kind === 'capture') {
+    db.prepare(`UPDATE leads SET qualified_revision=NULL, reviewed=0
+      WHERE project_id=? AND id=? AND latest_run_id IS NOT NULL AND qualified_revision=revision`)
+      .run(input.projectId, input.leadId);
+  }
   if (superseded) {
     pruneSupersededDnaSources(db, { projectId: input.projectId, leadId: input.leadId });
   }
   return { id: Number(res.lastInsertRowid), inserted: true, superseded };
+}
+
+export function dnaEvidenceVersion(db: DB, projectId: number, leadId: number): number {
+  return Number(db.prepare(`SELECT coalesce(max(id),0) FROM dna_sources
+    WHERE project_id=? AND lead_id=? AND kind IN ('website','capture') AND superseded_at IS NULL`)
+    .pluck().get(projectId, leadId));
+}
+
+// A capture is selected and editable by a person. It is useful context, never
+// equivalent to a server-fetched page for contacts, identity or exclusions.
+export function addDnaCaptures(db: DB, projectId: number, lead: Lead, evidence: Evidence[]) {
+  const captures = db.prepare(`SELECT url,title,text,fetched_at FROM dna_sources
+    WHERE project_id=? AND lead_id=? AND kind='capture' AND superseded_at IS NULL
+    ORDER BY id DESC LIMIT 12`).all(projectId, lead.id) as
+    { url: string; title: string; text: string; fetched_at: string }[];
+  let count = 0;
+  for (const row of captures) {
+    let url: URL;
+    try {
+      url = new URL(row.url);
+      if (!sameCompanyHost(new URL(lead.website), url)) continue;
+    } catch {
+      continue;
+    }
+    if (evidence.some((item) => item.kind === 'website' && item.url === row.url)) continue;
+    url.search = '';
+    evidence.push({
+      id: 'E' + (evidence.length + 1),
+      kind: 'dna_capture',
+      title: 'Company DNA capture (team provided) · ' + scrubContactDetails(row.title),
+      url: url.href,
+      content: scrubContactDetails(row.text).slice(0, 5000),
+      captured_at: row.fetched_at,
+    });
+    if (++count === 3) break;
+  }
 }
 
 export function sameCompanyHost(start: URL, target: URL): boolean {

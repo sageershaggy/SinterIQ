@@ -99,6 +99,23 @@ export function installDnaSchema(db: DB) {
       ON dna_answers(run_id);
   `);
 
+  // Existing checks may predate the first import of their website evidence.
+  // Preserve run history, scores and human stages. No provider calls on upgrade.
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='dna_qualification_freshness_v1'").get()) {
+    db.transaction(() => {
+      const marker = db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('dna_qualification_freshness_v1', ?)").run(now());
+      if (!marker.changes) return;
+      db.prepare(`UPDATE leads SET qualified_revision=NULL, reviewed=0
+        WHERE latest_run_id IS NOT NULL AND qualified_revision=revision AND EXISTS (
+          SELECT 1 FROM qualification_runs q JOIN dna_sources s
+            ON s.project_id=q.project_id AND s.lead_id=q.lead_id
+          WHERE q.project_id=leads.project_id AND q.lead_id=leads.id AND q.id=leads.latest_run_id
+            AND s.kind IN ('website','capture') AND s.superseded_at IS NULL
+            AND s.fetched_at>q.created_at
+        )`).run();
+    })();
+  }
+
   if (!db.prepare("SELECT 1 FROM meta WHERE key='dna_questions_seeded_v1'").get()) {
     db.transaction(() => {
       if (db.prepare("SELECT 1 FROM meta WHERE key='dna_questions_seeded_v1'").get()) return;

@@ -2163,6 +2163,25 @@ function LeadDetail({
         ) : (
           <>
             <ArchivedNotice lead={lead} />
+            {lead.stale && lead.latest_run_id && lead.qualified_revision === null && (
+              <div className="inline-notice" role="status">
+                <CircleAlert size={18} />
+                <span>
+                  <strong>Company DNA changed since the last check.</strong> The previous score
+                  uses older evidence. Recheck before deciding whether to contact this company.
+                </span>
+                {!isSales && !lead.archived_at && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={readOnly || busy || researching}
+                    onClick={ready ? () => void qualifyLead() : onTraining}
+                  >
+                    {ready ? 'Run AI qualification again' : 'Open training'}
+                  </button>
+                )}
+              </div>
+            )}
             {lead.result_changed_after_retraining && (
               <div className="inline-notice" role="status">
                 <CircleAlert size={18} />
