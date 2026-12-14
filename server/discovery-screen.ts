@@ -78,7 +78,8 @@ export async function screenDiscovery(opts: {
       );
       const parsed = z
         .object({ results: z.array(z.unknown()).max(companies.length) })
-        .safeParse(raw);
+        // Gemini through OpenRouter can return the results array directly.
+        .safeParse(Array.isArray(raw) ? { results: raw } : raw);
       if (parsed.success) results = parsed.data.results;
     } catch {
       // Never expose a provider error or treat unavailable screening as buyer evidence.

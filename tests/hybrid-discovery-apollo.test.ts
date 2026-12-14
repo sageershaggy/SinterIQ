@@ -582,6 +582,8 @@ test('Discover uses published project services, buyer queries and one credit per
   const success = await screened();
   assert.equal(success.body.candidates[0].screen.source, 'Tavily snippet');
   assert.equal(success.body.candidates[0].screen.decision, 'likely');
+  answer = [row];
+  assert.equal((await screened()).body.candidates[0].screen.decision, 'likely');
   assert.match(prompts[1], /Private training text/);
   assert.doesNotMatch(prompts[1], /Other project service|Draft service|Warehouse leasing/);
   for (const invalid of [
@@ -604,6 +606,6 @@ test('Discover uses published project services, buyer queries and one credit per
       )
       .pluck()
       .get(project.id),
-    2400,
+    2800,
   );
 });
