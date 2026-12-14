@@ -414,7 +414,12 @@ export function installDiscovery(
             existingScore = row?.score ?? null;
           }
 
-          if (config && !dup) evidence.set(origin, { snippet: hit.content, page: '' });
+          if (config && !dup)
+            evidence.set(origin, {
+              snippet: hit.content,
+              page: '',
+              url: parsed.origin + parsed.pathname,
+            });
           candidates.push({
             place_id: 'tavily:' + host,
             name,
@@ -444,14 +449,18 @@ export function installDiscovery(
             const item = toCheck[cursor++];
             try {
               const page = await fetchWithTimeout(fetchPage, item.website, 5_000);
+              const report = siteHealth(page);
               const text = evidence.get(item.website);
               if (
                 text &&
                 new URL(page.url).hostname.replace(/^www\./, '') ===
                   new URL(item.website).hostname.replace(/^www\./, '')
-              )
+              ) {
                 text.page = page.content;
-              const report = siteHealth(page);
+                text.health = report.findings
+                  .filter((f) => ['no_viewport', 'no_https', 'heavy_page', 'slow'].includes(f.id))
+                  .map((f) => f.text);
+              }
               item.site_health_findings = report.findings.map((f) => findingLabels[f.id] || f.text);
               if (!item.phone) item.phone = extractPhoneFromText(page.content.slice(0, 6000));
             } catch {

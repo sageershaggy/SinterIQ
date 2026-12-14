@@ -13,7 +13,8 @@ export interface DiscoveryScreen {
   decision: 'likely' | 'review' | 'unlikely';
   reason: string;
   quote?: string;
-  source?: 'Website' | 'Tavily snippet';
+  source?: 'Website' | 'Tavily snippet' | 'Website check';
+  url?: string;
   service?: string;
 }
 

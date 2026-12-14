@@ -429,6 +429,7 @@ test('Discover uses published project services, buyer queries and one credit per
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-discovery-services-'));
   const searches: string[] = [];
   let answer: unknown;
+  let confirmBuyer = true;
   const prompts: string[] = [];
   const app = createApp({
     dataDir,
@@ -436,6 +437,8 @@ test('Discover uses published project services, buyer queries and one credit per
     generate: async (_config, _system, input, options) => {
       prompts.push(JSON.stringify(input));
       options?.onUsage?.({ input_tokens: 400, output_tokens: 50 });
+      if (input && typeof input === 'object' && 'proposed' in input)
+        return { checks: [{id:0, supported:confirmBuyer,reason:'Checked quote'}] };
       if (!answer) throw new Error('private provider failure');
       return answer;
     },
@@ -584,6 +587,8 @@ test('Discover uses published project services, buyer queries and one credit per
   assert.equal(success.body.candidates[0].screen.decision, 'likely');
   answer = [row];
   assert.equal((await screened()).body.candidates[0].screen.decision, 'likely');
+  confirmBuyer = false;
+  assert.equal((await screened()).body.candidates[0].screen.decision, 'review');
   assert.match(prompts[1], /Private training text/);
   assert.doesNotMatch(prompts[1], /Other project service|Draft service|Warehouse leasing/);
   for (const invalid of [
@@ -606,6 +611,6 @@ test('Discover uses published project services, buyer queries and one credit per
       )
       .pluck()
       .get(project.id),
-    2800,
+    4400,
   );
 });

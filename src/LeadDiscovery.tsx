@@ -524,9 +524,10 @@ export function LeadDiscovery({
                     onChange={(e) => setScreen(e.target.checked)}
                   />
                   <span>
-                    AI buyer screening with {caps.screening_model} (paid). Checks the first 20 new
-                    companies against published training using search snippets and available website
-                    text. Only likely buyers are preselected.
+                    AI buyer screening with {caps.screening_model} (up to 3 paid AI calls). Checks
+                    the first 20 new companies against published training using search snippets and
+                    available website text. A second pass checks positive signals. Only likely
+                    buyers are preselected.
                   </span>
                 </label>
               ) : (
@@ -724,7 +725,14 @@ export function LeadDiscovery({
                             <div>{c.screen.reason}</div>
                             {c.screen.quote && (
                               <small>
-                                {c.screen.source} <q>{c.screen.quote}</q>
+                                {c.screen.url ? (
+                                  <a href={safeHref(c.screen.url)} target="_blank" rel="noreferrer">
+                                    {c.screen.source}
+                                  </a>
+                                ) : (
+                                  c.screen.source
+                                )}{' '}
+                                <q>{c.screen.quote}</q>
                               </small>
                             )}
                           </div>
