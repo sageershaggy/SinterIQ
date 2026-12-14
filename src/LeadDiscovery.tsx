@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Database, ExternalLink, Globe, Phone, Search } from 'lucide-react';
+import { ChevronDown, Database, ExternalLink, Globe, Phone, Search } from 'lucide-react';
 import type {
   DiscoveryCandidate,
   DiscoveryCapabilities,
@@ -7,6 +7,7 @@ import type {
   DiscoveryMode,
   DiscoveryPreviewResponse,
 } from '../shared/discovery';
+import { discoveryQuery } from '../shared/discovery';
 import type { Project } from '../shared/types';
 import { api, json, label, safeHref } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
@@ -31,6 +32,9 @@ export function LeadDiscovery({
   const [mode, setMode] = useState<DiscoveryMode>('web_services');
   const [includeWeakSites, setIncludeWeakSites] = useState(false);
   const [caps, setCaps] = useState<DiscoveryCapabilities | null>(null);
+  const [services, setServices] = useState<string[]>([]);
+  const [otherSelected, setOtherSelected] = useState(false);
+  const [other, setOther] = useState('');
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [maxResults, setMaxResults] = useState<10 | 20 | 40 | 60>(20);
@@ -54,29 +58,56 @@ export function LeadDiscovery({
         }
       })
       .catch(() => {
-        // Status banner is informational; discovery still works.
+        if (alive)
+          setError('Could not load published services. Choose Other or reopen Discover companies.');
       });
     return () => {
       alive = false;
     };
   }, [project.id]);
 
+  const web = mode === 'web_services';
+  const available = caps?.services ?? [];
+  const custom = web && otherSelected ? other.trim() : '';
+  const zones = [
+    ...new Set(
+      location
+        .split(/[;\n]+/)
+        .map((z) => z.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const search = web ? discoveryQuery(services, custom, query) : query.trim();
+  const queries = zones.map((zone) => (web ? search + ' ' + zone : search + ' in ' + zone));
+  const units = zones.length * (web ? 1 : Math.ceil(maxResults / 20));
+  const remaining = (web ? caps?.tavily : caps?.google_places)?.usage.remaining;
+  const invalid =
+    zones.length > 6 || zones.some((zone) => zone.length > 120)
+      ? 'Enter up to six locations of 120 characters each.'
+      : web && queries.some((q) => q.length > 380)
+        ? 'Shorten the search or select fewer services. Each search can have up to 380 characters.'
+        : remaining != null && units > remaining
+          ? 'This search exceeds the remaining monthly allowance.'
+          : '';
+  const needsService = web && available.length > 0 && !services.length && !otherSelected;
+  const canSearch =
+    !invalid && !needsService && !!search && !!zones.length && !(web && otherSelected && !custom);
+  const selectedNames = [...services, ...(otherSelected ? ['Other'] : [])];
+
   async function runSearch(event: FormEvent) {
     event.preventDefault();
+    if (!canSearch || busy) return;
     setBusy('search');
     setError('');
     setWarning('');
     try {
-      const zones = location
-        .split(/[;\n]+/)
-        .map((z) => z.trim())
-        .filter(Boolean)
-        .slice(0, 6);
       const res = await api<DiscoveryPreviewResponse>(`/projects/${project.id}/leads/discover`, {
         method: 'POST',
         body: json({
           mode,
           query: query.trim(),
+          ...(web && services.length ? { services, training_version: caps?.training_version } : {}),
+          ...(custom ? { other_service: custom } : {}),
           ...(zones.length > 1 ? { locations: zones } : { location: zones[0] || location.trim() }),
           max_results: mode === 'web_services' ? Math.min(20, maxResults) : maxResults,
           check_site_health: mode === 'website_design' ? includeWeakSites : checkHealth,
@@ -209,6 +240,7 @@ export function LeadDiscovery({
           <button
             type="button"
             role="tab"
+            disabled={!!busy}
             aria-selected={mode === 'web_services'}
             className={'discovery-mode-btn' + (mode === 'web_services' ? ' is-active' : '')}
             onClick={() => {
@@ -218,12 +250,10 @@ export function LeadDiscovery({
             }}
           >
             <span className="discovery-mode-head">
-              <strong>Digital Marketing / AI / B2B (Tavily)</strong>
+              <strong>Find service buyers (Tavily)</strong>
               <span className="discovery-mode-indicator" aria-hidden="true" />
             </span>
-            <span className="discovery-mode-desc">
-              Primary · Finds active companies with websites
-            </span>
+            <span className="discovery-mode-desc">Find active companies with websites</span>
             {caps && (
               <span className="discovery-mode-quota">
                 {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} credits this month
@@ -233,6 +263,7 @@ export function LeadDiscovery({
           <button
             type="button"
             role="tab"
+            disabled={!!busy}
             aria-selected={mode === 'website_design'}
             className={'discovery-mode-btn' + (mode === 'website_design' ? ' is-active' : '')}
             onClick={() => {
@@ -269,81 +300,228 @@ export function LeadDiscovery({
         )}
 
         <form className="discovery-form" onSubmit={runSearch}>
-          <div className="discovery-form-row">
-            <label className="discovery-field">
-              <span>Business type / niche</span>
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                required
-                maxLength={120}
-                placeholder={
-                  mode === 'website_design'
-                    ? 'e.g. small trading companies, clinics, salons, restaurants'
-                    : 'e.g. building materials trading companies, logistics companies'
-                }
-              />
-            </label>
-            <label className="discovery-field">
-              <span>Max results per zone</span>
-              <select
-                value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
-                onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
-              >
-                {mode === 'web_services' ? (
-                  <>
-                    <option value={10}>10 (1 credit/zone)</option>
-                    <option value={20}>20 (1 credit/zone)</option>
-                  </>
-                ) : (
-                  <>
-                    <option value={20}>20 (1 req/zone)</option>
-                    <option value={40}>40 (2 req/zone)</option>
-                    <option value={60}>60 (3 req/zone)</option>
-                  </>
+          <fieldset
+            className="discovery-inputs"
+            disabled={!!busy}
+            onChange={() => {
+              setPreview(null);
+              setError('');
+              setWarning('');
+            }}
+          >
+            {web && (
+              <div className="discovery-services">
+                <div className="discovery-label-row">
+                  <strong>Services to sell</strong>
+                  {caps?.training_version && (
+                    <span className="discovery-label-hint">
+                      Published training v{caps.training_version}
+                    </span>
+                  )}
+                </div>
+                <details
+                  className="discovery-picker"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && e.currentTarget.open) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.currentTarget.open = false;
+                      e.currentTarget.querySelector('summary')?.focus();
+                    }
+                  }}
+                >
+                  <summary aria-label="Services to sell">
+                    <span>
+                      {selectedNames.length
+                        ? selectedNames.join(' · ')
+                        : 'Choose one or more services'}
+                    </span>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </summary>
+                  <div className="discovery-options">
+                    {available.map((name) => (
+                      <label key={name}>
+                        <input
+                          type="checkbox"
+                          checked={services.includes(name)}
+                          onChange={(e) =>
+                            setServices(
+                              e.target.checked
+                                ? [...services, name]
+                                : services.filter((s) => s !== name),
+                            )
+                          }
+                        />
+                        {name}
+                      </label>
+                    ))}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={otherSelected}
+                        onChange={(e) => setOtherSelected(e.target.checked)}
+                      />
+                      Other
+                    </label>
+                  </div>
+                  <div className="discovery-picker-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={!selectedNames.length}
+                      onClick={() => {
+                        setServices([]);
+                        setOtherSelected(false);
+                        setOther('');
+                        setPreview(null);
+                        setError('');
+                        setWarning('');
+                      }}
+                    >
+                      Clear selection
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={(event) => {
+                        const picker = event.currentTarget.closest('details');
+                        if (picker) {
+                          picker.open = false;
+                          picker.querySelector('summary')?.focus();
+                        }
+                      }}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </details>
+                {otherSelected && (
+                  <label className="discovery-field">
+                    Other service or buyer requirement
+                    <input
+                      value={other}
+                      required
+                      maxLength={120}
+                      onChange={(e) => setOther(e.target.value)}
+                      placeholder="e.g. companies seeking ERP migration support"
+                    />
+                  </label>
                 )}
-              </select>
-            </label>
-          </div>
-          <label className="discovery-field">
-            <span className="discovery-label-row">
-              <span>Location(s)</span>
-              <span className="discovery-label-hint">Separate multiple zones with ;</span>
-            </span>
-            <input
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              required
-              maxLength={400}
-              placeholder="e.g. Deira, Dubai; Al Quoz, Dubai; Jebel Ali, Dubai"
-            />
-          </label>
-          {mode === 'website_design' ? (
-            <label className="discovery-check">
+                {caps && !available.length && (
+                  <span className="discovery-label-hint">
+                    No published services yet. Choose Other or enter a niche below.
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="discovery-form-row">
+              <label className="discovery-field">
+                <span>
+                  Business type / niche{' '}
+                  {web && <span className="discovery-label-hint">(optional)</span>}
+                </span>
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  required={!web}
+                  maxLength={120}
+                  placeholder={
+                    mode === 'website_design'
+                      ? 'e.g. small trading companies, clinics, salons, restaurants'
+                      : 'e.g. building materials trading companies, logistics companies'
+                  }
+                />
+              </label>
+              <label className="discovery-field">
+                <span>Max results per zone</span>
+                <select
+                  value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
+                  onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
+                >
+                  {mode === 'web_services' ? (
+                    <>
+                      <option value={10}>10 (1 credit/zone)</option>
+                      <option value={20}>20 (1 credit/zone)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value={20}>20 (1 req/zone)</option>
+                      <option value={40}>40 (2 req/zone)</option>
+                      <option value={60}>60 (3 req/zone)</option>
+                    </>
+                  )}
+                </select>
+              </label>
+            </div>
+            <label className="discovery-field">
+              <span className="discovery-label-row">
+                <span>Location(s)</span>
+                <span className="discovery-label-hint">Separate multiple zones with ;</span>
+              </span>
               <input
-                type="checkbox"
-                checked={includeWeakSites}
-                onChange={(e) => setIncludeWeakSites(e.target.checked)}
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                required
+                maxLength={400}
+                placeholder="e.g. Deira, Dubai; Al Quoz, Dubai; Jebel Ali, Dubai"
               />
-              <span>Also include weak / broken websites (otherwise strictly NO website only)</span>
             </label>
+            {mode === 'website_design' ? (
+              <label className="discovery-check">
+                <input
+                  type="checkbox"
+                  checked={includeWeakSites}
+                  onChange={(e) => setIncludeWeakSites(e.target.checked)}
+                />
+                <span>
+                  Also include weak / broken websites (otherwise strictly NO website only)
+                </span>
+              </label>
+            ) : (
+              <label className="discovery-check">
+                <input
+                  type="checkbox"
+                  checked={checkHealth}
+                  onChange={(e) => setCheckHealth(e.target.checked)}
+                />
+                <span>Run free website health &amp; phone check (first 20 websites)</span>
+              </label>
+            )}
+          </fieldset>
+          {invalid ? (
+            <Alert>{invalid}</Alert>
           ) : (
-            <label className="discovery-check">
-              <input
-                type="checkbox"
-                checked={checkHealth}
-                onChange={(e) => setCheckHealth(e.target.checked)}
-              />
-              <span>Run free website health &amp; phone check (first 20 websites)</span>
-            </label>
+            canSearch && (
+              <div className="discovery-plan" aria-live="polite">
+                <strong>Search preview</strong>
+                <span>
+                  {web
+                    ? units + (units === 1 ? ' Tavily credit' : ' Tavily credits')
+                    : 'Up to ' + units + (units === 1 ? ' Places request' : ' Places requests')}
+                </span>
+                {queries.map((q) => (
+                  <div key={q}>{q}</div>
+                ))}
+                {web && selectedNames.length > 0 && (
+                  <small>
+                    We look for signs of buyer needs. Confirm the fit during qualification.
+                  </small>
+                )}
+              </div>
+            )
           )}
           <div className="discovery-search-action">
             {!preview && (
-              <button type="button" className="button secondary" onClick={onClose} disabled={!!busy}>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={onClose}
+                disabled={!!busy}
+              >
                 Cancel
               </button>
             )}
-            <button type="submit" className="button primary" disabled={!!busy}>
+            <button type="submit" className="button primary" disabled={!!busy || !canSearch}>
               {busy === 'search' ? (
                 <Spinner text="Searching…" />
               ) : (
@@ -377,6 +555,9 @@ export function LeadDiscovery({
               {preview.filtered_out_with_website
                 ? ` · Filtered out ${preview.filtered_out_with_website} companies that already have a website`
                 : ''}
+              {preview.filtered_out_providers
+                ? ` · Skipped ${preview.filtered_out_providers} likely competing providers`
+                : ''}
               {preview.filtered_out_listings
                 ? ` · Skipped ${preview.filtered_out_listings} list articles, directories and job pages`
                 : ''}
@@ -393,7 +574,11 @@ export function LeadDiscovery({
             )}
 
             <div className="discovery-toolbar">
-              <div className="discovery-pills" role="group" aria-label="Filter discovered companies">
+              <div
+                className="discovery-pills"
+                role="group"
+                aria-label="Filter discovered companies"
+              >
                 {(
                   [
                     ['all', `All (${allCandidates.length})`],
@@ -414,11 +599,7 @@ export function LeadDiscovery({
               </div>
               {selectableVisible.length > 0 && (
                 <label className="discovery-select-all">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    onChange={toggleAllVisible}
-                  />
+                  <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} />
                   <span>Select visible ({selectableVisible.length})</span>
                 </label>
               )}
@@ -480,24 +661,23 @@ export function LeadDiscovery({
                             </a>
                           )}
                         </div>
-                        {(c.site_health_findings.length > 0 || c.site_unreachable) &&
-                          c.website && (
-                            <div className="discovery-findings">
-                              {c.site_health_findings.map((finding) => (
-                                <span key={finding} className="discovery-health-pill">
-                                  {finding}
-                                </span>
-                              ))}
-                              {c.site_unreachable && (
-                                <span
-                                  className="discovery-health-pill is-unknown"
-                                  title="The site blocked or did not answer the automated check. Open it yourself before calling it weak."
-                                >
-                                  Couldn't check site
-                                </span>
-                              )}
-                            </div>
-                          )}
+                        {(c.site_health_findings.length > 0 || c.site_unreachable) && c.website && (
+                          <div className="discovery-findings">
+                            {c.site_health_findings.map((finding) => (
+                              <span key={finding} className="discovery-health-pill">
+                                {finding}
+                              </span>
+                            ))}
+                            {c.site_unreachable && (
+                              <span
+                                className="discovery-health-pill is-unknown"
+                                title="The site blocked or did not answer the automated check. Open it yourself before calling it weak."
+                              >
+                                Couldn't check site
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </li>
                   );

@@ -2,7 +2,7 @@
 
 Run these optional checks from the repository root with Node.js 22.16+, installed project dependencies, OpenSSL on `PATH`, Google Chrome and an existing `playwright-core` installation. The scripts use the repository's `tsx` loader. They do not change the package manifest or lockfile.
 
-## Run all six scenarios
+## Run all seven scenarios
 
 If Node can resolve `playwright-core` from the checkout and Chrome is in its usual location, use these commands.
 
@@ -25,12 +25,13 @@ Use the actual paths on your machine. Rebuild after changing frontend code so th
 |---|---|
 | `sequence` | The Manager can attach an image to the Day 4 email in Chrome. The worker sends it inline only when due. A matched reply stops the sequence. The owning BDA marks it handled, the other BDA sees no match and Sales is denied. |
 | `missing` | The same follow-up is blocked without a verified fact. No new image or second message is created. |
+| `discovery` | Checks the published dropdown, custom requirements, estimated credits, query preview, buyer niche, editing and mode changes with a local search fixture. |
 | `qualification` | Forces a malformed score twice and checks the field-specific error and preserved run. A second check succeeds on repair and records both calls' token counts. Only the first check's expected HTTP 502 is allowed. |
 | `companies` | Checks selected actions and pinned row controls at eight widths, navigation collapse and restore, cancellation, single and batch deletion of disposable records, and BDA and Sales permissions. |
 | `profile` | The sample website produces an explicit warning. A Manager edits the website, reruns the analysis against a local fixture, verifies the updated page count and opens the sources. The profile fits 390 and 1440 px. |
 | `dna` | Scheduled checks respect the overnight window in Dubai and weekly frequency. A simulated material change prompts only the Manager and owning BDA to requalify. Neither a new check nor a job starts automatically. |
 
-With no arguments the runner executes all six in order. Each scenario stops at its first failure and the runner continues with the remaining scenarios. Any failure produces a nonzero exit code. Inspect the printed directory under `test-results/local-chrome-*/` for per-scenario `results.json` and screenshots. Each run creates a fresh directory. The results are ignored by Git.
+With no arguments the runner executes all seven in order. Each scenario stops at its first failure and the runner continues with the remaining scenarios. Any failure produces a nonzero exit code. Inspect the printed directory under `test-results/local-chrome-*/` for per-scenario `results.json` and screenshots. Each run creates a fresh directory. The results are ignored by Git.
 
 ## Test boundaries
 

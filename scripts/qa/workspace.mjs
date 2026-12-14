@@ -75,6 +75,17 @@ function transports() {
     fetchText: async () => '', // empty local robots.txt
     sendWebhook: unavailable,
     createDecision: unavailable,
+    tavilySearch: async ({ query }) => {
+      if (!web.searches) return unavailable();
+      web.searches.push(query);
+      return [
+        {
+          title: 'Harbour Freight LLC',
+          url: 'https://harbour.example/',
+          content: 'Request a quote for freight forwarding.',
+        },
+      ];
+    },
     webSearch: unavailable,
     fetchPage: unavailable,
     robotsRequest: unavailable,

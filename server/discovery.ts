@@ -8,7 +8,8 @@ import type {
   DiscoveryPreviewResponse,
   DiscoveryProvider,
 } from '../shared/discovery';
-import type { Project, User } from '../shared/types';
+import { discoveryQuery, isServiceProviderTitle } from '../shared/discovery';
+import type { Project, TrainingSnapshot, User } from '../shared/types';
 import { assertWithinMonthlyCap, recordApiUsage, remainingMonthlyBudget } from './api-usage';
 import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
@@ -123,9 +124,23 @@ function assertPublicWebsite(url: string) {
   }
 }
 
+function publishedServices(db: DB, project: Project): string[] {
+  if (!project.active_version) return [];
+  const raw = db
+    .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+    .pluck()
+    .get(project.id, project.active_version) as string | undefined;
+  if (!raw) return [];
+  const snapshot = JSON.parse(raw) as TrainingSnapshot;
+  return (snapshot.rubric.categories ?? []).map((service) => service.name);
+}
+
 const discoverSchema = z
   .object({
-    query: requiredText(120),
+    query: text(120).default(''),
+    services: z.array(requiredText(80)).max(12).default([]),
+    other_service: text(120).default(''),
+    training_version: z.number().int().positive().optional(),
     location: text(120).optional().default(''),
     locations: z.array(requiredText(120)).min(1).max(6).optional(),
     max_results: z.union([z.literal(10), z.literal(20), z.literal(40), z.literal(60)]).default(20),
@@ -234,6 +249,8 @@ export function installDiscovery(
     const pBudget = remainingMonthlyBudget(db, 'google_places');
     const apollo = apolloIndexStats(db);
     const body: DiscoveryCapabilities = {
+      training_version: project.active_version,
+      services: publishedServices(db, project),
       tavily: {
         configured: tavilyKey,
         usage: { provider: 'tavily', ...tBudget },
@@ -270,7 +287,31 @@ export function installDiscovery(
       ? [...new Set(input.locations.map((z) => z.trim()).filter(Boolean))].slice(0, 6)
       : [input.location.trim()];
 
+    const services = [...new Set(input.services)];
+    if (useProvider === 'google_places' && (services.length || input.other_service)) {
+      throw new HttpError(400, 'Choose web search to look for buyers by service.');
+    }
+    if (services.length) {
+      const available = publishedServices(db, project);
+      if (
+        input.training_version !== project.active_version ||
+        services.some((name) => !available.includes(name))
+      ) {
+        throw new HttpError(
+          409,
+          'Service choices have changed. Reopen Discover companies to reload published training.',
+        );
+      }
+    }
+    const search = discoveryQuery(services, input.other_service, input.query);
+    if (!search) throw new HttpError(400, 'Choose a service or enter a business type.');
     if (useProvider === 'tavily') {
+      if (zones.some((zone) => search.length + 1 + zone.length > 380)) {
+        throw new HttpError(
+          400,
+          'Shorten the search or select fewer services. Each query can have up to 380 characters.',
+        );
+      }
       if (!tavilyKey) {
         throw new HttpError(
           409,
@@ -284,11 +325,12 @@ export function installDiscovery(
       const seenNames = new Set<string>();
       let creditsUsed = 0;
       let filteredListings = 0;
+      const filteredProviders = new Set<string>();
 
       for (const zone of zones) {
         const hits = await tavilySearch({
           apiKey: tavilyKey,
-          query: `${input.query.trim()} ${zone}`,
+          query: `${search} ${zone}`,
           maxResults: Math.min(20, input.max_results),
           excludeDomains: EXCLUDE_TAVILY_DOMAINS,
         });
@@ -299,7 +341,7 @@ export function installDiscovery(
           units: 1,
           projectId: project.id,
           actor: req.user.name,
-          detail: `${input.query.trim()} · ${zone}`,
+          detail: `${search} · ${zone}`,
         });
 
         const place = parseZonePlace(zone);
@@ -321,6 +363,10 @@ export function installDiscovery(
             continue;
           }
 
+          if (isServiceProviderTitle(services, hit.title)) {
+            filteredProviders.add(host);
+            continue;
+          }
           const name = cleanTitleToCompanyName(hit.title, host);
           const normName = name
             .toLowerCase()
@@ -394,6 +440,7 @@ export function installDiscovery(
         mode: 'web_services',
         credits_used: creditsUsed,
         usage: { provider: 'tavily', ...usage },
+        ...(filteredProviders.size ? { filtered_out_providers: filteredProviders.size } : {}),
         ...(filteredListings ? { filtered_out_listings: filteredListings } : {}),
         ...(zones.length > 1 ? { zones_searched: zones } : {}),
       };

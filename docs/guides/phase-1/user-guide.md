@@ -61,6 +61,14 @@ The **View as** switch sits at the **top right** of the top bar. Choose **BDA** 
 - **Today:** Stage strip (`New` to `Not a fit`), **Interested companies today** hero band, **No person yet** panel with **Assign all `<n>`**, **Business development today** table, and **Sales today** table.
 - **Settings:** Team accounts and project assignments, **Team activity**, **Workspace administration**, **Mailboxes**, **AI provider**, **Brands**, **DNA questions**, **Qualification** (`Qualifying score`), **Working hours**, and account password settings.
 
+### Find buyers for a service
+
+Open **Companies** and choose **Add companies**, then **Find online**. In **Find service buyers (Tavily)**, open **Services to sell** and tick one or more services from this project's published training. Select **Other** to type a requirement, on its own or alongside the published services. Click **Done**. If there are no published services, you can use **Other** or search by niche.
+
+Add an optional buyer niche such as `freight forwarders` and enter up to six locations separated by semicolons. Review the search wording and credit count before clicking **Search companies**. Multiple services share one search per distinct location. For example, workflow automation looks for quote requests and downloadable forms. These are clues to investigate during qualification. Some likely providers of the selected service are removed based on their page titles.
+
+The separate **Website Design** mode uses Google Places and searches by business type for companies without a website or with a weak site.
+
 ### Make room for the Companies table
 
 Use **Collapse navigation** beside the breadcrumb to hide the desktop sidebar. **Expand navigation** brings it back. This browser remembers the choice. On a phone, use the menu button.

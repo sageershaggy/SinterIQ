@@ -702,7 +702,7 @@ export default function Leads({
                         }}
                       >
                         <strong>Find online</strong>
-                        <small>Search by country and industry</small>
+                        <small>Find buyers by service and location</small>
                       </button>
                     </>
                   )}
@@ -1491,6 +1491,7 @@ export default function Leads({
         )}
         {discovering && (
           <LeadDiscovery
+            key={project.id}
             project={project}
             onClose={() => setDiscovering(false)}
             onImported={(message, startedJob) => {

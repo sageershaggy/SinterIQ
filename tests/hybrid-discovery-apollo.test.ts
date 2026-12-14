@@ -424,3 +424,134 @@ test('Tavily discovery drops list articles, directories and job pages, and never
   assert.deepEqual(blocked.site_health_findings, []);
   assert.equal(blocked.site_health_checked, true);
 });
+
+test('Discover uses published project services, buyer queries and one credit per unique zone', async (t: TestContext) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-discovery-services-'));
+  const searches: string[] = [];
+  const app = createApp({
+    dataDir,
+    runJobs: false,
+    tavilySearch: async ({ query }) => {
+      searches.push(query);
+      return [
+        {
+          url: 'https://shore.example/',
+          title: 'Shore Logistics LLC',
+          content: 'Request a quote today.',
+        },
+        {
+          url: 'https://provider.example/',
+          title: 'Coast | Digital marketing agency',
+          content: 'Opening soon.',
+        },
+      ];
+    },
+  });
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const agent = request.agent(app.app);
+  const setup = await call(agent, 'post', '/auth/setup', '').send({
+    name: 'Service Admin',
+    username: 'service-admin',
+    password,
+  });
+  const admin = (method: Parameters<typeof call>[1], url: string) =>
+    call(agent, method, url, setup.body.csrf_token);
+  const project = (await admin('post', '/projects').send({ name: 'Targeted buyers' }))
+    .body as Project;
+  const other = (await admin('post', '/projects').send({ name: 'Other project' })).body as Project;
+  const base = '/projects/' + project.id + '/leads/discover';
+  await admin('put', '/settings/tavily').send({ api_key: 'tvly-test-key-123456789' }).expect(200);
+  assert.deepEqual((await admin('get', base + '/status')).body.services, []);
+  const names = [
+    'Digital Marketing & SEO',
+    'AI Workflow Automation & Integration',
+    'Warehouse leasing',
+  ];
+  for (const [id, services] of [
+    [project.id, names],
+    [other.id, ['Other project service']],
+  ] as const) {
+    const snapshot = {
+      rubric: {
+        categories: services.map((name) => ({ name, description: 'Private training text' })),
+      },
+    };
+    app.db
+      .prepare(
+        "INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(?,1,1,?,?,'Tester')",
+      )
+      .run(id, JSON.stringify(snapshot), new Date().toISOString());
+    app.db
+      .prepare(
+        'UPDATE projects SET active_version=1, trained_revision=1,revision=2,rubric_json=? WHERE id=?',
+      )
+      .run(
+        JSON.stringify({
+          ...project.rubric,
+          categories: [{ name: 'Draft service', description: '' }],
+        }),
+        id,
+      );
+  }
+  const status = await admin('get', base + '/status').expect(200);
+  assert.deepEqual(status.body.services, names);
+  assert.equal(status.body.training_version, 1);
+  assert.doesNotMatch(status.text, /Private training|Draft service|Other project service/);
+  const requestBody = {
+    mode: 'web_services',
+    training_version: 1,
+    services: names.slice(0, 2),
+    locations: ['Dubai', 'Sharjah', 'Dubai'],
+  };
+  for (const invalid of [
+    { services: ['Other project service'] },
+    { services: ['Draft service'] },
+    { training_version: 2 },
+  ]) {
+    await admin('post', base)
+      .send({ ...requestBody, ...invalid })
+      .expect(409);
+  }
+  await admin('post', base)
+    .send({
+      ...requestBody,
+      query: 'a'.repeat(120),
+      other_service: 'b'.repeat(120),
+      location: '',
+      locations: ['c'.repeat(120)],
+    })
+    .expect(400);
+  await admin('post', base)
+    .send({ ...requestBody, mode: 'website_design' })
+    .expect(400);
+  assert.equal(searches.length, 0);
+  const result = await admin('post', base).send(requestBody).expect(200);
+  assert.equal(result.body.credits_used, 2);
+  assert.equal(searches.length, 2);
+  assert.match(searches[0], /new branch.*request a quote.*Dubai/);
+  assert.match(searches[1], /Sharjah$/);
+  assert.equal(result.body.candidates.length, 1);
+  assert.equal(result.body.filtered_out_providers, 1);
+  assert.equal(result.body.candidates[0].industry, '');
+  assert.equal(result.body.candidates[0].name, 'Shore Logistics LLC');
+  await admin('post', base)
+    .send({
+      ...requestBody,
+      services: [names[2]],
+      locations: ['Dubai'],
+      query: 'distributors',
+      other_service: 'expanding their warehouse',
+    })
+    .expect(200);
+  assert.equal(
+    searches[2],
+    'distributors (seeking Warehouse leasing OR expanding their warehouse) Dubai',
+  );
+  await admin('post', base)
+    .send({ other_service: 'shops opening soon', location: 'Dubai' })
+    .expect(200);
+  assert.equal(searches[3], 'businesses (shops opening soon) Dubai');
+});
