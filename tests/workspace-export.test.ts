@@ -212,7 +212,10 @@ test('workspace export and suppression are manager-only, protected against cross
   const link = route + '/exports/' + id + '/download';
   await manager.head(link).expect(200);
   assert.equal(row().downloaded_at, null);
-  const result = await manager.get(link).expect(200);
+  const result = await manager.get(link).responseType('arraybuffer').expect(200);
+  assert.ok(Buffer.isBuffer(result.body));
+  assert.equal(result.body.length, Number(result.headers['content-length']));
+  assert.ok(unzipSync(result.body)['leads.csv']);
   assert.match(result.headers['content-disposition'], /^attachment/);
   assert.equal(result.headers['x-content-type-options'], 'nosniff');
   assert.equal(createHash('sha256').update(result.body).digest('hex'), row().sha256);
