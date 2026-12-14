@@ -8,7 +8,7 @@ import type { DB } from './database';
 // A private provider has no processors or exporters. Ignore inbound context and
 // baggage, including client-supplied trace IDs. Async callbacks inherit the span.
 context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
-const tracer = new BasicTracerProvider().getTracer('imt.requests');
+export const tracer = new BasicTracerProvider().getTracer('imt.requests');
 
 export function currentTraceId(): string | null {
   return trace.getActiveSpan()?.spanContext().traceId ?? null;
@@ -18,12 +18,21 @@ const id = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const timestamp = z.iso
   .datetime({ offset: true })
   .transform((value) => new Date(value).toISOString());
+const usageFilter = z
+  .string()
+  .min(1)
+  .max(96)
+  .refine((value) => !!identifier(value))
+  .optional();
 const filters = z
   .object({
     project_id: id.optional(),
     lead_id: id.optional(),
     actor_id: id.optional(),
     ai_only: z.literal('1').optional(),
+    feature: usageFilter,
+    provider: usageFilter,
+    model: usageFilter,
     trace_id: z
       .string()
       .regex(/^[0-9a-f]{32}$/)
@@ -58,7 +67,7 @@ function routeId(value: unknown) {
 
 // Only short model identifiers belong in this view. Do not surface arbitrary
 // settings URLs, keys, e-mail addresses or free text from the cost ledger.
-function identifier(value: string) {
+export function identifier(value: string) {
   return /^[a-z0-9][a-z0-9_./:-]{0,95}$/i.test(value) && !/sk-|AIza|:\/\/|[a-z0-9]{30}/i.test(value)
     ? value
     : '';
@@ -132,7 +141,7 @@ export function createRequestTelemetry(db: DB) {
       span.end();
       // No persistence of static files, public tracking links or unauthenticated
       // traffic. Avoid generating another row every time the history is read.
-      if (!req.user || !apiRequest || route === '/api/admin/request-history') return;
+      if (!req.user || !apiRequest || route.startsWith('/api/admin/request-history')) return;
       // Reading stored DNA must make no database writes, even for request history.
       if (
         (method === 'GET' || method === 'HEAD') &&
@@ -187,10 +196,21 @@ export function createRequestTelemetry(db: DB) {
       add('started_at<=?', q.until);
       add('id<?', q.before);
       if (q.outcome) where.push(q.outcome === 'error' ? 'status>=400' : 'status<400');
-      if (q.ai_only)
-        where.push(
-          'EXISTS (SELECT 1 FROM ai_usage_events u WHERE u.trace_id=request_history.trace_id AND u.project_id=request_history.project_id AND (request_history.lead_id IS NULL OR u.lead_id=request_history.lead_id))',
-        );
+      if (q.ai_only || q.feature || q.provider || q.model) {
+        const match = [
+          'u.trace_id=request_history.trace_id',
+          'u.project_id=request_history.project_id',
+          '(request_history.lead_id IS NULL OR u.lead_id=request_history.lead_id)',
+        ];
+        for (const field of ['feature', 'provider', 'model'] as const) {
+          const value = q[field];
+          if (value) {
+            match.push('u.' + field + '=? COLLATE NOCASE');
+            params.push(value);
+          }
+        }
+        where.push('EXISTS (SELECT 1 FROM ai_usage_events u WHERE ' + match.join(' AND ') + ')');
+      }
       const rows = db
         .prepare(
           'SELECT * FROM request_history WHERE ' +
@@ -224,7 +244,9 @@ export function createRequestTelemetry(db: DB) {
         items,
         next_before: more ? rows.at(-1)!.id : null,
         dropped,
-        capture_payloads: false,
+        capture_payloads: !!db
+          .prepare("SELECT 1 FROM settings WHERE key='inspection_session' AND value<>''")
+          .get(),
       });
     });
   }

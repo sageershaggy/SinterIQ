@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { adminOnly } from './auth';
 import { listActiveBrands } from './brand-schema';
 import { audit, type DB } from './database';
+import { savedWorkspaceZone } from './workspace-profile-schema';
 import { tzSchema } from './lead-filters';
 import { installRevenueRoutes, scorecardRevenue } from './revenue';
 import { readWorkingHours } from './sales';
@@ -35,7 +36,7 @@ type GetProject = (db: DB, id: number, user: User) => Project;
 const countTargetSchema = z.number().int().min(0).max(100_000);
 const rateTargetSchema = z.number().finite().min(0).max(100);
 
-const scorecardTargetsFullSchema = z
+export const scorecardTargetsFullSchema = z
   .object({
     contacts: countTargetSchema,
     reply_rate: rateTargetSchema,
@@ -422,7 +423,7 @@ export function resolveScorecardTimeZone(
   rawTz: string | undefined,
 ): ParsedTimeZone {
   if (rawTz === undefined || rawTz === '') {
-    const defaultTzName = readWorkingHours(db).time_zone;
+    const defaultTzName = savedWorkspaceZone(db) ?? readWorkingHours(db).time_zone;
     return parseTimeZone(defaultTzName) ?? parseTimeZone('Asia/Dubai')!;
   }
   const parsed = tzSchema.safeParse(rawTz);

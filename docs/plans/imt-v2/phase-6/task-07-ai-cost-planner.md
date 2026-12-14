@@ -1,6 +1,6 @@
 # Task 6.7 · AI cost planner
 
-**Optional Phase 6 backlog item.** On hold with Phase 6. Deferring it does not block onboarding or the phase review.
+**Optional Phase 6 backlog item.** Implemented for sandbox testing. Deferring it does not block onboarding or the phase review.
 
 Let a Manager compare projected monthly AI costs before choosing a provider or changing the team's workload. Use the standalone IMT AI Cost Calculator as the design reference and the [Phase 4 cost tracker](../phase-4/task-05-ai-cost.md) for recorded usage and rates.
 

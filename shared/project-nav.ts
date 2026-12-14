@@ -12,6 +12,7 @@ export type View =
   | 'review'
   | 'funnels'
   | 'activity'
+  | 'welcome'
   | 'settings'
   | 'inbox'
   | 'mailbox'
@@ -20,7 +21,7 @@ export type View =
 
 export type NavGroupId = 'workspace' | 'project' | 'more';
 
-export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'today'>;
+export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'welcome' | 'today'>;
 
 export type NavBadge = 'inbox-waiting' | 'calls-due' | 'sales-new' | 'review';
 
@@ -42,6 +43,7 @@ export const pageTitles: Record<View, string> = {
   today: 'Today',
   projects: 'Projects',
   settings: 'Settings',
+  welcome: 'Setup checklist',
   leads: 'Companies',
   campaigns: 'Campaigns',
   signals: 'Signals',

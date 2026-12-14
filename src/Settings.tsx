@@ -24,6 +24,7 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { CostPlanner } from './CostPlanner';
 import { RequestHistory } from './RequestHistory';
 import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
@@ -521,6 +522,12 @@ export default function Settings({
       )}
       {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
       {user.role === 'admin' && <WorkspaceSettings notify={notify} readOnly={readOnly} />}
+      {user.role === 'admin' && !readOnly && (
+        <>
+          <a className="button secondary" href="#welcome">Open setup guide</a>
+          <CostPlanner />
+        </>
+      )}
       <div className="settings-layout">
         <div>
           {user.role === 'admin' && (
@@ -896,7 +903,7 @@ function AssignProjects({
     </form>
   );
 }
-function InviteUser({
+export function InviteUser({
   projects,
   onClose,
   onInvited,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Activity } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api } from './api';
@@ -34,6 +34,35 @@ interface Page {
 }
 
 export function RequestHistory({ projects }: { projects: Project[] }) {
+  const [capture, setCapture] = useState<{ enabled: boolean; dropped: number }>();
+  const captureUrl = '/admin/request-history/capture';
+  useEffect(() => {
+    api<{ enabled: boolean; dropped: number }>(captureUrl)
+      .then(setCapture)
+      .catch(() => setError('Capture state unavailable.'));
+  }, []);
+  async function toggleCapture() {
+    if (!capture || busy) return;
+    if (
+      capture.enabled &&
+      !window.confirm('Turn off capture and permanently remove all saved discovery payloads?')
+    )
+      return;
+    setBusy(true);
+    try {
+      const next = await api<{ enabled: boolean; dropped: number }>(captureUrl, {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: !capture.enabled }),
+      });
+      setCapture(next);
+      setPage(undefined);
+      setError('');
+    } catch {
+      setError('Could not update capture settings.');
+    } finally {
+      setBusy(false);
+    }
+  }
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,6 +70,9 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
     project_id: '',
     outcome: '',
     ai_only: '',
+    feature: '',
+    provider: '',
+    model: '',
     trace_id: '',
     actor_id: '',
     lead_id: '',
@@ -78,10 +110,23 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
           Request history
         </h2>
       </div>
-      <p>
-        Application requests and linked AI usage. Prompt and response capture is off. Missing usage
-        is shown as unknown.
-      </p>
+      <p>Application requests and linked AI usage. Missing usage is shown as unknown.</p>
+      {capture && (
+        <div className="request-usage">
+          <strong>Discovery prompt and response capture is {capture.enabled ? 'on' : 'off'}</strong>
+          <p>
+            When enabled, Managers can inspect encrypted, filtered searches and discovery AI
+            exchanges across projects for 24 hours. Up to 1,000 records, 24 KB each. Viewing details
+            is audited. Turning capture off clears the saved content.
+          </p>
+          {capture.dropped > 0 && (
+            <Alert>{capture.dropped} operations or payloads could not be recorded or read.</Alert>
+          )}
+          <button type="button" className="secondary" disabled={busy} onClick={toggleCapture}>
+            {capture.enabled ? 'Turn off and clear capture' : 'Enable discovery capture'}
+          </button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -118,6 +163,17 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
               <option value="1">With linked AI usage</option>
             </select>
           </label>
+          {(['feature', 'provider', 'model'] as const).map((key) => (
+            <label key={key}>
+              {{ feature: 'Usage feature', provider: 'Usage provider', model: 'Usage model' }[key]}
+              <input
+                value={filters[key]}
+                maxLength={96}
+                placeholder="Exact usage ID"
+                onChange={(e) => update(key, e.target.value)}
+              />
+            </label>
+          ))}
           <label>
             Trace ID
             <input
@@ -191,6 +247,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
                 {projects.find((p) => p.id === r.project_id)?.name ?? r.project_id ?? 'unknown'}{' '}
                 {r.lead_id && ' / Company ' + r.lead_id}
               </p>
+              {r.project_id && <Operations project={r.project_id} trace={r.trace_id} />}
               {r.usage_truncated && <p>Showing the first 100 usage entries.</p>}
               {r.usage.map((u, i) => (
                 <div key={i} className="request-usage">
@@ -221,5 +278,98 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
         </div>
       )}
     </section>
+  );
+}
+
+type OperationRow = {
+  span_id: string;
+  operation: string;
+  model: string;
+  provider: string;
+  ok: number;
+  duration_ms: number;
+  status: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  units: number | null;
+  payload?: { system?: string; input?: unknown; result?: unknown };
+};
+function Operations({ project, trace }: { project: number; trace: string }) {
+  const [data, setData] = useState<{ items: OperationRow[]; truncated: boolean }>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function inspect() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      setData(
+        await api<{ items: OperationRow[]; truncated: boolean }>(
+          '/admin/request-history/' + project + '/' + trace + '/operations',
+        ),
+      );
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div>
+      <button
+        type="button"
+        className="secondary"
+        disabled={loading}
+        onClick={() => {
+          if (data) setData(undefined);
+          else void inspect();
+        }}
+      >
+        {loading ? 'Loading...' : data ? 'Hide operations' : 'Inspect operations'}
+      </button>
+      {failed && <Alert>Request details unavailable.</Alert>}
+      {data && (
+        <>
+          <p>
+            Operations are shown in start order. HTTP attempts can belong to an AI call. Only the
+            linked usage entries below contribute to recorded costs.
+          </p>
+          {!data.items.length && <p>No recorded operations.</p>}
+          {data.truncated && <p>Showing the first 200 operations.</p>}
+          {data.items.map((item) => (
+            <div className="request-usage" key={item.span_id}>
+              <strong>
+                {item.operation} {item.provider} {item.model} &middot;{' '}
+                {item.ok ? 'Completed' : 'Failed'} {item.status} &middot; {item.duration_ms} ms
+              </strong>
+              {item.input_tokens !== null && (
+                <p>
+                  Input tokens {item.input_tokens} &middot; Output tokens{' '}
+                  {item.output_tokens ?? 'unknown'}
+                </p>
+              )}
+              {item.units !== null && <p>Search credits {item.units}</p>}
+              {item.payload && (
+                <>
+                  <small>
+                    Filtered content. Private fields, page text and training rules are omitted. The
+                    discovery preview shows the decisions after validation.
+                  </small>
+                  {item.payload.system && (
+                    <>
+                      <h4>System prompt</h4>
+                      <pre>{item.payload.system}</pre>
+                    </>
+                  )}
+                  <h4>Request</h4>
+                  <pre>{JSON.stringify(item.payload.input, null, 2)}</pre>
+                  <h4>Response</h4>
+                  <pre>{JSON.stringify(item.payload.result, null, 2)}</pre>
+                </>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
   );
 }

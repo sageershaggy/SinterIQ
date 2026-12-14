@@ -5,9 +5,16 @@ import { audit, now, type DB } from './database';
 import { adminOnly } from './auth';
 import { detectFileType, imageSize } from './email-files';
 import { HttpError } from './validation';
-import { parseTimeZone } from '../shared/lead-filters';
+import {
+  workspaceZoneSchema,
+  saveSetting,
+  workspaceSettings,
+  settings,
+  writeWorkspaceSetting,
+} from './workspace-settings';
+export { workspaceSettings } from './workspace-settings';
 import { stages, stageLabels, type Stage } from '../shared/stages';
-import type { WorkspaceProfile, WorkspaceSetting } from '../shared/workspace-profile';
+import type { WorkspaceProfile } from '../shared/workspace-profile';
 import { getAuditSettings } from './audit-routes';
 
 const line = (max: number) =>
@@ -23,7 +30,7 @@ const fields = z
     support_email: line(254).email().or(z.literal('')),
     footer_address: line(300),
     footer_note: line(300),
-    time_zone: line(100).refine((zone) => !!parseTimeZone(zone), 'Choose a valid time zone.'),
+    time_zone: line(100).pipe(workspaceZoneSchema),
     stage_labels: z.partialRecord(z.enum(stages), line(30).min(1)),
   })
   .partial()
@@ -61,59 +68,6 @@ export function stageLabel(db: DB, key: Stage) {
   return getProfile(db).stage_labels[key];
 }
 
-const bounded = (min: number) => z.number().int().min(min).max(100);
-export const workspaceSettings = [
-  {
-    key: 'audit_weekly_cap',
-    label: 'Weekly audit cap',
-    group: 'Targets',
-    schema: bounded(0),
-    default: 10,
-    ownerTask: '4.3',
-  },
-  {
-    key: 'stage_audit_sent_enabled',
-    label: 'Use the Audit sent stage',
-    group: 'Pipeline',
-    schema: z.boolean(),
-    default: true,
-    ownerTask: '4.3',
-  },
-  {
-    key: 'qualify_threshold',
-    label: 'Qualifying score',
-    group: 'Targets',
-    schema: bounded(1),
-    default: 60,
-    ownerTask: '1.6',
-  },
-  {
-    key: 'today_interested_target',
-    label: 'Interested companies per day',
-    group: 'Targets',
-    schema: bounded(1),
-    default: 3,
-    ownerTask: '1.10',
-  },
-];
-function settings(db: DB): WorkspaceSetting[] {
-  const read = db.prepare('SELECT value FROM settings WHERE key=?').pluck();
-  return workspaceSettings.map(({ key, label, group, schema, default: fallback }) => {
-    const raw = read.get(key);
-    const parsed = schema.safeParse(typeof fallback === 'boolean' ? raw === '1' : Number(raw));
-    const saved = raw !== undefined && parsed.success;
-    return {
-      key,
-      label,
-      group,
-      value: saved ? parsed.data : fallback,
-      default: fallback,
-      source: saved ? 'saved' : 'default',
-    };
-  });
-}
-const saveSetting =
-  'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value';
 const route = '/api/workspace';
 export function installPublicWorkspace(app: Express, db: DB) {
   app.get(route + '/public', (_req, res) => {
@@ -162,9 +116,8 @@ export function installWorkspaceProfile(app: Express, db: DB) {
   app.put(route + '/settings/:key', adminOnly, (req, res) => {
     const def = workspaceSettings.find((item) => item.key === req.params.key);
     if (!def) throw new HttpError(404, 'Unknown workspace setting.');
-    const { value } = z.object({ value: def.schema }).strict().parse(req.body);
     db.transaction(() => {
-      db.prepare(saveSetting).run(def.key, String(Number(value)));
+      writeWorkspaceSetting(db, def, req.body);
       audit(db, null, req.user.name, 'workspace.setting_updated', def.key);
     })();
     res.json(settings(db).find((item) => item.key === def.key));

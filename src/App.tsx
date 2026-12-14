@@ -71,6 +71,7 @@ import { NoPersonYet } from './NoPersonYet';
 import { CheckTheseCompanies } from './CheckTheseCompanies';
 import { NotFitWeek } from './NotFitWeek';
 import { BusinessDevelopmentToday, DailyEmailProgressCell } from './DailyProgress';
+import { useOnboarding } from './useOnboarding';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { leadLink, readRoute, type View } from './navigation';
@@ -151,9 +152,11 @@ function writeNavGroupState(state: Record<NavGroupId, boolean>) {
   }
 }
 
+const Onboarding = lazy(() => import('./Onboarding'));
 const navIcons: Record<View, typeof ScanLine> = {
   today: CalendarDays,
   projects: FolderOpen,
+  welcome: FolderOpen,
   settings: SettingsIcon,
   leads: Building2,
   campaigns: Megaphone,
@@ -246,6 +249,11 @@ export default function App({
         role: viewAs.role,
       }
     : user;
+  const canSetUp = user.role === 'admin' && !readOnly;
+  const setup = useOnboarding(canSetUp, refresh, view);
+  useEffect(() => {
+    if (view === 'welcome' && !canSetUp) window.location.replace('#today');
+  }, [view, canSetUp]);
   const visibleProjects = viewAs
     ? projects.filter((p) => viewAs.project_ids.includes(p.id))
     : projects;
@@ -253,7 +261,7 @@ export default function App({
   const routeProject =
     route.projectId !== null ? visibleProjects.find((p) => p.id === route.projectId) : undefined;
   const activeProject =
-    view === 'projects' || view === 'settings'
+    view === 'welcome' || view === 'projects' || view === 'settings'
       ? project
       : view === 'today'
         ? (routeProject ?? project)
@@ -468,7 +476,7 @@ export default function App({
     });
   }
   function navigate(next: View) {
-    if (next === 'projects' || next === 'settings') {
+    if (next === 'welcome' || next === 'projects' || next === 'settings') {
       window.location.hash = next;
       setView(next);
       setMenu(false);
@@ -497,7 +505,7 @@ export default function App({
   const workspaceGroup = groups.find((g) => g.id === 'workspace');
   const projectGroup = groups.find((g) => g.id === 'project');
   const moreGroup = groups.find((g) => g.id === 'more');
-  const onProjectView = view !== 'projects' && view !== 'settings';
+  const onProjectView = view !== 'welcome' && view !== 'projects' && view !== 'settings';
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const headings: Record<View, string> = pageTitles;
@@ -611,6 +619,14 @@ export default function App({
                   </button>
                 );
               })}
+              {setup.state && !setup.state.complete && (
+                <button type="button" className={'nav-item ' + (view === 'welcome' ? 'active' : '')}
+                  aria-current={view === 'welcome' ? 'page' : undefined}
+                  onClick={() => navigate('welcome')}>
+                  <FolderOpen size={17} aria-hidden="true" />
+                  <span>Finish setup ({setup.state.steps.filter(step => step.done).length} of 5)</span>
+                </button>
+              )}
             </nav>
           )}
 
@@ -1165,6 +1181,9 @@ export default function App({
                     activity={<Activity projectId={activeProject.id} refresh={refresh} />}
                   />
                 )}
+              {view === 'welcome' && canSetUp && (
+                <Onboarding setup={setup} projects={projects} notify={setNotice} onRefresh={reload} />
+              )}
               {view === 'settings' && (
                 <Settings
                   key={viewAs?.id ?? 'self'}

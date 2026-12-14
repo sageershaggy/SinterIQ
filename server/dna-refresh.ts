@@ -140,7 +140,7 @@ const CHANGE_NOTE_SYSTEM_PROMPT = [
   'Return ONLY strict JSON: {"notes":[{"id":"C1","text":"..."}],"material":boolean}.',
 ].join(' ');
 
-const settingsPatchSchema = z
+export const settingsPatchSchema = z
   .object({
     dna_refresh_enabled: z
       .union([z.boolean(), z.literal(0), z.literal(1)])
@@ -302,23 +302,24 @@ export function getDnaSettings(db: DB): DnaRefreshSettings {
   };
 }
 
-export function setDnaSettings(
-  db: DB,
-  input: unknown,
-  actor: string,
-): DnaRefreshSettings {
+export function validateDnaSettings(db: DB, input: unknown): DnaRefreshSettings {
   const patch = settingsPatchSchema.parse(input);
-  const current = getDnaSettings(db);
-  const next: DnaRefreshSettings = {
-    ...current,
-    ...patch,
-  };
+  const next = { ...getDnaSettings(db), ...patch };
   if (next.dna_weekly_min_score < next.dna_monthly_min_score) {
     throw new HttpError(
       400,
       'Weekly score threshold must be greater than or equal to the monthly score threshold.',
     );
   }
+  return next;
+}
+
+export function setDnaSettings(
+  db: DB,
+  input: unknown,
+  actor: string,
+): DnaRefreshSettings {
+  const next = validateDnaSettings(db, input);
   const upsert = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
   );

@@ -18,7 +18,7 @@ export function WorkspaceSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [logoVersion, setLogoVersion] = useState(0);
-  const [tab, setTab] = useState<'Identity' | 'Pipeline' | 'Targets'>('Identity');
+  const [tab, setTab] = useState<'Identity' | 'Pipeline' | 'Targets' | 'Lists'>('Identity');
   useEffect(() => {
     let ignore = false;
     Promise.all([
@@ -54,7 +54,7 @@ export function WorkspaceSettings({
         time_zone,
         stage_labels,
       } = profile;
-      if (tab !== 'Targets') {
+      if (tab === 'Identity' || tab === 'Pipeline') {
         const updated = await api<WorkspaceProfile>('/workspace', {
           method: 'PUT',
           body: json(
@@ -83,8 +83,19 @@ export function WorkspaceSettings({
       }
       for (const item of settings.filter((x) => x.group === tab)) {
         const value =
-          typeof item.value === 'boolean' ? form.has(item.key) : Number(form.get(item.key));
-        if (value === item.value) continue;
+          typeof item.value === 'boolean'
+            ? form.has(item.key)
+            : Array.isArray(item.value)
+              ? String(form.get(item.key))
+                  .split(/\r?\n/)
+                  .map((v) => v.trim())
+                  .filter(Boolean)
+              : typeof item.value === 'object'
+                ? Object.fromEntries(
+                    Object.keys(item.value).map((k) => [k, Number(form.get(item.key + '.' + k))]),
+                  )
+                : Number(form.get(item.key));
+        if (JSON.stringify(value) === JSON.stringify(item.value)) continue;
         const saved = await api<WorkspaceSetting>('/workspace/settings/' + item.key, {
           method: 'PUT',
           body: json({ value }),
@@ -107,7 +118,7 @@ export function WorkspaceSettings({
         </h2>
       </div>
       <div className="workspace-choices">
-        {(['Identity', 'Pipeline', 'Targets'] as const).map((name) => (
+        {(['Identity', 'Pipeline', 'Targets', 'Lists'] as const).map((name) => (
           <button
             key={name}
             type="button"
@@ -177,27 +188,60 @@ export function WorkspaceSettings({
               ))}
             {settings
               .filter((x) => x.group === tab)
-              .map((item) => (
-                <label key={item.key}>
-                  {item.label}
-                  {typeof item.value === 'boolean' ? (
-                    <input type="checkbox" name={item.key} defaultChecked={item.value} />
-                  ) : (
-                    <input
-                      type="number"
-                      name={item.key}
-                      required
-                      min={item.key === 'audit_weekly_cap' ? 0 : 1}
-                      max={100}
-                      defaultValue={item.value}
-                    />
-                  )}
-                  <small>
-                    {item.source === 'saved' ? 'Saved' : 'Default'} · Default value{' '}
-                    {String(item.default)}
-                  </small>
-                </label>
-              ))}
+              .map((item) =>
+                item.key === 'scorecard_targets' ? (
+                  <fieldset key={item.key}>
+                    <legend>{item.label}</legend>
+                    {Object.entries(item.value).map(([name, value]) => (
+                      <label key={name}>
+                        {name.replaceAll('_', ' ')}
+                        <input
+                          required
+                          min={0}
+                          step={name.endsWith('_rate') ? 'any' : 1}
+                          max={name.endsWith('_rate') ? 100 : 100000}
+                          type="number"
+                          name={item.key + '.' + name}
+                          defaultValue={value}
+                        />
+                        <small>
+                          {item.source === 'saved' ? 'Saved' : 'Default'} (default{' '}
+                          {(item.default as Record<string, number>)[name]})
+                        </small>
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : (
+                  <label key={item.key}>
+                    {item.label}
+                    {typeof item.value === 'boolean' ? (
+                      <input type="checkbox" name={item.key} defaultChecked={item.value} />
+                    ) : Array.isArray(item.value) ? (
+                      <textarea
+                        name={item.key}
+                        rows={5}
+                        placeholder="One entry per line"
+                        defaultValue={item.value.join('\n')}
+                      />
+                    ) : (
+                      <input
+                        type="number"
+                        name={item.key}
+                        required
+                        min={
+                          item.key === 'audit_weekly_cap' || item.key === 'video_min_score' ? 0 : 1
+                        }
+                        max={100}
+                        defaultValue={Number(item.value)}
+                      />
+                    )}
+                    <small>
+                      {item.source === 'saved' ? 'Saved' : 'Default'} · Default value{' '}
+                      {String(item.default)}
+                    </small>
+                  </label>
+                ),
+              )}
             <div>
               <button className="button primary" type="submit">
                 {busy ? 'Saving...' : 'Save workspace'}

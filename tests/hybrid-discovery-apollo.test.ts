@@ -642,6 +642,18 @@ test('Discover uses published project services, buyer queries and one credit per
     4400,
   );
 
+  const history = '/admin/request-history';
+  assert.equal((await admin('get', history + '/capture')).body.enabled, false);
+  assert.equal(
+    app.db
+      .prepare('SELECT count(*) FROM inspection_payloads WHERE project_id=?')
+      .pluck()
+      .get(project.id),
+    0,
+  );
+  await admin('put', history + '/capture')
+    .send({ enabled: true })
+    .expect(200);
   // Planning is separately metered and never performs a Tavily search.
   const queryCount = searches.length;
   const planRequest = {
@@ -669,6 +681,11 @@ test('Discover uses published project services, buyer queries and one credit per
         terms: 'automate data entry',
       },
       { ...suggestion, id: 7, phrase: 'invites proposals' },
+      {
+        ...suggestion,
+        id: 9,
+        reason: 'private@example.org +971555123456 <script>test</script> sk-private-canary',
+      },
       { ...suggestion, id: 8 },
     ],
   };
@@ -676,6 +693,30 @@ test('Discover uses published project services, buyer queries and one credit per
   assert.equal(searches.length, queryCount);
   assert.match(prompts.at(-1)!, /Private training text/);
   assert.doesNotMatch(prompts.at(-1)!, /Other project service|Draft service|Dubai/);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const saved = app.db
+    .prepare('SELECT trace_id,ciphertext FROM inspection_payloads WHERE project_id=?')
+    .get(project.id) as { trace_id: string; ciphertext: string };
+  assert.match(saved.ciphertext, /^enc:v1:/);
+  assert.doesNotMatch(saved.ciphertext, /Wholesale distributors|private@example/);
+  const inspect = (id: number) => history + '/' + id + '/' + saved.trace_id + '/operations';
+  await admin('get', inspect(other.id)).expect(404);
+  const details = await admin('get', inspect(project.id)).expect(200);
+  assert.match(details.text, /Wholesale distributors/);
+  assert.match(details.text, /Plan short public web searches/);
+  assert.match(details.text, /redacted/);
+  assert.doesNotMatch(
+    details.text,
+    /private@example|971555|script>|private-canary|Private training text/,
+  );
+  assert.equal(details.body.items[0].input_tokens, 400);
+  assert.equal(details.body.items[0].output_tokens, 50);
+  app.db
+    .prepare(
+      "UPDATE inspection_payloads SET ciphertext='enc:v1:bad' WHERE project_id=? AND trace_id=?",
+    )
+    .run(project.id, saved.trace_id);
+  assert.equal((await admin('get', inspect(project.id))).body.items[0].payload, undefined);
   const calls = prompts.length;
   assert.match(prompts.at(-1)!, /Warehouse leasing/);
   assert.equal((await admin('get', base + '/status')).body.templates_ready, true);
@@ -737,6 +778,32 @@ test('Discover uses published project services, buyer queries and one credit per
   const selected = await admin('post', base).send(chosen).expect(200);
   assert.equal(selected.body.credits_used, 1);
   assert.deepEqual(searches.slice(queryCount), [proposed.queries[1].query]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const searchTrace = app.db
+    .prepare(
+      "SELECT trace_id FROM request_operations WHERE project_id=? AND operation='Tavily search' ORDER BY id DESC LIMIT 1",
+    )
+    .pluck()
+    .get(project.id);
+  const url = history + '/' + project.id + '/' + searchTrace + '/operations';
+  const searchOps = await admin('get', url).expect(200);
+  assert.equal(searchOps.body.items[0].units, 1);
+  assert.equal(searchOps.body.items[0].payload.input.query, proposed.queries[1].query);
+  assert.match(searchOps.text, /shore.example/);
+  app.db
+    .prepare('UPDATE inspection_payloads SET expires=0 WHERE project_id=? AND trace_id=?')
+    .run(project.id, searchTrace);
+  assert.equal((await admin('get', url)).body.items[0].payload, undefined);
+  await admin('put', history + '/capture')
+    .send({ enabled: false })
+    .expect(200);
+  assert.equal(
+    app.db
+      .prepare('SELECT count(*) FROM inspection_payloads WHERE project_id=?')
+      .pluck()
+      .get(project.id),
+    0,
+  );
   app.db
     .prepare(
       'INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) SELECT project_id,2,2,snapshot_json,created_at,created_by FROM training_versions WHERE project_id=? AND version=1',

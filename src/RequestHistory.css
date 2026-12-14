@@ -33,3 +33,13 @@
   border-left: 3px solid currentColor;
   margin-bottom: 8px;
 }
+
+.request-usage pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
+  font-size: 0.85rem;
+  padding: 12px;
+  background: var(--surface, #f5f6f5);
+}

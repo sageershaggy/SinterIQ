@@ -43,7 +43,13 @@ export function readRoute(hash = window.location.hash): {
   const parts = pathPart.split('/');
   if (parts[0] !== 'projects' || !/^[1-9]\d*$/.test(parts[1] || '')) {
     const view: View =
-      parts[0] === 'settings' ? 'settings' : parts[0] === 'projects' ? 'projects' : 'today';
+      parts[0] === 'welcome'
+        ? 'welcome'
+        : parts[0] === 'settings'
+          ? 'settings'
+          : parts[0] === 'projects'
+            ? 'projects'
+            : 'today';
     return {
       view,
       projectId: null,

@@ -40,7 +40,7 @@ const videoCostSchema = z
   })
   .strict();
 
-function parsePriceTable(body: unknown): AiPriceTable {
+export function parsePriceTable(body: unknown): AiPriceTable {
   const parsed = priceTablePayloadSchema.safeParse(body);
   if (!parsed.success) {
     throw new HttpError(400, 'Enter valid non-negative numbers for each model price.');

@@ -1,3 +1,4 @@
+import { traceNetwork } from './operations';
 import { profileSiteInfo } from '../shared/dna';
 import http from 'node:http';
 import https from 'node:https';
@@ -47,6 +48,11 @@ export interface NetworkResponse {
   contentType: string;
 }
 export async function publicRequest(
+  ...args: Parameters<typeof performPublicRequest>
+): Promise<NetworkResponse> {
+  return traceNetwork(args[1]?.method ?? 'GET', () => performPublicRequest(...args));
+}
+async function performPublicRequest(
   raw: string,
   options: {
     method?: 'GET' | 'POST';

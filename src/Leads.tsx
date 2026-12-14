@@ -238,6 +238,13 @@ export default function Leads({
     [inquiring, setInquiring] = useState(false),
     [importing, setImporting] = useState(false),
     [discovering, setDiscovering] = useState(false);
+  useEffect(() => {
+    if (!isAdmin || readOnly) return;
+    const action = new URLSearchParams(initialQuery).get('setup');
+    if (action === 'add') setCreate(true);
+    if (action === 'import') setImporting(true);
+    if (action === 'discover') setDiscovering(true);
+  }, [initialQuery, isAdmin, readOnly]);
   const [busy, setBusy] = useState(''),
     mounted = useRef(true);
   const detail = detailId;

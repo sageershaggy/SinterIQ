@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { latestCallSql } from './calls';
 import type { DB } from './database';
+import { savedWorkspaceZone } from './workspace-profile-schema';
 import { tzSchema } from './lead-filters';
 import { listSalesLeads } from './sales';
 import { stageSql } from './stages';
@@ -202,7 +203,9 @@ export function installToday(
       }
     }
 
-    const tzParsed = tzSchema.safeParse(typeof req.query.tz === 'string' ? req.query.tz : undefined);
+    const tzParsed = tzSchema.safeParse(
+      typeof req.query.tz === 'string' ? req.query.tz : savedWorkspaceZone(db),
+    );
     const tz = tzParsed.success ? tzParsed.data : UTC_TIME_ZONE;
     const nowMs = clock();
     const today = calendarDayInTimeZone(nowMs, tz, 0);

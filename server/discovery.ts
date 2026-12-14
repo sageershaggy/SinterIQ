@@ -2,6 +2,7 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
 import type { AiConfig, Generate } from './ai';
+import { tracePreview, traceSearch } from './operations';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
 import type {
@@ -291,7 +292,7 @@ export function installDiscovery(
   },
 ) {
   const { db, secrets, getProject, searchPlaces, fetchPage, startQualificationJob } = deps;
-  const tavilySearch: TavilySearchFn = deps.searchTavily ?? ((params) => searchTavily(params));
+  const tavilySearch: TavilySearchFn = traceSearch(deps.searchTavily ?? ((params) => searchTavily(params)));
   const plans = searchPlanCache();
   const limitMiddleware: RequestHandler[] = deps.limit ? [deps.limit] : [];
 
@@ -638,6 +639,7 @@ export function installDiscovery(
           }
         screening = { model: config.model, version: project.active_version, unavailable };
       }
+      await tracePreview(candidates,filteredProviders.size,filteredListings);
       const usage = remainingMonthlyBudget(db, 'tavily');
       const body: DiscoveryPreviewResponse = {
         screening,

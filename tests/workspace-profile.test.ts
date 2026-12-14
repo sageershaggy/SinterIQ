@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { resolveScorecardTimeZone } from '../server/scorecard';
+import { readDealCurrencies, readWorkingHours } from '../server/sales';
 import { createApp } from '../server/app';
 import { getAuditSettings } from '../server/audit-routes';
 import { installWorkspaceProfileSchema, workspaceFooter } from '../server/workspace-profile-schema';
@@ -98,6 +100,28 @@ test('workspace profile, access, logo, owner settings and audit redaction', asyn
     .expect(200);
   assert.equal(getAuditSettings(db).weekly_cap, 5);
   assert.equal(getAuditSettings(db).time_zone, 'Europe/Paris');
+  assert.equal(resolveScorecardTimeZone(db, undefined).raw, 'Europe/Paris');
+  assert.equal(resolveScorecardTimeZone(db, 'Asia/Tokyo').raw, 'Asia/Tokyo');
+  assert.equal(readWorkingHours(db).time_zone, 'Asia/Dubai');
+  const put = (key: string, value: unknown) =>
+    agent
+      .put(route + '/settings/' + key)
+      .set(csrf)
+      .send({ value });
+  const registry = (await agent.get(route + '/settings').expect(200)).body;
+  assert.equal(registry.length, 29);
+  await put('deal_currencies', ['gbp', 'INR']).expect(200);
+  assert.deepEqual(readDealCurrencies(db), ['GBP', 'INR']);
+  await put('deal_currencies', ['bad!']).expect(400);
+  await put('dna_monthly_min_score', 95).expect(400);
+  await put('video_hosts', ['https://example.com']).expect(400);
+  await put('workspace_time_zone', 'Mars/Base').expect(400);
+  await put('sales_working_hours', { ...readWorkingHours(db), end: '08:00' }).expect(400);
+  for (const key of ['contact_rhythm', 'sending_policy']) {
+    const value = registry.find((item: { key: string }) => item.key === key).value;
+    await put(key, value).expect(200);
+    await put(key, value).expect(409);
+  }
   const upload = (buf: Buffer) =>
     agent
       .put(route + '/logo')

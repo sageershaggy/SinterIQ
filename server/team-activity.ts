@@ -1,3 +1,5 @@
+import { savedWorkspaceZone } from './workspace-profile-schema';
+import { getProfile } from './workspace-profile';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -68,7 +70,10 @@ function emptyOwnedByStatus(): Record<string, number> {
  */
 export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): TeamActivityRow[] {
   const parsed = querySchema.parse(rawQuery ?? {});
-  const { fromIso, toExclusiveIso, projectId } = resolveRange(parsed, nowMs);
+  const { fromIso, toExclusiveIso, projectId } = resolveRange(
+    { ...parsed, tz: parsed.tz ?? savedWorkspaceZone(db) },
+    nowMs,
+  );
 
   const accounts = db
     .prepare(
@@ -322,7 +327,7 @@ export function teamActivity(db: DB, rawQuery: unknown, nowMs = Date.now()): Tea
   return rows;
 }
 
-export function teamActivityCsv(rows: TeamActivityRow[]): string {
+export function teamActivityCsv(rows: TeamActivityRow[], labels = stageLabels): string {
   const headers = [
     'Name',
     'Created (Manual)',
@@ -335,7 +340,7 @@ export function teamActivityCsv(rows: TeamActivityRow[]): string {
     'Captures (Duplicate)',
     'Captures (Refused)',
     'Owned',
-    ...stages.map((stage) => 'Owned (' + stageLabels[stage] + ')'),
+    ...stages.map((stage) => 'Owned (' + labels[stage] + ')'),
     'Qualified',
     'Needs review',
     'Not a target',
@@ -384,6 +389,6 @@ export function installTeamActivity(app: Express, db: DB, clock: () => number = 
   app.get('/api/admin/team-activity.csv', adminOnly, (req, res) => {
     const rows = teamActivity(db, req.query, clock());
     res.setHeader('Content-Disposition', 'attachment; filename="innovista-team-activity.csv"');
-    res.type('text/csv').send('\uFEFF' + teamActivityCsv(rows));
+    res.type('text/csv').send('\uFEFF' + teamActivityCsv(rows, getProfile(db).stage_labels));
   });
 }

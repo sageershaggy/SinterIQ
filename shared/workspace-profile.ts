@@ -10,11 +10,12 @@ export interface WorkspaceProfile {
   footer_address?: string;
   footer_note?: string;
 }
+export type SettingValue = number | boolean | string | object;
 export interface WorkspaceSetting {
   key: string;
   label: string;
   group: string;
-  value: number | boolean;
-  default: number | boolean;
+  value: SettingValue;
+  default: SettingValue;
   source: 'saved' | 'default';
 }

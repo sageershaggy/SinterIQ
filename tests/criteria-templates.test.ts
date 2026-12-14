@@ -92,6 +92,9 @@ test('the Training library offers the criteria documents in docs/qualification-c
         'marketing-assistant',
         'event-participants',
         'funded-companies',
+        'agencies',
+        'local-businesses',
+        'partner-tech',
         'criteria-template',
       ],
     );

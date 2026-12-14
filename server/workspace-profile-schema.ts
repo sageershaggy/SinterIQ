@@ -24,3 +24,8 @@ export function workspaceProductName(db: DB) {
     db.prepare('SELECT product_name FROM workspace_profile WHERE id=1').pluck().get() || 'IMT',
   );
 }
+
+export function savedWorkspaceZone(db: DB): string | undefined {
+  return db.prepare("SELECT value FROM settings WHERE key='workspace_time_zone'").pluck().get() as
+    string | undefined;
+}

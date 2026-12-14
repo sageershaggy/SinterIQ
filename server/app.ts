@@ -161,6 +161,9 @@ import {
   type TavilySearchFn,
 } from './tavily';
 import { ensureTemplates } from './discovery-plan';
+import { installOnboarding, createWorkspaceProject } from './onboarding';
+import { traceGeneration } from './operations';
+import { installInspection } from './inspection';
 import { createRequestTelemetry } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import {
@@ -554,7 +557,7 @@ export function createApp(options: {
   const production = options.production || false;
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
-  const callAi = options.generate || generate;
+  const callAi = traceGeneration(options.generate || generate);
   const decide = options.createDecision || createDecision;
   const readWebsite = options.fetchWebsite || fetchWebsite;
   const readDocument = options.extractDocument || extractDocument;
@@ -728,6 +731,7 @@ export function createApp(options: {
   installAuth(app, db, production, { secrets, deliver, origin });
   installWorkspaceProfile(app, db);
   requestTelemetry.install(app);
+  installInspection(app, db, secrets);
   installGuides(app, { origin, guidesDir: options.guidesDir });
   app.use('/api/projects/:projectId', salesGuard);
   // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
@@ -1315,24 +1319,7 @@ export function createApp(options: {
     );
   });
   app.post('/api/projects', adminOnly, (req, res) => {
-    const input = projectSchema.parse(req.body);
-    if (input.website) checkedUrl(input.website);
-    const id = Number(
-      db
-        .prepare(
-          'INSERT INTO projects (name,description,website,weak_site_opportunity,created_at,updated_at) VALUES (?,?,?,?,?,?)',
-        )
-        .run(
-          input.name,
-          input.description,
-          input.website,
-          Number(input.weak_site_opportunity ?? false),
-          now(),
-          now(),
-        ).lastInsertRowid,
-    );
-    audit(db, id, req.user.name, 'project.created', input.name);
-    res.status(201).json(getProject(db, id));
+    res.status(201).json(createWorkspaceProject(db, req.body, req.user.name, getProject));
   });
   app.get('/api/projects/:projectId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1490,6 +1477,7 @@ export function createApp(options: {
       return db.prepare('SELECT ' + sourceColumns + ' FROM sources WHERE id=?').get(id);
     })();
   }
+  installOnboarding(app, { db, getProject, addSource, trainingLibrary });
   app.post('/api/projects/:projectId/sources', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = z

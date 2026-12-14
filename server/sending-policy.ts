@@ -312,7 +312,7 @@ const emailRangeSchema = z
   })
   .strict();
 
-const updateSendingPolicySchema = z
+export const updateSendingPolicySchema = z
   .object({
     revision: z.number().int().min(1),
     timezone: z.string().trim().min(1).max(100).optional(),
@@ -364,60 +364,8 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
 
   app.put('/api/settings/sending', adminOnly, (req, res) => {
     const input = updateSendingPolicySchema.parse(req.body ?? {});
-    let nextTimezone: string | undefined;
-    if (input.timezone !== undefined) {
-      const parsed = parseTimeZone(input.timezone);
-      if (!parsed || parsed.kind !== 'iana') {
-        throw new HttpError(400, 'Enter a valid IANA time zone (for example, Asia/Dubai).');
-      }
-      nextTimezone = parsed.zone;
-    }
-    if (input.warmup_ramp !== undefined) {
-      assertValidRamp(input.warmup_ramp);
-    }
-
     const saved = db.transaction(() => {
-      const current = readSendingPolicy(db);
-      if (input.revision !== current.revision) {
-        throw new HttpError(409, 'Sending settings changed. Reload before saving.');
-      }
-      const raw = readRawPolicyRecord(db);
-      const nextTarget = input.email_target ?? current.email_target;
-      const nextRange: EmailTargetRange = input.email_range
-        ? { min: input.email_range.min, max: input.email_range.max }
-        : { ...current.email_range };
-      if (nextRange.min > nextRange.max || nextTarget < nextRange.min || nextTarget > nextRange.max) {
-        throw new HttpError(400, 'Daily email target must be within the target range.');
-      }
-      const nextReplyTarget = input.reply_target_minutes ?? current.reply_target_minutes;
-      const nextReplyWarn =
-        input.reply_warn_minutes ??
-        (input.reply_target_minutes !== undefined
-          ? Math.min(current.reply_warn_minutes, nextReplyTarget)
-          : current.reply_warn_minutes);
-      if (nextReplyWarn > nextReplyTarget) {
-        throw new HttpError(400, 'Reply warning time cannot exceed the reply target.');
-      }
-      const next: SendingPolicy = {
-        revision: current.revision + 1,
-        timezone: nextTimezone ?? current.timezone,
-        warmup_days: input.warmup_days ?? current.warmup_days,
-        warmup_ramp: input.warmup_ramp
-          ? input.warmup_ramp.map((s) => ({ week: s.week, cap: s.cap }))
-          : current.warmup_ramp,
-        default_daily_cap: input.default_daily_cap ?? current.default_daily_cap,
-        bounce_pause_percent: input.bounce_pause_percent ?? current.bounce_pause_percent,
-        bounce_min_sample: input.bounce_min_sample ?? current.bounce_min_sample,
-        bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
-        email_target: nextTarget,
-        email_range: nextRange,
-        reply_target_minutes: nextReplyTarget,
-        reply_warn_minutes: nextReplyWarn,
-      };
-      db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
-        SENDING_POLICY_KEY,
-        JSON.stringify({ ...raw, ...next }),
-      );
+      const next = saveSendingPolicySetting(db, input);
       audit(
         db,
         null,
@@ -429,4 +377,61 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
     })();
     res.json(saved);
   });
+}
+
+export function saveSendingPolicySetting(db: DB, input: z.infer<typeof updateSendingPolicySchema>) {
+  let nextTimezone: string | undefined;
+  if (input.timezone !== undefined) {
+    const parsed = parseTimeZone(input.timezone);
+    if (!parsed || parsed.kind !== 'iana') {
+      throw new HttpError(400, 'Enter a valid IANA time zone (for example, Asia/Dubai).');
+    }
+    nextTimezone = parsed.zone;
+  }
+  if (input.warmup_ramp !== undefined) {
+    assertValidRamp(input.warmup_ramp);
+  }
+
+  const current = readSendingPolicy(db);
+  if (input.revision !== current.revision) {
+    throw new HttpError(409, 'Sending settings changed. Reload before saving.');
+  }
+  const raw = readRawPolicyRecord(db);
+  const nextTarget = input.email_target ?? current.email_target;
+  const nextRange: EmailTargetRange = input.email_range
+    ? { min: input.email_range.min, max: input.email_range.max }
+    : { ...current.email_range };
+  if (nextRange.min > nextRange.max || nextTarget < nextRange.min || nextTarget > nextRange.max) {
+    throw new HttpError(400, 'Daily email target must be within the target range.');
+  }
+  const nextReplyTarget = input.reply_target_minutes ?? current.reply_target_minutes;
+  const nextReplyWarn =
+    input.reply_warn_minutes ??
+    (input.reply_target_minutes !== undefined
+      ? Math.min(current.reply_warn_minutes, nextReplyTarget)
+      : current.reply_warn_minutes);
+  if (nextReplyWarn > nextReplyTarget) {
+    throw new HttpError(400, 'Reply warning time cannot exceed the reply target.');
+  }
+  const next: SendingPolicy = {
+    revision: current.revision + 1,
+    timezone: nextTimezone ?? current.timezone,
+    warmup_days: input.warmup_days ?? current.warmup_days,
+    warmup_ramp: input.warmup_ramp
+      ? input.warmup_ramp.map((s) => ({ week: s.week, cap: s.cap }))
+      : current.warmup_ramp,
+    default_daily_cap: input.default_daily_cap ?? current.default_daily_cap,
+    bounce_pause_percent: input.bounce_pause_percent ?? current.bounce_pause_percent,
+    bounce_min_sample: input.bounce_min_sample ?? current.bounce_min_sample,
+    bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
+    email_target: nextTarget,
+    email_range: nextRange,
+    reply_target_minutes: nextReplyTarget,
+    reply_warn_minutes: nextReplyWarn,
+  };
+  db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
+    SENDING_POLICY_KEY,
+    JSON.stringify({ ...raw, ...next }),
+  );
+  return next;
 }

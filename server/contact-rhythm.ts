@@ -109,7 +109,7 @@ const rhythmStepSchema = z
   })
   .strict();
 
-const updateRhythmSchema = z
+export const updateRhythmSchema = z
   .object({
     revision: z.number().int().min(1),
     steps: z.array(rhythmStepSchema).min(1).max(4),
@@ -174,18 +174,7 @@ export function installContactRhythm(
   app.put('/api/settings/contact-rhythm', adminOnly, (req, res) => {
     const input = updateRhythmSchema.parse(req.body ?? {});
     const saved = db.transaction(() => {
-      const current = readContactRhythm(db);
-      if (input.revision !== current.revision) {
-        throw new HttpError(409, 'Contact rhythm changed. Reload before saving.');
-      }
-      const next: ContactRhythm = {
-        revision: current.revision + 1,
-        steps: input.steps.map((s) => ({ channel: s.channel, delay_days: s.delay_days })),
-      };
-      db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
-        CONTACT_RHYTHM_KEY,
-        JSON.stringify(next),
-      );
+      const next = saveContactRhythmSetting(db, input);
       const summary = next.steps.map((_, idx) => stepDayLabel(next.steps, idx)).join(', ');
       audit(
         db,
@@ -441,4 +430,20 @@ export function installContactRhythm(
     };
     res.json(plan);
   });
+}
+
+export function saveContactRhythmSetting(db: DB, input: z.infer<typeof updateRhythmSchema>) {
+  const current = readContactRhythm(db);
+  if (input.revision !== current.revision) {
+    throw new HttpError(409, 'Contact rhythm changed. Reload before saving.');
+  }
+  const next: ContactRhythm = {
+    revision: current.revision + 1,
+    steps: input.steps.map((s) => ({ channel: s.channel, delay_days: s.delay_days })),
+  };
+  db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)').run(
+    CONTACT_RHYTHM_KEY,
+    JSON.stringify(next),
+  );
+  return next;
 }

@@ -1600,26 +1600,7 @@ export function installSales(
   });
 
   app.put('/api/settings/working-hours', adminOnly, (req, res) => {
-    const input = workingHoursBodySchema.parse(req.body);
-    const tz = parseTimeZone(input.time_zone);
-    if (!tz || tz.kind !== 'iana') {
-      throw new HttpError(400, 'Enter a valid IANA time zone (for example, Asia/Dubai).');
-    }
-    const startMin = parseClockMinutes(input.start);
-    const endMin = parseClockMinutes(input.end);
-    if (startMin === null || endMin === null) {
-      throw new HttpError(400, 'Enter start and end times as HH:MM.');
-    }
-    if (startMin >= endMin) {
-      throw new HttpError(400, 'Start time must be before end time.');
-    }
-    const next: WorkingHours = {
-      time_zone: tz.zone,
-      days: [...new Set(input.days)].sort((a, b) => a - b),
-      start: input.start,
-      end: input.end,
-      answer_within_minutes: input.answer_within_minutes,
-    };
+    const next = parseWorkingHours(req.body);
     db.transaction(() => {
       db.prepare(
         'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -1634,4 +1615,28 @@ export function installSales(
     })();
     res.json(next);
   });
+}
+
+export function parseWorkingHours(body: unknown) {
+  const input = workingHoursBodySchema.parse(body);
+  const tz = parseTimeZone(input.time_zone);
+  if (!tz || tz.kind !== 'iana') {
+    throw new HttpError(400, 'Enter a valid IANA time zone (for example, Asia/Dubai).');
+  }
+  const startMin = parseClockMinutes(input.start);
+  const endMin = parseClockMinutes(input.end);
+  if (startMin === null || endMin === null) {
+    throw new HttpError(400, 'Enter start and end times as HH:MM.');
+  }
+  if (startMin >= endMin) {
+    throw new HttpError(400, 'Start time must be before end time.');
+  }
+  const next: WorkingHours = {
+    time_zone: tz.zone,
+    days: [...new Set(input.days)].sort((a, b) => a - b),
+    start: input.start,
+    end: input.end,
+    answer_within_minutes: input.answer_within_minutes,
+  };
+  return next;
 }

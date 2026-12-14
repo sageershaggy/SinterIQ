@@ -63,9 +63,13 @@ test('Manager-only request history refuses unauthenticated, BDA, Sales and View 
       .send(credentials)
       .expect(200);
     await member.get(historyPath).expect(403);
+    await member.get(historyPath + '/capture').expect(403);
+    await member.get(historyPath + '/2/' + 'a'.repeat(32) + '/operations').expect(403);
     if (role === 'sales') {
       await write('/admin/view-as', { account_id: account.body.id }).expect(200);
       await agent.get(historyPath).expect(403);
+      await agent.get(historyPath + '/capture').expect(403);
+      await agent.get(historyPath + '/2/' + 'a'.repeat(32) + '/operations').expect(403);
     }
   }
 });
@@ -149,6 +153,24 @@ test('Project and lead filters scope matching usage and suppress sensitive model
     ['fixture-model', ''],
   );
   assert.equal(result.body.items[0].usage[0].input_tokens, 15);
+  assert.equal(
+    (
+      await agent
+        .get(historyPath)
+        .query({ ...q, feature: 'dna', model: 'fixture-model' })
+        .expect(200)
+    ).body.items[0].id,
+    row.id,
+  );
+  assert.deepEqual(
+    (
+      await agent
+        .get(historyPath)
+        .query({ ...q, model: 'other-project' })
+        .expect(200)
+    ).body.items,
+    [],
+  );
   assert.equal(result.body.items[0].usage[0].output_tokens, null);
   const wrong = await agent
     .get(historyPath)
