@@ -9,6 +9,19 @@ export interface GooglePlacesSettings {
   } | null;
 }
 
+export interface PlannedQuery {
+  zone: string;
+  service: string;
+  industry: string;
+  query: string;
+  reason: string;
+}
+
+export interface DiscoveryProposal {
+  id: string;
+  queries: PlannedQuery[];
+}
+
 export interface DiscoveryScreen {
   decision: 'likely' | 'review' | 'unlikely';
   reason: string;

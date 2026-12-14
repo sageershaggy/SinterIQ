@@ -1,5 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
+import { mentionsMarket, proposeSearches, searchPlanCache } from './discovery-plan';
 import type { AiConfig, Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
@@ -168,6 +169,23 @@ function publishedServices(db: DB, project: Project): string[] {
 
 const discoverSchema = z
   .object({
+    prepare_queries: z.boolean().default(false),
+    search_plan: z
+      .object({
+        id: z.string().uuid(),
+        indices: z
+          .array(
+            z
+              .number()
+              .int()
+              .min(0)
+              .max(discoveryQueryLimit - 1),
+          )
+          .min(1)
+          .max(discoveryQueryLimit),
+      })
+      .strict()
+      .optional(),
     separate_services: z.boolean().default(false),
     buyer_briefs: z.boolean().default(false),
     ai_screen: z.boolean().default(false),
@@ -274,6 +292,7 @@ export function installDiscovery(
 ) {
   const { db, secrets, getProject, searchPlaces, fetchPage, startQualificationJob } = deps;
   const tavilySearch: TavilySearchFn = deps.searchTavily ?? ((params) => searchTavily(params));
+  const plans = searchPlanCache();
   const limitMiddleware: RequestHandler[] = deps.limit ? [deps.limit] : [];
 
   /** Discovery provider status, live monthly usage & caps, and local Apollo DB size. */
@@ -340,30 +359,71 @@ export function installDiscovery(
         );
       }
     }
-    const plan = discoveryPlan(
+    const planning = input.prepare_queries || !!input.search_plan;
+    if (
+      planning &&
+      (useProvider !== 'tavily' ||
+        input.separate_services ||
+        (input.prepare_queries && input.search_plan))
+    )
+      throw new HttpError(400, 'Use AI planning with web search only.');
+    const scope = JSON.stringify([
+      project.id,
+      req.user.id,
+      project.active_version,
       services,
       input.other_service,
       input.query,
       zones,
-      input.separate_services,
       input.buyer_briefs,
-    );
+    ]);
+    const plan = input.search_plan
+      ? plans.get(scope, input.search_plan.id, input.search_plan.indices)
+      : discoveryPlan(
+          services,
+          input.other_service,
+          input.query,
+          zones,
+          input.separate_services,
+          input.buyer_briefs,
+        );
     if (!plan.length) throw new HttpError(400, 'Choose a service or enter a business type.');
     if (input.ai_screen && useProvider !== 'tavily')
       throw new HttpError(400, 'AI screening requires web search.');
     if (useProvider === 'tavily') {
-      const config = input.ai_screen ? deps.screeningConfig() : null;
-      const rubric = input.ai_screen ? publishedRubric(db, project) : undefined;
-      if (input.ai_screen && !config)
+      const config = input.ai_screen || input.prepare_queries ? deps.screeningConfig() : null;
+      const rubric = input.ai_screen || planning ? publishedRubric(db, project) : undefined;
+      if ((input.ai_screen || input.prepare_queries) && !config)
         throw new HttpError(409, 'Configure AI in Settings or turn off AI screening.');
       if (
-        input.ai_screen &&
+        (input.ai_screen || planning) &&
         (!rubric || !project.active_version || input.training_version !== project.active_version)
       ) {
         throw new HttpError(
           409,
           'Publish training and reopen Discover companies before screening.',
         );
+      }
+      if (input.prepare_queries) {
+        if (!tavilyKey) throw new HttpError(409, 'Configure Tavily before planning searches.');
+        assertWithinMonthlyCap(db, 'tavily', 1);
+        const suggestions = await proposeSearches({
+          rubric: rubric!,
+          services,
+          other: input.other_service,
+          niche: input.query,
+          zones,
+          briefs: input.buyer_briefs,
+          config: config!,
+          generate: meteredGenerate(db, deps.generate, {
+            feature: 'other',
+            projectId: project.id,
+            actor: req.user.name,
+          }),
+        });
+        if (getProject(db, project.id, req.user).active_version !== project.active_version)
+          throw new HttpError(409, 'Training changed. Reopen Discover companies.');
+        return void res.json(plans.put(scope, suggestions));
       }
       const evidence = new Map<string, DiscoveryEvidence>();
       if (plan.length > discoveryQueryLimit)
@@ -477,10 +537,10 @@ export function installDiscovery(
           name,
           website: origin,
           phone: extractPhoneFromText(hit.content),
-          city: place.city,
-          country: place.country,
+          city: input.search_plan ? '' : place.city,
+          country: input.search_plan ? '' : place.country,
           address: zone,
-          industry: input.query.trim().slice(0, 120),
+          industry: input.search_plan ? '' : input.query.trim().slice(0, 120),
           rating: null,
           review_count: null,
           google_maps_url: '',
@@ -496,6 +556,18 @@ export function installDiscovery(
           (a, b) => Number(a.existing_lead_id !== null) - Number(b.existing_lead_id !== null),
         );
 
+      if (input.search_plan && config) {
+        // Rotate markets within the screening budget, retaining the ranking within each one.
+        const turns = new Map<string, number>();
+        const order = new Map(
+          candidates.map((c) => {
+            const turn = turns.get(c.address) ?? 0;
+            turns.set(c.address, turn + 1);
+            return [c, c.existing_lead_id === null ? turn : Number.MAX_SAFE_INTEGER] as const;
+          }),
+        );
+        candidates.sort((a, b) => order.get(a)! - order.get(b)!);
+      }
       if (input.check_site_health) {
         const toCheck = candidates.filter((c) => Boolean(c.website)).slice(0, 20);
         let cursor = 0;
@@ -551,6 +623,19 @@ export function installDiscovery(
             409,
             'Published training changed during screening. Reopen Discover companies.',
           );
+        if (input.search_plan)
+          for (const c of candidates) {
+            const source = evidence.get(c.website);
+            if (
+              c.screen?.decision === 'likely' &&
+              source &&
+              !mentionsMarket(c.address, source.page + ' ' + source.snippet)
+            ) {
+              c.screen.decision = 'review';
+              c.screen.reason =
+                'The available evidence does not confirm the requested market. ' + c.screen.reason;
+            }
+          }
         screening = { model: config.model, version: project.active_version, unavailable };
       }
       const usage = remainingMonthlyBudget(db, 'tavily');

@@ -7,6 +7,7 @@ import request from 'supertest';
 import { looksLikeListingPage } from '../server/discovery';
 import { buyerEvidenceRank } from '../server/discovery-screen';
 import { discoveryPlan } from '../shared/discovery';
+import { mentionsMarket, searchPlanCache } from '../server/discovery-plan';
 import { createApp } from '../server/app';
 import type { PlaceResult } from '../server/google-places';
 import type { LeadContact } from '../shared/research';
@@ -640,6 +641,81 @@ test('Discover uses published project services, buyer queries and one credit per
       .get(project.id),
     4400,
   );
+
+  // Planning is separately metered and never performs a Tavily search.
+  const queryCount = searches.length;
+  const planRequest = {
+    ...requestBody,
+    services: [names[1]],
+    locations: ['Dubai'],
+    prepare_queries: true,
+  };
+  const suggestion = {
+    id: 0,
+    industry: 'Wholesale distributors',
+    phrase: 'credit application',
+    terms: 'email completed form',
+    reason: 'Check for manual approvals.',
+  };
+  answer = {
+    queries: [
+      suggestion,
+      { ...suggestion, id: 1, industry: 'Insurance', phrase: 'claim documents' },
+    ],
+  };
+  const generated = await admin('post', base).send(planRequest).expect(200);
+  assert.equal(searches.length, queryCount);
+  assert.match(prompts.at(-1)!, /Private training text/);
+  assert.doesNotMatch(prompts.at(-1)!, /Other project service|Draft service|Warehouse leasing/);
+  const proposed = generated.body;
+  assert.equal(proposed.queries.length, 2);
+  assert.equal(
+    proposed.queries[0].query,
+    'Wholesale distributors "credit application" email completed form Dubai',
+  );
+  const chosen = {
+    ...planRequest,
+    prepare_queries: false,
+    search_plan: { id: proposed.id, indices: [1, 1] },
+  };
+  await admin('post', base)
+    .send({ ...chosen, locations: ['India'] })
+    .expect(409);
+  await admin('post', base)
+    .send({ ...chosen, services: [names[0]] })
+    .expect(409);
+  await admin('post', base)
+    .send({ ...chosen, search_plan: { id: proposed.id, indices: [9] } })
+    .expect(409);
+  await admin('post', base)
+    .send({ ...chosen, training_version: 2 })
+    .expect(409);
+  await admin('post', base)
+    .send({ ...chosen, search_plan: { id: proposed.id, indices: [] } })
+    .expect(400);
+  await admin('post', base)
+    .send({ ...chosen, mode: 'website_design' })
+    .expect(400);
+  const selected = await admin('post', base).send(chosen).expect(200);
+  assert.equal(selected.body.credits_used, 1);
+  assert.deepEqual(searches.slice(queryCount), [proposed.queries[1].query]);
+  for (const bad of [
+    [suggestion, suggestion],
+    [{ ...suggestion, terms: 'name@example.org' }],
+    [{ ...suggestion, phrase: 'site:competitor.example' }],
+    [],
+  ]) {
+    answer = bad;
+    await admin('post', base).send(planRequest).expect(502);
+  }
+  answer = undefined;
+  const failed = await admin('post', base).send(planRequest).expect(502);
+  assert.doesNotMatch(failed.text, /private provider failure/);
+  assert.equal(searches.length, queryCount + 1);
+  assert.equal(
+    app.db.prepare('SELECT count(*) FROM leads WHERE project_id=?').pluck().get(project.id),
+    0,
+  );
 });
 
 test('Buyer signals favour explicit demand over agency templates and generic calls to action', () => {
@@ -670,4 +746,25 @@ test('Buyer signals favour explicit demand over agency templates and generic cal
   assert.ok(buyerEvidenceRank('Example Ltd', 'Email the completed form', 'Mumbai') > generic);
   assert.ok(buyerEvidenceRank('How to write an RFP template', 'Mumbai', 'Mumbai') < generic);
   assert.ok(buyerEvidenceRank('Company', 'Invites proposals for Mumbai', 'Mumbai') > generic);
+});
+
+test('Plans isolate users and projects and match geography independently of the search', () => {
+  const cache = searchPlanCache();
+  const rows = [
+    {
+      service: 'Automation',
+      zone: 'Dubai',
+      industry: 'Insurance',
+      query: 'claim forms Dubai',
+      reason: 'Test',
+    },
+  ];
+  const p = cache.put('project1-user2', rows);
+  assert.throws(() => cache.get('project1-user3', p.id, [0]), /expired/);
+  assert.throws(() => cache.get('project2-user2', p.id, [0]), /expired/);
+  assert.deepEqual(cache.get('project1-user2', p.id, [0]), rows);
+  assert.equal(mentionsMarket('USA', 'Contact us. About Us. Call us today.'), false);
+  assert.equal(mentionsMarket('USA', 'Our United States offices'), true);
+  assert.equal(mentionsMarket('Dubai, UAE', 'Dubai branch'), true);
+  assert.equal(mentionsMarket('India', 'Indianapolis'), false);
 });

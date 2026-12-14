@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, Database, ExternalLink, Globe, Phone, Search } from 'lucide-react';
 import type {
+  DiscoveryProposal,
   DiscoveryCandidate,
   DiscoveryCapabilities,
   DiscoveryImportResponse,
@@ -39,6 +40,9 @@ export function LeadDiscovery({
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [maxResults, setMaxResults] = useState<10 | 20 | 40 | 60>(20);
+  const [aiPlanning, setAiPlanning] = useState(true);
+  const [proposal, setProposal] = useState<DiscoveryProposal | null>(null);
+  const [chosenQueries, setChosenQueries] = useState<number[]>([]);
   const [separate, setSeparate] = useState(false);
   const [briefs, setBriefs] = useState(false);
   const [screen, setScreen] = useState(true);
@@ -46,7 +50,7 @@ export function LeadDiscovery({
   const [preview, setPreview] = useState<DiscoveryPreviewResponse | null>(null);
   const [filter, setFilter] = useState<DiscoveryFilter>('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<'search' | 'import' | ''>('');
+  const [busy, setBusy] = useState<'plan' | 'search' | 'import' | ''>('');
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
 
@@ -82,27 +86,39 @@ export function LeadDiscovery({
         .filter(Boolean),
     ),
   ];
-  const split = separate && services.length + Number(!!custom) > 1;
-  const queries = web
-    ? discoveryPlan(services, custom, query, zones, split, briefs).map((x) => x.query)
-    : zones.map((zone) => query.trim() + ' in ' + zone);
+  const canPlan = !!(
+    web &&
+    caps?.screening_model &&
+    caps.training_version &&
+    (services.length || custom)
+  );
+  const planning = canPlan && aiPlanning;
+  const generating = planning && !proposal;
+  const split = !planning && separate && services.length + Number(!!custom) > 1;
+  const queries = planning
+    ? chosenQueries.map((i) => proposal!.queries[i].query)
+    : web
+      ? discoveryPlan(services, custom, query, zones, split, briefs).map((x) => x.query)
+      : zones.map((zone) => query.trim() + ' in ' + zone);
   const units = web ? queries.length : zones.length * Math.ceil(maxResults / 20);
   const remaining = (web ? caps?.tavily : caps?.google_places)?.usage.remaining;
   const invalid =
     zones.length > 6 || zones.some((zone) => zone.length > 120)
       ? 'Enter up to six locations of 120 characters each.'
-      : web && units > discoveryQueryLimit
-        ? 'Use up to 12 queries. Combine searches or choose fewer zones.'
-        : web && queries.some((q) => q.length > 380)
-          ? 'Shorten the search or select fewer services. Each search can have up to 380 characters.'
-          : remaining != null && units > remaining
-            ? 'This search exceeds the remaining monthly allowance.'
-            : '';
+      : planning && (services.length + Number(!!custom)) * zones.length > discoveryQueryLimit
+        ? 'Choose up to 12 service and location combinations for AI planning.'
+        : web && units > discoveryQueryLimit
+          ? 'Use up to 12 queries. Combine searches or choose fewer zones.'
+          : web && queries.some((q) => q.length > 380)
+            ? 'Shorten the search or select fewer services. Each search can have up to 380 characters.'
+            : remaining != null && units > remaining
+              ? 'This search exceeds the remaining monthly allowance.'
+              : '';
   const needsService = web && available.length > 0 && !services.length && !otherSelected;
   const canSearch =
     !invalid &&
     !needsService &&
-    (web ? !!queries.length : !!query.trim()) &&
+    (generating || (web ? !!queries.length : !!query.trim())) &&
     !!zones.length &&
     !(web && otherSelected && !custom);
   const selectedNames = [...services, ...(otherSelected ? ['Other'] : [])];
@@ -110,16 +126,25 @@ export function LeadDiscovery({
   async function runSearch(event: FormEvent) {
     event.preventDefault();
     if (!canSearch || busy) return;
-    setBusy('search');
+    setBusy(generating ? 'plan' : 'search');
     setPreview(null);
     setSelected(new Set());
     setError('');
     setWarning('');
     try {
-      const res = await api<DiscoveryPreviewResponse>(`/projects/${project.id}/leads/discover`, {
+      const path = `/projects/${project.id}/leads/discover`;
+      const request = {
         method: 'POST',
         body: json({
           mode,
+          ...(planning
+            ? {
+                training_version: caps?.training_version,
+                ...(generating
+                  ? { prepare_queries: true }
+                  : { search_plan: { id: proposal!.id, indices: chosenQueries } }),
+              }
+            : {}),
           ...(web ? { buyer_briefs: briefs, separate_services: split } : {}),
           ...(screening ? { ai_screen: true, training_version: caps?.training_version } : {}),
           query: query.trim(),
@@ -130,7 +155,14 @@ export function LeadDiscovery({
           check_site_health: mode === 'website_design' ? includeWeakSites : checkHealth,
           ...(mode === 'website_design' ? { include_weak_websites: includeWeakSites } : {}),
         }),
-      });
+      };
+      if (generating) {
+        const p = await api<DiscoveryProposal>(path, request);
+        setProposal(p);
+        setChosenQueries(p.queries.map((_, i) => i));
+        return;
+      }
+      const res = await api<DiscoveryPreviewResponse>(path, request);
       setPreview(res);
       if (res.usage) {
         setCaps((prev) =>
@@ -341,7 +373,11 @@ export function LeadDiscovery({
           <fieldset
             className="discovery-inputs"
             disabled={!!busy}
-            onChange={() => {
+            onChange={(e) => {
+              if (!(e.target instanceof HTMLElement && e.target.hasAttribute('data-keep-plan'))) {
+                setProposal(null);
+                setChosenQueries([]);
+              }
               setPreview(null);
               setError('');
               setWarning('');
@@ -408,6 +444,8 @@ export function LeadDiscovery({
                       className="text-button"
                       disabled={!selectedNames.length}
                       onClick={() => {
+                        setProposal(null);
+                        setChosenQueries([]);
                         setServices([]);
                         setOtherSelected(false);
                         setOther('');
@@ -473,6 +511,7 @@ export function LeadDiscovery({
               <label className="discovery-field">
                 <span>Max results per zone</span>
                 <select
+                  data-keep-plan
                   value={mode === 'web_services' ? Math.min(20, maxResults) : maxResults}
                   onChange={(e) => setMaxResults(Number(e.target.value) as 10 | 20 | 40 | 60)}
                 >
@@ -519,10 +558,25 @@ export function LeadDiscovery({
               <label className="discovery-check">
                 <input
                   type="checkbox"
+                  data-keep-plan
                   checked={checkHealth}
                   onChange={(e) => setCheckHealth(e.target.checked)}
                 />
                 <span>Run free website health &amp; phone check (first 20 websites)</span>
+              </label>
+            )}
+            {canPlan && (
+              <label className="discovery-check">
+                <input
+                  type="checkbox"
+                  checked={aiPlanning}
+                  onChange={(e) => setAiPlanning(e.target.checked)}
+                />
+                <span>
+                  AI search planning with {caps?.screening_model}. One paid AI call suggests
+                  industries and buyer signals using published training. Review queries before
+                  spending Tavily credits.
+                </span>
               </label>
             )}
             {web && services.length > 0 && (
@@ -534,11 +588,11 @@ export function LeadDiscovery({
                     onChange={(e) => setBriefs(e.target.checked)}
                   />
                   <span>
-                    Look for requests for proposals instead of operational needs. Custom terms stay
-                    unchanged.
+                    Look for requests for proposals instead of operational needs. Custom terms guide
+                    AI suggestions.
                   </span>
                 </label>
-                {services.length + Number(!!custom) > 1 && (
+                {!planning && services.length + Number(!!custom) > 1 && (
                   <label className="discovery-check">
                     <input
                       type="checkbox"
@@ -559,6 +613,7 @@ export function LeadDiscovery({
                 <label className="discovery-check">
                   <input
                     type="checkbox"
+                    data-keep-plan
                     checked={screen}
                     onChange={(e) => setScreen(e.target.checked)}
                   />
@@ -578,9 +633,64 @@ export function LeadDiscovery({
                 </small>
               ))}
           </fieldset>
+          {planning && proposal && (
+            <div className="discovery-plan" aria-live="polite">
+              <strong>AI search preview</strong>
+              <span>
+                {units} Tavily {units === 1 ? 'credit' : 'credits'} selected
+              </span>
+              <small>
+                Choose the searches to run. The limit per zone applies across the selected searches.
+                The search area is a target and is not saved as a verified location. Suggestions
+                expire in 15 minutes.
+              </small>
+              {proposal.queries.map((item, index) => (
+                <label className="discovery-check discovery-suggestion" key={item.query}>
+                  <input
+                    type="checkbox"
+                    disabled={!!busy}
+                    checked={chosenQueries.includes(index)}
+                    onChange={(e) => {
+                      setChosenQueries(
+                        e.target.checked
+                          ? [...chosenQueries, index].sort((a, b) => a - b)
+                          : chosenQueries.filter((i) => i !== index),
+                      );
+                      setPreview(null);
+                      setError('');
+                      setWarning('');
+                    }}
+                  />
+                  <span>
+                    <strong>
+                      {item.industry} / {item.zone}
+                    </strong>{' '}
+                    &middot; {item.service}
+                    <br />
+                    <code>{item.query}</code>
+                    <small>{item.reason}</small>
+                  </span>
+                </label>
+              ))}
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!!busy}
+                onClick={() => {
+                  setProposal(null);
+                  setChosenQueries([]);
+                  setPreview(null);
+                  setError('');
+                }}
+              >
+                Discard suggestions
+              </button>
+            </div>
+          )}
           {invalid ? (
             <Alert>{invalid}</Alert>
           ) : (
+            !planning &&
             canSearch && (
               <div className="discovery-plan" aria-live="polite">
                 <strong>Search preview</strong>
@@ -613,7 +723,11 @@ export function LeadDiscovery({
               </button>
             )}
             <button type="submit" className="button primary" disabled={!!busy || !canSearch}>
-              {busy === 'search' ? (
+              {busy === 'plan' ? (
+                <Spinner text="Planning searches..." />
+              ) : generating ? (
+                'Generate AI searches'
+              ) : busy === 'search' ? (
                 <Spinner text="Searching…" />
               ) : (
                 <>
@@ -780,7 +894,8 @@ export function LeadDiscovery({
                         <div className="discovery-row-meta">
                           {(c.city || c.country || c.address) && (
                             <span>
-                              {[c.city, c.country].filter(Boolean).join(', ') || c.address}
+                              {[c.city, c.country].filter(Boolean).join(', ') ||
+                                (proposal ? 'Search area: ' + c.address : c.address)}
                             </span>
                           )}
                           {c.website ? (
