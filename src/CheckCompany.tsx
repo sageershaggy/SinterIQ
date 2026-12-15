@@ -20,6 +20,7 @@ export function CheckCompany({
   onTraining,
   onChanged,
   onQualified,
+  onInspect,
   notify,
 }: {
   projectId: number;
@@ -30,6 +31,7 @@ export function CheckCompany({
   onTraining: () => void;
   onChanged: () => void;
   /** Called after the company is marked qualified, so the page can open the Outreach tab. */
+  onInspect?: (section: 'evidence' | 'history') => void;
   onQualified: (updated: Lead) => void;
   notify: (text: string) => void;
 }) {
@@ -95,6 +97,7 @@ export function CheckCompany({
   if (hasCurrentCheck && latestRun && (stage === 'ASSIGNED' || isAdmin)) {
     return (
       <GuidedDecision
+        onInspect={onInspect}
         key={latestRun.id + ':' + (lead.reviews?.[0]?.id ?? 0)}
         {...{ lead, base, threshold, stage, canDecide, readOnly, notify, onChanged, onQualified }}
         run={latestRun}

@@ -1,9 +1,9 @@
 .guide-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 16px;
   align-items: start;
-  margin: 14px 0;
+  margin: 10px 0;
 }
 .guide-layout > section,
 .guided-queues {
@@ -97,13 +97,56 @@
 }
 .guide-layout label.guide-option {
   display: flex;
+  flex-direction: row;
   align-items: center;
+  justify-content: flex-start;
+  text-align: left;
   gap: 12px;
-  padding: 10px 12px;
-  margin-bottom: 9px;
+  padding: 8px 12px;
+  margin-bottom: 7px;
   border: 1px solid #d4dfdb;
   border-radius: 10px;
   cursor: pointer;
+}
+.guide-heading,
+.guide-links {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.guide-heading span {
+  color: #815211;
+  background: #fff2d8;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 20px;
+  padding: 4px 10px;
+}
+.guide-links {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.guide-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+}
+.guide-gauge small {
+  font-size: 11px;
+  font-weight: 500;
+}
+.guide-count {
+  float: right;
+}
+.guide-option strong {
+  font-size: 15px;
 }
 .guide-option:has(:checked) {
   background: #effaf7;

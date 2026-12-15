@@ -1,5 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useId, useState, type ReactNode } from 'react';
 import {
+  Building2,
+  Check,
+  ChevronDown,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
@@ -21,7 +24,7 @@ import {
   type FlowGuide,
 } from '../shared/flow';
 import { defaultQualifyThreshold } from '../shared/qualify';
-import { defaultStage, type Stage } from '../shared/stages';
+import { stageLabel, defaultStage, type Stage } from '../shared/stages';
 import {
   qualifiedFloor,
   type CriterionResult,
@@ -277,6 +280,7 @@ export function LeadHeader({
   onQualify,
   onEmail,
   onGiveToSales,
+  compact = false,
   canExport = true,
   children,
 }: {
@@ -299,9 +303,26 @@ export function LeadHeader({
   onQualify?: () => void;
   onEmail?: () => void;
   onGiveToSales?: () => void;
+  compact?: boolean;
   canExport?: boolean;
   children?: ReactNode;
 }) {
+  const path = useRef<HTMLOListElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const showSummary = compact && !!lead && (!next?.action || next.action.id === 'qualify_or_not');
+  const step = next?.step;
+  useEffect(() => {
+    const bar = path.current;
+    const current = bar?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!bar || !current) return;
+    const center = () => {
+      bar.scrollLeft = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
+    };
+    center();
+    const observer = new ResizeObserver(center);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [lead?.id, lead?.stage, step, compact]);
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
   const emailLocked = isLeadLocked(lead);
@@ -322,11 +343,29 @@ export function LeadHeader({
   return (
     // The header is the container its layout answers to, so the score panel sits beside the
     // company at any width that leaves room for it, whatever the sidebar is doing.
-    <header className="lead-header">
-      <div className={'lead-header-inner' + (lead ? '' : ' is-loading')}>
+    <header className={'lead-header' + (showSummary ? ' lead-review' : '')}>
+      {showSummary && (
+        <div className="review-record">
+          <Building2 className="review-symbol" size={40} aria-hidden="true" />
+          <div>
+            <h1>{lead.name}</h1>
+            <div className="review-facts">
+              <strong>{stageLabel(lead.stage || defaultStage)}</strong>
+              {lead.assigned_to_name && <span>{lead.assigned_to_name}</span>}
+              {location && <span>{location}</span>}
+              {lead.industry && <span>{lead.industry}</span>}
+            </div>
+          </div>
+          <button type="button" className="button secondary small" aria-expanded={expanded}
+            data-readonly-allow="1" aria-controls="review-tools" onClick={() => setExpanded(!expanded)}>
+            Company details &amp; actions <ChevronDown size={15} />
+          </button>
+        </div>
+      )}
+      <div id="review-tools" className={'lead-header-inner' + (lead ? '' : ' is-loading')} hidden={showSummary && !expanded}>
         <div className="lead-header-main">
           <span className="eyebrow">COMPANY · {project.name.toUpperCase()}</span>
-          <h1>{lead?.name || 'Loading company…'}</h1>
+          {!showSummary && <h1>{lead?.name || 'Loading company…'}</h1>}
           {lead && (
             <div className="lead-header-meta">
               <span className="lead-header-fact">
@@ -370,7 +409,7 @@ export function LeadHeader({
           )}
           {showActions && (
             <div className="lead-header-actions">
-              {next?.action ? (
+              {next?.action && !showSummary ? (
                 nextHref && !readOnly ? (
                   <a className="button primary" href={nextHref}>
                     {next.action.label}
@@ -507,9 +546,16 @@ export function LeadHeader({
       </div>
       {lead && (() => {
         const currentStage: Stage = lead.stage || lead.pipeline_status || defaultStage;
-        const steps = stageProgressItems(currentStage);
+        const workflow = compact && step != null;
+        const steps = workflow
+          ? ['Find', 'Assign', 'Check', 'Brand', 'Contact', 'Handoff', 'Sales'].map((label, i) => ({
+              stage: label,
+              label,
+              state: i + 1 < step ? 'done' : i + 1 === step ? 'current' : 'upcoming',
+            }))
+          : stageProgressItems(currentStage);
         return (
-          <ol className="lead-stage-bar" aria-label="Company stage">
+          <ol ref={path} className="lead-stage-bar" aria-label={workflow ? 'Qualification workflow' : 'Company stage'}>
             {steps.map((item) => (
               <li
                 key={item.stage}
@@ -527,6 +573,7 @@ export function LeadHeader({
                 }
                 aria-current={item.state !== 'done' && item.state !== 'upcoming' ? 'step' : undefined}
               >
+                {item.state === 'done' && <Check size={16} strokeWidth={3} aria-label="Completed" />}
                 {item.label}
               </li>
             ))}

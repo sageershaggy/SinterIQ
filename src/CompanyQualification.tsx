@@ -311,6 +311,11 @@ export function CompanyQualification({
     <>
       {(!run || run.id===lead.latest_run_id) && <CheckCompany
         projectId={project.id}
+        onInspect={(target) => {
+          setOpenSections((current) => ({ ...current, [target]: true }));
+          const ref = target === 'evidence' ? evidenceRef : historyRef;
+          requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'start' }));
+        }}
         base={base}
         lead={lead}
         user={user}

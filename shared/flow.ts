@@ -218,13 +218,13 @@ export function flowGuide(lead: FlowInput, viewer: { id: number; role: Role }): 
       }
       const text =
         lead.score !== null && lead.score !== undefined
-          ? `The score is ${lead.score}. Decide: qualified, or not a fit.`
-          : 'Decide: qualified, or not a fit.';
+          ? `The score is ${lead.score}. Qualify, mark as not a fit, or request research.`
+          : 'Qualify, mark as not a fit, or request research.';
       return {
         step: 3,
         title: 'Step 3 of 7: Check',
         text,
-        ...bdaActionOrChip('qualify_or_not', 'Qualify or not'),
+        ...bdaActionOrChip('qualify_or_not', 'Review qualification'),
       };
     }
 

@@ -934,7 +934,7 @@ function BdaView({
               {data.tasks.check.rows.map((row) => {
                 const sub =
                   row.has_check && row.score !== null
-                    ? `Score ${row.score}. Decide: qualified or not a fit.`
+                    ? `Score ${row.score}. Qualify, mark as not a fit, or request research.`
                     : [row.industry, row.city || row.country].filter(Boolean).join(', ') ||
                       'Waiting for a check';
                 return (

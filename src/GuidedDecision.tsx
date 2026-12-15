@@ -24,6 +24,7 @@ export function GuidedDecision({
   onChanged,
   onQualified,
   notify,
+  onInspect,
 }: {
   run: Run;
   lead: Lead;
@@ -34,6 +35,7 @@ export function GuidedDecision({
   stage: Stage;
   onChanged: () => void;
   onQualified: (updated: Lead) => void;
+  onInspect?: (section: 'evidence' | 'history') => void;
   notify: (s: string) => void;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -104,9 +106,14 @@ export function GuidedDecision({
           <Sparkles size={17} /> AI recommendation
         </div>
         <div className="guide-summary">
-          <strong>
+          <strong
+            className="guide-gauge"
+            style={{
+              background: `radial-gradient(closest-side, white 84%, transparent 86%), conic-gradient(${r.score >= threshold ? '#10745e' : '#b95421'} ${r.score}%, #e5ecea 0)`,
+            }}
+          >
             {r.score}
-            <small>/100</small>
+            <small>out of 100</small>
           </strong>
           <div>
             <h3>{label(ai)}</h3>
@@ -161,9 +168,32 @@ export function GuidedDecision({
             </div>
           ))}
         </dl>
+        {onInspect && (
+          <div className="guide-links">
+            <button
+              type="button"
+              className="text-button"
+              data-readonly-allow="1"
+              onClick={() => onInspect('evidence')}
+            >
+              Review supporting evidence
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              data-readonly-allow="1"
+              onClick={() => onInspect('history')}
+            >
+              Decision history
+            </button>
+          </div>
+        )}
       </section>
       <section ref={panel}>
-        <h3>Your decision</h3>
+        <div className="guide-heading">
+          <h3>Your decision</h3>
+          <span>{last?.decision === 'NEEDS_REVIEW' ? 'Research requested' : 'Pending'}</span>
+        </div>
         {last?.decision === 'NEEDS_REVIEW' && (
           <div className="guide-action">
             <strong>Research requested by {last.created_by}</strong>
@@ -224,7 +254,7 @@ export function GuidedDecision({
                 />
               </label>
               <small aria-live="polite">
-                {hint} {notes.length}/300
+                {hint} <span className="guide-count">{notes.length}/300</span>
               </small>
               {error && <Alert>{error}</Alert>}
               <button className="button primary" disabled={!!hint || disabled}>

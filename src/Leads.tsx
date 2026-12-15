@@ -2026,6 +2026,8 @@ function LeadDetail({
       {/* The header carries the page's main actions and the fit score. The contact details
           and notes live in the overview, with where each one came from. */}
       <LeadHeader
+        key={base}
+        compact={activeTab === 'qualification'}
         project={project}
         lead={lead}
         missing={lead ? missingDetails(lead).length : 0}
@@ -2111,7 +2113,9 @@ function LeadDetail({
           </button>
         )}
       </LeadHeader>
-      {guide && <FlowLine guide={guide} />}
+      {guide && !(activeTab === 'qualification' && guide.action?.id === 'qualify_or_not') && (
+        <FlowLine guide={guide} />
+      )}
       {lead && !lead.archived_at && <CompanyAudit key={base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}

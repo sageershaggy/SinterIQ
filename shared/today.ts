@@ -144,7 +144,7 @@ export function todayTaskActionLabel(row: {
     return 'Give to Sales';
   }
   if (row.stage === 'ASSIGNED') {
-    return row.has_check ? 'Qualify or not' : 'Check the company';
+    return row.has_check ? 'Review qualification' : 'Check the company';
   }
   if (row.stage === 'QUALIFIED') {
     return 'Send email';
