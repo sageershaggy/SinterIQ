@@ -5,6 +5,7 @@ import { crc32 } from 'node:zlib';
 import { build } from 'vite';
 import pkg from '../package.json';
 import manifest from '../extension/manifest.json';
+import { extensionKey, extensionVariant } from '../extension/variant';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'extension');
@@ -83,10 +84,14 @@ for (const name of scripts) {
 }
 await Promise.all(pages.map((name) => copyFile(join(source, name), join(output, name))));
 const pattern = origin + '/*';
+const variant = extensionVariant();
 await writeFile(
   join(output, 'manifest.json'),
   JSON.stringify({
     ...manifest,
+    name: variant.name,
+    description: variant.description,
+    key: extensionKey(root, variant),
     version: manifest.version || pkg.version,
     externally_connectable: { matches: [pattern] },
   }, null, 2) + '\n',

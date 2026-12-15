@@ -1,4 +1,9 @@
-export const chromeExtensionId = 'okajealmcibnklnbkeagoichjbfiadmh';
+// The web app's build defines __IMT_EXTENSION_ID__ (vite.config.ts) from the
+// extension variant it pairs with; elsewhere the default extension's ID applies.
+declare const __IMT_EXTENSION_ID__: string | undefined;
+export const defaultChromeExtensionId = 'okajealmcibnklnbkeagoichjbfiadmh';
+export const chromeExtensionId =
+  typeof __IMT_EXTENSION_ID__ === 'string' ? __IMT_EXTENSION_ID__ : defaultChromeExtensionId;
 export const captureHash = '#capture-signal';
 
 export interface CapturedPost {

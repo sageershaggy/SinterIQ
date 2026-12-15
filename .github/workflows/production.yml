@@ -1,0 +1,116 @@
+name: Production deploy
+# A push to the `production` branch runs the full checks, then starts the
+# Jenkins job that deploys it to https://imt.zengineeringapp.com.
+# The sandbox and the legacy main deployment are untouched by this workflow.
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+concurrency:
+  group: production-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:extension
+        env:
+          INNOVISTA_ORIGIN: https://imt.zengineeringapp.com
+          INNOVISTA_EXTENSION_VARIANT: production
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imt-production-extension
+          path: dist-extension.zip
+          if-no-files-found: error
+  deploy:
+    needs: validate
+    if: github.ref == 'refs/heads/production'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: jenkins-production-deploy
+      cancel-in-progress: false
+    steps:
+      - env:
+          JENKINS_URL: ${{ vars.JENKINS_URL || 'https://jenkins.zengineeringapp.com' }}
+          JENKINS_JOB: ${{ vars.JENKINS_PRODUCTION_JOB || 'imt-production' }}
+          JENKINS_USER: ${{ secrets.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+        run: |
+          if [ -z "$JENKINS_USER" ] || [ -z "$JENKINS_API_TOKEN" ]; then
+            echo "::error::JENKINS_USER and JENKINS_API_TOKEN repository secrets are required."
+            exit 1
+          fi
+          code=$(curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
+            -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
+            "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+production+${GITHUB_SHA::12}")
+          if [ "$code" != "201" ]; then
+            echo "::error::Jenkins refused the production build request (HTTP $code)."
+            exit 1
+          fi
+          # A 201 means queued. Only the live production site can confirm a deployment.
+          node --input-type=module <<'JS'
+          import { setTimeout as wait } from 'node:timers/promises'
+          const { GITHUB_SHA: sha, JENKINS_URL, JENKINS_JOB, JENKINS_USER, JENKINS_API_TOKEN } = process.env
+          const job = JENKINS_URL.replace(/\/$/, '') + '/job/' + encodeURIComponent(JENKINS_JOB)
+          const headers = { Authorization: 'Basic ' + Buffer.from(JENKINS_USER + ':' + JENKINS_API_TOKEN).toString('base64') }
+          async function read(url, json = true) {
+            try {
+              const response = await fetch(url, {
+                headers: url.startsWith(job + '/') ? headers : {},
+                redirect: 'error', signal: AbortSignal.timeout(15000)
+              })
+              if (response.ok) return await (json ? response.json() : response.text())
+            } catch { /* Health may be unavailable during a restart. */ }
+          }
+          async function failure(number) {
+            // Never print raw Jenkins responses. Only emit known stages, categories and test indices.
+            const log = await read(job + '/' + number + '/consoleText', false) || ''
+            const stages = ['Checkout', 'Verify', 'Build image', 'Deploy', 'Health check']
+            const stage = stages.filter(s => log.includes('[Pipeline] { (' + s + ')') &&
+              !log.includes('Stage "' + s + '" skipped')).pop() || 'unknown'
+            const failed = [...log.matchAll(/not ok (\d+) -/g)].map(m => m[1]).slice(0, 10)
+            const categories = ['no space left on device', 'failed to solve', 'ENOENT', 'error TS',
+              'ERR_TEST_FAILURE', 'ERR_ASSERTION', 'SQLITE_ERROR', 'SQLITE_CONSTRAINT', 'timed out',
+              'Deployed build is not', 'Cannot find module', 'permission denied', 'failed to register layer']
+            const reasons = categories.filter(s => log.toLowerCase().includes(s.toLowerCase()))
+            console.error('::error::Production Jenkins build #' + number + ' failed at ' + stage +
+              '. Indicators ' + reasons.join(', ') + '. Failed TAP numbers ' + failed.join(', '))
+          }
+          const deadline = Date.now() + 22 * 60000
+          let observed
+          while (Date.now() < deadline) {
+            const health = await read('https://imt.zengineeringapp.com/api/health')
+            if (health?.ok && health.database === 'connected' && health.build?.sha === sha) {
+              console.log('Production verified ' + sha)
+              process.exit(0)
+            }
+            // Jenkins read access is optional. Ignore builds for other commits.
+            const tree = 'number,building,result,actions[lastBuiltRevision[SHA1]]'
+            const build = await read(job + '/lastBuild/api/json?tree=' + encodeURIComponent(tree))
+            if (Number.isSafeInteger(build?.number) &&
+                build.actions?.some(a => a?.lastBuiltRevision?.SHA1 === sha)) {
+              if (build.building && observed !== build.number) {
+                observed = build.number
+                console.log('Watching production build #' + observed)
+              }
+              if (observed === build.number && ['FAILURE','ABORTED','UNSTABLE'].includes(build.result)) {
+                await failure(observed)
+                process.exit(1)
+              }
+            }
+            await wait(15000)
+          }
+          console.error('::error::Production did not report the expected commit within 22 minutes.')
+          process.exit(1)
+          JS

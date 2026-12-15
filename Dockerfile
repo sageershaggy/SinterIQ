@@ -42,6 +42,10 @@ RUN npm ci
 COPY . .
 # vite build -> dist/ (public/branding/* is copied in by Vite)
 ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
+# Which Chrome extension this build pairs with (extension/variant.ts): the app
+# bundle and the extension ZIP it offers must agree on the extension ID.
+ARG INNOVISTA_EXTENSION_VARIANT=
+ENV INNOVISTA_EXTENSION_VARIANT=$INNOVISTA_EXTENSION_VARIANT
 # Keep guides outside the public bundle. Only the sandbox runtime receives them.
 RUN mkdir /app/sandbox-guides && if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
     test -s docs/guides/phase-1/test-guide.md && test -s docs/guides/phase-2/user-guide.md && \
