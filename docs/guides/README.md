@@ -1,10 +1,10 @@
-# IMT v2 Sandbox Testing Index
+# IMT sandbox testing index
 
-Start with the [sandbox health check](https://imt.sb.zengineeringapp.com/api/health). Record the build number and commit, then sign in to [IMT](https://imt.sb.zengineeringapp.com) and open **Sandbox test project**. Use the **Test guide** column for checks and the **Team guide** for role instructions.
+**Build 33 · 15 December 2026 · `e5422ba`**
 
-The guides cover 224 acceptance items. Open **Testing guides** from the account menu after signing in. Use separate browser profiles for Manager, BDA and Sales. Keep credentials and real prospect details out of reports. Live AI tests need a provider key and published training. Use a mailbox that captures all mail without external delivery for send tests.
+[Check the sandbox build](https://imt.sb.zengineeringapp.com/api/health) and [sign in](https://imt.sb.zengineeringapp.com). Begin with an empty project library and existing Manager, BDA and Sales accounts. Follow the [26-step QC journey](QC-journey.md). Use separate profiles. Do not contact the sample companies.
 
-See [build notes](../plans/imt-v2/STATUS.md) and the [implementation plan](../plans/imt-v2/plan.md).
+The six phase guides contain 270 additional acceptance cases. Record results for the cases you run. Do not treat the recorded walkthrough as sign-off for the entire matrix.
 
 ## Test reports
 
@@ -27,14 +27,12 @@ Local checks used disposable records and captured mail. Keep the real QA mailbox
 
 | Phase | Sandbox status | Test guide | Team guide | Fictional CSV |
 |---|---|---|---|---|
-| **Phase 1** (Steps 1 to 7, DNA, shell, style) | Live on build 15 (`df3cda2`); isolated Chrome QA run completed (AI + simulated-call path), human sign-off pending | [phase-1/test-guide.md](phase-1/test-guide.md) | [phase-1/user-guide.md](phase-1/user-guide.md) | [phase-1/test-companies.csv](phase-1/test-companies.csv) |
-| **Phase 2** (Brand mailboxes, caps, rhythm, guards, Inbox) | Live, walkthrough pending | [phase-2/test-guide.md](phase-2/test-guide.md) | [phase-2/user-guide.md](phase-2/user-guide.md) | [phase-2/test-companies.csv](phase-2/test-companies.csv) |
-| **Phase 3** (Campaigns, form, queues, tabs, refresh, scorecard) | 3.1 to 3.6 live (build 11 baseline; company tabs retested on build 15), walkthrough pending | [phase-3/test-guide.md](phase-3/test-guide.md) | [phase-3/user-guide.md](phase-3/user-guide.md) | [phase-3/test-companies.csv](phase-3/test-companies.csv) |
-| **Phase 4** (Images, video replies, audits, WhatsApp and AI cost) | Live on build 16. Manager settings and role access verified. Human review pending. | [Test guide](phase-4/test-guide.md) | [Team guide](phase-4/user-guide.md) | [Fictional CSV](phase-4/test-companies.csv) |
-| **Phase 5** (Suggested rules, batch approval, revenue) | 5.1 to 5.3 live (build 11 baseline), walkthrough pending | [phase-5/test-guide.md](phase-5/test-guide.md) | [phase-5/user-guide.md](phase-5/user-guide.md) | [phase-5/test-companies.csv](phase-5/test-companies.csv) |
-| **Phase 6** (Multi-customer IMT) | Not started yet | None yet | None yet | None yet |
-
-The older build 4 document [phase-1/test-guide-interim.md](phase-1/test-guide-interim.md) is retired and now points to [phase-1/test-guide.md](phase-1/test-guide.md) and this index.
+| **Phase 1** Evidence and human decisions | Build 33 exercise recorded | [Test guide](phase-1/test-guide.md) | [Team guide](phase-1/user-guide.md) | [Fictional CSV](phase-1/test-companies.csv) |
+| **Phase 2** Brand, sequences and replies | Build 33 exercise recorded | [Test guide](phase-2/test-guide.md) | [Team guide](phase-2/user-guide.md) | [Fictional CSV](phase-2/test-companies.csv) |
+| **Phase 3** Campaigns and navigation | Build 33 exercise recorded | [Test guide](phase-3/test-guide.md) | [Team guide](phase-3/user-guide.md) | [Fictional CSV](phase-3/test-companies.csv) |
+| **Phase 4** Creative tools and evidence | Build 33 exercise recorded | [Test guide](phase-4/test-guide.md) | [Team guide](phase-4/user-guide.md) | [Fictional CSV](phase-4/test-companies.csv) |
+| **Phase 5** Review and learning | Build 33 exercise recorded | [Test guide](phase-5/test-guide.md) | [Team guide](phase-5/user-guide.md) | [Fictional CSV](phase-5/test-companies.csv) |
+| **Phase 6** Workspace administration and cost | Build 33 exercise recorded | [Test guide](phase-6/test-guide.md) | [Team guide](phase-6/user-guide.md) | [Fictional CSV](phase-6/test-companies.csv) |
 
 ## Phase 1 QA
 

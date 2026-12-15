@@ -1,9 +1,41 @@
 # IMT Phase 5 Team Guide
 
+## Build 33 guide for review and learning
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+The Manager opens AI agreement in Companies to compare the latest human decision for each check with the recommendation. Open scorecard measures activity and revenue separately. Under Training, compare Won with Lost and Replied with Not a fit.
+
+A research note followed by a decision belongs to a single check. Verify counts against the actual reviews. At least five examples on each side are needed for the comparison shown. Rule suggestions require human approval and publication.
+
+### Recorded exercise
+
+**16 · 02:24 · Sales · Close a zero value deal**
+
+Choose Other for Plan, type QC simulation, enter 0 for Monthly value and leave setup fee at zero. Retain USD. Select Save deal and open Won or lost.
+
+Expected result — Fowler appears as Won with zero setup fee and zero monthly value. Practice counts can affect dashboards until cleanup.
+
+**21 · 03:13 · Manager · Compare advice with decisions**
+
+Expand AI agreement on Companies. Compare the final reviews with the two recommendations. Open scorecard to review offers and monthly revenue.
+
+Expected result — The rehearsal showed 2 of 2. The earlier research note did not count as another final review. Revenue stays zero or displays a dash.
+
+**22 · 03:23 · Manager · Check the learning threshold**
+
+Review the scorecard, open Training and scroll to Won vs lost. Compare it with Replied vs not a fit. Do not approve new rules or start a new qualification job.
+
+Expected result — The guide run had one win and no losses. IMT requested at least five on each side before making this comparison.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build covered:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
+**Reference images** were captured on earlier releases. Follow the current steps above for build 33.
 Screenshots from build 11 appear in the [team guide](user-guide.md).
-**Walkthrough status:** Pending reviewer sign-off.
+**Extended cases** require separate reviewer sign-off.
 **Roles:** Manager, BDA, and Sales.
 
 > **Safety note:** Never share passwords or API keys in chat or documents. Every example in this guide uses fictional sandbox data only (`sb-manager`, `sb-bda`, `sb-sales`, and `example.com` / `example.org` / `example.net` companies).

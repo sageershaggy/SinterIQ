@@ -1,7 +1,27 @@
 # IMT Phase 3 Team Guide
 
+## Build 33 guide for campaigns and navigation
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+Campaigns record inbound attribution and consent. Create a draft, select the service and BDA and verify zero submissions. Leave the public form inactive. For a company, build 33 displays Profile, Outreach, Qualification, Activity in that order. Visit Qualification before Outreach.
+
+Check Draft and an empty count. Use a separately authorized form for active submission tests. A new inbound enquiry still requires a human decision. Keep form tokens out of evidence.
+
+### Recorded exercise
+
+**20 · 03:04 · Manager · Create an inbound draft**
+
+Name it QC Dealer Enquiries. Use Innovista Digital, AI Lead Desk, LinkedIn ad and Partner Tech. Choose Sandbox BDA. Review the consent text. Save campaign without starting it.
+
+Expected result — Draft appears with zero leads. No public form link is needed or included in the kit.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build covered:** Sandbox build 11 (573160e), verified 13 December 2026. The Manager, BDA and Sales accounts opened the guides. Full reviewer testing remains pending.
+**Reference images** were captured on earlier releases. Follow the current steps above for build 33.
 **Roles:** Manager (`sb-manager`), BDA (`sb-bda`), and Sales (`sb-sales`).
 
 > **Safety note:** Never share passwords or API keys in chat or documents. Every example in this guide uses fictional test data only. Do not send emails or messages to real prospects from the sandbox.

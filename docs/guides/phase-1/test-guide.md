@@ -1,5 +1,163 @@
 # IMT Phase 1 Sandbox Test Guide
 
+## Build 33 guide for evidence and human decisions
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+Use a source-backed rule set to distinguish a possible buyer from a poor match. Open Profile for Company DNA, then Qualification. The seven arrows track Find, Assign, Check, Brand, Contact, Handoff and Sales. Assigned is the company stage while Check is the task. Company details & actions expands the other controls.
+
+Use separate Manager, BDA and Sales profiles. Check for two completed arrows, a highlighted Check and three choices. At desktop width the score and all choices should be visible together. On phones scroll the path sideways. Recheck the server refusal for Sales and the Manager-only reopen action in a disposable environment.
+
+### Recorded exercise
+
+**01 · 00:00 · Manager · Create a clean project**
+
+Sign in as Manager. Select Create your first project, enter QC Dealer Applications, use https://innovistadigi.com/ and paste the research objective from Training.txt. Select Create project.
+
+Expected result — Today opens with an empty project. Use a unique suffix if another reviewer is working. Never reuse someone else’s project.
+
+**02 · 00:09 · Manager · Give the team access**
+
+In Settings, open Projects on the Sandbox BDA row. Select your project and Save project access. Repeat for Sandbox Sales. Keep any other assignments intact. Open Training in the sidebar.
+
+Expected result — Both people can open this project after refreshing. Neither account needs a role change.
+
+**03 · 00:19 · Manager · Give the rules a source**
+
+Choose Write notes. Title the note Dealer onboarding. Paste the objective and select Add notes. Choose Add website, verify https://innovistadigi.com/ and select Capture website.
+
+Expected result — The source library contains a note and a website. If capture fails, record the error and stop before publishing.
+
+**04 · 00:31 · Manager · Publish the standard**
+
+Paste the four Training.txt blocks into the corresponding fields. Leave Open questions empty. Save draft, review the two exclusions, then select Publish version 1 and confirm. Publishing may use a paid AI call.
+
+Expected result — The header says Published and shows v1. Refresh before retrying if another person changed the draft.
+
+**05 · 00:41 · Manager · Import only two rows**
+
+Upload Companies.csv. Enter QC dealer sample under Which database is this from? Keep Database and No lane. Select Sandbox BDA. Leave quick screening off. Choose Add 2 companies. Leave the confirmation open until step 18.
+
+Expected result — Two new companies go to the BDA. Stop if duplicates appear. Leave Qualify imported leads alone so the BDA can review each case.
+
+**06 · 00:53 · BDA · Read the company DNA**
+
+Refresh the BDA session. Open Companies, select Fowler Waterproofing Supply and choose Run the DNA check on Profile. Review the answers and the number of pages read.
+
+Expected result — The recorded run answered five of five questions. Site content can change. Email and phone stay locked.
+
+**07 · 01:02 · BDA · Read the arrows and score**
+
+Select Run AI qualification and wait for completion. Open Qualification. Compare Supports, Against and Unknown. Read the score beside the training version and threshold.
+
+Expected result — Find and Assign have checkmarks. Check is current. Assigned is the saved stage. Only a person can approve outreach.
+
+**08 · 01:11 · BDA · Ask for missing proof**
+
+Open Review supporting evidence. Return to Your decision. Choose Needs research. Enter “Confirm whether a business credit application can be submitted online.” Select Save research note and return to Companies.
+
+Expected result — The save button needs an explanation. The company remains Assigned and locked. Its score stays unchanged.
+
+**09 · 01:20 · BDA · Confirm the human decision**
+
+Use the standalone Needs research queue button. Open Fowler and return to Qualification. Read the research note. Choose Prepare qualification. Replace the draft with the approval note from Training.txt. Select Mark as qualified.
+
+Expected result — The stage changes to Qualified and Outreach opens. If your evidence differs, keep the case in research and record the difference.
+
+**12 · 01:48 · BDA · Hand off with context**
+
+Select Give to Sales. Check that an empty note blocks submission. Paste the simulation handoff from Training.txt. Choose Give to Sales again.
+
+Expected result — Replied appears because of the handoff. This example contains no real customer reply. The New queue in Sales now has one item.
+
+**13 · 01:57 · Sales · Take responsibility**
+
+Refresh the separate Sales browser. Open Sales leads and select Take on Fowler in New. No other tester should take this example at the same time.
+
+Expected result — New empties and Call to schedule shows one item. Sales has no qualification controls.
+
+**14 · 02:06 · Sales · Book a practice call**
+
+Choose Call to schedule and Schedule call. Pick the first available suggested slot in the displayed timezone. Select Phone and Book the call. Open Call booked and choose Call result.
+
+Expected result — Fowler appears once in Call booked. If slots have changed, use the first available slot and record the local time.
+
+**15 · 02:15 · Sales · Move to the offer queue**
+
+Select Send an offer. Enter “QC simulation only. No call was made.” Select Save result. Open Offer waiting and choose Won to inspect the deal form.
+
+Expected result — The company moves through Proposal. The deal still needs a plan and amount before it can be saved.
+
+**17 · 02:33 · BDA · Reject a convincing mismatch**
+
+Return to Companies. Exit research queue if active. Open Make and run AI qualification. Open Qualification, choose Draft reason and Wrong use case. Paste the mismatch note. Select Mark as not a fit and return to Companies.
+
+Expected result — The recorded score was 0. Not a fit blocks outreach. If AI differs, review the evidence and explain any override. Only a Manager may reopen.
+
+**25 · 03:51 · Manager · Reconcile both outcomes**
+
+Open Today. Check the project name and the totals for Won and Not a fit. Save your QC evidence outside IMT before the cleanup step.
+
+Expected result — One Won and one Not a fit in this project. Counts describe a simulated journey. Do not count them as real sales.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Rehearsal inputs
+
+The attached team kit has a separate Companies.csv for the two public websites. Recreate it from the rows below if needed. Leave personal fields blank. Live AI checks can incur charges.
+
+    name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
+    Fowler Waterproofing Supply,https://www.fowlersupply.com/,United States,,Building materials distribution,,,,,,Business credit applications by email or web form. Public source https://www.fowlersupply.com/credit-application
+    Make,https://www.make.com/,,,Automation software,,,,,,Provides a visual automation platform. Public source https://www.make.com/en
+
+    QC Dealer Applications
+    Business website
+    https://innovistadigi.com/
+
+    Research objective, training note and Business context & ideal customer
+    Find distributors that accept dealer or business credit applications by email or online forms. Exclude automation vendors and consumer claims.
+
+    Note title
+    Dealer onboarding
+
+    Qualification criteria (one per line)
+    The company distributes building materials or waterproofing supplies.
+    Its website offers a business credit application.
+    Applicants can submit the credit application by email or online.
+
+    Exclusions (one per line)
+    The company sells workflow automation software.
+    The only documented intake is for consumer insurance claims.
+
+    Service categories
+    Application automation: Route credit forms to the right reviewer and flag missing documents.
+
+    Open questions
+    Leave this field blank.
+
+    Database name
+    QC dealer sample
+
+    Research note
+    Confirm whether a business credit application can be submitted online.
+
+    Approval note (only when the sources support it)
+    Fowler offers a business credit application by email or online form. Both routes fit the project.
+
+    Handoff note
+    QC simulation only. Discuss routing of business credit forms. Do not contact this company.
+
+    Call result note
+    QC simulation only. No call was made.
+
+    Mismatch note (only when the sources support it)
+    Make provides workflow automation software. This campaign serves distributors processing credit forms.
+
+    Campaign name
+    QC Dealer Enquiries
+
+## Detailed reference
+
 [Open IMT Sandbox](https://imt.sb.zengineeringapp.com). After signing in, choose **Testing guides** in the account menu. Find **View as** at the top right as Manager. The company tabs are **Profile**, **Outreach**, **Qualification** and **Activity**. Company DNA is under **Profile**. Older screenshots in the team guide show build 10 (`3c5a236`).
 
 **13 December 2026, Sandbox build 15** (`df3cda2`). Manager, BDA and Sales exercised all seven steps in a separate QA project. Both live AI checks left contacts locked. The BDA unlocked one company by qualifying it. One fictional company reached Sales through a simulated call, then a booked call, an offer and a lost deal. Editing the second company invalidated its earlier check. No email or real call went out. First-send brand locking and human sign-off are still pending.
@@ -131,7 +289,7 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 
 | ID | Role | Task & acceptance | Steps | Expected result | Pass / Fail | Notes |
 |---|---|---|---|---|---|---|
-| 1.6-A1 | BDA | 1.6, acceptance 1 | On an `Assigned` company owned by `sb-bda`, click **Check the company**; once scored, inspect **Do we contact `<company>`?** and test **Mark as qualified** (or **Qualify anyway** if below threshold) on one company and **Not a fit** with a reason pill on another. | Decision card lists run criteria (`Met` / `Not met`) plus `Score of <threshold> or more`; primary button matches threshold; **Mark as qualified** opens email/phone and toasts `<company> is qualified. Emails and calls are open.`; **Not a fit** requires a reason pill (or `Other` text) and moves stage to `Not a fit`. | | Live check needs sandbox AI key & published training |
+| 1.6-A1 | BDA | 1.6, acceptance 1 | Open Qualification on two assigned, checked companies. Request research, review it and qualify a supported company. On a mismatch choose Wrong use case and save. | A research note preserves the lock. Human qualification unlocks contact. A rejection blocks outreach. A disagreement needs an explanation. | | Current check required |
 | 1.6-A2 | BDA | 1.6, acceptance 2 | On a fresh `Assigned` company with no check run: try `POST .../check-decision` with `decision: 'QUALIFIED'`; then click **Not a fit**, choose `Already a client`, and save. | `QUALIFIED` without a current check is refused (`409 Check the company first.`); `NOT_A_FIT` succeeds without a check and moves stage to `Not a fit` with reason `Already a client`. | | |
 | 1.6-A3 | BDA, Sales, Manager | 1.6, acceptance 3 | Test `POST .../check-decision` as: (1) a BDA who does not own the company, (2) `sb-sales`, (3) `sb-manager`; also test `POST .../qualify`, `POST .../check`, and `POST .../research` as `sb-sales`. | Non-owning BDA answers `403` (`Only the person who has this company, or a Manager, can decide.`); Sales answers `403` on all check and decision routes; Manager succeeds (`200`). | | |
 | 1.6-A4 | Manager | 1.6, acceptance 4 | Open **Settings → Qualification** as `sb-manager`, confirm default **Qualifying score** is `60`, change it to `65`, click **Save**, reload, then change back to `60`. Also try `PUT /api/settings/qualification` as `sb-bda` and `sb-sales`. | Manager save succeeds (`Qualifying score set to 65.`) and persists across reload; out-of-range values (`0`, `101`, `60.5`) return `400`; BDA and Sales return `403`. | | Restore `60` after test |
@@ -194,9 +352,9 @@ There is **one executable test case row for every acceptance item** in `docs/pla
 | ID | Role | Task & acceptance | Steps | Expected result | Pass / Fail | Notes |
 |---|---|---|---|---|---|---|
 | 1.11-A1 | Manager, BDA, Sales | 1.11, acceptance 1 | Open companies at each stage (`New`, `Assigned` unchecked, `Assigned` checked, `Qualified`, `Contacted`, `Replied` without/with hand-off, `Call booked`, `Proposal`, `Later`, `Won`, `Lost`, `Not a fit`). | Every company page shows the status banner directly below the header reading `Step 2 of 7: Assign` through `Step 7 of 7: Call and offer`, or `Finished`, with the exact helper sentence underneath. | | |
-| 1.11-A2 | Manager, BDA, Sales | 1.11, acceptance 2 | Inspect the company page header buttons across roles on companies owned by self, owned by someone else, and handed to Sales. | Header displays at most **one** primary action button matching the viewer's role (`Assign`, `Take it`, `Check the company`, `Qualify or not`, `Choose the brand`, `Send first email`, `Contact again`, `Give to Sales`, `Take`, `Schedule call`, `Call result`, `Won, lost or later`, `Open deal`, `Reopen`), or a status chip (`With <owner>`, `With business development`, `With Sales: <name>`). | | |
+| 1.11-A2 | Manager, BDA, Sales | 1.11, acceptance 2 | Inspect the company page header buttons across roles on companies owned by self, owned by someone else, and handed to Sales. | Header displays at most **one** primary action button matching the viewer's role (`Assign`, `Take it`, `Check the company`, `Review qualification`, `Choose the brand`, `Send first email`, `Contact again`, `Give to Sales`, `Take`, `Schedule call`, `Call result`, `Won, lost or later`, `Open deal`, `Reopen`), or a status chip (`With <owner>`, `With business development`, `With Sales: <name>`). | | |
 | 1.11-A3 | BDA & Manager | 1.11, acceptance 3 | Compare the action button label on a company row in **Today → My tasks** (`Check these companies`, `Ready for first email`, `Interested: give to Sales`) with the primary button on that same company's page header. | Both places compute their label from `shared/flow.ts` and display the exact same action wording. | | |
-| 1.11-A4 | Sales & BDA | 1.11, acceptance 4 | Open a `New`, `Assigned`, `Qualified`, and `Contacted` company as `sb-sales`, and open a `Replied` (with hand-off), `Call booked`, and `Proposal` company as `sb-bda`; also run `tests/flow-guide.test.ts`. | Sales never sees `Assign`, `Check the company`, `Qualify or not`, `Choose the brand`, `Send first email`, `Contact again`, or `Give to Sales` (sees chip `With business development`); BDA never sees `Take`, `Schedule call`, `Call result`, `Won, lost or later`, or `Open deal` (sees `With Sales: …` chip). | | |
+| 1.11-A4 | Sales & BDA | 1.11, acceptance 4 | Open a `New`, `Assigned`, `Qualified`, and `Contacted` company as `sb-sales`, and open a `Replied` (with hand-off), `Call booked`, and `Proposal` company as `sb-bda`; also run `tests/flow-guide.test.ts`. | Sales never sees `Assign`, `Check the company`, `Review qualification`, `Choose the brand`, `Send first email`, `Contact again`, or `Give to Sales` (sees chip `With business development`); BDA never sees `Take`, `Schedule call`, `Call result`, `Won, lost or later`, or `Open deal` (sees `With Sales: …` chip). | | |
 | 1.11-A5 | QA / Dev | 1.11, acceptance 5 | Run `tests/flow-guide.test.ts`, the full test suite, and `npm run build`. | All tests and production build pass with zero errors. | | Automated check — run on the current release commit |
 
 ### Task 1.12 — "View as" for the Manager (read-only, logged)
@@ -317,9 +475,9 @@ Run this end-to-end walkthrough on **Cedar Smile Dental Clinic** from `test-comp
 3. **Expected result:**
    - **Profile** tab shows `Based on <n> pages and <m> notes · checked <date>`, **See sources** drawer lists stored sources with dates, and each active DNA question shows a quoted answer (or `Not found in what we have`).
    - Stage stays **Assigned** after the AI run (contact remains locked until a person decides).
-   - Header banner reads `Step 3 of 7: Check` with `The score is <score>. Decide: qualified, or not a fit.` and primary button **Qualify or not**.
-4. Open the **Do we contact Cedar Smile Dental Clinic?** decision card and click **Mark as qualified** (or **Qualify anyway** if the score is below `60`).
-5. **Expected result:** Toast `Cedar Smile Dental Clinic is qualified. Emails and calls are open.` Stage moves to **Qualified** (`cause='person'` with `sb-bda`'s name), and the contact's email and phone open on the contact card.
+   - On Profile select **Review qualification**. On Qualification, **Check** is current and **Assigned** remains the stage.
+4. Review the evidence in **Your decision**, choose **Qualify**, explain any override and confirm with **Mark as qualified** or **Qualify anyway**.
+5. Verify that the stage becomes Qualified, the contact lock clears and Outreach opens.
 
 ### Step 4 — Choose brand (`sb-bda`)
 

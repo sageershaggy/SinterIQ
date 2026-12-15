@@ -1,7 +1,39 @@
 # IMT Phase 2 Team Guide
 
+## Build 33 guide for brand, sequences and replies
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+A brand determines the eligible project mailbox. Choose it on Profile before contacting a qualified company. Inspect Sequences for the missing setup warning. Review stop conditions in New funnel and cancel. Inbox lists matched replies waiting for handling. A handoff alone does not create an incoming message.
+
+No sending mailbox is needed. Do not activate or enroll. Confirm that the project cannot borrow a mailbox from another project or brand. Delivery, throttling, bounce and unsubscribe tests need an isolated capture mailbox.
+
+### Recorded exercise
+
+**10 · 01:29 · BDA · Choose the sender identity**
+
+Choose the brand opens Profile. In the brand panel use the card labelled Second brand for this rehearsal. Select Use this brand. Return to Outreach. Do not configure an inbox or send email.
+
+Expected result — The saved brand is Second brand. The company has no email delivery. A suggested brand may differ from the selection.
+
+**18 · 02:45 · Manager · Inspect a safe sequence**
+
+Return to the Manager window. Close the import confirmation with Done. Select Sequences. Read Delivery setup needed. Open New funnel and review the timing and stop options.
+
+Expected result — The form opens without starting delivery. Leave the draft unsaved, keep the copy address empty and do not enroll a recipient.
+
+**19 · 02:55 · Manager · Check for waiting replies**
+
+Cancel the funnel editor. Open Inbox and check Waiting. Then open Campaigns.
+
+Expected result — Waiting shows zero. A real inbox must be explicitly configured and matched before replies can appear.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
 **Sandbox URL:** https://imt.sb.zengineeringapp.com
-**Build covered:** Sandbox build 7 (`a6af4a2`) — snapshot before Company DNA (1.13), Batch approval (5.2), and Weekly scorecard (3.6).
+**Reference images** were captured on earlier releases. Follow the current steps above for build 33.
 **Roles:** Manager, BDA, and Sales.
 
 > **Safety note:** Never share passwords or API keys in chat or documents. Every screenshot and example in this guide comes from the sandbox using test data only.

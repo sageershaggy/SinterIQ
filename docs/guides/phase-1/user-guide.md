@@ -1,5 +1,163 @@
 # IMT Phase 1 Team Guide
 
+## Build 33 guide for evidence and human decisions
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+Use a source-backed rule set to distinguish a possible buyer from a poor match. Open Profile for Company DNA, then Qualification. The seven arrows track Find, Assign, Check, Brand, Contact, Handoff and Sales. Assigned is the company stage while Check is the task. Company details & actions expands the other controls.
+
+Use separate Manager, BDA and Sales profiles. Check for two completed arrows, a highlighted Check and three choices. At desktop width the score and all choices should be visible together. On phones scroll the path sideways. Recheck the server refusal for Sales and the Manager-only reopen action in a disposable environment.
+
+### Recorded exercise
+
+**01 · 00:00 · Manager · Create a clean project**
+
+Sign in as Manager. Select Create your first project, enter QC Dealer Applications, use https://innovistadigi.com/ and paste the research objective from Training.txt. Select Create project.
+
+Expected result — Today opens with an empty project. Use a unique suffix if another reviewer is working. Never reuse someone else’s project.
+
+**02 · 00:09 · Manager · Give the team access**
+
+In Settings, open Projects on the Sandbox BDA row. Select your project and Save project access. Repeat for Sandbox Sales. Keep any other assignments intact. Open Training in the sidebar.
+
+Expected result — Both people can open this project after refreshing. Neither account needs a role change.
+
+**03 · 00:19 · Manager · Give the rules a source**
+
+Choose Write notes. Title the note Dealer onboarding. Paste the objective and select Add notes. Choose Add website, verify https://innovistadigi.com/ and select Capture website.
+
+Expected result — The source library contains a note and a website. If capture fails, record the error and stop before publishing.
+
+**04 · 00:31 · Manager · Publish the standard**
+
+Paste the four Training.txt blocks into the corresponding fields. Leave Open questions empty. Save draft, review the two exclusions, then select Publish version 1 and confirm. Publishing may use a paid AI call.
+
+Expected result — The header says Published and shows v1. Refresh before retrying if another person changed the draft.
+
+**05 · 00:41 · Manager · Import only two rows**
+
+Upload Companies.csv. Enter QC dealer sample under Which database is this from? Keep Database and No lane. Select Sandbox BDA. Leave quick screening off. Choose Add 2 companies. Leave the confirmation open until step 18.
+
+Expected result — Two new companies go to the BDA. Stop if duplicates appear. Leave Qualify imported leads alone so the BDA can review each case.
+
+**06 · 00:53 · BDA · Read the company DNA**
+
+Refresh the BDA session. Open Companies, select Fowler Waterproofing Supply and choose Run the DNA check on Profile. Review the answers and the number of pages read.
+
+Expected result — The recorded run answered five of five questions. Site content can change. Email and phone stay locked.
+
+**07 · 01:02 · BDA · Read the arrows and score**
+
+Select Run AI qualification and wait for completion. Open Qualification. Compare Supports, Against and Unknown. Read the score beside the training version and threshold.
+
+Expected result — Find and Assign have checkmarks. Check is current. Assigned is the saved stage. Only a person can approve outreach.
+
+**08 · 01:11 · BDA · Ask for missing proof**
+
+Open Review supporting evidence. Return to Your decision. Choose Needs research. Enter “Confirm whether a business credit application can be submitted online.” Select Save research note and return to Companies.
+
+Expected result — The save button needs an explanation. The company remains Assigned and locked. Its score stays unchanged.
+
+**09 · 01:20 · BDA · Confirm the human decision**
+
+Use the standalone Needs research queue button. Open Fowler and return to Qualification. Read the research note. Choose Prepare qualification. Replace the draft with the approval note from Training.txt. Select Mark as qualified.
+
+Expected result — The stage changes to Qualified and Outreach opens. If your evidence differs, keep the case in research and record the difference.
+
+**12 · 01:48 · BDA · Hand off with context**
+
+Select Give to Sales. Check that an empty note blocks submission. Paste the simulation handoff from Training.txt. Choose Give to Sales again.
+
+Expected result — Replied appears because of the handoff. This example contains no real customer reply. The New queue in Sales now has one item.
+
+**13 · 01:57 · Sales · Take responsibility**
+
+Refresh the separate Sales browser. Open Sales leads and select Take on Fowler in New. No other tester should take this example at the same time.
+
+Expected result — New empties and Call to schedule shows one item. Sales has no qualification controls.
+
+**14 · 02:06 · Sales · Book a practice call**
+
+Choose Call to schedule and Schedule call. Pick the first available suggested slot in the displayed timezone. Select Phone and Book the call. Open Call booked and choose Call result.
+
+Expected result — Fowler appears once in Call booked. If slots have changed, use the first available slot and record the local time.
+
+**15 · 02:15 · Sales · Move to the offer queue**
+
+Select Send an offer. Enter “QC simulation only. No call was made.” Select Save result. Open Offer waiting and choose Won to inspect the deal form.
+
+Expected result — The company moves through Proposal. The deal still needs a plan and amount before it can be saved.
+
+**17 · 02:33 · BDA · Reject a convincing mismatch**
+
+Return to Companies. Exit research queue if active. Open Make and run AI qualification. Open Qualification, choose Draft reason and Wrong use case. Paste the mismatch note. Select Mark as not a fit and return to Companies.
+
+Expected result — The recorded score was 0. Not a fit blocks outreach. If AI differs, review the evidence and explain any override. Only a Manager may reopen.
+
+**25 · 03:51 · Manager · Reconcile both outcomes**
+
+Open Today. Check the project name and the totals for Won and Not a fit. Save your QC evidence outside IMT before the cleanup step.
+
+Expected result — One Won and one Not a fit in this project. Counts describe a simulated journey. Do not count them as real sales.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Rehearsal inputs
+
+The attached team kit has a separate Companies.csv for the two public websites. Recreate it from the rows below if needed. Leave personal fields blank. Live AI checks can incur charges.
+
+    name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
+    Fowler Waterproofing Supply,https://www.fowlersupply.com/,United States,,Building materials distribution,,,,,,Business credit applications by email or web form. Public source https://www.fowlersupply.com/credit-application
+    Make,https://www.make.com/,,,Automation software,,,,,,Provides a visual automation platform. Public source https://www.make.com/en
+
+    QC Dealer Applications
+    Business website
+    https://innovistadigi.com/
+
+    Research objective, training note and Business context & ideal customer
+    Find distributors that accept dealer or business credit applications by email or online forms. Exclude automation vendors and consumer claims.
+
+    Note title
+    Dealer onboarding
+
+    Qualification criteria (one per line)
+    The company distributes building materials or waterproofing supplies.
+    Its website offers a business credit application.
+    Applicants can submit the credit application by email or online.
+
+    Exclusions (one per line)
+    The company sells workflow automation software.
+    The only documented intake is for consumer insurance claims.
+
+    Service categories
+    Application automation: Route credit forms to the right reviewer and flag missing documents.
+
+    Open questions
+    Leave this field blank.
+
+    Database name
+    QC dealer sample
+
+    Research note
+    Confirm whether a business credit application can be submitted online.
+
+    Approval note (only when the sources support it)
+    Fowler offers a business credit application by email or online form. Both routes fit the project.
+
+    Handoff note
+    QC simulation only. Discuss routing of business credit forms. Do not contact this company.
+
+    Call result note
+    QC simulation only. No call was made.
+
+    Mismatch note (only when the sources support it)
+    Make provides workflow automation software. This campaign serves distributors processing credit forms.
+
+    Campaign name
+    QC Dealer Enquiries
+
+## Detailed reference
+
 [Open IMT Sandbox](https://imt.sb.zengineeringapp.com). After signing in, choose **Testing guides** in the account menu. Find **View as** at the top right as Manager. The company tabs are **Profile**, **Outreach**, **Qualification** and **Activity**. Company DNA is under **Profile**. Older screenshots in the team guide show build 10 (`3c5a236`).
 
 **13 December 2026, Sandbox build 15** (`df3cda2`). Manager, BDA and Sales exercised all seven steps in a separate QA project. Both live AI checks left contacts locked. The BDA unlocked one company by qualifying it. One fictional company reached Sales through a simulated call, then a booked call, an offer and a lost deal. Editing the second company invalidated its earlier check. No email or real call went out. First-send brand locking and human sign-off are still pending.
@@ -17,7 +175,7 @@ Phase 1 brings the seven-step process online end to end for all three roles — 
 3. **Qualified gate on the server (1.3):** While a company is at **New**, **Assigned**, or **Not a fit**, email and phone are hidden (`Email and phone open when the company is qualified`) and the server refuses sending emails, logging calls, or enrolling sequences.
 4. **Step 1 — Add companies (1.4):** Click **Add companies** to **Upload a database** (with a required list name, duplicate detection, and `Missing` chips for missing person, email, or phone), **Add an inquiry** (Phone call, Email, or By hand with a required phone or email and a `What they want` comment), **Add one company**, or **Find online**. Every company records how it came in (`Came in: Database · <name>` or `Came in: Inquiry · <way>`).
 5. **Step 2 — Assign and Share evenly (1.5):** The Manager sees **No person yet** with **Assign all `<n>`**, **Share evenly** (splits oldest first to the active BDA with the fewest companies waiting for a check, ties by name), single-person assignment, or **Decide later**. A BDA can click **Take it** on an unassigned company or release one they own.
-6. **Step 3 — Check the company, then Qualified or Not a fit (1.6):** The owning BDA (or Manager) runs **Check the company**, reviews the criteria and the `Score of <threshold> or more` check (workspace setting **Qualifying score**, default `60`), and clicks **Mark as qualified** (or **Qualify anyway** below the threshold) or **Not a fit** with a required reason. Managers review **Not a fit this week** and can click **Reopen**.
+6. **Check the company.** The owner or Manager reviews the current check and selects Qualify, Not a fit or Needs research. See the decision steps below.
 7. **Step 4 — Brands (1.7):** Managers manage **Brands** in **Settings** (name, services, colour, order, archive — never deleted). After the check, the company's **Brand** panel suggests a brand and lets the owning BDA or Manager switch until the first email attempt locks it (`Brand is fixed after the first email, so replies stay in one thread.`).
 8. **Step 6 — Give to Sales (1.8):** When a company replies positively or shows interest on a call, the owning BDA (or Manager) opens **Give `<company>` to Sales**, chooses **Anyone in Sales** or a named Sales member, writes **What they want**, and hands it over. The stage becomes **Replied**, queued sequences stop, and the **With Sales** record appears on the company page.
 9. **Step 7 — Sales leads and deals (1.9):** Sales and Managers work from **Sales leads** with six tabs (**New**, **Call to schedule**, **Call booked**, **Offer waiting**, **Later**, **Won or lost**), working-hours waiting chips (`Waiting 1h 30m`, `Over 2 working hours`), first-come-first-served **Take**, calling-hours **Schedule call**, **Call result** (logging to `Calls`), **Deal** recording, and **Later** dates that return automatically on their date.
@@ -134,7 +292,7 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
 #### 4. Set the Qualifying score, review Not a fit this week, and Reopen
 
 1. Open **Settings** and scroll to **Qualification**.
-2. Set **Qualifying score** (`1` to `100`, default `60`) and click **Save**. Companies scoring at or above this number show **Mark as qualified** as the primary action; companies below it show **Not a fit** as primary while still letting a person click **Qualify anyway**.
+2. Set **Qualifying score** (1 to 100, default 60) and select **Save**. The threshold guides review. To disagree with an AI recommendation, add a reason.
 3. To review rejections, open **More → Overview** inside a project and check **Not a fit this week**.
 4. Click **Reopen** on any row to move it back to **Assigned** (if it has an owner) or **New** (if unowned), or click **Reopen** directly in the company page header.
 
@@ -174,7 +332,7 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
   - **Header banner:** `Step n of 7: …` with one primary button matching your next action (or a status chip if another BDA or Sales has it).
   - **Profile tab (opens first, holds Company DNA):** The top of Profile shows how many questions have evidence and which sources the last analysis used. **Go to qualification** jumps to the check panel. The sample CSV uses reserved example addresses. For a website test, use a separate lead with its own real site. To correct an address, choose **Edit website**, save the change and select **Run again**. The original analysis stays visible until the next run completes.
   - **DNA answers** One card per active DNA question with quoted evidence chips, **See sources**, and a **LinkedIn not added yet** nudge if a profile link has not been captured yet.
-  - **Qualification tab (Check & Qualify card):** Gate before checking, then **Do we contact `<company>`?** with criteria and `Score of <threshold> or more`.
+  - **Qualification** shows the current recommendation beside **Your decision**. Use **Review supporting evidence** and **Decision history** to inspect the record.
   - **Brand panel:** Suggested brand with match score and **Use this brand** until the first email locks it.
   - **Contact card & Outreach tab:** Email and phone stay locked (`Email and phone open when the company is qualified`) until you mark the company **Qualified**.
 
@@ -190,7 +348,7 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
 
 #### 1. Add a company or take an unassigned one
 
-1. From **Companies**, click **Add companies** to **Upload a database** (your uploads go to **No person yet**), **Add an inquiry** (you can assign it to **Me** or **Decide later**), **Add one company**, or **Find online**.
+1. From **Companies**, click **Add companies** to **Upload a database** (assign the rows to a BDA, share evenly or choose Decide later), **Add an inquiry** (you can assign it to **Me** or **Decide later**), **Add one company**, or **Find online**.
 2. To claim an unowned company in **Companies** (filter **No person yet**), open it and click **Take it**. You see `You have <company> now. Next: check it.` and the stage moves to **Assigned**.
 3. To give back a company you own, release the assignment from the company header. It returns to **No person yet**.
 
@@ -206,13 +364,13 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
 
 **If the AI returns an incomplete answer**, IMT asks for one correction using the same research. This extra model call may incur a charge. A second failure leaves any earlier qualification intact and shows up to three problems. For example, `criteria[2].outcome` means the second criterion has a missing or invalid outcome. Research already saved remains available. If this repeats, share the field names and the lead link with a Manager. Avoid repeated manual attempts.
 
-#### 3. Decide: Qualified or Not a fit
+#### 3. Make and record a decision
 
-1. On the check decision card (**Do we contact `<company>`?**), review each criterion (`Met` / `Not met`) and the final point **Score of `<threshold>` or more**.
-2. Choose one:
-   - **Mark as qualified** (or **Qualify anyway** if the score is below the threshold): moves the stage to **Qualified**, opens email and phone on the contact card, and takes you to Outreach (`<company> is qualified. Emails and calls are open.`).
-   - **Not a fit**: opens **Not a fit: `<company>`**. Pick a reason pill (`No clear problem`, `Too small`, `Wrong country`, `Already a client`, or `Other` with a short explanation) and click **Save**. You can mark **Not a fit** even before running a check (for example `Already a client`).
-3. To qualify several checked companies at once, select them in **Companies** and click **Qualify**. Only your own `Assigned` companies with a current check scoring at or above the threshold are qualified; the rest are skipped.
+1. Open **Qualification** on a current check. Read **Supports**, **Against** and **Unknown**. A score never unlocks contact details.
+2. **Qualify** opens outreach only after **Mark as qualified** or **Qualify anyway**. **Prepare qualification** fills an editable note. Explain any override.
+3. **Not a fit** requires a reason. Use **Draft reason**, review the suggested text, choose a category such as **Wrong use case** and select **Mark as not a fit**. Other requires a comment. Only a Manager may reopen.
+4. **Needs research** requires a comment. Select **Save research note**. The standalone **Needs research** button on Companies opens human requests. The similarly named count tile shows AI uncertainty. Choose **Exit research queue** to restore the list.
+5. Open **Decision history** to review who decided and why. Review conflicting bulk choices individually.
 
 #### 4. Choose the brand and contact the company
 

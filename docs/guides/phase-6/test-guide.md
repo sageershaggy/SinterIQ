@@ -1,5 +1,37 @@
 # Phase 6 sandbox test guide
 
+## Build 33 guide for workspace administration and cost
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+The Manager can model workload under Settings → AI cost planner. Your data describes export limits. Request history supports investigation of operation traces. Hosting controls are specific to the installation.
+
+Use Reset defaults after comparison. Read the export notice without requesting a ZIP. Separate tenant administration, trace privacy, retention and restore cases require an isolated installation. Never place a workspace export in the team handoff.
+
+### Recorded exercise
+
+**23 · 03:32 · Manager · Estimate the workload**
+
+Expand AI cost planner in Settings. Enter 10 for Leads / day. Keep 22 workdays and five candidates per lead. Compare the six estimates and the displayed workload.
+
+Expected result — Expect 220 leads and 1,100 candidates per month. The estimates depend on pricing. Changing the preview makes no paid calls.
+
+**24 · 03:41 · Manager · Protect workspace data**
+
+Reset defaults in the planner and collapse it. Open Your data. Read the availability and request limits, then close the panel. Leave previous exports untouched.
+
+Expected result — The Manager can see the export controls. A download is available for 24 hours. This exercise creates no export.
+
+**26 · 04:02 · Manager · Leave a clean workspace**
+
+Open Projects. On your own QC Dealer Applications card choose More actions and Delete project. Verify the name and counts. Type the exact name. Confirm Delete project. Refresh the library.
+
+Expected result — The rehearsal ended with zero projects, zero deliveries and all four accounts preserved. Never remove a colleague’s project to match that count.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
 Use the sandbox test accounts in three isolated browser profiles. Create a fresh practice project per round. Keep every mailbox disconnected. Avoid active customer installations. Never use production data, live addresses or active customer credentials. The host scenarios require separate disposable installations on an isolated sandbox host.
 
 Start with the [team guide](user-guide.md) and [test CSV](test-companies.csv). Preview all five rows. Check the comma, non-ASCII characters, duplicate domain, missing website and invalid website warning. The practice CSV has no live qualification evidence. For the full workflow use a separately approved public company that publishes wholesale application instructions. Do not treat a practice record as a real prospect.
@@ -87,6 +119,6 @@ The references count checklist items in task-file order. A blank result means pe
 
 ## Known issues and reporting
 
-Build 29 needed refresh after membership changes. Some failed checks lost the project association in request history. A complete answer is required before a qualification is saved. Training quality, page availability and provider output can change scores. Customer lifecycle, new telemetry and exports need separate acceptance after release. This exercise excludes live delivery, real calls and customer removal.
+Build 29 needed refresh after membership changes. Some failed checks lost the project association in request history. A complete answer is required before a qualification is saved. Training quality, page availability and provider output can change scores. Customer lifecycle, telemetry and export acceptance remain separate from this practice journey. This exercise excludes live delivery, real calls and customer removal.
 
 Record the build, date and time zone, role, page, project and record number. List the exact actions, expected state, observed state after refresh, HTTP status and safe trace reference. Add a cropped screenshot with all contact details masked. Do not include credentials, session data or full prompt contents.

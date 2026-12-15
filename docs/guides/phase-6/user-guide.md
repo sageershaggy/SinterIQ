@@ -1,8 +1,40 @@
 # Phase 6 team guide
 
+## Build 33 guide for workspace administration and cost
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+The Manager can model workload under Settings → AI cost planner. Your data describes export limits. Request history supports investigation of operation traces. Hosting controls are specific to the installation.
+
+Use Reset defaults after comparison. Read the export notice without requesting a ZIP. Separate tenant administration, trace privacy, retention and restore cases require an isolated installation. Never place a workspace export in the team handoff.
+
+### Recorded exercise
+
+**23 · 03:32 · Manager · Estimate the workload**
+
+Expand AI cost planner in Settings. Enter 10 for Leads / day. Keep 22 workdays and five candidates per lead. Compare the six estimates and the displayed workload.
+
+Expected result — Expect 220 leads and 1,100 candidates per month. The estimates depend on pricing. Changing the preview makes no paid calls.
+
+**24 · 03:41 · Manager · Protect workspace data**
+
+Reset defaults in the planner and collapse it. Open Your data. Read the availability and request limits, then close the panel. Leave previous exports untouched.
+
+Expected result — The Manager can see the export controls. A download is available for 24 hours. This exercise creates no export.
+
+**26 · 04:02 · Manager · Leave a clean workspace**
+
+Open Projects. On your own QC Dealer Applications card choose More actions and Delete project. Verify the name and counts. Type the exact name. Confirm Delete project. Refresh the library.
+
+Expected result — The rehearsal ended with zero projects, zero deliveries and all four accounts preserved. Never remove a colleague’s project to match that count.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
 ## What is new in Phase 6
 
-Use the setup checklist, edit workspace details, estimate AI spend and review requests. The example uses a fictional distributor called Alder Depot. Screenshots show sandbox build 29. Workspace-specific details are masked. Your plan, Your data, customer setup links and the expanded AI timeline are local additions pending sandbox release.
+Use the setup checklist, edit workspace details, estimate AI spend and review requests. The example uses a fictional distributor called Alder Depot. Screenshots show sandbox build 29. Workspace-specific details are masked. Your data and the cost planner were inspected on build 33. Availability of platform tools depends on the installation.
 
 ## Manager
 
@@ -30,10 +62,10 @@ Use the setup checklist, edit workspace details, estimate AI spend and review re
 
 1. Open **Settings → Request history**. Choose the project. Enter the company ID and select **Load requests**. Filter by outcome, model or time. In build 29 also check the unfiltered error list if the company filter misses a failure.
 2. Select **Inspect operations**. Compare the search, retrieved domains, AI attempts, response status and recorded tokens. Compare the saved decision with the model output. Count each provider call once. HTTP attempts and AI summaries overlap.
-3. On the local update, follow **Parent trace ID** for queued work. **Enable AI capture** is only for approved test data. Capture starts off. It stores selected sanitized details, never hidden reasoning. Some fields are withheld. Missing usage is unknown. Do not treat it as free.
+3. When available, follow **Parent trace ID** for queued work. **Enable AI capture** is only for approved test data. Capture starts off. It stores selected sanitized details, never hidden reasoning. Some fields are withheld. Missing usage is unknown. Do not treat it as free.
 4. Access to details is audited. Captures expire in 24 hours with limits of 1,000 records and 24 KiB each. Switching off clears saved captures. Metadata has a 30-day limit and size caps. Never put private documents or personal details into test prompts.
 
-### Customer administration after release
+### Customer administration
 
 1. In **Settings → Workspace**, read **Your plan** on a limited install. Ask the operator for changes. The limits cannot be raised here.
 2. Under **Your data**, choose **Download all my data** once. Wait for the export to finish and choose **Download** within 24 hours. Keep the ZIP private. It can include uploaded files and messages. One request is allowed hourly and three in any 24 hours.

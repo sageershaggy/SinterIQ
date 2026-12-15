@@ -1,6 +1,26 @@
 # Phase 4 Sandbox test guide
 
-**Walkthrough pending.** The cases below are for reviewer sign-off on the deployed build. Local checks are recorded separately in the repository’s Phase 4 QA report. Read the [team guide](user-guide.md) for the on-screen steps.
+## Build 33 guide for creative tools and evidence
+
+15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
+
+Use Outreach to review Company video. Draft video script requires evidence of a website weakness and a recommended service. A high qualification score alone cannot establish that fact. An existing approved video can be linked in a real campaign.
+
+The rehearsal produced a refusal for missing evidence. Record the actual response if website facts change. Leave media generation, WhatsApp, video delivery and paid audit tests to approved fixtures.
+
+### Recorded exercise
+
+**11 · 01:39 · BDA · Test the evidence guard**
+
+Select Draft video script once. Read the message. Do not fabricate evidence, paste a video link or send anything. If the live evidence now permits a draft, record the change and leave it unsent.
+
+Expected result — In this run IMT refused the script with HTTP 409. The missing evidence explains why. This is a useful guard to test.
+
+The QC kit includes the two-company CSV, training text and narrated exercise. The phase CSV below is a separate fictional fixture. Use the detailed reference for further tests. Earlier build numbers identify historical evidence. The recording covers the exercise above. Other cases require separate sign-off.
+
+## Detailed reference
+
+**Extended reviewer checks.** The cases below are for reviewer sign-off on the deployed build. Local checks are recorded separately in the repository’s Phase 4 QA report. Read the [team guide](user-guide.md) for the on-screen steps.
 
 ## Setup and reset
 
