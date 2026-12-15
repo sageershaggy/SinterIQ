@@ -20,7 +20,8 @@ test('builds a generic MV3 extension and releases each capture only to its signe
   try {
     const origin = 'http://localhost:3000';
     execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-extension.ts', output], {
-      env: { ...process.env, INNOVISTA_ORIGIN: origin },
+      // Explicitly the default extension, even where the build sets a variant (Dockerfile).
+      env: { ...process.env, INNOVISTA_ORIGIN: origin, INNOVISTA_EXTENSION_VARIANT: '' },
     });
     const folder = join(output, 'dist-extension');
     const manifestText = readFileSync(join(folder, 'manifest.json'), 'utf8');
