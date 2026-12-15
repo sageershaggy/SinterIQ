@@ -1,5 +1,5 @@
 import { staticInstruction } from './inspection-prompts';
-import { qualificationFormat } from './qualification-format';
+import { expandRuleIds, qualificationFormat, ruleChecklist } from './qualification-format';
 import { GoogleGenAI } from '@google/genai';
 import type { DB, Secrets } from './database';
 import {
@@ -437,11 +437,11 @@ const qualifySystem = (project: string, hasSiteHealth: boolean) =>
   '3. Evaluate the condition INSIDE each exclusion. MATCH means the company MUST BE EXCLUDED. A company that passes the check gets NO_MATCH. For "Exclude software vendors", a distributor that does not sell software is NO_MATCH. Every exclusion needs evidence and source_ids, even when UNKNOWN (explain the gap and use []). Leave trigger_quote empty unless MATCH. For every exclusion MATCH include trigger_quote, a verbatim 12-800 character excerpt from a cited original proving the condition. Do not quote the rule, navigation, or a paraphrase. If disproved use NO_MATCH. If unsettled use UNKNOWN. Recheck that your explanation agrees with the outcome. An exclusion is MATCH only when retrieved evidence (website, provided_list or job_posting for the facts they state) shows EVERY part of its condition. A category alone (nonprofit, charity, government, public body, association) never matches an exclusion that also requires something else, such as "with no approved commercial opportunity": judge that part with step 4. When the evidence does not settle every part, the exclusion is UNKNOWN, not MATCH. ' +
   '4. Identify the opportunity: in one or two sentences, what the project’s offering, as the training describes it, could do for this company, with source_ids naming the evidence that shows the need. Start from the lines beginning "Opportunity" in the research findings evidence — sentences research quoted from the company’s services, products, news, careers or project pages — then the other pages. Leave summary and source_ids empty when no opportunity is evidenced. An evidenced opportunity outweighs an exclusion that rests only on the kind of organisation the company is. ' +
   'Then rate the services: for EVERY entry in approved_training.rubric.categories, in order, copy its name into category and assign GOOD (the evidence shows a clear need this service meets, as its description defines a good fit), POSSIBLE (some signals of that need) or NONE (no evidenced need), with a one-line reason and source_ids naming the evidence. GOOD and POSSIBLE need a retrieved source; the lead record alone proves nothing. A lead that meets an exclusion is NONE for every category. With no categories, service_fit is []. ' +
-  '5. Score the criteria: evaluate EVERY criterion and EVERY exclusion, in order, even when information is missing; never stop early or skip a rule. Copy each rule’s exact text into criterion, assign MATCH (meets it), NO_MATCH (does not meet it) or UNKNOWN (the evidence, after research, does not settle it), and give a short factual explanation with source_ids. A blank field is not evidence and not a reason for NO_MATCH. A MATCH needs retrieved evidence that states the very fact the rule asks about; the lead record alone proves nothing. ' +
+  '5. Score the criteria: evaluate EVERY criterion and EVERY exclusion, in order, even when information is missing; never stop early or skip a rule. Put each rule’s id from rule_checklist into criterion (C1, C2 … for criteria, X1, X2 … for exclusions; never copy the rule text), assign MATCH (meets it), NO_MATCH (does not meet it) or UNKNOWN (the evidence, after research, does not settle it), and give a short factual explanation with source_ids. A blank field is not evidence and not a reason for NO_MATCH. A MATCH needs retrieved evidence that states the very fact the rule asks about; the lead record alone proves nothing. ' +
   '6. The final status is set from the score and these checks, so decision is only your suggestion. Reviewer feedback in the training records earlier corrections: apply the reasoning it establishes, but never copy its verdict onto a different company. When research could not verify something, say in the summary what was checked. ' +
   'Compare the record with the website: when website evidence states a different city, country, industry or employee_count for THIS company than the lead record holds, add a conflict with the field, record_value exactly as the lead record has it, found_value as the page states it, quote (the sentence from that page, verbatim, that states it) and source_ids naming that page. Report a conflict only when the page states the value about this company itself, never about a customer, partner, event or another office, and never for a blank record field, contact details or the website. In the summary, when the record and the website disagree, name both — for example "The record says Arverne; the company’s website gives Brooklyn, NY" — instead of silently using one. ' +
   'Also fill outreach. contact_name and contact_role: only a named business role holder that the supplied website evidence itself publishes (for example an engineering or purchasing contact on an imprint or team page), with contact_source_ids naming that website evidence. Never guess, infer from email patterns, or carry a name over from earlier research, provided_list or job_posting; leave both empty when the website does not publish one. why_qualified: two or three sentences citing the matched rules. call_script: a short factual call opener a researcher can read aloud, grounded only in the evidence — no invented references, discounts, urgency or claims about the company. Leave why_qualified and call_script empty when the lead is not a target. ' +
-  'Return {"decision":"QUALIFIED"|"NOT_A_TARGET"|"NEEDS_REVIEW","score":integer 0–100,"confidence":integer 0–100,"summary":string,"blocker":string,"opportunity":{"summary":string,"source_ids":string[]},"criteria":[{"criterion":string,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[]}],"exclusions":[{"criterion":string,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[],"trigger_quote":string}],"service_fit":[{"category":string,"fit":"GOOD"|"POSSIBLE"|"NONE","reason":string,"source_ids":string[]}],"conflicts":[{"field":"city"|"country"|"industry"|"employee_count","record_value":string,"found_value":string,"quote":string,"source_ids":string[]}],"gaps":string[],"next_steps":string[],"outreach":{"contact_name":string,"contact_role":string,"contact_source_ids":string[],"why_qualified":string,"call_script":string}}. Return concise decision reasoning, not speculative purchasing predictions.';
+  'Return {"decision":"QUALIFIED"|"NOT_A_TARGET"|"NEEDS_REVIEW","score":integer 0–100,"confidence":integer 0–100,"summary":string,"blocker":string,"opportunity":{"summary":string,"source_ids":string[]},"criteria":[{"criterion":"C1"|"C2"|…,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[]}],"exclusions":[{"criterion":"X1"|"X2"|…,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[],"trigger_quote":string}],"service_fit":[{"category":string,"fit":"GOOD"|"POSSIBLE"|"NONE","reason":string,"source_ids":string[]}],"conflicts":[{"field":"city"|"country"|"industry"|"employee_count","record_value":string,"found_value":string,"quote":string,"source_ids":string[]}],"gaps":string[],"next_steps":string[],"outreach":{"contact_name":string,"contact_role":string,"contact_source_ids":string[],"why_qualified":string,"call_script":string}}. Return concise decision reasoning, not speculative purchasing predictions.';
 // Hard exclusions override every positive criterion. An ID alone cannot prove one.
 function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.parse>, evidence: Evidence[]) {
   const cite = citationReader(evidence);
@@ -485,6 +485,7 @@ export async function qualify(
   const system = qualifySystem(snapshot.project.name, hasSiteHealth);
   const input = {
     approved_training: snapshot,
+    rule_checklist: ruleChecklist(snapshot.rubric.criteria, snapshot.rubric.exclusions),
     lead: {
       name: lead.name,
       website: lead.website,
@@ -513,7 +514,9 @@ export async function qualify(
           qualificationFormat: qualificationFormat(snapshot.rubric.criteria, snapshot.rubric.exclusions),
         }),
       );
-      const parsed = qualificationSchema.safeParse(raw);
+      const parsed = qualificationSchema.safeParse(
+        expandRuleIds(raw, snapshot.rubric.criteria, snapshot.rubric.exclusions),
+      );
       return parsed.success ? parsed.data : new QualificationFormatError(parsed.error, retried);
     } catch (error) {
       if (error instanceof InvalidModelJson) return new QualificationFormatError(error, retried);
@@ -563,13 +566,9 @@ export async function qualify(
         (disputed.length
           ? ' Re-evaluate disputed_exclusions from scratch. MATCH means reject the company. Supply trigger_quote from the cited source only if it proves the exclusion. If the evidence shows this is a different business or process, use NO_MATCH. Recalculate service fit.'
           : '') +
-        ' Return the complete JSON again. Use the exact rule texts in rule_checklist. Include each once, even when UNKNOWN.',
+        ' Return the complete JSON again. Answer every rule in rule_checklist once, by its id, even when UNKNOWN.',
       {
         ...input,
-        rule_checklist: {
-          criteria: snapshot.rubric.criteria,
-          exclusions: snapshot.rubric.exclusions,
-        },
         ...(disputed.length ? { disputed_exclusions: disputed.map((r) => r.criterion) } : {}),
         ...(format.length ? { format_issues: format } : {}),
         ...(missing.length ? { missing_rules: missing } : {}),

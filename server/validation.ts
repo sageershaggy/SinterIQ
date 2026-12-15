@@ -133,7 +133,17 @@ const modelPercent = z.preprocess(
 const criterionSchema = z
   .object({
     criterion: requiredText(800),
-    outcome: z.preprocess(modelEnum, z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN'])),
+    // Without enforced structured output a model can borrow another field's word ("POSSIBLE" from
+    // service fit) for an unsettled rule. Read it as UNKNOWN, which never passes or excludes a lead.
+    outcome: z.preprocess(
+      (v) => {
+        const value = modelEnum(v);
+        return typeof value === 'string' && /^(?:POSSIBLE|PARTIAL|PARTIALLY|UNCLEAR|UNVERIFIED|UNSURE)$/.test(value)
+          ? 'UNKNOWN'
+          : value;
+      },
+      z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN']),
+    ),
     evidence: requiredText(2000),
     source_ids: z.array(requiredText(100)).max(12),
   })
@@ -185,8 +195,9 @@ export const qualificationSchema = z
     summary: requiredText(6000),
     criteria: z.array(criterionSchema).min(1).max(20),
     exclusions: z.array(criterionSchema.extend({ trigger_quote: text(800).optional() })).max(20),
-    gaps: z.array(requiredText(1000)).max(30),
-    next_steps: z.array(requiredText(1000)).max(20),
+    // Optional notes: a reply that leaves them out loses nothing the checks depend on.
+    gaps: z.array(requiredText(1000)).max(30).default([]),
+    next_steps: z.array(requiredText(1000)).max(20).default([]),
     outreach: outreachSchema.default(() => ({
       contact_name: '',
       contact_role: '',
