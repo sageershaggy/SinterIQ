@@ -1148,16 +1148,15 @@ test('12. reopen: Manager moves NOT_A_FIT back to ASSIGNED (owned) or NEW (unown
       (await f.bda.call('post', `/projects/${f.project.id}/leads/${owned.id}/qualify`, {})).status,
       200,
     );
-    assert.equal(
-      (
-        await f.bda.call('post', `/projects/${f.project.id}/leads/${owned.id}/check-decision`, {
-          decision: 'NOT_A_FIT',
-          from_stage: 'ASSIGNED',
-          reason: 'No clear problem',
-        })
-      ).status,
-      200,
-    );
+    const reject = (reason_text?: string) =>
+      f.bda.call('post', `/projects/${f.project.id}/leads/${owned.id}/check-decision`, {
+        decision: 'NOT_A_FIT',
+        from_stage: 'ASSIGNED',
+        reason: 'No clear problem',
+        reason_text,
+      });
+    assert.equal((await reject()).status, 400);
+    assert.equal((await reject('The company already resolved the problem.')).status, 200);
 
     // BDA cannot reopen -> 403.
     assert.equal(

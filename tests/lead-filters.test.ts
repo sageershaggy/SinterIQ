@@ -1160,13 +1160,16 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     const runId = Number(
       f.db
         .prepare(
-          "INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES (?,?,1,1,'{}','[]','fixture','fixture',?,'Test Administrator')",
+          "INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES (?,?,1,1,?,'[]','fixture','fixture',?,'Test Administrator')",
         )
-        .run(project.id, kept, new Date().toISOString()).lastInsertRowid,
+        .run(project.id, kept, JSON.stringify({ decision: 'QUALIFIED' }), new Date().toISOString()).lastInsertRowid,
     );
     f.db
-      .prepare('UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?')
-      .run(runId, kept);
+      .prepare('UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE project_id=? AND id=?')
+      .run(runId, project.id, kept);
+    // A conflicting bulk decision must go through individual review.
+    const conflict = await f.post(base + '/decision', { ids: [kept], decision: 'DISQUALIFIED' });
+    assert.deepEqual(conflict.body, { moved: 0, skipped: 1 });
     const up = await f.post(base + '/decision', {
       ids: [kept],
       decision: 'QUALIFIED',
@@ -1182,7 +1185,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     const row = lines[1].split(',').map((cell) => cell.replace(/"/g, ''));
     assert.equal(row[header.indexOf('decision')], 'QUALIFIED');
     assert.equal(row[header.indexOf('stage')], 'QUALIFIED');
-    assert.equal(row[header.indexOf('ai_decision')], '');
+    assert.equal(row[header.indexOf('ai_decision')], 'QUALIFIED');
 
     // A lead nobody may touch in this project is refused, not silently skipped.
     const other = await f.post('/projects', { name: 'Another project' });
