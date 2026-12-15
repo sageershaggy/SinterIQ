@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  ClipboardCheck,
   History,
   Mail,
   Phone,
   ScanLine,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import type {
@@ -45,7 +43,7 @@ const nextStepLabels: Record<NextStep, { label: string; hint: string }> = {
     label: 'Review with client',
     hint: 'Partial fit or open questions. Confirm before any outreach.',
   },
-  NONE: { label: 'No outreach', hint: 'Not a target, or not qualified against current training.' },
+  NONE: { label: 'No outreach', hint: 'Not a fit, or not qualified against current training.' },
 };
 
 export function NextStepBadge({ step }: { step: NextStep }) {
@@ -153,7 +151,7 @@ function FeedbackSection({
           <label>
             It should have been
             <select value={expected} onChange={(e) => setExpected(e.target.value as Decision)}>
-              <option value="NOT_A_TARGET">Not a target</option>
+              <option value="NOT_A_TARGET">Not a fit</option>
               <option value="QUALIFIED">Qualified</option>
               <option value="NEEDS_REVIEW">Needs review</option>
             </select>
@@ -236,13 +234,7 @@ export function CompanyQualification({
   section,
   run,
   runId,
-  decision,
-  reviewNotes,
-  busy,
   onSelectRun,
-  onDecisionChange,
-  onReviewNotesChange,
-  onReviewSubmit,
   onEraseContact,
   onQualify,
   onTraining,
@@ -261,13 +253,7 @@ export function CompanyQualification({
   section?: LeadSection;
   run: Run | undefined;
   runId: number | null;
-  decision: Decision;
-  reviewNotes: string;
-  busy: boolean;
   onSelectRun: (id: number | null) => void;
-  onDecisionChange: (decision: Decision) => void;
-  onReviewNotesChange: (notes: string) => void;
-  onReviewSubmit: (e: FormEvent) => void;
   onEraseContact: () => void;
   onQualify: () => void;
   onTraining: () => void;
@@ -293,7 +279,7 @@ export function CompanyQualification({
 
   useEffect(() => {
     const target = toQualificationSection(section, isSales);
-    if (!target) return;
+    if (!target || target==='reasoning') return;
     setOpenSections((current) => ({ ...current, [target]: true }));
     const timer = setTimeout(() => {
       const ref =
@@ -323,7 +309,7 @@ export function CompanyQualification({
 
   const top = (
     <>
-      <CheckCompany
+      {(!run || run.id===lead.latest_run_id) && <CheckCompany
         projectId={project.id}
         base={base}
         lead={lead}
@@ -337,8 +323,8 @@ export function CompanyQualification({
           onChanged();
           onTab('outreach', 'email');
         }}
-      />
-      {!isSales && (
+      />}
+      {!isSales && (<details open={!run}><summary>Quick screening · Does not change the stage</summary>
         <QuickDecisionCard
           base={base}
           lead={lead}
@@ -346,7 +332,10 @@ export function CompanyQualification({
           onQualify={onQualify}
           onDecided={onChanged}
           notify={notify}
-        />
+        /></details>
+      )}
+      {run && runId===lead.latest_run_id && !lead.stale && lead.result_changed_after_retraining && !isSales && (
+        <RetrainingReview key={run.id} run={run} base={base} disabled={readOnly} onChanged={onChanged} />
       )}
       {run && runId !== lead.latest_run_id && (
         <div className="inline-notice">
@@ -371,7 +360,7 @@ export function CompanyQualification({
     <div className="result-content">
       <div className="result-metrics">
         <div>
-          <small>AI DECISION</small>
+          <small>AI RECOMMENDATION</small>
           <Badge value={run.result.decision} />
         </div>
         <div title={fitBandsText}>
@@ -398,7 +387,7 @@ export function CompanyQualification({
         score={run.id === lead.latest_run_id && !lead.stale ? run.result.score : null}
       />
       <section className="reasoning-summary">
-        <span className="eyebrow">WHY THIS DECISION</span>
+        <span className="eyebrow">WHY THIS RECOMMENDATION</span>
         {run.result.score === 0 && run.result.exclusions.some((rule) => rule.outcome === 'MATCH') ? (
           <div className="gaps-box">
             <strong>Why the score is zero</strong>
@@ -500,50 +489,7 @@ export function CompanyQualification({
           </ul>
         </>
       )}
-      {!isSales && runId === lead.latest_run_id && !lead.stale && (
-        <form className="human-review-form" onSubmit={onReviewSubmit}>
-          <div className="section-title">
-            <h3>
-              <ShieldCheck size={18} />
-              Record your review
-            </h3>
-            <span className="muted">
-              {lead.reviewed ? 'Add a follow-up decision' : 'Human judgment'}
-            </span>
-          </div>
-          <label>
-            Final decision
-            <select
-              value={decision}
-              onChange={(e) => onDecisionChange(e.target.value as Decision)}
-            >
-              <option value="QUALIFIED">Qualified</option>
-              <option value="NOT_A_TARGET">Not a target</option>
-              <option value="NEEDS_REVIEW">Needs more research</option>
-            </select>
-          </label>
-          <label>
-            Your reasoning
-            <textarea
-              rows={3}
-              value={reviewNotes}
-              onChange={(e) => onReviewNotesChange(e.target.value)}
-              minLength={15}
-              maxLength={6000}
-              required
-              placeholder="Explain the evidence you checked and why you agree or disagree…"
-            />
-          </label>
-          <button
-            className="button primary"
-            disabled={readOnly || busy || reviewNotes.trim().length < 15}
-            title={readOnly ? readOnlyTip : undefined}
-          >
-            <ClipboardCheck size={16} />
-            Save review
-          </button>
-        </form>
-      )}
+
     </div>
   );
 
@@ -602,7 +548,7 @@ export function CompanyQualification({
           <ArrowRight size={16} />
         </button>
       ))}
-      <h3>Human review record</h3>
+      <h3>Decision history</h3>
       {lead.reviews?.length ? (
         lead.reviews.map((item) => (
           <div className="human-review-history" key={item.id}>
@@ -653,4 +599,22 @@ export function CompanyQualification({
       }}
     />
   );
+}
+
+function RetrainingReview({run,base,disabled,onChanged}:{run:Run;base:string;disabled:boolean;onChanged:()=>void}){
+ const [error,setError]=useState('');
+ const [busy,setBusy]=useState(false);
+ return <form className="human-review-form" onSubmit={async e=>{
+ e.preventDefault();
+ const data=new FormData(e.currentTarget);
+ setBusy(true);setError('');
+ try{await api(base+'/review',{method:'POST',body:json({run_id:run.id,decision:data.get('decision'),notes:data.get('notes')})});onChanged()}
+ catch(err){setError((err as Error).message)}finally{setBusy(false)}
+ }}>
+ <h3>Review the changed result</h3>
+ <fieldset disabled={disabled||busy}>
+ {(['QUALIFIED','NOT_A_TARGET','NEEDS_REVIEW'] as const).map(value=><label key={value}><input type="radio" required name="decision" value={value}/> {label(value)}</label>)}
+ <label>Reason for this review<textarea name="notes" required minLength={15} maxLength={6000} placeholder="Explain the evidence in at least 15 characters."/></label>
+ {error&&<Alert>{error}</Alert>}<button className="button primary">Save review</button>
+ </fieldset></form>
 }

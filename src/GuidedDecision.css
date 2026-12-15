@@ -1,0 +1,159 @@
+.guide-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 16px;
+  align-items: start;
+  margin: 14px 0;
+}
+.guide-layout > section,
+.guided-queues {
+  background: white;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid #dce4e1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guide-layout > section + section {
+  border-top: 4px solid #0e7970;
+}
+.guide-title,
+.guide-summary,
+.guide-action strong,
+.guided-queues,
+.guide-chips {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.guide-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #086d66;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.guide-summary {
+  margin: 14px 0;
+  gap: 15px;
+}
+.guide-summary > strong {
+  font-size: 27px;
+  color: #086d66;
+}
+.guide-layout h3 {
+  margin: 0;
+  font-size: 20px;
+}
+.guide-layout p,
+.guide-layout dd,
+.guided-queues {
+  font-size: 14px;
+  color: #445d68;
+  line-height: 1.5;
+}
+.guide-layout small {
+  display: block;
+  color: #536a71;
+  font-size: 13px;
+}
+.guide-layout p {
+  margin: 7px 0;
+}
+.guide-action {
+  background: #edf6ff;
+  color: #184b77;
+  border: 1px solid #cee0ee;
+  border-radius: 10px;
+  margin: 14px 0;
+  padding: 12px;
+}
+.guide-layout dl {
+  margin: 0;
+}
+.guide-layout dl div {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  padding: 10px 0;
+  border-top: 1px solid #e5ebe9;
+}
+.guide-layout dd {
+  margin: 0;
+}
+.guide-layout dt {
+  font-weight: 600;
+  font-size: 14px;
+}
+.guide-layout fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 10px 0;
+}
+.guide-layout legend {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+.guide-layout label.guide-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 9px;
+  border: 1px solid #d4dfdb;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.guide-option:has(:checked) {
+  background: #effaf7;
+  box-shadow: 0 0 0 1px #086d66;
+}
+.guide-option input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  accent-color: #086d66;
+  margin: 0;
+  flex: none;
+}
+.guide-chips {
+  gap: 6px;
+}
+.guide-chips button {
+  border-radius: 18px;
+  border: 1px solid #cfdcd8;
+  background: #fff;
+  color: #25464a;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.guide-chips button[aria-pressed='true'],
+.guided-queues button[aria-pressed='true'] {
+  color: white;
+  background: #086d66;
+}
+.guide-layout textarea {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  resize: vertical;
+}
+.guide-layout .primary {
+  width: 100%;
+  justify-content: center;
+  margin-top: 10px;
+}
+.guided-queues {
+  margin: 10px 0;
+  padding: 12px;
+}
+.guided-queues details {
+  margin-left: auto;
+  max-width: 100%;
+}
+.guided-queues summary {
+  cursor: pointer;
+  color: #086d66;
+  font-weight: 600;
+}

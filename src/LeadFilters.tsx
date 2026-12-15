@@ -547,8 +547,8 @@ export function LeadCounts({
     },
     {
       key: 'NEEDS_REVIEW',
-      label: 'Needs review',
-      detail: 'Blocked: research or verification',
+      label: 'Needs research',
+      detail: 'AI could not verify',
       count: summary?.needs_review,
       icon: <CircleAlert size={16} />,
       attention: true,
@@ -563,8 +563,8 @@ export function LeadCounts({
     },
     {
       key: 'NOT_QUALIFIED',
-      label: 'Disqualified',
-      detail: 'Not a target',
+      label: 'Not a fit',
+      detail: 'AI recommendation',
       count: summary?.not_qualified,
       icon: <XCircle size={16} />,
     },

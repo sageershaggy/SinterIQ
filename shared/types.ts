@@ -405,6 +405,7 @@ export interface PreservedRecord {
 export const leadStatusFilters = [
   'ALL',
   'REVIEW_QUEUE',
+  'RESEARCH_QUEUE',
   'UNREVIEWED',
   'QUALIFIED',
   'CALL_READY',

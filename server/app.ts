@@ -104,7 +104,7 @@ import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm, leadCrm } from './crm';
 import { installHandoff, readHandoff } from './handoff';
-import { getQualifyThreshold, installCheckDecision } from './check-decision';
+import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
 import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
 import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -422,7 +422,9 @@ function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, vi
   const current = [project.active_version || 0, project.trained_revision || 0, project.revision];
   const stale =
     '(l.training_version IS NOT ? OR l.qualified_revision IS NOT l.revision OR ? IS NOT ?)';
-  if (input.status === 'REVIEW_QUEUE') {
+  if(input.status==='RESEARCH_QUEUE'){
+    where+=" AND ("+stageSql+") IN ('NEW','ASSIGNED') AND (SELECT r.decision FROM reviews r JOIN qualification_runs q ON q.id=r.run_id WHERE q.project_id=l.project_id AND q.lead_id=l.id ORDER BY r.id DESC LIMIT 1)='NEEDS_REVIEW'";
+  }else if (input.status === 'REVIEW_QUEUE') {
     // A lead someone disqualified by hand is off the queue: the decision it was waiting for
     // has been made, and nothing a later run says puts it back without someone asking.
     where +=
@@ -3530,6 +3532,10 @@ export function createApp(options: {
       let skipped = ids.length - rows.length;
       for (const row of rows) {
         const stage = currentStage(db, project.id, row.id);
+        // A disagreement must be reviewed individually with an explanation.
+        if(row.latest_run_id && runRecommendation(db,project.id,row.id,row.latest_run_id)!==(input.decision==='QUALIFIED'?'QUALIFIED':'NOT_A_TARGET')){
+          skipped++; continue;
+        }
         if (input.decision === 'QUALIFIED') {
           const stale = Boolean(
             row.latest_run_id &&

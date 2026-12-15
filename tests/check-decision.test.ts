@@ -493,11 +493,13 @@ test('4. score below threshold allows QUALIFIED ("Qualify anyway") and audit not
     const check = await f.bda.call('post', `/projects/${f.project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(check.status, 200, check.text);
     assert.equal(check.body.result.score, 40);
-
+    const path = `/projects/${f.project.id}/leads/${lead.id}/check-decision`;
+    const decision = {decision:'QUALIFIED', from_stage:'ASSIGNED',run_id:check.body.run_id};
+    assert.equal((await f.bda.call('post', path, decision)).status,400);
+    assert.equal((await f.bda.call('post', path, {...decision,reason_text:'  '})).status,400);
     const decided = await f.bda.call(
-      'post',
-      `/projects/${f.project.id}/leads/${lead.id}/check-decision`,
-      { decision: 'QUALIFIED', from_stage: 'ASSIGNED' },
+      'post', path,
+      { ...decision, reason_text:'Verified dealer application on the supplier page.' },
     );
     assert.equal(decided.status, 200, decided.text);
     assert.equal(decided.body.stage, 'QUALIFIED');
@@ -1249,4 +1251,43 @@ test('15. qualify_threshold=80 does not change the AI server decision: a run sco
   } finally {
     f.dispose();
   }
+});
+
+test('Guided research holds outreach, preserves the AI check, and leaves the queue after a decision', async () => {
+  const f = await createFixture();
+  try {
+    const lead = await f.addLead('Research Request Co', { assignTo: f.bda.id });
+    const root = '/projects/' + f.project.id;
+    const path = root + '/leads/' + lead.id;
+    const check = await f.bda.call('post', path + '/qualify', {});
+    assert.equal(check.status, 200, check.text);
+    const body = { from_stage:'ASSIGNED', run_id:check.body.run_id,decision:'NEEDS_REVIEW',reason_text:'Check the dealer application page.' };
+    const request = (extra:Record<string,unknown>) => f.bda.call('post',path+'/check-decision',{...body,...extra});
+    const queue = async () => {
+      const res = await f.bda.call('get', root + '/leads?status=RESEARCH_QUEUE');
+      assert.equal(res.status,200,res.text);
+      return res.body.leads.map((l:Lead)=>l.id);
+    };
+    assert.deepEqual(await queue(),[]);
+    assert.equal((await request({reason_text:' '})).status,400);
+    assert.equal((await request({run_id:body.run_id+1})).status,409);
+    assert.equal((await f.bda2.call('post',path+'/check-decision',body)).status,403);
+    assert.equal((await f.sales.call('post',path+'/check-decision',body)).status,403);
+    const saved=await request({});
+    assert.equal(saved.status,200,saved.text);
+    assert.equal(saved.body.stage,'ASSIGNED');
+    assert.equal(saved.body.score,check.body.result.score);
+    assert.equal(saved.body.contact_locked,true);
+    assert.deepEqual(await queue(),[lead.id]);
+    assert.equal((await f.bda.call('get',root+'/decision-insights')).status,403);
+    const final = await request({decision:'NOT_A_FIT',reason:'Wrong use case',reason_text:'Insurance claims only.'});
+    assert.equal(final.status,200,final.text);
+    assert.equal(final.body.stage,'NOT_A_FIT');
+    assert.deepEqual(await queue(),[]);
+    const stored=await f.admin('get',path);
+    assert.equal(stored.body.reviews[0].notes,'Wrong use case: Insurance claims only.');
+    assert.equal(stored.body.reviews[1].notes,body.reason_text);
+    const stats=await f.admin('get',root+'/decision-insights');
+    assert.deepEqual(stats.body,[{recommendation:check.body.result.decision,choice:'NOT_A_TARGET',total:1}]);
+  } finally { f.dispose(); }
 });

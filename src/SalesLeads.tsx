@@ -422,6 +422,15 @@ export default function SalesLeads({
         ))}
       </div>
 
+      <div className="inline-notice" role="status"><strong>Next step</strong>
+      <span>{({
+       new:'Read the handoff note and take ownership when you can follow up.',
+       schedule:'Confirm the time zone and book a call within working hours.',
+       call:'Review the handoff, then record the call result and next action.',
+       offer:'Review the proposed terms and record the outcome when confirmed.',
+       later:'Check the return date before scheduling another call.',
+       closed:'Review the deal value or loss reason in the company history.'
+      })[tab]}</span></div>
       <section className="sales-list-panel">
         {loading && !data ? (
           <div className="table-loading">

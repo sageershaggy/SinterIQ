@@ -147,8 +147,8 @@ export function FitScore({ lead }: { lead: Lead }) {
             {threshold > qualifiedFloor
               ? ` (${qualifiedFloor}–${threshold - 1} is Score to review)`
               : ''}
-            . Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a target; the bands
-            above are the outreach step. Needs review only when research or verification is blocked,
+            . Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a fit. The bands
+            above are the outreach step. The AI suggests research when research or verification is blocked,
             such as a website that cannot be read.
           </p>
         </div>

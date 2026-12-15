@@ -16,13 +16,21 @@ import {
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, LeadStatus, Project, Qualification, User } from '../shared/types';
 
+export function runRecommendation(db: DB, projectId: number, leadId: number, runId: number) {
+  const row = db
+    .prepare(
+      "SELECT json_extract(result_json,'$.decision') decision FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?",
+    )
+    .get(projectId, leadId, runId) as { decision: Qualification['decision'] } | undefined;
+  if (!row) throw new HttpError(409, 'Refresh this company before deciding.');
+  return row.decision;
+}
 const THRESHOLD_KEY = 'qualify_threshold';
 
 /** Reads the workspace qualifying score threshold (1..100, default 60 when absent). */
 export function getQualifyThreshold(db: DB): number {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(THRESHOLD_KEY) as
-    | { value: string }
-    | undefined;
+    { value: string } | undefined;
   if (!row) return defaultQualifyThreshold;
   const parsed = Number(row.value);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 100
@@ -38,7 +46,8 @@ const thresholdSchema = z
 
 const checkDecisionSchema = z
   .object({
-    decision: z.enum(['QUALIFIED', 'NOT_A_FIT']),
+    decision: z.enum(['QUALIFIED', 'NOT_A_FIT', 'NEEDS_REVIEW']),
+    run_id: z.number().int().positive().optional(),
     from_stage: z.enum(stages),
     reason: z.enum(notFitReasons).optional(),
     reason_text: text(300).optional(),
@@ -72,10 +81,10 @@ function isRunStale(
 ): boolean {
   return Boolean(
     lead.latest_run_id &&
-      (project.active_version === null ||
-        lead.training_version !== project.active_version ||
-        lead.qualified_revision !== lead.revision ||
-        project.revision !== project.trained_revision),
+    (project.active_version === null ||
+      lead.training_version !== project.active_version ||
+      lead.qualified_revision !== lead.revision ||
+      project.revision !== project.trained_revision),
   );
 }
 
@@ -193,7 +202,10 @@ export function installCheckDecision(
         if (req.user.role !== 'admin' && row.assigned_to !== req.user.id) return false;
         if (currentStage(db, project.id, row.id) !== 'ASSIGNED') return false;
         if (row.latest_run_id === null || isRunStale(freshProject, row)) return false;
-        return meetsThreshold(row.score, threshold);
+        return (
+          meetsThreshold(row.score, threshold) &&
+          runRecommendation(db, project.id, row.id, row.latest_run_id) === 'QUALIFIED'
+        );
       });
       if (!eligible.length) {
         throw new HttpError(
@@ -323,15 +335,50 @@ export function installCheckDecision(
         }
       }
 
-      // Rule 5: update status & reviewed=1 (no run, score, revision or review row), then stage.
+      const currentRun =
+        fresh.latest_run_id && !isRunStale(freshProject, fresh) ? fresh.latest_run_id : null;
+      if (input.run_id !== undefined && input.run_id !== currentRun)
+        throw new HttpError(409, 'The check has changed. Refresh before deciding.');
+      const choice = input.decision === 'NOT_A_FIT' ? 'NOT_A_TARGET' : input.decision;
+      const notes = input.reason_text?.trim() || '';
+      const override =
+        currentRun && runRecommendation(db, project.id, fresh.id, currentRun) !== choice;
+      if (input.decision === 'NEEDS_REVIEW') {
+        if (!currentRun || !['NEW', 'ASSIGNED'].includes(current))
+          throw new HttpError(409, 'Open a current check before requesting research.');
+        if (!notes) throw new HttpError(400, 'Describe what needs checking.');
+      }
+      if (override && !notes)
+        throw new HttpError(400, 'Explain why you disagree with the AI recommendation.');
+      const detail = [input.decision === 'NOT_A_FIT' ? input.reason : '', notes]
+        .filter(Boolean)
+        .join(': ');
+      if (currentRun && (input.run_id || detail)) {
+        db.prepare(
+          'INSERT INTO reviews (run_id,decision,notes,created_by,created_at) VALUES (?,?,?,?,?)',
+        ).run(currentRun, choice, detail, req.user.name, now());
+      }
+      if (input.decision === 'NEEDS_REVIEW') {
+        db.prepare(
+          "UPDATE leads SET status='NEEDS_REVIEW',reviewed=1,updated_at=? WHERE id=? AND project_id=?",
+        ).run(now(), fresh.id, project.id);
+        audit(db, project.id, req.user.name, 'lead.reviewed', fresh.name + ' needs research');
+        if (fresh.assigned_to && fresh.assigned_to !== req.user.id)
+          notifyLead(
+            db,
+            project.id,
+            fresh.id,
+            'qualification',
+            fresh.name + ' needs research.',
+            fresh.assigned_to,
+          );
+        return;
+      }
       const stamp = now();
       const nextStatus: LeadStatus = input.decision === 'QUALIFIED' ? 'QUALIFIED' : 'DISQUALIFIED';
-      db.prepare('UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?').run(
-        nextStatus,
-        stamp,
-        fresh.id,
-        project.id,
-      );
+      db.prepare(
+        'UPDATE leads SET status=?,reviewed=1,updated_at=? WHERE id=? AND project_id=?',
+      ).run(nextStatus, stamp, fresh.id, project.id);
 
       if (input.decision === 'QUALIFIED') {
         markQualified(db, { projectId: project.id, leadId: fresh.id, user: req.user });
@@ -353,8 +400,7 @@ export function installCheckDecision(
             ')',
         );
       } else {
-        const eventReason =
-          input.reason === 'Other' ? 'Other: ' + (input.reason_text ?? '') : input.reason!;
+        const eventReason = detail;
         markNotAFit(db, {
           projectId: project.id,
           leadId: fresh.id,
@@ -400,6 +446,18 @@ export function installCheckDecision(
     res.json(getLead(db, project, leadId));
   });
 
+  app.get('/api/projects/:projectId/decision-insights', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rows = db
+      .prepare(
+        `SELECT json_extract(q.result_json,'$.decision') AS recommendation,r.decision AS choice,count(*) AS total
+    FROM qualification_runs q JOIN reviews r ON r.run_id=q.id
+    WHERE q.project_id=? AND r.id=(SELECT MAX(last.id) FROM reviews last WHERE last.run_id=q.id)
+    GROUP BY recommendation,r.decision`,
+      )
+      .all(project.id);
+    res.json(rows);
+  });
   app.get('/api/projects/:projectId/not-a-fit', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (req.user.role !== 'admin') {
@@ -458,7 +516,9 @@ export function installCheckDecision(
       let restoredStatus: LeadStatus = 'UNREVIEWED';
       if (fresh.latest_run_id !== null) {
         const runRow = db
-          .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND lead_id=? AND project_id=?')
+          .prepare(
+            'SELECT result_json FROM qualification_runs WHERE id=? AND lead_id=? AND project_id=?',
+          )
           .get(fresh.latest_run_id, fresh.id, project.id) as { result_json: string } | undefined;
         if (runRow) {
           try {
@@ -477,12 +537,9 @@ export function installCheckDecision(
       }
 
       const nextStage: Stage = fresh.assigned_to !== null ? 'ASSIGNED' : 'NEW';
-      db.prepare('UPDATE leads SET status=?,reviewed=0,updated_at=? WHERE id=? AND project_id=?').run(
-        restoredStatus,
-        now(),
-        fresh.id,
-        project.id,
-      );
+      db.prepare(
+        'UPDATE leads SET status=?,reviewed=0,updated_at=? WHERE id=? AND project_id=?',
+      ).run(restoredStatus, now(), fresh.id, project.id);
       moveStage(db, {
         projectId: project.id,
         leadId: fresh.id,

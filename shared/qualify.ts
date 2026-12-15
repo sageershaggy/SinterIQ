@@ -1,6 +1,7 @@
 export const defaultQualifyThreshold = 60;
 
 export const notFitReasons = [
+  'Wrong use case',
   'No clear problem',
   'Too small',
   'Wrong country',

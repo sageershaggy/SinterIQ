@@ -154,6 +154,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES qualification_runs(id),
       decision TEXT NOT NULL, notes TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS reviews_run_history ON reviews(run_id,id DESC);
     CREATE TABLE IF NOT EXISTS audit_events (
       id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id), actor TEXT NOT NULL,
       action TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL

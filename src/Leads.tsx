@@ -24,7 +24,6 @@ import { nextStepBands } from '../shared/types';
 import type {
   Project,
   Lead,
-  Decision,
   Run,
   User,
   ResearchOutcome,
@@ -58,6 +57,7 @@ import './CompanyDna.css';
 import './CompanyProfile.css';
 import { LeadHeader, fitBandsText } from './LeadInsight';
 import { leadLink, type LeadSection, type LeadTab } from './navigation';
+import { DecisionInsights } from './GuidedDecision';
 import { LeadStatus } from './LeadStatus';
 import { BrandChip } from './BrandPanel';
 import { LaneChannelChips } from './LaneChannelChips';
@@ -164,7 +164,7 @@ export default function Leads({
   // Everything else the old status dropdown offered is a facet in the filter bar now.
   const [search, setSearch] = useState(''),
     [query, setQuery] = useState(''),
-    [status, setStatus] = useState<'ALL' | 'REVIEW_QUEUE'>(queue ? 'REVIEW_QUEUE' : 'ALL');
+    [status, setStatus] = useState<'ALL' | 'REVIEW_QUEUE' | 'RESEARCH_QUEUE'>(queue ? 'REVIEW_QUEUE' : 'ALL');
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
@@ -406,18 +406,18 @@ export default function Leads({
     setMoving(decision);
     setError('');
     try {
-      const { moved } = await api<{ moved: number; skipped: number }>(base + '/leads/decision', {
+      const { moved, skipped } = await api<{ moved: number; skipped: number }>(base + '/leads/decision', {
         method: 'POST',
         body: json({ ids, decision }),
       });
       if (!mounted.current) return;
       setSelected([]);
       reload();
-      const said = decision === 'QUALIFIED' ? 'Qualified' : 'Disqualified';
+      const said = decision === 'QUALIFIED' ? 'Qualified' : 'Not a fit';
       notify(
         moved
-          ? moved + ' lead' + (moved === 1 ? '' : 's') + ' moved to ' + said + '.'
-          : 'Nothing to move: every selected lead was skipped or is already ' + said + '.',
+          ? moved + ' lead' + (moved === 1 ? '' : 's') + ' moved to ' + said + (skipped ? '. Skipped '+skipped+' — review mismatches individually.' : '.')
+          : 'No changes. Open a company to explain an override or check eligibility.',
       );
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
@@ -526,7 +526,7 @@ export default function Leads({
           tally.UNSURE +
           ' unsure, ' +
           tally.LIKELY_NOT +
-          ' likely not a target. Filter by "Fast decision" to work through them.',
+          ' likely not a fit. Filter by "Fast decision" to work through them.',
       );
       if (failures.length) setError(failures.slice(0, 5).join(' · '));
     } catch (e) {
@@ -742,6 +742,9 @@ export default function Leads({
             }}
           />
         )}
+        {!isSales&&<div className="guided-queues"><button className="button secondary" aria-pressed={status==='RESEARCH_QUEUE'} onClick={()=>{setStatus(status==='RESEARCH_QUEUE'?defaultStatus:'RESEARCH_QUEUE');setPage(1);setSelected([])}}>{status==='RESEARCH_QUEUE'?'Exit research queue':'Needs research'}</button>
+        <span>Companies your team flagged for follow-up research</span>
+        {user.role==='admin'&&<DecisionInsights key={project.id} projectId={project.id} refresh={refresh}/>}</div>}
         <LeadCounts
           summary={summary}
           active={countView(facets, !query && status === 'ALL')}
@@ -906,7 +909,7 @@ export default function Leads({
               view={queue ? status : undefined}
               views={queue ? queueViews : undefined}
               onApply={(next, view) => {
-                if (view === 'ALL' || view === 'REVIEW_QUEUE') setStatus(view);
+                if (view === 'ALL' || view === 'REVIEW_QUEUE' || view==='RESEARCH_QUEUE') setStatus(view);
                 changeFacets(next);
               }}
               onClose={() => setFiltersOpen(false)}
@@ -1136,7 +1139,7 @@ export default function Leads({
                 title={
                   readOnly
                     ? readOnlyTip
-                    : "Mark the selected leads Disqualified: your own rejection, not the AI's."
+                    : "Mark selected companies as not a fit. Review AI disagreements individually."
                 }
                 onClick={() => void move('DISQUALIFIED')}
               >
@@ -1145,7 +1148,7 @@ export default function Leads({
                 ) : (
                   <>
                     <CircleSlash size={15} />
-                    Move to Disqualified
+                    Mark as not a fit
                   </>
                 )}
               </button>
@@ -1767,9 +1770,7 @@ function LeadDetail({
     [busy, setBusy] = useState(false),
     [editing, setEditing] = useState(false),
     [refresh, setRefresh] = useState(0);
-  const [runId, setRunId] = useState<number | null>(null),
-    [decision, setDecision] = useState<Decision>('NEEDS_REVIEW'),
-    [reviewNotes, setReviewNotes] = useState('');
+  const [runId, setRunId] = useState<number | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
@@ -1796,15 +1797,7 @@ function LeadDetail({
         if (!cancelled) {
           setLead(data);
           setRunId(data.runs?.[0]?.id || null);
-          // The recorded review argues against an analysis, so it offers the three decisions an
-          // analysis can reach. A lead disqualified by hand starts from the nearest of them.
-          setDecision(
-            data.status === 'UNREVIEWED'
-              ? 'NEEDS_REVIEW'
-              : data.status === 'DISQUALIFIED'
-                ? 'NOT_A_TARGET'
-                : data.status,
-          );
+
         }
       })
       .catch((e) => {
@@ -1873,8 +1866,7 @@ function LeadDetail({
         void qualifyLead();
         return;
       case 'qualify_or_not':
-        setTab('profile');
-        setScrollTarget('check');
+        setTab('qualification','reasoning');
         return;
       case 'choose_brand':
         setTab('profile');
@@ -2009,29 +2001,6 @@ function LeadDetail({
       );
     } catch (e) {
       setError((e as Error).message);
-    }
-  }
-  async function review(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await api(base + '/review', {
-        method: 'POST',
-        body: json({
-          run_id: lead!.latest_run_id,
-          decision,
-          notes: reviewNotes,
-        }),
-      });
-      setRefresh((n) => n + 1);
-      setReviewNotes('');
-      onChange();
-      notify('Human review recorded.');
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
     }
   }
   if (editing && lead)
@@ -2300,13 +2269,7 @@ function LeadDetail({
                     section={section}
                     run={run}
                     runId={runId}
-                    decision={decision}
-                    reviewNotes={reviewNotes}
-                    busy={busy}
                     onSelectRun={setRunId}
-                    onDecisionChange={setDecision}
-                    onReviewNotesChange={setReviewNotes}
-                    onReviewSubmit={review}
                     onEraseContact={() => void eraseContact()}
                     onQualify={() => (ready ? void qualifyLead() : onTraining())}
                     onTraining={onTraining}
@@ -2391,6 +2354,7 @@ function LeadDetail({
 /** The Review queue's "Show" choice in the filter bar; the first is the page's default. */
 const queueViews = [
   { value: 'REVIEW_QUEUE', label: 'Review queue' },
+  {value:'RESEARCH_QUEUE',label:'Needs research'},
   { value: 'ALL', label: 'All leads' },
 ];
 
@@ -2402,9 +2366,9 @@ const queueViews = [
  */
 const exportLists = [
   { value: 'QUALIFIED', label: 'Qualified', hint: 'Qualified on the current training' },
-  { value: 'DISQUALIFIED', label: 'Disqualified', hint: 'Rejected by hand by your team' },
+  { value: 'DISQUALIFIED', label: 'Not a fit', hint: 'Rejected by hand by your team' },
   { value: 'NEEDS_REVIEW', label: 'Needs review', hint: 'Waiting for a person to decide' },
-  { value: 'NOT_A_TARGET', label: 'Not a target', hint: 'The analysis ruled these out' },
+  { value: 'NOT_A_TARGET', label: 'AI suggests not a fit', hint: 'The analysis ruled these out' },
 ] as const;
 
 /**
@@ -2422,7 +2386,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
   return [
     {
       options: [
-        { value: 'ALL', label: 'All leads' },
+        { value: 'ALL', label: 'All leads' },{value:'RESEARCH_QUEUE',label:'Needs research'},
         ...(queue
           ? [{ value: 'REVIEW_QUEUE' as FilterValue, label: 'All awaiting research' }]
           : []),
@@ -2433,9 +2397,9 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
       options: [
         { value: 'QUALIFIED', label: 'Qualified' },
         { value: 'NEEDS_REVIEW', label: 'Needs review' },
-        { value: 'NOT_A_TARGET', label: 'Not a target' },
+        { value: 'NOT_A_TARGET', label: 'AI suggests not a fit' },
         // A person's own rejection, which no analysis produces.
-        { value: 'DISQUALIFIED', label: 'Disqualified' },
+        { value: 'DISQUALIFIED', label: 'Not a fit' },
         { value: 'UNREVIEWED', label: 'Unreviewed' },
       ],
     },

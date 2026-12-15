@@ -56,10 +56,14 @@ export const date = (value: string) =>
     year: 'numeric',
   });
 export const label = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/_/g, ' ')
-    .replace(/^./, (c) => c.toUpperCase());
+  value === 'NOT_A_TARGET'
+    ? 'Not a fit'
+    : value === 'NEEDS_REVIEW'
+      ? 'Needs research'
+      : value
+          .toLowerCase()
+          .replace(/_/g, ' ')
+          .replace(/^./, (c) => c.toUpperCase());
 export const safeHref = (value: string) => {
   try {
     const u = new URL(value);
