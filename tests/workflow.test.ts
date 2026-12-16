@@ -1444,6 +1444,37 @@ test('a cited research value is written, and applying it makes the previous qual
     f.dispose();
   }
 });
+test('country gets one evidence retry and only a real address quote is saved', async () => {
+  const address = 'Our registered office is in Rotterdam, Netherlands.';
+  const wrong = 'It has worked from Rotterdam since 1962.';
+  let calls = 0;
+  const f = fixture(
+    researchModel(() => ({
+      fields: [
+        { field: 'country', value: 'Netherlands', evidence: ++calls === 4 ? address : wrong },
+      ],
+    })),
+    undefined,
+    pageSet({ 'https://example.org': pumpSite, [pumpHome]: pumpSite + ' ' + address }),
+  );
+  try {
+    await f.setup();
+    const { base } = await reviewedPumpLead(f);
+    calls = 0;
+    const first = await f.post(base + '/research', {});
+    assert.equal(calls, 2);
+    assert.equal(first.body.refused.length, 1);
+    assert.deepEqual(first.body.applied, []);
+    const second = await f.post(base + '/research', {});
+    assert.equal(calls, 4);
+    assert.deepEqual(second.body.refused, []);
+    assert.equal(second.body.proposals[0].evidence, address);
+    assert.equal(second.body.applied.length, 1);
+    assert.equal(citationSupports('country', 'Oman', 'Our headquarters are in Romania.'), false);
+  } finally {
+    f.dispose();
+  }
+});
 test('an uncited research value is refused and the lead does not move at all', async () => {
   const f = fixture(
     researchModel(() => ({
