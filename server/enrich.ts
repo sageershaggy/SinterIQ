@@ -336,6 +336,15 @@ function identifyingWords(name: string) {
  * appear in the quote instead of the whole phrase.
  */
 export function citationSupports(field: ResearchableField, value: string, quote: string) {
+  if (field === 'country') {
+    const words = (text: string) =>
+      text
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+    const country = words(value);
+    return !!country && (' ' + words(quote) + ' ').includes(' ' + country + ' ');
+  }
   if (field === 'name')
     return pageNamesPhrase(flatten(value), quote) && !personalDetail.test(quote);
   if (literalFields.has(field)) {
@@ -586,6 +595,8 @@ const extractSystem = [
   'Answer a requested field ONLY if a page itself supports it: quote the supporting sentence verbatim in "evidence"',
   'and give that page\'s address in "page_url". Quote the page exactly; do not paraphrase, translate or tidy it.',
   'For a requested name, give the official name of the company that operates the website.',
+  'For country, quote the company headquarters or registered address including the country exactly as printed.',
+  'Never infer it from a city, phone code, customer location or market served.',
   'If no page supports a field, omit that field and add a short note saying what was missing.',
   'Never guess, never infer a fact from the domain name, and never use knowledge from outside these pages.',
   'Personal contact details may be returned only where a page itself publishes them for business contact.',
@@ -1114,59 +1125,105 @@ export async function researchMissing(options: {
     );
     if (!extracted.success) outcome.notes.push('The extraction result could not be read.');
     else {
-      for (const candidate of extracted.data.fields) {
-        const field = candidate.field as ResearchableField;
-        if (!wanted.includes(field)) continue;
-        if (outcome.proposals.some((proposal) => proposal.field === field)) continue;
-        const value = candidate.value.replace(/\s+/g, ' ').trim();
-        if (!value) continue;
-        if (value.length > limits[field]) {
-          outcome.refused.push({
+      const checkFields = (fields: typeof extracted.data.fields) => {
+        for (const candidate of fields) {
+          const field = candidate.field as ResearchableField;
+          if (!wanted.includes(field)) continue;
+          if (outcome.proposals.some((proposal) => proposal.field === field)) continue;
+          const value = candidate.value.replace(/\s+/g, ' ').trim();
+          if (!value) continue;
+          if (value.length > limits[field]) {
+            outcome.refused.push({
+              field,
+              value,
+              reason: 'The value was longer than the field allows.',
+            });
+            continue;
+          }
+          const shape = shapes[field];
+          if (shape && !shape.test(value)) {
+            outcome.refused.push({
+              field,
+              value,
+              reason: 'The value is not shaped like a ' + field.replace('_', ' ') + '.',
+            });
+            continue;
+          }
+          // Two checks, not one: the sentence has to be on a page, and the value has to be in
+          // the sentence. Either alone is satisfied for free by a model holding the page text.
+          const evidence = candidate.evidence.slice(0, 400);
+          const source = pageWith(candidate.evidence, candidate.page_url);
+          if (!source) {
+            outcome.refused.push({
+              field,
+              value,
+              reason: 'No supporting sentence from the page was provided, so it was not recorded.',
+            });
+            continue;
+          }
+          if (
+            !citationSupports(field, value, evidence) ||
+            (field === 'name' && !pageNamesPhrase(namePhrase(lead.name), value))
+          ) {
+            outcome.refused.push({
+              field,
+              value,
+              reason:
+                'The quoted sentence does not contain this value, so it was not recorded. ' +
+                'Only a detail the page itself states is saved.',
+            });
+            continue;
+          }
+          outcome.proposals.push({
             field,
             value,
-            reason: 'The value was longer than the field allows.',
+            evidence,
+            source_url: source.url,
           });
-          continue;
         }
-        const shape = shapes[field];
-        if (shape && !shape.test(value)) {
-          outcome.refused.push({
-            field,
-            value,
-            reason: 'The value is not shaped like a ' + field.replace('_', ' ') + '.',
-          });
-          continue;
+      };
+      checkFields(extracted.data.fields);
+      const country = outcome.refused.find((item) => item.field === 'country');
+      const hasCountry = () => outcome.proposals.some((item) => item.field === 'country');
+      if (country && !hasCountry() && country.value.length <= limits.country) {
+        // Retry only once, using existing pages. Preserve the rest of the pass on provider errors.
+        const matches = pages.filter((item) =>
+          citationSupports('country', country.value, item.content),
+        );
+        if (matches.length) {
+          try {
+            const retry = extractionSchema.safeParse(
+              clipLists(
+                await generate(config, extractSystem, {
+                  company: lead.name,
+                  requested_fields: ['country'],
+                  find_contacts: false,
+                  correction:
+                    'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
+                  pages: matches.map(({ url, content }) => ({ url, text: content.slice(0, 6000) })),
+                }),
+              ),
+            );
+            if (retry.success) {
+              checkFields(
+                retry.data.fields.filter(
+                  (item) =>
+                    item.field === 'country' &&
+                    item.value.toLowerCase() === country.value.toLowerCase(),
+                ),
+              );
+            }
+          } catch {
+            outcome.notes.push('The country evidence retry could not be completed.');
+          }
         }
-        // Two checks, not one: the sentence has to be on a page, and the value has to be in
-        // the sentence. Either alone is satisfied for free by a model holding the page text.
-        const source = pageWith(candidate.evidence, candidate.page_url);
-        if (!source) {
-          outcome.refused.push({
-            field,
-            value,
-            reason: 'No supporting sentence from the page was provided, so it was not recorded.',
-          });
-          continue;
-        }
-        if (
-          !citationSupports(field, value, candidate.evidence) ||
-          (field === 'name' && !pageNamesPhrase(namePhrase(lead.name), value))
-        ) {
-          outcome.refused.push({
-            field,
-            value,
-            reason:
-              'The quoted sentence does not contain this value, so it was not recorded. ' +
-              'Only a detail the page itself states is saved.',
-          });
-          continue;
-        }
-        outcome.proposals.push({
-          field,
-          value,
-          evidence: candidate.evidence.slice(0, 400),
-          source_url: source.url,
-        });
+        outcome.refused = outcome.refused.filter(
+          (item) => item.field !== 'country' || (!hasCountry() && item === country),
+        );
+        if (!hasCountry())
+          outcome.notes.push(
+            'Country left unchanged. Verify the company address and enter the country manually on the lead form.',
+          );
       }
 
       // People. Each one is kept only with a sentence from one of these pages that names them;
