@@ -1,6 +1,6 @@
 # What Salesforce has that IMT does not (December 2026)
 
-**Status:** research done, phases proposed, waiting for the user to choose.
+**Status:** approved on 18 Dec 2026; being built under the [Salesforce-parity programme](../../plans/imt-v2/salesforce-parity/README.md).
 
 Seven parts of Salesforce Sales Cloud, Marketing Cloud, Einstein and Agentforce were researched on 18 Dec 2026
 with live web search, mostly on help.salesforce.com. Each part was also checked against the IMT code (Yes / Partly / No, with the file).
