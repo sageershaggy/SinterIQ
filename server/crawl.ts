@@ -290,7 +290,6 @@ export function loadFreshStoredPages(
     if (kept) subPlan[subPlan.length - 1] = kept;
   }
   const chosen = [...homes.slice(0, 1), ...subPlan];
-  if (!chosen.length) chosen.push(categorized[0]);
 
   const pages: CrawledPage[] = [];
   const maxPages = Math.max(1, 1 + limit);
@@ -371,7 +370,7 @@ export interface CrawledPage {
   attemptedUrls?: string[];
 }
 export interface SiteReading {
-  /** The home page first, then the pages read in plan order. Empty when the home page failed. */
+  /** Home first when available. Fresh subpages survive a failed home refresh. */
   pages: CrawledPage[];
   /** Addresses that could not be read. */
   failures: string[];
@@ -412,10 +411,8 @@ export async function readSite(
       options.reuseStored.limit ?? options.limit ?? crawlLimit,
       options.ensure ?? [],
     );
-    if (stored.length) {
-      reading.pages.push(...stored);
-      return reading;
-    }
+    reading.pages.push(...stored);
+    if (stored[0]?.category === 'home') return reading;
   }
   let home: WebsitePage;
   if (typeof start === 'string') {
@@ -427,10 +424,12 @@ export async function readSite(
       home = await fetchPage(start);
     } catch {
       reading.failures.push(start);
+      if (reading.pages.length) reading.pages[0].failedUrls = reading.failures;
       return reading;
     }
   } else home = start;
-  reading.pages.push({ page: home, category: 'home' });
+  const storedUrls = reading.pages[0]?.storedUrls;
+  reading.pages.unshift({ page: home, category: 'home', storedUrls });
   const site = hostOf(home.url);
   if (options.isAllowed) {
     for (const url of [...(home.links || []), ...(home.contact_links || [])]) {
@@ -439,7 +438,12 @@ export async function readSite(
       }
     }
   }
-  const plan = crawlPlan(home, options);
+  const stored = new Set(storedUrls?.map(pageKey));
+  const plan = crawlPlan(home, {
+    ...options,
+    limit: Math.max(0, (options.limit ?? crawlLimit) - stored.size),
+    isAllowed: url => !stored.has(pageKey(url)) && (options.isAllowed?.(url) ?? true),
+  });
   reading.pages[0].attemptedUrls = plan.map(item => item.url);
   reading.pages[0].failedUrls = reading.failures;
   const results: Array<CrawledPage | null> = plan.map(() => null);
@@ -497,7 +501,7 @@ export function readablePath(url: URL) {
 export async function followRules(
   pages: CrawledPage[],
   terms: RuleTerms,
-  fetchPage: (url: string) => Promise<WebsitePage>,
+  fetchPage: (url: string, allowRedirect: (target: URL) => boolean) => Promise<WebsitePage>,
   options: { loads: number; deadline: number; failures?: string[] },
 ): Promise<{ pages: CrawledPage[]; unread: UnreadLink[] }> {
   const added: CrawledPage[] = [];
@@ -530,10 +534,8 @@ export async function followRules(
     }
   }
   let remaining = Math.min(4, options.loads);
-  const available = ({ url }: SiteLink) => {
-    const key = pageKey(url);
-    return !seen.has(key) && !stored.has(key) && !reasons.has(key);
-  };
+  const availableKey = (key: string) => !seen.has(key) && !stored.has(key) && !reasons.has(key);
+  const available = ({ url }: SiteLink) => availableKey(pageKey(url));
   const ranked = () => rankLinks([...links.values()], terms);
   async function visit(plan: SiteLink[]) {
     for (const link of plan) {
@@ -541,11 +543,23 @@ export async function followRules(
       if (remaining <= 0 || ms <= 0) break;
       if (!available(link)) continue;
       remaining--;
-      const key = pageKey(link.url);
+      const hops = new Set([pageKey(link.url)]);
+      const requested = new Set<string>();
+      // A link that leads to a page we already have is covered, not unread.
+      let covered = false;
+      const alreadyRead = (key: string) => seen.has(key) || stored.has(key);
+      const allowRedirect = (target: URL) => {
+        const next = pageKey(target.href);
+        covered ||= alreadyRead(next);
+        if (!availableKey(next) || requested.has(target.href)) return false;
+        requested.add(target.href);
+        hops.add(next);
+        return true;
+      };
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const page = await Promise.race([
-          fetchPage(link.url),
+          fetchPage(link.url, allowRedirect),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               remaining = 0;
@@ -553,13 +567,16 @@ export async function followRules(
             }, ms);
           }),
         ]);
-        if (hostOf(page.url) !== site || !readablePath(checkedUrl(page.url))) throw new Error('Outside crawl');
-        seen.add(key);
+        covered ||= alreadyRead(pageKey(page.url));
+        if (hostOf(page.url) !== site || !readablePath(checkedUrl(page.url)) || !availableKey(pageKey(page.url)))
+          throw new Error('Outside crawl');
+        for (const hop of hops) seen.add(hop);
         seen.add(pageKey(page.url));
         if (![...pages, ...added].some(p => p.page.content === page.content))
           added.push({ page, category: categorize(page.url) });
       } catch (error) {
-        reasons.set(key, error instanceof RobotsRefusal ? 'robots' : 'failed');
+        if (covered) for (const hop of hops) seen.add(hop);
+        else for (const hop of hops) reasons.set(hop, error instanceof RobotsRefusal ? 'robots' : 'failed');
       } finally {
         clearTimeout(timer);
       }

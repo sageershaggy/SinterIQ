@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { assertProviderBase } from '../ai-settings';
-import { publicRequest } from '../network';
+import { publicRequest, UnsentTimeout } from '../network';
 import { HttpError } from '../validation';
 import type { ChatMessage, ToolCall, ToolSpec } from './types';
 
@@ -159,6 +159,7 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
         (error as NodeJS.ErrnoException)?.code === 'ETIMEDOUT';
       // Unless the request certainly never left, the provider may have done and charged the work.
       const neverSent =
+        error instanceof UnsentTimeout ||
         (error instanceof HttpError && error.status === 400) ||
         ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'].includes(
           (error as NodeJS.ErrnoException)?.code ?? '',

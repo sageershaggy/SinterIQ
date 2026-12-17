@@ -188,7 +188,7 @@ import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
 import {
   addDnaCaptures, discoverCompanyPages, dnaEvidenceVersion, getDnaLimits,
-  pruneSupersededDnaSources, type RobotsRequestFn,
+  pruneSupersededDnaSources, safeUnreadLinks, type RobotsRequestFn,
 } from './dna-sources';
 import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
@@ -2613,7 +2613,7 @@ export function createApp(options: {
           });
       const read = reading ? pagesRead(reading) : [];
       if (project.weak_site_opportunity) {
-        const home = reading?.pages[0]?.page ?? null;
+        const home = reading?.pages.find(item => item.category === 'home')?.page ?? null;
         const findings = home
           ? siteHealth(home).findings.map(({ text }) => text)
           : oversizedHome
@@ -2660,21 +2660,18 @@ export function createApp(options: {
         });
       const findings = found.evidence ? { ...found.evidence, id: 'E' + (evidence.length + 1) } : null;
       if (findings) evidence.push(findings);
+      const truncated = new Set(reading?.pages.filter(item => item.page.truncated).map(item => item.page.content));
       await addDnaCaptures(db, project.id, lead, evidence, read, {
         fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
       }, [
         ...(reading?.pages[0]?.storedUrls ?? []),
         ...(reading?.pages[0]?.attemptedUrls ?? []),
         ...unread.map(link => link.url),
-      ]);
+      ], truncated);
       // Only the evidence copies are shortened. Snapshot and health inputs keep their original text.
       const website = evidence.filter(item => item.kind === 'website' && item !== findings);
-      budgetWebsiteText(
-        website, terms,
-        new Set(reading?.pages.filter(item => item.page.truncated).map(item => item.page.content)),
-        64_000 - (findings?.content.length ?? 0),
-      );
-      unread = unread.filter(link => !website.some(item => item.url === link.url)).slice(0, 10);
+      budgetWebsiteText(website, terms, truncated, 64_000 - (findings?.content.length ?? 0));
+      unread = safeUnreadLinks(unread.filter(link => !website.some(item => item.url === link.url))).slice(0, 10);
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
