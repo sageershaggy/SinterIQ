@@ -18,6 +18,7 @@ import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
+import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
@@ -594,7 +595,7 @@ export function createApp(options: {
     secrets,
     getProject,
     getLead,
-    assertAssignee,
+    assertAssignee: (project, accountId) => assertAssignee(db, project, accountId),
     origin,
     clock: options.clock,
   });
@@ -1696,7 +1697,7 @@ export function createApp(options: {
         if (req.user.role !== 'admin' && assignTo !== req.user.id) {
           throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
         }
-        assertAssignee(project, assignTo);
+        assertAssignee(db, project, assignTo);
       }
       // Typed by a person, so research never replaces these values on its own.
       const outcome = db.transaction(() => {
@@ -1761,24 +1762,6 @@ export function createApp(options: {
       throw error;
     }
   });
-  /** Verifies an active account exists and can already reach the project (never widens access). */
-  function assertAssignee(project: Project, accountId: number) {
-    const account = db
-      .prepare('SELECT id,name,role,active,removed_at FROM accounts WHERE id=?')
-      .get(accountId) as
-      | { id: number; name: string; role: User['role']; active: number; removed_at: string | null }
-      | undefined;
-    if (!account || !account.active || account.removed_at)
-      throw new HttpError(404, 'That team member was not found.');
-    if (account.role === 'sales')
-      throw new HttpError(400, 'Sales people take companies from Sales leads, not by assignment.');
-    if (!canReach(db, { ...account, username: '' } as User, project.id))
-      throw new HttpError(
-        400,
-        account.name + ' is not assigned to this project. Grant project access first.',
-      );
-    return account;
-  }
   function resolveImportAssign(
     project: Project,
     user: User,
@@ -1794,7 +1777,7 @@ export function createApp(options: {
     if (assignMode === 'even' && target !== null) {
       throw new HttpError(400, 'Choose either one person or share evenly, not both.');
     }
-    if (target !== null) assertAssignee(project, target);
+    if (target !== null) assertAssignee(db, project, target);
     return {
       assignTo: target,
       assignMode: assignMode ?? null,
@@ -3069,82 +3052,12 @@ export function createApp(options: {
         .all(project.id),
     );
   });
-  /**
-   * Assignment hands a lead to one person in the project. Only accounts that can already
-   * reach the project may be assigned, so assignment never widens access.
-   */
-  function applyAssignment(
-    project: Project,
-    ids: number[],
-    accountId: number | null,
-    user: User,
-    opts?: { skipAudit?: boolean; requireAll?: boolean },
-  ) {
-    if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
-    if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
-      throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    const targetAccount = accountId !== null ? assertAssignee(project, accountId) : null;
-    const found = db
-      .prepare(
-        'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
-          ids.map(() => '?').join(',') +
-          ')',
-      )
-      .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
-    if (opts?.requireAll && found.length !== ids.length)
-      throw new HttpError(409, 'A company changed during assignment. Try again.');
-    if (found.length > 0 && user.role !== 'admin') {
-      const taking = accountId === user.id && found.every((l) => l.assigned_to === null);
-      const releasing = accountId === null && found.every((l) => l.assigned_to === user.id);
-      if (!taking && !releasing)
-        throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    }
-    const update = db.prepare(
-      'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
-    );
-    for (const lead of found) {
-      const info = update.run(
-        accountId,
-        accountId === null ? null : now(),
-        now(),
-        lead.id,
-        project.id,
-      );
-      if (info.changes !== 1)
-        throw new HttpError(409, 'A company changed during assignment. Try again.');
-      if (accountId !== null) {
-        advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
-      }
-    }
-    if (accountId !== null && found.length > 0 && accountId !== user.id) {
-      if (found.length === 1)
-        notifyLead(
-          db,
-          project.id,
-          found[0].id,
-          'assignment',
-          found[0].name + ' was assigned to you for calling.',
-          accountId,
-        );
-      else notifyLeadAssignment(db, project, found[0].id, found.length, accountId, user.name);
-    }
-    if (!opts?.skipAudit) {
-      audit(
-        db,
-        project.id,
-        user.name,
-        accountId === null ? 'leads.unassigned' : 'leads.assigned',
-        found.length + ' lead(s)' + (accountId === null ? ' returned to the pool.' : ' assigned.'),
-      );
-    }
-    return { count: found.length, name: targetAccount?.name ?? null };
-  }
   function assign(project: Project, ids: number[], accountId: number | null, user: User) {
     if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
     if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
       throw new HttpError(403, 'Only an administrator can reassign a lead someone else owns.');
-    if (accountId !== null) assertAssignee(project, accountId);
-    return db.transaction(() => applyAssignment(project, ids, accountId, user))();
+    if (accountId !== null) assertAssignee(db, project, accountId);
+    return db.transaction(() => applyAssignment(db, project, ids, accountId, user))();
   }
   function assignEvenly(project: Project, ids: number[], user: User) {
     if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
@@ -3163,32 +3076,7 @@ export function createApp(options: {
         project.id,
         foundRows.map((row) => row.id),
       );
-      const groups = new Map<number, number[]>();
-      for (const step of plan) {
-        const list = groups.get(step.accountId);
-        if (list) list.push(step.leadId);
-        else groups.set(step.accountId, [step.leadId]);
-      }
-      const byPerson: Array<{ account_id: number; name: string; count: number }> = [];
-      for (const [accountId, groupIds] of groups) {
-        const { count, name } = applyAssignment(project, groupIds, accountId, user, {
-          skipAudit: true,
-          requireAll: true,
-        });
-        byPerson.push({ account_id: accountId, name: name ?? '', count });
-      }
-      const total = byPerson.reduce((sum, item) => sum + item.count, 0);
-      audit(
-        db,
-        project.id,
-        user.name,
-        'leads.assigned',
-        total +
-          ' lead(s) shared evenly: ' +
-          byPerson.map((item) => item.name + ' ' + item.count).join(', ') +
-          '.',
-      );
-      return { assigned: total, by_person: byPerson };
+      return applyShares(db, project, plan, user);
     })();
   }
   app.get('/api/projects/:projectId/no-person-yet', (req, res) => {

@@ -26,6 +26,18 @@ export function installAssistantSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS assistant_messages_thread
       ON assistant_messages(project_id, thread_id, id);
 
+    CREATE TABLE IF NOT EXISTS assistant_actions (
+      id TEXT PRIMARY KEY NOT NULL,
+      project_id INTEGER NOT NULL, thread_id TEXT NOT NULL,
+      message_id INTEGER NOT NULL UNIQUE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      kind TEXT NOT NULL CHECK(kind IN ('sales','bda')),
+      plan_json TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('waiting','done','cancelled')),
+      expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
+      FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
+    );
+
     -- Workspace usage survives deletion of any project or conversation.
     CREATE TABLE IF NOT EXISTS assistant_budget (
       id TEXT PRIMARY KEY NOT NULL, month TEXT NOT NULL,

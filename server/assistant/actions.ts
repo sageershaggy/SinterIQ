@@ -1,0 +1,334 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { calendarDayInWorkingHours } from '../../shared/sales';
+import type { Project, User } from '../../shared/types';
+import { applyAssignment, applyShares } from '../assign';
+import { listBdaPeople, openCheckCounts } from '../assign-even';
+import type { DB } from '../database';
+import { leadOrder } from '../lead-filters';
+import {
+  listSalesLeads,
+  listSalesPeople,
+  readWorkingHours,
+  salesNewSql,
+  setSalesOwner,
+} from '../sales';
+import { stageSql } from '../stages';
+import { noPersonSql } from '../today';
+import { HttpError } from '../validation';
+
+type Kind = 'sales' | 'bda';
+type Person = { account_id: number; name: string; open_count: number };
+type Company = { lead_id: number; lead_created_at: string; expected: string | null };
+
+export type AssignPlan = {
+  kind: Kind;
+  steps: (Company & { account_id: number })[];
+  left_out: number;
+};
+
+export type Action = {
+  id: string;
+  kind: Kind;
+  status: 'waiting' | 'expired' | 'done' | 'cancelled';
+  groups: (Person & { companies: { id: number; name: string }[] })[];
+  choices: Person[];
+  left_out: number;
+};
+
+const limit = 50;
+const selectionError = 'Choose between 1 and 50 different companies.';
+
+function validSelection(ids: number[]) {
+  return ids.length > 0 && ids.length <= limit && new Set(ids).size === ids.length;
+}
+
+export function eligiblePeople(db: DB, projectId: number, kind: Kind): Person[] {
+  let people: Person[];
+  if (kind === 'sales') {
+    people = listSalesPeople(db, projectId).map(({ id, name, open_count }) => ({
+      account_id: id,
+      name,
+      open_count,
+    }));
+  } else {
+    const counts = openCheckCounts(db, projectId);
+    people = listBdaPeople(db, projectId).map(({ id, name }) => ({
+      account_id: id,
+      name,
+      open_count: counts.get(id) ?? 0,
+    }));
+  }
+  return people.sort(
+    (a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.account_id - b.account_id,
+  );
+}
+
+// A released company may still be Assigned. Only a named request can pick it up.
+function companyLookup(db: DB, projectId: number, kind: Kind, clock: () => number) {
+  const sql =
+    kind === 'sales'
+      ? `SELECT l.id lead_id,l.created_at lead_created_at,h.updated_at expected
+       FROM leads l JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
+       WHERE l.project_id=? AND l.id=? AND ${salesNewSql}`
+      : `SELECT l.id lead_id,l.created_at lead_created_at,NULL expected FROM leads l
+       WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
+         AND l.assigned_to IS NULL AND (${stageSql}) IN ('NEW','ASSIGNED')`;
+  const lookup = db.prepare(sql);
+  const params = kind === 'sales' ? [calendarDayInWorkingHours(clock(), readWorkingHours(db))] : [];
+  return (id: number) => lookup.get(projectId, id, ...params) as Company | undefined;
+}
+
+function queue(db: DB, projectId: number, kind: Kind, clock: () => number) {
+  if (kind === 'sales') {
+    const { rows } = listSalesLeads(db, projectId, { clock });
+    const waiting = rows.filter((row) => row.step === 'new');
+    return { ids: waiting.slice(0, limit).map((row) => row.lead_id), total: waiting.length };
+  }
+  const rows = db
+    .prepare(
+      `SELECT l.id, COUNT(*) OVER () AS total FROM leads l
+    WHERE l.project_id=? AND l.archived_at IS NULL AND ${noPersonSql}
+    ORDER BY ${leadOrder('queue')} LIMIT ?`,
+    )
+    .all(projectId, limit) as { id: number; total: number }[];
+  return { ids: rows.map((row) => row.id), total: rows[0]?.total ?? 0 };
+}
+
+export function proposeAssign(
+  db: DB,
+  project: Project,
+  input: { kind: Kind; company_ids?: number[]; all_unassigned?: boolean; person?: string },
+  clock: () => number,
+): AssignPlan | { error: string } {
+  const { kind, company_ids, all_unassigned, person } = input;
+  if (company_ids !== undefined && all_unassigned)
+    return { error: 'Choose specific companies or the whole queue.' };
+  const { ids, total } = all_unassigned
+    ? queue(db, project.id, kind, clock)
+    : { ids: company_ids ?? [], total: company_ids?.length ?? 0 };
+  if (!validSelection(ids)) return { error: selectionError };
+
+  let people = eligiblePeople(db, project.id, kind);
+  if (!people.length) return { error: 'No eligible person works on this project.' };
+  if (person !== undefined) {
+    // A full name wins. Otherwise every typed word must be a word of one person's name.
+    const words = person.toLowerCase().split(/\s+/).filter(Boolean);
+    const named = people.map((p) => ({ p, parts: p.name.toLowerCase().split(/\s+/).filter(Boolean) }));
+    const full = named.filter(({ parts }) => parts.join(' ') === words.join(' '));
+    const partial = named.filter(({ parts }) => words.length && words.every((w) => parts.includes(w)));
+    people = (full.length ? full : partial).map(({ p }) => p);
+    if (people.length !== 1)
+      return { error: 'Choose a name that matches exactly one eligible person.' };
+  }
+
+  const lookup = companyLookup(db, project.id, kind, clock);
+  const steps: AssignPlan['steps'] = [];
+  for (const id of ids) {
+    const company = lookup(id);
+    if (!company) return { error: 'A company cannot be assigned. Check the list and try again.' };
+    // The pool is in name and ID order, so the first minimum wins a tie.
+    const best = people.reduce((a, b) => (b.open_count < a.open_count ? b : a));
+    steps.push({ ...company, account_id: best.account_id });
+    best.open_count++;
+  }
+  return { kind, steps, left_out: total - ids.length };
+}
+
+export function saveAction(
+  db: DB,
+  ids: { projectId: number; threadId: string; messageId: number; accountId: number },
+  plan: AssignPlan,
+  clock: () => number,
+): void {
+  if (!validSelection(plan.steps.map((step) => step.lead_id)))
+    throw new HttpError(400, selectionError);
+  const now = clock();
+  const result = db
+    .prepare(
+      `INSERT INTO assistant_actions
+      (id,project_id,thread_id,message_id,account_id,kind,plan_json,status,expires_at,created_at)
+    SELECT ?,m.project_id,m.thread_id,m.id,t.account_id,?,?,'waiting',?,?
+    FROM assistant_messages m JOIN assistant_threads t ON t.project_id=m.project_id AND t.id=m.thread_id
+    WHERE m.project_id=? AND m.thread_id=? AND m.id=? AND m.author='assistant'
+      AND t.account_id=? AND t.role='admin'`,
+    )
+    .run(
+      randomUUID(),
+      plan.kind,
+      JSON.stringify(plan),
+      now + 15 * 60_000,
+      new Date(now).toISOString(),
+      ids.projectId,
+      ids.threadId,
+      ids.messageId,
+      ids.accountId,
+    );
+  if (!result.changes) throw new HttpError(404, 'Answer not found.');
+}
+
+type Saved = {
+  id: string;
+  status: 'waiting' | 'cancelled' | 'done';
+  expires_at: number;
+  plan_json: string;
+};
+
+function statusOf(row: Saved, now: number): Action['status'] {
+  return row.status === 'waiting' && now >= row.expires_at ? 'expired' : row.status;
+}
+
+// Resolve display names only for the screen. The plan stores IDs and versions.
+function card(db: DB, projectId: number, row: Saved, now: number, people: Person[]): Action {
+  const { kind, steps, left_out } = JSON.parse(row.plan_json) as AssignPlan;
+  const status = statusOf(row, now);
+  const groups = new Map<number, Action['groups'][number]>();
+  const company = db
+    .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
+    .pluck();
+  for (const { account_id, lead_id, lead_created_at } of steps) {
+    let group = groups.get(account_id);
+    if (!group) {
+      const person = people.find((p) => p.account_id === account_id) ?? {
+        account_id,
+        name: 'Unavailable person',
+        open_count: 0,
+      };
+      group = { ...person, companies: [] };
+      groups.set(account_id, group);
+    }
+    const name = company.get(projectId, lead_id, lead_created_at);
+    group.companies.push({
+      id: lead_id,
+      name: typeof name === 'string' ? name : 'Unavailable company',
+    });
+  }
+  const choices = status === 'waiting' && steps.length === 1 ? people : [];
+  return { id: row.id, kind, status, groups: [...groups.values()], choices, left_out };
+}
+
+export function threadActions(
+  db: DB,
+  projectId: number,
+  user: User,
+  threadId: string,
+  messageIds: number[],
+  now: number,
+) {
+  const actions = new Map<number, Action>();
+  if (user.role !== 'admin' || !messageIds.length) return actions;
+  const rows = db
+    .prepare(
+      `SELECT id,message_id,kind,status,expires_at,plan_json FROM assistant_actions
+    WHERE project_id=? AND account_id=? AND thread_id=? AND message_id IN (${messageIds.map(() => '?').join(',')})`,
+    )
+    .all(projectId, user.id, threadId, ...messageIds) as (Saved & {
+    kind: Kind;
+    message_id: number;
+  })[];
+  const pool = new Map<Kind, Person[]>();
+  for (const row of rows) {
+    const people = pool.get(row.kind) ?? eligiblePeople(db, projectId, row.kind);
+    pool.set(row.kind, people);
+    actions.set(row.message_id, card(db, projectId, row, now, people));
+  }
+  return actions;
+}
+
+const confirmBody = z.strictObject({ account_id: z.int().positive().optional() });
+
+function confirm(
+  db: DB,
+  project: Project,
+  user: User,
+  plan: AssignPlan,
+  body: unknown,
+  clock: () => number,
+) {
+  const { account_id } = confirmBody.parse(body === undefined ? {} : body);
+  const { kind, steps } = plan;
+  const eligible = new Set(eligiblePeople(db, project.id, kind).map((p) => p.account_id));
+  if (account_id !== undefined) {
+    if (steps.length !== 1)
+      throw new HttpError(400, 'Cancel and ask again to change a group assignment.');
+    if (!eligible.has(account_id))
+      throw new HttpError(400, 'Choose an eligible person on this project.');
+    steps[0].account_id = account_id;
+  }
+  const lookup = companyLookup(db, project.id, kind, clock);
+  for (const step of steps) {
+    const current = lookup(step.lead_id);
+    if (
+      !current ||
+      current.lead_created_at !== step.lead_created_at ||
+      current.expected !== step.expected
+    )
+      throw new HttpError(409, 'A company changed or was already assigned. Ask again.');
+    if (!eligible.has(step.account_id))
+      throw new HttpError(409, 'A chosen person can no longer take this work. Ask again.');
+  }
+
+  if (kind === 'sales') {
+    for (const step of steps)
+      setSalesOwner(db, project, step.lead_id, step.account_id, step.expected, user, clock);
+  } else if (steps.every((step) => step.account_id === steps[0].account_id)) {
+    applyAssignment(
+      db,
+      project,
+      steps.map((step) => step.lead_id),
+      steps[0].account_id,
+      user,
+      { requireAll: true },
+    );
+  } else {
+    applyShares(
+      db,
+      project,
+      steps.map((step) => ({ leadId: step.lead_id, accountId: step.account_id })),
+      user,
+    );
+  }
+}
+
+/** Called only inside the route's immediate transaction, after liveAccess. */
+export function settleAction(
+  db: DB,
+  project: Project,
+  user: User,
+  id: string,
+  verb: 'confirm' | 'cancel',
+  body: unknown,
+  clock: () => number,
+): Action {
+  if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
+  const row = db
+    .prepare(
+      `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
+    FROM assistant_actions a JOIN assistant_threads t
+      ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
+    WHERE a.project_id=? AND a.account_id=? AND t.role='admin' AND a.id=?`,
+    )
+    .get(project.id, user.id, id) as (Saved & { kind: Kind }) | undefined;
+  if (!row) throw new HttpError(404, 'Assignment not found.');
+
+  const now = clock();
+  const status = statusOf(row, now);
+  if (status === 'expired') throw new HttpError(409, 'This assignment expired. Ask again.');
+  if (status === 'cancelled') throw new HttpError(409, 'This assignment was cancelled.');
+  if (status === 'waiting') {
+    if (verb === 'confirm') {
+      const plan = JSON.parse(row.plan_json) as AssignPlan;
+      confirm(db, project, user, plan, body, () => now);
+      row.plan_json = JSON.stringify(plan);
+      row.status = 'done';
+    } else {
+      row.status = 'cancelled';
+    }
+    db.prepare(
+      `UPDATE assistant_actions SET status=?,plan_json=?,settled_at=?
+      WHERE project_id=? AND account_id=? AND id=?`,
+    ).run(row.status, row.plan_json, new Date(now).toISOString(), project.id, user.id, id);
+  }
+  return card(db, project.id, row, now, eligiblePeople(db, project.id, row.kind));
+}

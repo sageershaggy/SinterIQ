@@ -32,20 +32,23 @@ export function openCheckCounts(
   return new Map(rows.map((row) => [row.account_id, row.open_count]));
 }
 
-/** Decide an owner for each lead. Never writes. */
-export function shareEvenly(
-  db: DB,
-  projectId: number,
-  leadIds: number[],
-): Array<{ leadId: number; accountId: number }> {
-  const candidates = db
+export function listBdaPeople(db: DB, projectId: number) {
+  return db
     .prepare(
       `SELECT a.id, a.name FROM accounts a
        JOIN project_members m ON m.account_id=a.id AND m.project_id=?
        WHERE a.role='researcher' AND a.active=1 AND a.removed_at IS NULL`,
     )
     .all(projectId) as Array<{ id: number; name: string }>;
+}
 
+/** Decide an owner for each lead. Never writes. */
+export function shareEvenly(
+  db: DB,
+  projectId: number,
+  leadIds: number[],
+): Array<{ leadId: number; accountId: number }> {
+  const candidates = listBdaPeople(db, projectId);
   if (candidates.length === 0) {
     throw new HttpError(409, noBdaMessage);
   }

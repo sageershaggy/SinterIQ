@@ -1,6 +1,7 @@
 import type { User } from '../../shared/types';
 import type { DB } from '../database';
 import { HttpError, positiveId } from '../validation';
+import { threadActions } from './actions';
 import { safeText } from './projections';
 import type { ChatMessage, LinkTarget } from './types';
 
@@ -77,7 +78,14 @@ export function linksJson(links: LinkTarget[]): string {
   );
 }
 
-export function readThread(db: DB, projectId: number, user: User, id: string, before: unknown) {
+export function readThread(
+  db: DB,
+  projectId: number,
+  user: User,
+  id: string,
+  before: unknown,
+  clock: () => number = Date.now,
+) {
   const thread = ownedThread(db, projectId, user, id);
   const cursor = before === undefined ? null : positiveId(before);
   const rows = db
@@ -89,6 +97,14 @@ export function readThread(db: DB, projectId: number, user: User, id: string, be
     .all(projectId, id, cursor, cursor) as Message[];
   const more = rows.length > 50;
   if (more) rows.pop();
+  const actions = threadActions(
+    db,
+    projectId,
+    user,
+    id,
+    rows.map((row) => row.id),
+    clock(),
+  );
   const company = db
     .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
     .pluck();
@@ -101,7 +117,12 @@ export function readThread(db: DB, projectId: number, user: User, id: string, be
         ? [{ label, href: `#projects/${projectId}/leads/${company_id}/profile` }]
         : [];
     });
-    return { ...message, tools: JSON.parse(tools_json) as string[], links };
+    return {
+      ...message,
+      tools: JSON.parse(tools_json) as string[],
+      links,
+      action: actions.get(message.id) ?? null,
+    };
   });
   return { thread, messages, next_before: more ? messages[0].id : null };
 }

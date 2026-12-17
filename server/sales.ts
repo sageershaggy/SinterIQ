@@ -208,6 +208,11 @@ export function readDealCurrencies(db: DB): string[] {
   return [...DEFAULT_DEAL_CURRENCIES];
 }
 
+export const salesNewSql = `l.archived_at IS NULL
+         AND h.owner_id IS NULL
+         AND (${stageSql}) NOT IN ('WON', 'LOST')
+         AND (h.later_on IS NULL OR h.later_on <= ?)`;
+
 /** Counts companies in the `new` tab of Sales leads for the project sidebar badge. */
 export function countSalesNew(db: DB, projectId: number, clock: () => number = Date.now): number {
   const hours = readWorkingHours(db);
@@ -217,11 +222,7 @@ export function countSalesNew(db: DB, projectId: number, clock: () => number = D
       `SELECT COUNT(*) AS n
        FROM sales_handoffs h
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
-       WHERE h.project_id = ?
-         AND l.archived_at IS NULL
-         AND h.owner_id IS NULL
-         AND (${stageSql}) NOT IN ('WON', 'LOST')
-         AND (h.later_on IS NULL OR h.later_on <= ?)`,
+       WHERE h.project_id = ? AND ${salesNewSql}`,
     )
     .get(projectId, today) as { n: number };
   return row.n;
@@ -243,7 +244,7 @@ function activeSalesAccountInProject(
   return row ?? null;
 }
 
-function listSalesPeople(
+export function listSalesPeople(
   db: DB,
   projectId: number,
 ): Array<{ id: number; name: string; open_count: number }> {
@@ -899,6 +900,79 @@ export function listSalesLeads(
   };
 }
 
+function loadLeadAndHandoff(db: DB, projectId: number, leadId: number) {
+  const lead = db
+    .prepare('SELECT id, name, archived_at FROM leads WHERE id=? AND project_id=?')
+    .get(leadId, projectId) as
+    | { id: number; name: string; archived_at: string | null }
+    | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
+
+  const handoff = db
+    .prepare(
+      `SELECT h.id, h.owner_id, a.name AS owner_name, h.given_by_id, h.taken_at, h.later_on, h.updated_at
+       FROM sales_handoffs h
+       LEFT JOIN accounts a ON a.id = h.owner_id
+       WHERE h.project_id = ? AND h.lead_id = ?`,
+    )
+    .get(projectId, leadId) as
+    | {
+        id: number;
+        owner_id: number | null;
+        owner_name: string | null;
+        given_by_id: number | null;
+        taken_at: string | null;
+        later_on: string | null;
+        updated_at: string | null;
+      }
+    | undefined;
+  if (!handoff) throw new HttpError(409, 'Give this company to Sales first.');
+  return { lead, handoff };
+}
+
+/** The caller holds the transaction through the version check and write. */
+export function setSalesOwner(
+  db: DB,
+  project: Project,
+  leadId: number,
+  accountId: number | null,
+  expected: string | null,
+  user: User,
+  clock: () => number,
+): void {
+  if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign a Sales owner.');
+  const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
+  if ((handoff.updated_at ?? null) !== expected) {
+    throw new HttpError(409, 'Someone else changed this. Refresh first.');
+  }
+
+  let target: { id: number; name: string } | null = null;
+  if (accountId !== null) {
+    target = activeSalesAccountInProject(db, project.id, accountId);
+    if (!target) {
+      throw new HttpError(400, 'Choose an active Sales person on this project.');
+    }
+  }
+
+  const stamp = new Date(clock()).toISOString();
+  db.prepare(
+    `UPDATE sales_handoffs
+     SET owner_id = ?,
+         taken_at = CASE WHEN ? IS NOT NULL AND taken_at IS NULL THEN ? ELSE taken_at END,
+         updated_at = ?
+     WHERE project_id = ? AND lead_id = ?`,
+  ).run(target?.id ?? null, target?.id ?? null, stamp, stamp, project.id, lead.id);
+
+  audit(
+    db,
+    project.id,
+    user.name,
+    'sales.owner_changed',
+    `${lead.name}: ${target ? target.name : 'No one'}`,
+  );
+}
+
 /**
  * Step 7: Sales leads (take, schedule, call result, deal, lost reason, later) and workspace
  * working-hours settings.
@@ -910,37 +984,6 @@ export function installSales(
   clock: () => number = Date.now,
 ) {
   const nowIso = () => new Date(clock()).toISOString();
-
-  function loadLeadAndHandoff(projectId: number, leadId: number) {
-    const lead = db
-      .prepare('SELECT id, name, archived_at FROM leads WHERE id=? AND project_id=?')
-      .get(leadId, projectId) as
-      | { id: number; name: string; archived_at: string | null }
-      | undefined;
-    if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-    if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
-
-    const handoff = db
-      .prepare(
-        `SELECT h.id, h.owner_id, a.name AS owner_name, h.given_by_id, h.taken_at, h.later_on, h.updated_at
-         FROM sales_handoffs h
-         LEFT JOIN accounts a ON a.id = h.owner_id
-         WHERE h.project_id = ? AND h.lead_id = ?`,
-      )
-      .get(projectId, leadId) as
-      | {
-          id: number;
-          owner_id: number | null;
-          owner_name: string | null;
-          given_by_id: number | null;
-          taken_at: string | null;
-          later_on: string | null;
-          updated_at: string | null;
-        }
-      | undefined;
-    if (!handoff) throw new HttpError(409, 'Give this company to Sales first.');
-    return { lead, handoff };
-  }
 
   function assertSalesCanActOn(
     handoff: { owner_id: number | null; owner_name: string | null },
@@ -1077,7 +1120,7 @@ export function installSales(
     const leadId = positiveId(req.params.leadId);
 
     const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
+      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
       const stage = currentStage(db, project.id, lead.id);
       if (stage === 'WON' || stage === 'LOST') {
         throw new HttpError(409, 'This company is closed. Open the deal to change it.');
@@ -1109,37 +1152,8 @@ export function installSales(
     const input = ownerBodySchema.parse(req.body);
 
     const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
-      const expected = input.updated_at ?? null;
-      if ((handoff.updated_at ?? null) !== expected) {
-        throw new HttpError(409, 'Someone else changed this. Refresh first.');
-      }
-
-      let target: { id: number; name: string } | null = null;
-      if (input.account_id !== null) {
-        target = activeSalesAccountInProject(db, project.id, input.account_id);
-        if (!target) {
-          throw new HttpError(400, 'Choose an active Sales person on this project.');
-        }
-      }
-
-      const stamp = nowIso();
-      db.prepare(
-        `UPDATE sales_handoffs
-         SET owner_id = ?,
-             taken_at = CASE WHEN ? IS NOT NULL AND taken_at IS NULL THEN ? ELSE taken_at END,
-             updated_at = ?
-         WHERE project_id = ? AND lead_id = ?`,
-      ).run(target?.id ?? null, target?.id ?? null, stamp, stamp, project.id, lead.id);
-
-      audit(
-        db,
-        project.id,
-        req.user.name,
-        'sales.owner_changed',
-        `${lead.name}: ${target ? target.name : 'No one'}`,
-      );
-      return readLeadSales(db, project.id, lead.id, clock)!;
+      setSalesOwner(db, project, leadId, input.account_id, input.updated_at ?? null, req.user, clock);
+      return readLeadSales(db, project.id, leadId, clock)!;
     })();
     res.json(updated);
   });
@@ -1153,7 +1167,7 @@ export function installSales(
     const input = scheduleBodySchema.parse(req.body);
 
     const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
+      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
       assertSalesCanActOn(handoff, req.user);
 
       let callerId: number;
@@ -1268,7 +1282,7 @@ export function installSales(
       const input = callResultBodySchema.parse(req.body);
 
       const updated = db.transaction(() => {
-        const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
+        const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
         assertSalesCanActOn(handoff, req.user);
 
         const call = db
@@ -1460,7 +1474,7 @@ export function installSales(
     const input = dealBodySchema.parse(req.body);
 
     const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
+      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
       assertSalesCanActOn(handoff, req.user);
 
       const stage = currentStage(db, project.id, lead.id);
@@ -1532,7 +1546,7 @@ export function installSales(
     const input = laterBodySchema.parse(req.body);
 
     const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(project.id, leadId);
+      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
       assertSalesCanActOn(handoff, req.user);
 
       const stage = currentStage(db, project.id, lead.id);

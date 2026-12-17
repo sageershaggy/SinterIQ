@@ -4,6 +4,8 @@ import { adminOnly } from '../auth';
 import type { DB } from '../database';
 import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
+import { liveAccess } from './access';
+import { settleAction } from './actions';
 import { readBrief } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
@@ -50,8 +52,26 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
   app.get('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
     const project = assistantProject(req);
-    res.json(readThread(db, project.id, req.user, req.params.id, req.query.before));
+    res.json(readThread(db, project.id, req.user, req.params.id, req.query.before, clock));
   });
+  for (const verb of ['confirm', 'cancel'] as const) {
+    app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, (req, res) => {
+      const { id: projectId } = assistantProject(req);
+      const access = liveAccess(db, {
+        projectId,
+        accountId: req.user.id,
+        role: req.user.role,
+        sessionHash: req.sessionHash,
+      });
+      const action = db
+        .transaction(() => {
+          const { project, user } = access();
+          return settleAction(db, project, user, req.params.id, verb, req.body, clock);
+        })
+        .immediate();
+      res.json({ action });
+    });
+  }
   app.delete('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
     const project = assistantProject(req);
     deleteThread(db, project.id, req.user, req.params.id);
