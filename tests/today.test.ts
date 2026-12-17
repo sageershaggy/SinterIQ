@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { readToday } from '../server/today';
 import type { Generate } from '../server/ai';
 import { stages } from '../shared/stages';
 import type { TeamActivityRow } from '../shared/team-activity';
 import type { BdaToday, ManagerToday, SalesToday } from '../shared/today';
 import type { SalesLeads } from '../shared/sales';
+import type { Project, User } from '../shared/types';
 
 const noAi: Generate = async () => {
   throw new Error('This suite must never call a provider.');
@@ -802,6 +804,145 @@ test('11. Manager strip counts per stage add up to project non-archived leads', 
       [lNew],
     );
     assert.equal(body.interested_target, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('readToday matches the Today route', async () => {
+  const clockIso = '2026-12-10T06:00:00.000Z';
+  const clock = () => Date.parse(clockIso);
+  const f = await todayFixture(clockIso);
+  try {
+    await f.addLead(f.project1Id, 'Unassigned Co');
+
+    const assignedId = await f.addLead(f.project1Id, 'Assigned Co');
+    assert.equal(
+      (
+        await f.manager.call('put', `/projects/${f.project1Id}/leads/${assignedId}/assignment`, {
+          account_id: f.bda1.id,
+        })
+      ).status,
+      200,
+    );
+
+    const qualifiedId = await f.addLead(f.project1Id, 'Qualified Co');
+    assert.equal(
+      (
+        await f.manager.call('put', `/projects/${f.project1Id}/leads/${qualifiedId}/assignment`, {
+          account_id: f.bda1.id,
+        })
+      ).status,
+      200,
+    );
+    f.addCheckRun(f.project1Id, qualifiedId, 84);
+    f.setStage(
+      f.project1Id,
+      qualifiedId,
+      'ASSIGNED',
+      'QUALIFIED',
+      f.bda1,
+      '2026-12-10T05:00:00.000Z',
+    );
+
+    const handoffId = await f.addLead(f.project1Id, 'Handed Off Co');
+    assert.equal(
+      (
+        await f.manager.call('put', `/projects/${f.project1Id}/leads/${handoffId}/assignment`, {
+          account_id: f.bda1.id,
+        })
+      ).status,
+      200,
+    );
+    f.addCheckRun(f.project1Id, handoffId, 88);
+    f.setStage(
+      f.project1Id,
+      handoffId,
+      'ASSIGNED',
+      'QUALIFIED',
+      f.bda1,
+      '2026-12-10T05:10:00.000Z',
+    );
+    assert.equal(
+      (
+        await f.bda1.call('post', `/projects/${f.project1Id}/leads/${handoffId}/handoff`, {
+          note: 'Ready for a call.',
+          from_stage: 'QUALIFIED',
+          from: null,
+          to: null,
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await f.sales1.call('post', `/projects/${f.project1Id}/leads/${handoffId}/sales/take`, {})
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await f.sales1.call('post', `/projects/${f.project1Id}/leads/${handoffId}/sales/calls`, {
+          scheduled_at: '2026-12-10T10:00:00.000Z',
+          channel: 'VIDEO',
+        })
+      ).status,
+      201,
+    );
+
+    const projectRes = await f.manager.call('get', `/projects/${f.project1Id}`);
+    assert.equal(projectRes.status, 200, projectRes.text);
+    const project = projectRes.body.project as Project;
+
+    const managerUser: User = {
+      id: f.manager.id,
+      username: 'today-manager',
+      name: f.manager.name,
+      role: 'admin',
+    };
+    const bdaUser: User = {
+      id: f.bda1.id,
+      username: 'today-bda1',
+      name: f.bda1.name,
+      role: 'researcher',
+    };
+    const salesUser: User = {
+      id: f.sales1.id,
+      username: 'today-sales1',
+      name: f.sales1.name,
+      role: 'sales',
+    };
+
+    const mgrRoute = await f.manager.call('get', `/projects/${f.project1Id}/today?tz=Asia/Dubai`);
+    assert.equal(mgrRoute.status, 200, mgrRoute.text);
+    assert.deepEqual(
+      readToday(f.db, project, managerUser, { tz: 'Asia/Dubai' }, clock),
+      mgrRoute.body,
+    );
+
+    const mgrForBdaRoute = await f.manager.call(
+      'get',
+      `/projects/${f.project1Id}/today?person=${f.bda1.id}&tz=UTC`,
+    );
+    assert.equal(mgrForBdaRoute.status, 200, mgrForBdaRoute.text);
+    assert.deepEqual(
+      readToday(f.db, project, managerUser, { person: String(f.bda1.id), tz: 'UTC' }, clock),
+      mgrForBdaRoute.body,
+    );
+
+    const bdaRoute = await f.bda1.call('get', `/projects/${f.project1Id}/today?tz=Asia/Dubai`);
+    assert.equal(bdaRoute.status, 200, bdaRoute.text);
+    assert.deepEqual(
+      readToday(f.db, project, bdaUser, { tz: 'Asia/Dubai' }, clock),
+      bdaRoute.body,
+    );
+
+    const salesRoute = await f.sales1.call('get', `/projects/${f.project1Id}/today?tz=Asia/Dubai`);
+    assert.equal(salesRoute.status, 200, salesRoute.text);
+    assert.deepEqual(
+      readToday(f.db, project, salesUser, { tz: 'Asia/Dubai' }, clock),
+      salesRoute.body,
+    );
   } finally {
     f.cleanup();
   }

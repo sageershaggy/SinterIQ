@@ -152,12 +152,437 @@ function toTaskRow(
 }
 
 /**
- * Today for each role (`GET /api/projects/:projectId/today?tz=&person=`).
+ * Compute Today data for a project and viewer (`GET /api/projects/:projectId/today?tz=&person=`).
  *
  * Read-only. A person sees their own day; only an administrator may pass another person's id,
  * and only for an active account that reaches this project. All per-person daily counts come
  * from `teamActivity` for one day in the viewer's time zone so Today and Team activity agree.
  */
+export function readToday(
+  db: DB,
+  project: Project,
+  viewer: User,
+  options: { person?: string; tz?: string },
+  clock: () => number = Date.now,
+): TodayData {
+  const rawPerson = typeof options.person === 'string' ? options.person.trim() : '';
+  let target: TodayPerson = {
+    id: viewer.id,
+    name: viewer.name,
+    role: viewer.role,
+  };
+
+  if (rawPerson) {
+    if (!/^[1-9]\d*$/.test(rawPerson)) {
+      if (viewer.role !== 'admin') {
+        throw new HttpError(403, 'You can only see your own day.');
+      }
+      throw new HttpError(400, 'That person does not work in this project.');
+    }
+    const personId = Number(rawPerson);
+    if (personId !== viewer.id) {
+      if (viewer.role !== 'admin') {
+        throw new HttpError(403, 'You can only see your own day.');
+      }
+      const account = db
+        .prepare('SELECT id, name, role, active, removed_at FROM accounts WHERE id = ?')
+        .get(personId) as
+        | { id: number; name: string; role: Role; active: number; removed_at: string | null }
+        | undefined;
+      if (
+        !account ||
+        !account.active ||
+        account.removed_at !== null ||
+        !accountCanReachProject(db, account, project.id)
+      ) {
+        throw new HttpError(400, 'That person does not work in this project.');
+      }
+      target = { id: account.id, name: account.name, role: account.role };
+    }
+  }
+
+  const tzParsed = tzSchema.safeParse(
+    typeof options.tz === 'string' ? options.tz : savedWorkspaceZone(db),
+  );
+  const tz = tzParsed.success ? tzParsed.data : UTC_TIME_ZONE;
+  const nowMs = clock();
+  const today = calendarDayInTimeZone(nowMs, tz, 0);
+  const [y, m, d] = today.split('-').map(Number);
+  const dayStartIso = dayStartIsoInTimeZone(y, m, d, tz, 0);
+  const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
+  const monthStartIso = dayStartIsoInTimeZone(y, m, 1, tz, 0);
+  const nextMonthY = m === 12 ? y + 1 : y;
+  const nextMonthM = m === 12 ? 1 : m + 1;
+  const monthEndIso = dayStartIsoInTimeZone(nextMonthY, nextMonthM, 1, tz, 0);
+
+  // One call to teamActivity for today in this project, indexed by account_id.
+  const activityRows = teamActivity(
+    db,
+    { from: today, to: today, tz: tz.raw, project_id: String(project.id) },
+    nowMs,
+  );
+  const activityById = new Map<number, TeamActivityRow>(
+    activityRows.map((row) => [row.account_id, row]),
+  );
+
+  if (target.role === 'admin') {
+    const strip = Object.fromEntries(stages.map((s) => [s, 0])) as Record<Stage, number>;
+    const stripRows = db
+      .prepare(
+        `SELECT stage, COUNT(*) AS n
+         FROM (
+           SELECT (${stageSql}) AS stage
+           FROM leads l
+           WHERE l.project_id = ? AND l.archived_at IS NULL
+         )
+         GROUP BY stage`,
+      )
+      .all(project.id) as Array<{ stage: string; n: number }>;
+    for (const row of stripRows) {
+      const mapped = normalizeStageParam(row.stage) ?? defaultStage;
+      strip[mapped] = (strip[mapped] ?? 0) + row.n;
+    }
+
+    const brandMap = readBrandMap(db);
+    const noPersonTotal = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n
+           FROM leads l
+           WHERE l.project_id = ?
+             AND l.archived_at IS NULL
+             AND l.assigned_to IS NULL
+             AND (${stageSql}) = 'NEW'`,
+        )
+        .get(project.id) as { n: number }
+    ).n;
+    const noPersonRaw = db
+      .prepare(
+        `SELECT
+           l.id AS lead_id,
+           l.name,
+           (${stageSql}) AS stage,
+           l.assigned_to,
+           l.latest_run_id,
+           l.training_version,
+           l.qualified_revision,
+           l.revision,
+           l.score,
+           l.brand_id,
+           l.created_via,
+           l.industry,
+           l.city,
+           l.country,
+           l.created_at,
+           0 AS has_handoff
+         FROM leads l
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to IS NULL
+           AND (${stageSql}) = 'NEW'
+         ORDER BY julianday(l.created_at) DESC, l.id DESC
+         LIMIT 50`,
+      )
+      .all(project.id) as RawLeadTaskRow[];
+    const noPersonRows: TodayNoPersonRow[] = noPersonRaw.map((raw) => ({
+      lead_id: raw.lead_id,
+      name: raw.name,
+      stage: normalizeStageParam(raw.stage) ?? defaultStage,
+      created_via: raw.created_via ?? null,
+      industry: raw.industry,
+      city: raw.city,
+      country: raw.country,
+      score: raw.score ?? null,
+      has_check: isCurrentCheck(raw, project),
+      brand: raw.brand_id !== null ? (brandMap.get(raw.brand_id) ?? null) : null,
+      created_at: raw.created_at,
+    }));
+
+    const interested_today = countInterestedInWindow(db, project.id, dayStartIso, dayEndIso);
+    const interested_month = countInterestedInWindow(
+      db,
+      project.id,
+      monthStartIso,
+      monthEndIso,
+    );
+    const interested_target = readInterestedTarget(db);
+
+    const bdaMembers = db
+      .prepare(
+        `SELECT a.id, a.name
+         FROM accounts a
+         JOIN project_members m ON m.account_id = a.id AND m.project_id = ?
+         WHERE a.role = 'researcher' AND a.active = 1 AND a.removed_at IS NULL
+         ORDER BY a.name COLLATE NOCASE, a.id`,
+      )
+      .all(project.id) as Array<{ id: number; name: string }>;
+    const bda = bdaMembers.map((member) => {
+      const act = activityById.get(member.id);
+      return {
+        account_id: member.id,
+        name: member.name,
+        emails: act?.emails_sent ?? 0,
+        calls: act?.calls ?? 0,
+        checked: act?.checked ?? 0,
+        to_check: act?.owned_by_status.ASSIGNED ?? 0,
+        given_to_sales: act?.given_to_sales ?? 0,
+      };
+    });
+
+    const salesMembers = db
+      .prepare(
+        `SELECT a.id, a.name
+         FROM accounts a
+         JOIN project_members m ON m.account_id = a.id AND m.project_id = ?
+         WHERE a.role = 'sales' AND a.active = 1 AND a.removed_at IS NULL
+         ORDER BY a.name COLLATE NOCASE, a.id`,
+      )
+      .all(project.id) as Array<{ id: number; name: string }>;
+    const salesList = listSalesLeads(db, project.id, { filterOwnerId: null, clock });
+
+    const wonByOwner = new Map<number, number>();
+    const wonRows = db
+      .prepare(
+        `SELECT h.owner_id AS account_id, COUNT(*) AS n
+         FROM deals d
+         JOIN leads l ON l.id = d.lead_id AND l.project_id = d.project_id
+         JOIN sales_handoffs h ON h.lead_id = d.lead_id AND h.project_id = d.project_id
+         WHERE d.project_id = ?
+           AND d.outcome = 'WON'
+           AND l.archived_at IS NULL
+           AND h.owner_id IS NOT NULL
+           AND julianday(d.created_at) >= julianday(?)
+           AND julianday(d.created_at) < julianday(?)
+         GROUP BY h.owner_id`,
+      )
+      .all(project.id, monthStartIso, monthEndIso) as Array<{ account_id: number; n: number }>;
+    for (const row of wonRows) wonByOwner.set(row.account_id, row.n);
+
+    const sales = salesMembers.map((member) => {
+      const act = activityById.get(member.id);
+      let to_schedule = 0;
+      let booked = 0;
+      let offers = 0;
+      for (const row of salesList.rows) {
+        if (row.owner?.id !== member.id) continue;
+        if (row.step === 'schedule') to_schedule++;
+        else if (row.step === 'call') booked++;
+        else if (row.step === 'offer') offers++;
+      }
+      return {
+        account_id: member.id,
+        name: member.name,
+        calls_made: act?.calls ?? 0,
+        to_schedule,
+        booked,
+        offers,
+        won: wonByOwner.get(member.id) ?? 0,
+      };
+    });
+
+    const body: ManagerToday = {
+      kind: 'manager',
+      project_id: project.id,
+      today,
+      tz: tz.raw,
+      person: target,
+      strip,
+      no_person: { total: noPersonTotal, rows: noPersonRows },
+      interested_today,
+      interested_month,
+      interested_target,
+      bda,
+      sales,
+      sales_waiting: salesList.counts.new,
+    };
+    return body;
+  }
+
+  if (target.role === 'researcher') {
+    const act = activityById.get(target.id);
+    const callsDueRow = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM leads l
+         JOIN call_logs c ON c.id = ${latestCallSql}
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to = ?
+           AND c.next_action_at IS NOT NULL
+           AND c.next_action_at <= ?`,
+      )
+      .get(project.id, target.id, today) as { n: number };
+
+    const brandMap = readBrandMap(db);
+    const taskSelect = `SELECT
+      l.id AS lead_id,
+      l.name,
+      (${stageSql}) AS stage,
+      l.assigned_to,
+      l.latest_run_id,
+      l.training_version,
+      l.qualified_revision,
+      l.revision,
+      l.score,
+      l.brand_id,
+      l.created_via,
+      l.industry,
+      l.city,
+      l.country,
+      l.created_at,
+      EXISTS (
+        SELECT 1 FROM sales_handoffs h
+        WHERE h.project_id = l.project_id AND h.lead_id = l.id
+      ) AS has_handoff
+    FROM leads l`;
+
+    const giveTotal = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n
+           FROM leads l
+           WHERE l.project_id = ?
+             AND l.archived_at IS NULL
+             AND l.assigned_to = ?
+             AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
+             AND NOT EXISTS (
+               SELECT 1 FROM sales_handoffs h
+               WHERE h.project_id = l.project_id AND h.lead_id = l.id
+             )`,
+        )
+        .get(project.id, target.id) as { n: number }
+    ).n;
+    const giveRaw = db
+      .prepare(
+        `${taskSelect}
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to = ?
+           AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
+           AND NOT EXISTS (
+             SELECT 1 FROM sales_handoffs h
+             WHERE h.project_id = l.project_id AND h.lead_id = l.id
+           )
+         ORDER BY julianday(l.updated_at) DESC, l.id DESC
+         LIMIT 50`,
+      )
+      .all(project.id, target.id) as RawLeadTaskRow[];
+
+    const waiting_check = act?.owned_by_status.ASSIGNED ?? 0;
+    const checkRaw = db
+      .prepare(
+        `${taskSelect}
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to = ?
+           AND (${stageSql}) = 'ASSIGNED'
+         ORDER BY (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC
+         LIMIT 50`,
+      )
+      .all(project.id, target.id) as RawLeadTaskRow[];
+
+    const ready_first_email = act?.owned_by_status.QUALIFIED ?? 0;
+    const readyRaw = db
+      .prepare(
+        `${taskSelect}
+         WHERE l.project_id = ?
+           AND l.archived_at IS NULL
+           AND l.assigned_to = ?
+           AND (${stageSql}) = 'QUALIFIED'
+         ORDER BY (l.score IS NULL), l.score DESC, l.id ASC
+         LIMIT 50`,
+      )
+      .all(project.id, target.id) as RawLeadTaskRow[];
+
+    const interested_today = countInterestedInWindow(db, project.id, dayStartIso, dayEndIso);
+    const interested_month = countInterestedInWindow(
+      db,
+      project.id,
+      monthStartIso,
+      monthEndIso,
+    );
+    const interested_target = readInterestedTarget(db);
+
+    const body: BdaToday = {
+      kind: 'bda',
+      project_id: project.id,
+      today,
+      tz: tz.raw,
+      person: target,
+      emails_today: act?.emails_sent ?? 0,
+      calls_today: act?.calls ?? 0,
+      calls_due: callsDueRow.n,
+      checked_today: act?.checked ?? 0,
+      waiting_check,
+      ready_first_email,
+      interested_today,
+      interested_month,
+      interested_target,
+      tasks: {
+        give_to_sales: {
+          total: giveTotal,
+          rows: giveRaw.map((row) => toTaskRow(row, project, brandMap)),
+        },
+        check: {
+          total: waiting_check,
+          rows: checkRaw.map((row) => toTaskRow(row, project, brandMap)),
+        },
+        ready: {
+          total: ready_first_email,
+          rows: readyRaw.map((row) => toTaskRow(row, project, brandMap)),
+        },
+      },
+    };
+    return body;
+  }
+
+  // Sales role: reuse 1.9's listSalesLeads so step rules never diverge.
+  const act = activityById.get(target.id);
+  const salesList = listSalesLeads(db, project.id, { filterOwnerId: null, clock });
+  const dayStartMs = Date.parse(dayStartIso);
+  const dayEndMs = Date.parse(dayEndIso);
+
+  const new_leads = salesList.rows.filter((row) => row.step === 'new');
+  const to_schedule = salesList.rows.filter(
+    (row) => row.step === 'schedule' && row.owner?.id === target.id,
+  );
+  const offers_waiting = salesList.rows.filter(
+    (row) => row.step === 'offer' && row.owner?.id === target.id,
+  );
+  const calls_today = salesList.rows
+    .filter((row) => {
+      if (!row.open_call || row.open_call.status !== 'SCHEDULED') return false;
+      if (row.open_call.caller_id !== target.id) return false;
+      const ms = Date.parse(row.open_call.scheduled_at);
+      return Number.isFinite(ms) && ms >= dayStartMs && ms < dayEndMs;
+    })
+    .sort((a, b) =>
+      (a.open_call?.scheduled_at ?? '').localeCompare(b.open_call?.scheduled_at ?? ''),
+    );
+
+  const body: SalesToday = {
+    kind: 'sales',
+    project_id: project.id,
+    today,
+    tz: tz.raw,
+    person: target,
+    new_leads_count: new_leads.length,
+    to_schedule_count: to_schedule.length,
+    calls_due_today_count: calls_today.length,
+    calls_made_today: act?.calls ?? 0,
+    offers_waiting_count: offers_waiting.length,
+    new_leads,
+    calls_today,
+    to_schedule,
+    offers_waiting,
+    sales_today_day: salesList.today,
+    working_hours: salesList.working_hours,
+    currencies: salesList.currencies,
+    sales_people: salesList.sales_people,
+  };
+  return body;
+}
+
 export function installToday(
   app: Express,
   db: DB,
@@ -166,424 +591,16 @@ export function installToday(
 ) {
   app.get('/api/projects/:projectId/today', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-
-    const rawPerson = typeof req.query.person === 'string' ? req.query.person.trim() : '';
-    let target: TodayPerson = {
-      id: req.user.id,
-      name: req.user.name,
-      role: req.user.role,
-    };
-
-    if (rawPerson) {
-      if (!/^[1-9]\d*$/.test(rawPerson)) {
-        if (req.user.role !== 'admin') {
-          throw new HttpError(403, 'You can only see your own day.');
-        }
-        throw new HttpError(400, 'That person does not work in this project.');
-      }
-      const personId = Number(rawPerson);
-      if (personId !== req.user.id) {
-        if (req.user.role !== 'admin') {
-          throw new HttpError(403, 'You can only see your own day.');
-        }
-        const account = db
-          .prepare('SELECT id, name, role, active, removed_at FROM accounts WHERE id = ?')
-          .get(personId) as
-          | { id: number; name: string; role: Role; active: number; removed_at: string | null }
-          | undefined;
-        if (
-          !account ||
-          !account.active ||
-          account.removed_at !== null ||
-          !accountCanReachProject(db, account, project.id)
-        ) {
-          throw new HttpError(400, 'That person does not work in this project.');
-        }
-        target = { id: account.id, name: account.name, role: account.role };
-      }
-    }
-
-    const tzParsed = tzSchema.safeParse(
-      typeof req.query.tz === 'string' ? req.query.tz : savedWorkspaceZone(db),
-    );
-    const tz = tzParsed.success ? tzParsed.data : UTC_TIME_ZONE;
-    const nowMs = clock();
-    const today = calendarDayInTimeZone(nowMs, tz, 0);
-    const [y, m, d] = today.split('-').map(Number);
-    const dayStartIso = dayStartIsoInTimeZone(y, m, d, tz, 0);
-    const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
-    const monthStartIso = dayStartIsoInTimeZone(y, m, 1, tz, 0);
-    const nextMonthY = m === 12 ? y + 1 : y;
-    const nextMonthM = m === 12 ? 1 : m + 1;
-    const monthEndIso = dayStartIsoInTimeZone(nextMonthY, nextMonthM, 1, tz, 0);
-
-    // One call to teamActivity for today in this project, indexed by account_id.
-    const activityRows = teamActivity(
+    const body = readToday(
       db,
-      { from: today, to: today, tz: tz.raw, project_id: String(project.id) },
-      nowMs,
+      project,
+      req.user,
+      {
+        person: typeof req.query.person === 'string' ? req.query.person : undefined,
+        tz: typeof req.query.tz === 'string' ? req.query.tz : undefined,
+      },
+      clock,
     );
-    const activityById = new Map<number, TeamActivityRow>(
-      activityRows.map((row) => [row.account_id, row]),
-    );
-
-    if (target.role === 'admin') {
-      const strip = Object.fromEntries(stages.map((s) => [s, 0])) as Record<Stage, number>;
-      const stripRows = db
-        .prepare(
-          `SELECT stage, COUNT(*) AS n
-           FROM (
-             SELECT (${stageSql}) AS stage
-             FROM leads l
-             WHERE l.project_id = ? AND l.archived_at IS NULL
-           )
-           GROUP BY stage`,
-        )
-        .all(project.id) as Array<{ stage: string; n: number }>;
-      for (const row of stripRows) {
-        const mapped = normalizeStageParam(row.stage) ?? defaultStage;
-        strip[mapped] = (strip[mapped] ?? 0) + row.n;
-      }
-
-      const brandMap = readBrandMap(db);
-      const noPersonTotal = (
-        db
-          .prepare(
-            `SELECT COUNT(*) AS n
-             FROM leads l
-             WHERE l.project_id = ?
-               AND l.archived_at IS NULL
-               AND l.assigned_to IS NULL
-               AND (${stageSql}) = 'NEW'`,
-          )
-          .get(project.id) as { n: number }
-      ).n;
-      const noPersonRaw = db
-        .prepare(
-          `SELECT
-             l.id AS lead_id,
-             l.name,
-             (${stageSql}) AS stage,
-             l.assigned_to,
-             l.latest_run_id,
-             l.training_version,
-             l.qualified_revision,
-             l.revision,
-             l.score,
-             l.brand_id,
-             l.created_via,
-             l.industry,
-             l.city,
-             l.country,
-             l.created_at,
-             0 AS has_handoff
-           FROM leads l
-           WHERE l.project_id = ?
-             AND l.archived_at IS NULL
-             AND l.assigned_to IS NULL
-             AND (${stageSql}) = 'NEW'
-           ORDER BY julianday(l.created_at) DESC, l.id DESC
-           LIMIT 50`,
-        )
-        .all(project.id) as RawLeadTaskRow[];
-      const noPersonRows: TodayNoPersonRow[] = noPersonRaw.map((raw) => ({
-        lead_id: raw.lead_id,
-        name: raw.name,
-        stage: normalizeStageParam(raw.stage) ?? defaultStage,
-        created_via: raw.created_via ?? null,
-        industry: raw.industry,
-        city: raw.city,
-        country: raw.country,
-        score: raw.score ?? null,
-        has_check: isCurrentCheck(raw, project),
-        brand: raw.brand_id !== null ? (brandMap.get(raw.brand_id) ?? null) : null,
-        created_at: raw.created_at,
-      }));
-
-      const interested_today = countInterestedInWindow(db, project.id, dayStartIso, dayEndIso);
-      const interested_month = countInterestedInWindow(
-        db,
-        project.id,
-        monthStartIso,
-        monthEndIso,
-      );
-      const interested_target = readInterestedTarget(db);
-
-      const bdaMembers = db
-        .prepare(
-          `SELECT a.id, a.name
-           FROM accounts a
-           JOIN project_members m ON m.account_id = a.id AND m.project_id = ?
-           WHERE a.role = 'researcher' AND a.active = 1 AND a.removed_at IS NULL
-           ORDER BY a.name COLLATE NOCASE, a.id`,
-        )
-        .all(project.id) as Array<{ id: number; name: string }>;
-      const bda = bdaMembers.map((member) => {
-        const act = activityById.get(member.id);
-        return {
-          account_id: member.id,
-          name: member.name,
-          emails: act?.emails_sent ?? 0,
-          calls: act?.calls ?? 0,
-          checked: act?.checked ?? 0,
-          to_check: act?.owned_by_status.ASSIGNED ?? 0,
-          given_to_sales: act?.given_to_sales ?? 0,
-        };
-      });
-
-      const salesMembers = db
-        .prepare(
-          `SELECT a.id, a.name
-           FROM accounts a
-           JOIN project_members m ON m.account_id = a.id AND m.project_id = ?
-           WHERE a.role = 'sales' AND a.active = 1 AND a.removed_at IS NULL
-           ORDER BY a.name COLLATE NOCASE, a.id`,
-        )
-        .all(project.id) as Array<{ id: number; name: string }>;
-      const salesList = listSalesLeads(db, project.id, { filterOwnerId: null, clock });
-
-      const wonByOwner = new Map<number, number>();
-      const wonRows = db
-        .prepare(
-          `SELECT h.owner_id AS account_id, COUNT(*) AS n
-           FROM deals d
-           JOIN leads l ON l.id = d.lead_id AND l.project_id = d.project_id
-           JOIN sales_handoffs h ON h.lead_id = d.lead_id AND h.project_id = d.project_id
-           WHERE d.project_id = ?
-             AND d.outcome = 'WON'
-             AND l.archived_at IS NULL
-             AND h.owner_id IS NOT NULL
-             AND julianday(d.created_at) >= julianday(?)
-             AND julianday(d.created_at) < julianday(?)
-           GROUP BY h.owner_id`,
-        )
-        .all(project.id, monthStartIso, monthEndIso) as Array<{ account_id: number; n: number }>;
-      for (const row of wonRows) wonByOwner.set(row.account_id, row.n);
-
-      const sales = salesMembers.map((member) => {
-        const act = activityById.get(member.id);
-        let to_schedule = 0;
-        let booked = 0;
-        let offers = 0;
-        for (const row of salesList.rows) {
-          if (row.owner?.id !== member.id) continue;
-          if (row.step === 'schedule') to_schedule++;
-          else if (row.step === 'call') booked++;
-          else if (row.step === 'offer') offers++;
-        }
-        return {
-          account_id: member.id,
-          name: member.name,
-          calls_made: act?.calls ?? 0,
-          to_schedule,
-          booked,
-          offers,
-          won: wonByOwner.get(member.id) ?? 0,
-        };
-      });
-
-      const body: ManagerToday = {
-        kind: 'manager',
-        project_id: project.id,
-        today,
-        tz: tz.raw,
-        person: target,
-        strip,
-        no_person: { total: noPersonTotal, rows: noPersonRows },
-        interested_today,
-        interested_month,
-        interested_target,
-        bda,
-        sales,
-        sales_waiting: salesList.counts.new,
-      };
-      res.json(body);
-      return;
-    }
-
-    if (target.role === 'researcher') {
-      const act = activityById.get(target.id);
-      const callsDueRow = db
-        .prepare(
-          `SELECT COUNT(*) AS n
-           FROM leads l
-           JOIN call_logs c ON c.id = ${latestCallSql}
-           WHERE l.project_id = ?
-             AND l.archived_at IS NULL
-             AND l.assigned_to = ?
-             AND c.next_action_at IS NOT NULL
-             AND c.next_action_at <= ?`,
-        )
-        .get(project.id, target.id, today) as { n: number };
-
-      const brandMap = readBrandMap(db);
-      const taskSelect = `SELECT
-        l.id AS lead_id,
-        l.name,
-        (${stageSql}) AS stage,
-        l.assigned_to,
-        l.latest_run_id,
-        l.training_version,
-        l.qualified_revision,
-        l.revision,
-        l.score,
-        l.brand_id,
-        l.created_via,
-        l.industry,
-        l.city,
-        l.country,
-        l.created_at,
-        EXISTS (
-          SELECT 1 FROM sales_handoffs h
-          WHERE h.project_id = l.project_id AND h.lead_id = l.id
-        ) AS has_handoff
-      FROM leads l`;
-
-      const giveTotal = (
-        db
-          .prepare(
-            `SELECT COUNT(*) AS n
-             FROM leads l
-             WHERE l.project_id = ?
-               AND l.archived_at IS NULL
-               AND l.assigned_to = ?
-               AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
-               AND NOT EXISTS (
-                 SELECT 1 FROM sales_handoffs h
-                 WHERE h.project_id = l.project_id AND h.lead_id = l.id
-               )`,
-          )
-          .get(project.id, target.id) as { n: number }
-      ).n;
-      const giveRaw = db
-        .prepare(
-          `${taskSelect}
-           WHERE l.project_id = ?
-             AND l.archived_at IS NULL
-             AND l.assigned_to = ?
-             AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
-             AND NOT EXISTS (
-               SELECT 1 FROM sales_handoffs h
-               WHERE h.project_id = l.project_id AND h.lead_id = l.id
-             )
-           ORDER BY julianday(l.updated_at) DESC, l.id DESC
-           LIMIT 50`,
-        )
-        .all(project.id, target.id) as RawLeadTaskRow[];
-
-      const waiting_check = act?.owned_by_status.ASSIGNED ?? 0;
-      const checkRaw = db
-        .prepare(
-          `${taskSelect}
-           WHERE l.project_id = ?
-             AND l.archived_at IS NULL
-             AND l.assigned_to = ?
-             AND (${stageSql}) = 'ASSIGNED'
-           ORDER BY (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC
-           LIMIT 50`,
-        )
-        .all(project.id, target.id) as RawLeadTaskRow[];
-
-      const ready_first_email = act?.owned_by_status.QUALIFIED ?? 0;
-      const readyRaw = db
-        .prepare(
-          `${taskSelect}
-           WHERE l.project_id = ?
-             AND l.archived_at IS NULL
-             AND l.assigned_to = ?
-             AND (${stageSql}) = 'QUALIFIED'
-           ORDER BY (l.score IS NULL), l.score DESC, l.id ASC
-           LIMIT 50`,
-        )
-        .all(project.id, target.id) as RawLeadTaskRow[];
-
-      const interested_today = countInterestedInWindow(db, project.id, dayStartIso, dayEndIso);
-      const interested_month = countInterestedInWindow(
-        db,
-        project.id,
-        monthStartIso,
-        monthEndIso,
-      );
-      const interested_target = readInterestedTarget(db);
-
-      const body: BdaToday = {
-        kind: 'bda',
-        project_id: project.id,
-        today,
-        tz: tz.raw,
-        person: target,
-        emails_today: act?.emails_sent ?? 0,
-        calls_today: act?.calls ?? 0,
-        calls_due: callsDueRow.n,
-        checked_today: act?.checked ?? 0,
-        waiting_check,
-        ready_first_email,
-        interested_today,
-        interested_month,
-        interested_target,
-        tasks: {
-          give_to_sales: {
-            total: giveTotal,
-            rows: giveRaw.map((row) => toTaskRow(row, project, brandMap)),
-          },
-          check: {
-            total: waiting_check,
-            rows: checkRaw.map((row) => toTaskRow(row, project, brandMap)),
-          },
-          ready: {
-            total: ready_first_email,
-            rows: readyRaw.map((row) => toTaskRow(row, project, brandMap)),
-          },
-        },
-      };
-      res.json(body);
-      return;
-    }
-
-    // Sales role: reuse 1.9's listSalesLeads so step rules never diverge.
-    const act = activityById.get(target.id);
-    const salesList = listSalesLeads(db, project.id, { filterOwnerId: null, clock });
-    const dayStartMs = Date.parse(dayStartIso);
-    const dayEndMs = Date.parse(dayEndIso);
-
-    const new_leads = salesList.rows.filter((row) => row.step === 'new');
-    const to_schedule = salesList.rows.filter(
-      (row) => row.step === 'schedule' && row.owner?.id === target.id,
-    );
-    const offers_waiting = salesList.rows.filter(
-      (row) => row.step === 'offer' && row.owner?.id === target.id,
-    );
-    const calls_today = salesList.rows
-      .filter((row) => {
-        if (!row.open_call || row.open_call.status !== 'SCHEDULED') return false;
-        if (row.open_call.caller_id !== target.id) return false;
-        const ms = Date.parse(row.open_call.scheduled_at);
-        return Number.isFinite(ms) && ms >= dayStartMs && ms < dayEndMs;
-      })
-      .sort((a, b) =>
-        (a.open_call?.scheduled_at ?? '').localeCompare(b.open_call?.scheduled_at ?? ''),
-      );
-
-    const body: SalesToday = {
-      kind: 'sales',
-      project_id: project.id,
-      today,
-      tz: tz.raw,
-      person: target,
-      new_leads_count: new_leads.length,
-      to_schedule_count: to_schedule.length,
-      calls_due_today_count: calls_today.length,
-      calls_made_today: act?.calls ?? 0,
-      offers_waiting_count: offers_waiting.length,
-      new_leads,
-      calls_today,
-      to_schedule,
-      offers_waiting,
-      sales_today_day: salesList.today,
-      working_hours: salesList.working_hours,
-      currencies: salesList.currencies,
-      sales_people: salesList.sales_people,
-    };
-    res.json(body as TodayData);
+    res.json(body);
   });
 }
