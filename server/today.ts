@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { latestCallSql } from './calls';
 import type { DB } from './database';
 import { savedWorkspaceZone } from './workspace-profile-schema';
-import { tzSchema } from './lead-filters';
+import { leadOrder, tzSchema } from './lead-filters';
 import { listSalesLeads } from './sales';
 import { stageSql } from './stages';
 import { teamActivity } from './team-activity';
@@ -13,6 +13,7 @@ import {
   dayStartIsoInTimeZone,
 } from '../shared/lead-filters';
 import type { Role } from '../shared/roles';
+import type { SalesCall, SalesLeadRow } from '../shared/sales';
 import { defaultStage, normalizeStageParam, stages, type Stage } from '../shared/stages';
 import type { TeamActivityRow } from '../shared/team-activity';
 import {
@@ -32,6 +33,45 @@ type GetProject = (db: DB, id: number, user: User) => Project;
 
 const INTERESTED_TARGET_KEY = 'today_interested_target';
 const DEFAULT_INTERESTED_TARGET = 3;
+
+// Today shows up to 50 rows. The assistant uses the same conditions over the full queues.
+export const noPersonSql = `l.assigned_to IS NULL AND (${stageSql}) = 'NEW'`;
+export const handOverSql = `(${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
+  AND NOT EXISTS (
+    SELECT 1 FROM sales_handoffs h WHERE h.project_id = l.project_id AND h.lead_id = l.id
+  )`;
+export const handOverOrder = 'julianday(l.updated_at) DESC, l.id DESC';
+export const assignedSql = `(${stageSql}) = 'ASSIGNED'`;
+export const checkOrder = `l.came_to_us_at IS NULL, l.came_to_us_at ASC,
+  (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC`;
+export const qualifiedSql = `(${stageSql}) = 'QUALIFIED'`;
+export const readyOrder = '(l.score IS NULL), l.score DESC, l.id ASC';
+
+export function countBdaCallsDue(db: DB, projectId: number, accountId: number, today: string) {
+  return db
+    .prepare(
+      `SELECT COUNT(*) FROM leads l
+       JOIN call_logs c ON c.id = ${latestCallSql}
+       WHERE l.project_id = ? AND l.archived_at IS NULL AND l.assigned_to = ?
+         AND c.next_action_at IS NOT NULL AND c.next_action_at <= ?`,
+    )
+    .pluck()
+    .get(projectId, accountId, today) as number;
+}
+
+export function salesTasks(rows: SalesLeadRow[], accountId: number) {
+  return {
+    new_leads: rows.filter((row) => row.step === 'new'),
+    to_schedule: rows.filter((row) => row.step === 'schedule' && row.owner?.id === accountId),
+    offers_waiting: rows.filter((row) => row.step === 'offer' && row.owner?.id === accountId),
+    calls: rows
+      .filter(
+        (row): row is SalesLeadRow & { open_call: SalesCall } =>
+          row.open_call?.status === 'SCHEDULED' && row.open_call.caller_id === accountId,
+      )
+      .sort((a, b) => a.open_call.scheduled_at.localeCompare(b.open_call.scheduled_at)),
+  };
+}
 
 export function readInterestedTarget(db: DB): number {
   const row = db
@@ -251,8 +291,7 @@ export function readToday(
            FROM leads l
            WHERE l.project_id = ?
              AND l.archived_at IS NULL
-             AND l.assigned_to IS NULL
-             AND (${stageSql}) = 'NEW'`,
+             AND ${noPersonSql}`,
         )
         .get(project.id) as { n: number }
     ).n;
@@ -278,9 +317,8 @@ export function readToday(
          FROM leads l
          WHERE l.project_id = ?
            AND l.archived_at IS NULL
-           AND l.assigned_to IS NULL
-           AND (${stageSql}) = 'NEW'
-         ORDER BY julianday(l.created_at) DESC, l.id DESC
+           AND ${noPersonSql}
+         ORDER BY ${leadOrder('queue')}
          LIMIT 50`,
       )
       .all(project.id) as RawLeadTaskRow[];
@@ -400,18 +438,7 @@ export function readToday(
 
   if (target.role === 'researcher') {
     const act = activityById.get(target.id);
-    const callsDueRow = db
-      .prepare(
-        `SELECT COUNT(*) AS n
-         FROM leads l
-         JOIN call_logs c ON c.id = ${latestCallSql}
-         WHERE l.project_id = ?
-           AND l.archived_at IS NULL
-           AND l.assigned_to = ?
-           AND c.next_action_at IS NOT NULL
-           AND c.next_action_at <= ?`,
-      )
-      .get(project.id, target.id, today) as { n: number };
+    const calls_due = countBdaCallsDue(db, project.id, target.id, today);
 
     const brandMap = readBrandMap(db);
     const taskSelect = `SELECT
@@ -444,11 +471,7 @@ export function readToday(
            WHERE l.project_id = ?
              AND l.archived_at IS NULL
              AND l.assigned_to = ?
-             AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
-             AND NOT EXISTS (
-               SELECT 1 FROM sales_handoffs h
-               WHERE h.project_id = l.project_id AND h.lead_id = l.id
-             )`,
+             AND ${handOverSql}`,
         )
         .get(project.id, target.id) as { n: number }
     ).n;
@@ -458,12 +481,8 @@ export function readToday(
          WHERE l.project_id = ?
            AND l.archived_at IS NULL
            AND l.assigned_to = ?
-           AND (${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
-           AND NOT EXISTS (
-             SELECT 1 FROM sales_handoffs h
-             WHERE h.project_id = l.project_id AND h.lead_id = l.id
-           )
-         ORDER BY julianday(l.updated_at) DESC, l.id DESC
+           AND ${handOverSql}
+         ORDER BY ${handOverOrder}
          LIMIT 50`,
       )
       .all(project.id, target.id) as RawLeadTaskRow[];
@@ -475,8 +494,8 @@ export function readToday(
          WHERE l.project_id = ?
            AND l.archived_at IS NULL
            AND l.assigned_to = ?
-           AND (${stageSql}) = 'ASSIGNED'
-         ORDER BY (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC
+           AND ${assignedSql}
+         ORDER BY ${checkOrder}
          LIMIT 50`,
       )
       .all(project.id, target.id) as RawLeadTaskRow[];
@@ -488,8 +507,8 @@ export function readToday(
          WHERE l.project_id = ?
            AND l.archived_at IS NULL
            AND l.assigned_to = ?
-           AND (${stageSql}) = 'QUALIFIED'
-         ORDER BY (l.score IS NULL), l.score DESC, l.id ASC
+           AND ${qualifiedSql}
+         ORDER BY ${readyOrder}
          LIMIT 50`,
       )
       .all(project.id, target.id) as RawLeadTaskRow[];
@@ -511,7 +530,7 @@ export function readToday(
       person: target,
       emails_today: act?.emails_sent ?? 0,
       calls_today: act?.calls ?? 0,
-      calls_due: callsDueRow.n,
+      calls_due,
       checked_today: act?.checked ?? 0,
       waiting_check,
       ready_first_email,
@@ -542,23 +561,11 @@ export function readToday(
   const dayStartMs = Date.parse(dayStartIso);
   const dayEndMs = Date.parse(dayEndIso);
 
-  const new_leads = salesList.rows.filter((row) => row.step === 'new');
-  const to_schedule = salesList.rows.filter(
-    (row) => row.step === 'schedule' && row.owner?.id === target.id,
-  );
-  const offers_waiting = salesList.rows.filter(
-    (row) => row.step === 'offer' && row.owner?.id === target.id,
-  );
-  const calls_today = salesList.rows
-    .filter((row) => {
-      if (!row.open_call || row.open_call.status !== 'SCHEDULED') return false;
-      if (row.open_call.caller_id !== target.id) return false;
-      const ms = Date.parse(row.open_call.scheduled_at);
-      return Number.isFinite(ms) && ms >= dayStartMs && ms < dayEndMs;
-    })
-    .sort((a, b) =>
-      (a.open_call?.scheduled_at ?? '').localeCompare(b.open_call?.scheduled_at ?? ''),
-    );
+  const { new_leads, to_schedule, offers_waiting, calls } = salesTasks(salesList.rows, target.id);
+  const calls_today = calls.filter((row) => {
+    const ms = Date.parse(row.open_call.scheduled_at);
+    return Number.isFinite(ms) && ms >= dayStartMs && ms < dayEndMs;
+  });
 
   const body: SalesToday = {
     kind: 'sales',

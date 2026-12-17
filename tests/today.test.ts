@@ -809,6 +809,58 @@ test('11. Manager strip counts per stage add up to project non-archived leads', 
   }
 });
 
+for (const queue of ['no person', 'check'] as const) {
+  test(`Today ${queue} puts inbound companies oldest first before limiting to 50`, async () => {
+    const f = await todayFixture();
+    try {
+      const checking = queue === 'check';
+      const viewer = checking ? f.bda1 : f.manager;
+      const insert = f.db.prepare(
+        `INSERT INTO leads (project_id, name, name_key, created_at, updated_at,
+                            assigned_to, assigned_at, came_to_us_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const add = (name: string, day: string, inbound: string | null = null) => {
+        const at = `2026-12-${day}T10:00:00.000Z`;
+        const id = Number(
+          insert.run(
+            f.project1Id,
+            name,
+            name,
+            at,
+            at,
+            checking ? viewer.id : null,
+            checking ? at : null,
+            inbound,
+          ).lastInsertRowid,
+        );
+        if (checking) f.setStage(f.project1Id, id, 'NEW', 'ASSIGNED', viewer, at);
+        return id;
+      };
+      // Found rows sort by creation or assignment date, then id.
+      const third = add('Third', '04');
+      const first = add('First', '03');
+      const second = add('Second', '03');
+      for (let i = 0; i < 47; i++) add(`Found ${i}`, '05');
+      const newer = add('Newer inquiry', checking ? '06' : '01', '2026-12-09T12:00:00.000Z');
+      const older = add('Older inquiry', checking ? '07' : '02', '2026-12-08T12:00:00.000Z');
+      const res = await viewer.call('get', `/projects/${f.project1Id}/today?tz=UTC`);
+      assert.equal(res.status, 200, res.text);
+      const list = checking
+        ? (res.body as BdaToday).tasks.check
+        : (res.body as ManagerToday).no_person;
+      assert.equal(list.total, 52);
+      assert.equal(list.rows.length, 50);
+      assert.deepEqual(
+        list.rows.slice(0, 5).map((row) => row.lead_id),
+        [older, newer, first, second, third],
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
 test('readToday matches the Today route', async () => {
   const clockIso = '2026-12-10T06:00:00.000Z';
   const clock = () => Date.parse(clockIso);
