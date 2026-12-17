@@ -888,7 +888,17 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ['/assignees', 200],
       ['/today', 200],
       ['/assistant/brief', 200],
+      ['/assistant/status', 200],
+      ['/assistant/threads', 200],
     ];
+
+    const thread = crypto.randomUUID();
+    for (const method of ['get', 'delete'] as const) {
+      const base = `/projects/${p1.id}/assistant/threads/`;
+      await sales.call(method, base + thread).expect(404);
+      for (const invalid of ['1', 'x' + thread, thread + 'x', thread + '/extra'])
+        await sales.call(method, base + invalid).expect(403);
+    }
 
     for (const [suffix, expected] of simpleReads) {
       const ok = await sales.call('get', `/projects/${p1.id}${suffix}`);
@@ -1069,6 +1079,10 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/dna/changes',
       'GET /today',
       'GET /assistant/brief',
+      'GET /assistant/status',
+      'GET /assistant/threads',
+      'GET /assistant/threads/:id',
+      'DELETE /assistant/threads/:id',
       'GET /scorecard',
       'GET /revenue/deals',
     ]);

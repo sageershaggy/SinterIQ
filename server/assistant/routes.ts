@@ -1,4 +1,4 @@
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import type { AiConfig } from '../ai';
 import { adminOnly } from '../auth';
 import type { DB } from '../database';
@@ -7,6 +7,7 @@ import { HttpError, positiveId } from '../validation';
 import { readBrief } from './brief';
 import { usedThisMonth } from './budget';
 import { assistantReady, readAssistantSettings, saveAssistantSettings } from './settings';
+import { deleteThread, listThreads, readThread } from './threads';
 
 export interface AssistantDeps {
   db: DB;
@@ -16,15 +17,41 @@ export interface AssistantDeps {
 
 export function installAssistant(app: Express, deps: AssistantDeps): void {
   const { db, getConfig, clock } = deps;
-  app.get('/api/projects/:projectId/assistant/brief', (req, res) => {
+  function assistantProject(req: Request, brief = false) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
+    if (req.viewAs && !brief)
+      throw new HttpError(403, 'Chat is unavailable while viewing as someone else.');
+    return project;
+  }
+
+  app.get('/api/projects/:projectId/assistant/brief', (req, res) => {
+    const project = assistantProject(req, true);
     const person =
       req.viewAs?.id.toString() ??
       (typeof req.query.person === 'string' ? req.query.person : undefined);
     const tz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
     res.json(readBrief(db, project, req.user, { person, tz }, clock));
+  });
+
+  app.get('/api/projects/:projectId/assistant/status', (req, res) => {
+    assistantProject(req);
+    const status = assistantReady(db, getConfig());
+    res.json(req.user.role === 'admin' ? status : { ready: status.ready });
+  });
+  app.get('/api/projects/:projectId/assistant/threads', (req, res) => {
+    const project = assistantProject(req);
+    res.json(listThreads(db, project.id, req.user, req.query.before));
+  });
+  app.get('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
+    const project = assistantProject(req);
+    res.json(readThread(db, project.id, req.user, req.params.id, req.query.before));
+  });
+  app.delete('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
+    const project = assistantProject(req);
+    deleteThread(db, project.id, req.user, req.params.id);
+    res.json({ ok: true });
   });
 
   app.get('/api/settings/assistant', adminOnly, (_req, res) => {

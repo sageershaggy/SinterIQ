@@ -24,6 +24,8 @@ import { api, date, json, setSession, type Session } from './api';
 import { Alert, Badge, Modal, Spinner } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { AssistantSettings } from './AssistantSettings';
+import './AssistantSettings.css';
 import { CostPlanner } from './CostPlanner';
 import { RequestHistory } from './RequestHistory';
 import { AiCostSettings } from './AiCostSettings';
@@ -99,6 +101,7 @@ export default function Settings({
     [copiedLink, setCopiedLink] = useState<{ name: string; link: string } | null>(null);
   const [busy, setBusy] = useState(''),
     [error, setError] = useState('');
+  const [providerSaves, setProviderSaves] = useState(0);
   const loadUsers = () =>
     Promise.all([
       api<Account[]>('/users').then(setAccounts),
@@ -611,7 +614,20 @@ export default function Settings({
             </section>
           )}
           {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
-          {user.role === 'admin' && <AiProviderSettings notify={notify} />}
+          {user.role === 'admin' && (
+            <AiProviderSettings
+              notify={notify}
+              onSaved={() => setProviderSaves((count) => count + 1)}
+            />
+          )}
+          {user.role === 'admin' && (
+            <AssistantSettings
+              key={providerSaves}
+              notify={notify}
+              readOnly={readOnly}
+              readOnlyTip={readOnlyTip}
+            />
+          )}
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && !readOnly && <RequestHistory projects={projects} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { HttpError } from './validation';
 
 const id = '[1-9]\\d*';
+const threadPath = /^\/assistant\/threads\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 /**
  * Project routes (relative to /api/projects/:projectId) that a Sales account may call.
@@ -210,6 +211,10 @@ export const salesAllowlist: ReadonlyArray<{
   },
   { method: 'GET', path: '/today', pattern: /^\/today$/i },
   { method: 'GET', path: '/assistant/brief', pattern: /^\/assistant\/brief$/i },
+  { method: 'GET', path: '/assistant/status', pattern: /^\/assistant\/status$/i },
+  { method: 'GET', path: '/assistant/threads', pattern: /^\/assistant\/threads$/i },
+  { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
+  { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
   { method: 'GET', path: '/revenue/deals', pattern: /^\/revenue\/deals$/i },
 ];

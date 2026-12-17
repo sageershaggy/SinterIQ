@@ -1,6 +1,8 @@
 import { staticInstruction } from './inspection-prompts';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
+import { ruleTerms } from './rule-search';
+import type { UnreadLink } from './crawl';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getAiConfig, type AiConfig, type Generate } from './ai';
@@ -852,6 +854,7 @@ export interface DnaRouteDeps {
 }
 
 export interface LeadDnaExecutionResult {
+  unread?: UnreadLink[];
   run: DnaRunView;
   missing: ReturnType<typeof missingProfilesForLead>;
   source_counts: ReturnType<typeof sourceCountsForLead>;
@@ -871,6 +874,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
     project: Project,
     lead: Lead,
     user: Pick<User, 'id' | 'name' | 'role'>,
+    forQualification = false,
   ): Promise<LeadDnaExecutionResult> {
     if (!canRunDna(user, lead)) {
       throw new HttpError(
@@ -895,6 +899,11 @@ export function createDnaRunner(deps: DnaRouteDeps) {
             }
           : {}),
       };
+      if (forQualification && project.active_version) {
+        const version = db.prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
+          .get(project.id, project.active_version) as { snapshot_json: string };
+        collectOpts.terms = ruleTerms((JSON.parse(version.snapshot_json) as TrainingSnapshot).rubric.criteria);
+      }
       const collected = await collectSources(db, project.id, lead.id, collectOpts);
       const run = await runDna(db, project.id, lead.id, user, {
         generate: deps.generate,
@@ -902,6 +911,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       });
       return {
         run,
+        ...(forQualification ? { unread: collected.unread } : {}),
         missing: missingProfilesForLead(db, project.id, lead.id),
         source_counts: sourceCountsForLead(db, project.id, lead.id),
         collected: {

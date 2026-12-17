@@ -44,7 +44,8 @@ import { installProjectDeletion } from './project-delete';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
 import { siteHealth } from './site-health';
-import { crawlLimit, pagesRead, readSite } from './crawl';
+import { crawlLimit, pagesRead, readSite, type UnreadLink } from './crawl';
+import { budgetWebsiteText, ruleTerms } from './rule-search';
 import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
@@ -184,7 +185,10 @@ import {
 } from './lead-query';
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
-import { addDnaCaptures, dnaEvidenceVersion, pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
+import {
+  addDnaCaptures, discoverCompanyPages, dnaEvidenceVersion, getDnaLimits,
+  pruneSupersededDnaSources, type RobotsRequestFn,
+} from './dna-sources';
 import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
 import {
@@ -274,6 +278,7 @@ export function createApp(options: {
   origin?: string;
   generate?: Generate;
   assistantConfig?: () => AiConfig;
+  assistantBusy?: (projectId: number) => boolean;
   createDecision?: typeof createDecision;
   fetchWebsite?: typeof fetchWebsite;
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
@@ -805,6 +810,7 @@ export function createApp(options: {
     dataDir: options.dataDir,
     getProject,
     mailboxSyncing: mailbox.syncing,
+    assistantBusy: options.assistantBusy,
   });
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -2454,7 +2460,8 @@ export function createApp(options: {
    * evaluate against the published training and store the run. The single-lead endpoint and the
    * project-wide qualification job both come through here, so they can never judge differently.
    */
-  async function qualifyLead(project: Project, leadId: number, actor: string, dnaCollected = false) {
+  async function qualifyLead(project: Project, leadId: number, actor: string, dnaUnread?: UnreadLink[]) {
+    const dnaCollected = dnaUnread !== undefined;
     const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
@@ -2565,9 +2572,11 @@ export function createApp(options: {
           throw error;
         }
       };
+      const terms = ruleTerms(snapshot.rubric.criteria);
+      const limits = getDnaLimits(db);
       const reading = !lead.website
         ? null
-        : pages.length && websiteKey(pages[0].page.url) === websiteKey(lead.website)
+        : pages.length && !pages[0].storedUrls && websiteKey(pages[0].page.url) === websiteKey(lead.website)
           ? { pages, failures: [], notes: [] }
           : await readSite(lead.website, readForQualification, {
               limit: crawlLimit,
@@ -2576,18 +2585,27 @@ export function createApp(options: {
                 projectId: project.id,
                 leadId: lead.id,
                 measureHealth: project.weak_site_opportunity,
+                terms,
+                limit: Math.min(crawlLimit + 4, limits.pageLimit - 1),
               },
             });
       fetchFailures.push(...(reading?.failures || []));
-      for (const [index, { page }] of (reading?.pages || []).entries())
+      let unread = dnaUnread ?? [];
+      if (reading && !dnaCollected) {
+        const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
+          fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
+        });
+        reading.pages.push(...extra.pages);
+        unread = extra.unread;
+      }
+      for (const { page } of reading?.pages ?? [])
         if (!evidence.some((item) => item.content === page.content))
           evidence.push({
             id: 'E' + (evidence.length + 1),
             kind: 'website',
             title: new URL(page.url).hostname + new URL(page.url).pathname,
             url: page.url,
-            // The home page in full, the others shorter: eight pages cost about what four did.
-            content: page.content.slice(0, index === 0 ? 15000 : 7000),
+            content: page.content,
             captured_at: now(),
           });
       const read = reading ? pagesRead(reading) : [];
@@ -2637,10 +2655,23 @@ export function createApp(options: {
           captured_at: now(),
           content: previous,
         });
-      if (found.evidence) evidence.push({ ...found.evidence, id: 'E' + (evidence.length + 1) });
+      const findings = found.evidence ? { ...found.evidence, id: 'E' + (evidence.length + 1) } : null;
+      if (findings) evidence.push(findings);
       await addDnaCaptures(db, project.id, lead, evidence, read, {
         fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
-      });
+      }, [
+        ...(reading?.pages[0]?.storedUrls ?? []),
+        ...(reading?.pages[0]?.attemptedUrls ?? []),
+        ...unread.map(link => link.url),
+      ]);
+      // Only the evidence copies are shortened. Snapshot and health inputs keep their original text.
+      const website = evidence.filter(item => item.kind === 'website' && item !== findings);
+      budgetWebsiteText(
+        website, terms,
+        new Set(reading?.pages.filter(item => item.page.truncated).map(item => item.page.content)),
+        64_000 - (findings?.content.length ?? 0),
+      );
+      unread = unread.filter(link => !website.some(item => item.url === link.url)).slice(0, 10);
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
@@ -2653,7 +2684,10 @@ export function createApp(options: {
         // Nothing found at all is a blocker too; it says what research searched and checked.
         searched: leadResearch.searchedSummary(research),
         researchRanOut: researched.ranOut,
+        linksNotRead: unread,
       });
+      for (const link of unread.slice(0, 3))
+        qualified.gaps.push('Check by hand: ' + (link.text ? link.text + ' (' + link.url + ')' : link.url));
       if (fetchFailures.length)
         qualified.next_steps.push('Some pages were unavailable: ' + fetchFailures.join(', '));
       // Which pages this verdict rests on, each with the kind of page it was read as.
@@ -2839,7 +2873,7 @@ export function createApp(options: {
     getProject,
     getLead,
     runLeadDna: dnaRoutes.runLeadDna,
-    qualifyLead: (project, id, actor) => qualifyLead(project, id, actor, true),
+    qualifyLead,
     limit: expensiveLimit,
   });
   app.post('/api/projects/:projectId/leads/:leadId/qualify', expensiveLimit, async (req, res) => {
@@ -2850,8 +2884,8 @@ export function createApp(options: {
       const lead = getLead(db, project, leadId);
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
-      const dna = await dnaRoutes.runLeadDna(project, lead, req.user);
-      const qualified = await qualifyLead(project, leadId, req.user.name, true);
+      const { unread, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
+      const qualified = await qualifyLead(project, leadId, req.user.name, unread);
       return res.json({ ...qualified, dna });
     }
     res.json(await qualifyLead(project, leadId, req.user.name));
