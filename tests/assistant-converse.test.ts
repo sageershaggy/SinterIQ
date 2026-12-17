@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
+import { test } from 'node:test';
+import { inspect } from 'node:util';
+import type { AiConfig } from '../server/ai';
+import {
+  AiFailure,
+  createConverse,
+  requestBody,
+  type ConverseRequest,
+} from '../server/assistant/converse';
+import { publicRequest } from '../server/network';
+import { HttpError } from '../server/validation';
+
+const config: AiConfig = {
+  provider: 'openai_compatible',
+  preset: 'openrouter',
+  model: 'example-model',
+  base_url: 'https://openrouter.ai/api/v1',
+  api_key: 'private-key-marker',
+  source: 'database',
+};
+const tool = { name: 'get_my_day', description: 'Read my day', parameters: { type: 'object' } };
+function request(): ConverseRequest {
+  return {
+    system: 'Use tools for facts.',
+    messages: [{ role: 'user', content: 'private-prompt-marker' }],
+    tools: [tool],
+    max_tokens: 4000,
+    deadline: Date.now() + 60_000,
+  };
+}
+function response(body: unknown, status = 200) {
+  return {
+    status,
+    url: config.base_url + '/chat/completions',
+    contentType: 'application/json',
+    text: typeof body === 'string' ? body : JSON.stringify(body),
+  };
+}
+const usage = { prompt_tokens: 42, completion_tokens: 12 };
+const tokens = { input_tokens: 42, output_tokens: 12 };
+const calls = [
+  { id: 'a', name: tool.name, arguments: '{}' },
+  { id: 'b', name: 'get_company', arguments: '{"company_id":7}' },
+];
+const tool_calls = calls.map(({ id, name, arguments: args }) => ({
+  id,
+  type: 'function',
+  function: { name, arguments: args },
+}));
+
+test('OpenAI and compatible hosts get the exact estimated body, with the limit for that address', async () => {
+  assert.equal(
+    JSON.parse(requestBody(config, { ...request(), max_tokens: 5000 })).max_tokens,
+    4000,
+  );
+  for (const base_url of ['https://api.openai.com/v1/', config.base_url]) {
+    const target = { ...config, base_url, preset: 'custom' as const };
+    const input = request();
+    const send = async (...args: Parameters<typeof publicRequest>) => {
+      const [url, options] = args;
+      assert.equal(url, base_url.replace(/\/$/, '') + '/chat/completions');
+      assert.equal(options?.method, 'POST');
+      assert.equal(options?.followRedirects, false);
+      assert.equal(options?.deadline, input.deadline);
+      assert.equal(options?.headers?.Authorization, 'Bearer ' + config.api_key);
+      assert.equal(options?.headers?.['Content-Type'], 'application/json');
+      assert.equal(options?.body, requestBody(target, input));
+      assert.deepEqual(JSON.parse(options.body!), {
+        model: config.model,
+        messages: [{ role: 'system', content: input.system }, ...input.messages],
+        tools: [{ type: 'function', function: tool }],
+        ...(base_url === config.base_url ? { max_tokens: 4000 } : { max_completion_tokens: 4000 }),
+      });
+      return response({
+        choices: [{ finish_reason: 'stop', message: { content: 'Done' } }],
+        usage,
+      });
+    };
+    assert.deepEqual(await createConverse(send)(target, input), {
+      content: 'Done',
+      tool_calls: [],
+      usage: tokens,
+    });
+  }
+});
+
+test('several tool calls round trip with their IDs and reasoning_details only on the assistant message', async () => {
+  const reasoning_details = [{ type: 'reasoning.encrypted', data: 'opaque' }];
+  const message = { content: null, tool_calls, reasoning_details, reasoning: 'not echoed' };
+  const converse = createConverse(async () =>
+    response({ choices: [{ finish_reason: 'tool_calls', message }] }),
+  );
+  const input = request();
+  const reply = await converse(config, input);
+  assert.equal(reply.content, '');
+  assert.deepEqual(reply.tool_calls, calls);
+  assert.equal(reply.usage, null);
+  const results = calls.map(({ id }) => ({
+    role: 'tool' as const,
+    tool_call_id: id,
+    content: '{}',
+  }));
+  input.messages.push({ role: 'assistant', ...reply }, ...results);
+  input.tools = [];
+  const body = JSON.parse(requestBody(config, input));
+  assert.equal(body.tools, undefined);
+  assert.deepEqual(body.messages.slice(2), [
+    { role: 'assistant', content: '', tool_calls, reasoning_details },
+    ...results,
+  ]);
+});
+
+test('provider errors have fixed kinds and messages, never retry or expose the key or prompt', async (t) => {
+  const logs = (['log', 'warn', 'error', 'info', 'debug'] as const).map((method) =>
+    t.mock.method(console, method, () => {}),
+  );
+  const secret = config.api_key + ' ' + request().messages[0].content;
+  const messages = new Map<string, string>();
+  for (const [status, kind] of [
+    [401, 'key'],
+    [403, 'key'],
+    [402, 'credit'],
+    [404, 'model'],
+    [429, 'busy'],
+    [503, 'busy'],
+    [504, 'timeout'],
+    [0, 'network'],
+  ] as const) {
+    let sent = 0;
+    const converse = createConverse(async () => {
+      sent++;
+      if (!status) throw new Error(secret);
+      return response({ error: { message: secret + status } }, status);
+    });
+    await assert.rejects(converse(config, request()), (error) => {
+      assert.ok(error instanceof AiFailure && error instanceof HttpError);
+      assert.equal(error.status, 502);
+      assert.equal(error.kind, kind);
+      assert.equal(error.usage, null);
+      assert.doesNotMatch(inspect(error, { showHidden: true }), /private-key|private-prompt/);
+      if (messages.has(kind)) assert.equal(error.message, messages.get(kind));
+      messages.set(kind, error.message);
+      return true;
+    });
+    assert.equal(sent, 1);
+  }
+  for (const log of logs) assert.equal(log.mock.callCount(), 0);
+});
+
+test('unsafe addresses, missing credentials and expired requests fail before sending', async () => {
+  let sent = 0;
+  const converse = createConverse(async () => {
+    sent++;
+    throw new Error();
+  });
+  for (const base_url of ['http://api.example', 'https://127.0.0.1', 'https://api.example/?x=1']) {
+    await assert.rejects(converse({ ...config, base_url }, request()), AiFailure);
+  }
+  await assert.rejects(converse({ ...config, api_key: '' }, request()), { kind: 'key' });
+  await assert.rejects(converse(config, { ...request(), deadline: Date.now() - 1 }), {
+    kind: 'timeout',
+    charged: false,
+  });
+  assert.equal(sent, 0);
+});
+
+test('cut-off text and tool calls are charged reply failures even without reported usage', async () => {
+  for (const message of [{ content: 'partial' }, { content: null, tool_calls }]) {
+    for (const reported of [usage, undefined]) {
+      const converse = createConverse(async () =>
+        response({ choices: [{ finish_reason: 'length', message }], usage: reported }),
+      );
+      await assert.rejects(converse(config, request()), {
+        kind: 'reply',
+        charged: true,
+        usage: reported ? tokens : null,
+      });
+    }
+  }
+});
+
+test('broken replies fail as a whole and usage survives even an HTTP error', async () => {
+  for (const body of [
+    'bad JSON',
+    { choices: [] },
+    { choices: [{ finish_reason: 'error', message: { content: 'partial', tool_calls } }] },
+    { choices: [{ message: { content: ' ' } }] },
+    { choices: [{ message: { content: 'text', tool_calls: [...tool_calls, { id: 'c' }] } }] },
+  ]) {
+    await assert.rejects(createConverse(async () => response(body))(config, request()), {
+      kind: 'reply',
+    });
+  }
+  const converse = createConverse(async () => response({ error: {}, usage }, 429));
+  await assert.rejects(converse(config, request()), { kind: 'busy', charged: true, usage: tokens });
+});
+
+test('only a clear refusal or a request that never left is free', async () => {
+  const failing = (error: unknown) =>
+    createConverse(async () => {
+      throw error;
+    })(config, request());
+  for (const status of [400, 401, 402, 403, 404, 429])
+    await assert.rejects(createConverse(async () => response({}, status))(config, request()), {
+      charged: false,
+    });
+  for (const status of [408, 500, 503, 504])
+    await assert.rejects(createConverse(async () => response({}, status))(config, request()), {
+      charged: true,
+      usage: null,
+    });
+  for (const code of ['ENOTFOUND', 'ECONNREFUSED'])
+    await assert.rejects(failing(Object.assign(new Error(), { code })), { charged: false });
+  await assert.rejects(failing(Object.assign(new Error(), { code: 'ECONNRESET' })), {
+    kind: 'network',
+    charged: true,
+  });
+  await assert.rejects(failing(new DOMException('late', 'TimeoutError')), {
+    kind: 'timeout',
+    charged: true,
+  });
+});
+
+test('a slow DNS lookup stops at the absolute deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const lookup = t.mock.method(dns, 'lookup', () => new Promise<never>(() => {}));
+  const pending = publicRequest('https://api.example', { deadline: Date.now() + 35 });
+  assert.equal(lookup.mock.callCount(), 1);
+  t.mock.timers.tick(35);
+  await assert.rejects(Promise.race([pending, new Promise((resolve) => setImmediate(resolve))]), {
+    status: 504,
+  });
+});

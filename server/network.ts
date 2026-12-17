@@ -59,6 +59,8 @@ async function performPublicRequest(
     headers?: Record<string, string>;
     body?: string;
     timeout?: number;
+    /** Absolute time in milliseconds, shared by DNS, the exchange and any redirects. */
+    deadline?: number;
     /**
      * Separate, much shorter deadline for establishing the TCP connection. `timeout` covers the
      * whole exchange, which a model answer legitimately needs 90s of; reaching the host does not.
@@ -80,11 +82,18 @@ async function performPublicRequest(
     throw new HttpError(400, 'Website address is outside the allowed crawl.');
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  function withinDeadline(limit: number) {
+    if (options.deadline === undefined) return limit;
+    const remaining = options.deadline - Date.now();
+    if (remaining <= 0) throw new HttpError(504, 'Request deadline reached.');
+    return Math.min(limit, remaining);
+  }
+  const dnsTimeout = withinDeadline(5000);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const records = await Promise.race([
     dns.lookup(hostname, { all: true }),
     new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new HttpError(504, 'Website DNS lookup timed out.')), 5000);
+      timer = setTimeout(() => reject(new HttpError(504, 'Website DNS lookup timed out.')), dnsTimeout);
     }),
   ]).finally(() => clearTimeout(timer));
   if (!records.length || records.some((r) => !isPublicIp(r.address)))
@@ -109,7 +118,7 @@ async function performPublicRequest(
         // Pin the already-validated address for this connection. TLS still verifies the original hostname.
         lookup: ((_host: string, opts: { all?: boolean }, cb: Function) =>
           opts.all ? cb(null, [address]) : cb(null, address.address, address.family)) as never,
-        signal: AbortSignal.timeout(options.timeout || 12000),
+        signal: AbortSignal.timeout(withinDeadline(options.timeout || 12000)),
       },
       (res) => {
         const chunks: Buffer[] = [];
