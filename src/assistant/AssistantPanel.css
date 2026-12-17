@@ -125,3 +125,80 @@
   cursor: pointer;
   padding: 10px 0;
 }
+
+.assistant-chat,
+.assistant-panel > .assistant-note {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.assistant-chat .assistant-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.assistant-chat h2 {
+  margin-right: auto;
+}
+
+.assistant-chat .text-button {
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.assistant-threads {
+  max-height: 40dvh;
+  overflow-y: auto;
+  margin-block: 12px;
+  padding: 4px 12px;
+  background: var(--panel-2);
+  border-radius: var(--r-control);
+}
+
+.assistant-threads .text-button {
+  flex: 1;
+}
+
+.assistant-question {
+  margin: 16px 0 8px 24px;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--action-soft);
+  white-space: pre-wrap;
+}
+
+.assistant-answer p,
+.assistant-answer :is(ol, ul) {
+  margin: 8px 0;
+  white-space: pre-wrap;
+}
+
+.assistant-answer :is(ol, ul) {
+  padding-left: 22px;
+}
+
+.assistant-answer a {
+  display: block;
+  color: var(--action);
+  text-decoration: underline;
+}
+
+.assistant-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.assistant-compose .button {
+  margin-left: auto;
+}
+
+.assistant-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}

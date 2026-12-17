@@ -6,6 +6,9 @@ import type { DayBrief, DayItem } from '../shared/assistant';
 import { readRoute } from '../src/navigation';
 import { pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
+import { Answer } from '../src/assistant/Answer';
+import { Chat, ChatNotice, Composer, settleChat, suggestions } from '../src/assistant/Chat';
+import { ThreadList } from '../src/assistant/ThreadList';
 
 test('pageContext identifies the open company, list and active project on Today', () => {
   for (const view of ['leads', 'review']) {
@@ -100,4 +103,141 @@ test('DayBriefView escapes company names and omits More when there is no overflo
   const html = render([item('to_check', 'Check <East> & "West"')]);
   assert.match(html, /Check &lt;East&gt; &amp; &quot;West&quot;/);
   assert.doesNotMatch(html, /<East>|More/);
+});
+
+test('Answer renders paragraphs, bold and both kinds of list', () => {
+  const content = 'First **check**.\n\nNext paragraph.\n- One\n* **Two**\n\n1. First\n2. Last';
+  const html = renderToStaticMarkup(createElement(Answer, { content, links: [] }));
+  assert.match(html, /<p>First <strong>check<\/strong>\.<\/p><p>Next paragraph\.<\/p>/);
+  assert.match(html, /<ul><li>One<\/li><li><strong>Two<\/strong><\/li><\/ul>/);
+  assert.match(html, /<ol><li>First<\/li><li>Last<\/li><\/ol>/);
+});
+
+test('HTML, Markdown links, images and URLs stay text. Only server company links open', () => {
+  const content =
+    '<img src=x> [open](javascript:alert(1)) ![pic](https://example.org) https://example.org';
+  const links = [{ label: '<West>', href: '#projects/2/leads/7/profile' }];
+  const html = renderToStaticMarkup(createElement(Answer, { content, links }));
+  assert.ok(html.includes(content.replace('<img src=x>', '&lt;img src=x&gt;')));
+  assert.doesNotMatch(html, /<img/);
+  assert.equal(html.match(/<a /g)?.length, 1);
+  assert.match(html, /href="#projects\/2\/leads\/7\/profile"[^>]*>&lt;West&gt;<\/a>/);
+});
+
+const today = { project_id: 2, view: 'today', company_id: null } as const;
+const idle = () => {};
+
+test('the brief is visible before chat loads and in View as', () => {
+  for (const viewing of [true, false]) {
+    const html = renderToStaticMarkup(
+      createElement(Chat, { context: today, accountId: 1, viewing, children: 'Your day' }),
+    );
+    assert.match(html, viewing ? /Your day.*viewing as/s : /Your day.*Loading chat/s);
+    assert.doesNotMatch(html, /textarea|Send|Conversations/);
+  }
+});
+
+test('suggestions follow the open company, search pages and day on other pages', () => {
+  for (const view of ['today', 'calls', 'leads', 'review', 'pipeline'] as const) {
+    const questions = suggestions({ ...today, view });
+    assert.ok(questions.length > 0 && questions.length <= 3);
+    assert.match(questions.join(' '), ['today', 'calls'].includes(view) ? /today/ : /companies/);
+    const company = suggestions({ ...today, view, company_id: 7 });
+    assert.ok(company.length > 0 && company.length <= 3);
+    assert.match(company.join(' '), /this company/);
+  }
+});
+
+test('chat is unavailable while loading, locked, off, viewing as someone else or after a status failure', () => {
+  for (const [state, note] of [
+    ['loading', /Loading/],
+    ['locked', /not switched on/],
+    ['off', /not switched on/],
+    ['viewing', /viewing as/],
+    ['failed', /Retry/],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(ChatNotice, { state, retry: idle }));
+    assert.match(html, note);
+    assert.doesNotMatch(html, /textarea|Send|Conversations/);
+  }
+});
+
+function composer(draft: string, waiting = false, error = '') {
+  return renderToStaticMarkup(
+    createElement(Composer, {
+      draft,
+      waiting,
+      error,
+      setDraft: idle,
+      send: idle,
+      questions: suggestions(today),
+    }),
+  );
+}
+
+test('ready chat offers questions, limits text and explains what is sent', () => {
+  const html = composer('');
+  assert.ok(html.includes(suggestions(today)[0]));
+  assert.match(html, /maxLength="4000"/i);
+  assert.match(html, /disabled="">Send/);
+  assert.ok(
+    html.includes(
+      'AI can be wrong. Check before you act. What you type, and website quotes that may include names, are sent to the AI provider.',
+    ),
+  );
+  assert.doesNotMatch(composer('Ask me'), /disabled|Looking…/);
+});
+
+test('waiting and failed turns retain the text and only waiting blocks resubmission', () => {
+  const waiting = composer('Why <East>?', true);
+  assert.match(waiting, /Looking…/);
+  assert.match(waiting, /Why &lt;East&gt;\?/);
+  assert.match(waiting, /disabled="">Send/);
+  for (const error of [
+    'Wait for the current answer.',
+    'Too many messages.',
+    'The assistant could not answer. Your message was not lost. Try again.',
+  ]) {
+    const failed = composer('Why <East>?', false, error);
+    assert.ok(failed.includes(error));
+    assert.match(failed, /Why &lt;East&gt;\?/);
+    assert.doesNotMatch(failed, /disabled|Looking…/);
+  }
+});
+
+test('conversation list offers open, delete and older only when available', () => {
+  const actions = { open: idle, remove: idle, older: idle, busy: false };
+  const html = renderToStaticMarkup(
+    createElement(ThreadList, {
+      ...actions,
+      threads: [{ id: 'a', title: 'Why <East>?' }],
+      next_before: 'a',
+    }),
+  );
+  assert.match(html, /Why &lt;East&gt;\?/);
+  assert.match(html, /Delete/);
+  assert.match(html, /Older/);
+  const empty = renderToStaticMarkup(
+    createElement(ThreadList, {
+      ...actions,
+      threads: [],
+      next_before: null,
+    }),
+  );
+  assert.match(empty, /No conversations/);
+  assert.doesNotMatch(empty, /Delete|Older/);
+});
+
+test('a changed request key drops late successes and failures, even if the transport ignores abort', async () => {
+  const results: string[] = [];
+  const record = (value: string) => results.push(value);
+  const old = new AbortController();
+  const success = settleChat(old.signal, Promise.resolve('old answer'), record, record);
+  const failure = settleChat(old.signal, Promise.reject(new Error('old failure')), record, record);
+  old.abort();
+  await Promise.all([success, failure]);
+  const current = new AbortController();
+  await settleChat(current.signal, Promise.resolve('answer'), record, record);
+  await settleChat(current.signal, Promise.reject(new Error('failed')), record, record);
+  assert.deepEqual(results, ['answer', 'failed']);
 });

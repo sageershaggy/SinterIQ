@@ -4,6 +4,7 @@ import type { DayBrief } from '../../shared/assistant';
 import { api } from '../api';
 import { Alert, Spinner } from '../ui';
 import { useViewAs } from '../ViewAs';
+import { Chat } from './Chat';
 import { DayBriefView } from './DayBriefView';
 import { requestKey, type PageContext } from './pageContext';
 import './AssistantPanel.css';
@@ -142,6 +143,7 @@ export function AssistantPanel({
         if (
           event.currentTarget.matches(':modal') &&
           (event.target as HTMLElement).closest('a') &&
+          !event.currentTarget.querySelector('textarea')?.value &&
           !event.ctrlKey &&
           !event.metaKey &&
           !event.shiftKey &&
@@ -151,7 +153,7 @@ export function AssistantPanel({
       }}
     >
       <header>
-        <h2>{viewAs ? `${viewAs.name}'s day` : 'Start my day'}</h2>
+        <h2>{viewAs ? `${viewAs.name}'s day` : 'Assistant'}</h2>
         <button
           type="button"
           className="icon-button"
@@ -162,8 +164,15 @@ export function AssistantPanel({
           <X size={18} />
         </button>
       </header>
-      {/* Remount only the request so a late response cannot replace the new day's work. */}
-      <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />
+      <Chat
+        key={`${context.project_id}:${realUser.id}:${realUser.role}:${viewedId}`}
+        context={context}
+        accountId={realUser.id}
+        viewing={!!viewAs}
+      >
+        {!viewAs && <h2>Start my day</h2>}
+        <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />
+      </Chat>
     </dialog>
   );
 }

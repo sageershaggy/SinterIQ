@@ -6,8 +6,7 @@
  * with data shaped like the team's (a project of imported leads with blank fields, several
  * training versions, a lead with an email but no name).
  *
- * Only GETs return data; writes answer {} (or a canned email fixture) so buttons can be clicked
- * without anything persisting.
+ * Writes use local fixtures only. Nothing persists across reloads.
  * Development only — see harness.html. Nothing here is imported by the production entry.
  */
 import { harnessAssignees, leadFacets, leadsPage } from './lead-fixtures';
@@ -798,6 +797,129 @@ function assistantBrief(route: string): DayBrief {
   };
 }
 
+// ?chat=ready (default), locked, off, failing, slow, busy, limit, rate or status-error. The first conversation
+// has older messages. A slow reply deliberately arrives even after the page has changed.
+const chatMode = flags.get('chat') ?? 'ready';
+const chatAnswer = '**Next step**\n\n- Check the company.\n- Review the evidence.';
+let messageId = 0;
+function chatMessage(author: 'person' | 'assistant', content: string, companyId?: number) {
+  const company = companyId === 8 ? researched : lead;
+  return {
+    id: ++messageId,
+    author,
+    content,
+    skill: 'start-my-day',
+    tools: author === 'assistant' ? ['get_my_day'] : [],
+    links: companyId
+      ? [{ label: company.name, href: `#projects/2/leads/${company.id}/profile` }]
+      : [],
+    created_at: ago(0),
+  };
+}
+
+function chatThread(project_id: number, title: string) {
+  return {
+    thread: {
+      id: crypto.randomUUID(),
+      project_id,
+      title: title.slice(0, 60),
+      created_at: ago(0),
+      updated_at: ago(0),
+    },
+    messages: [] as ReturnType<typeof chatMessage>[],
+  };
+}
+
+const conversations = Array.from({ length: 21 }, (_, i) => {
+  const entry = chatThread(
+    2,
+    i ? `Which companies had calls due on ${day(-i)}?` : 'What should I do first?',
+  );
+  for (let j = i ? 0 : 25; j >= 0; j--) {
+    entry.messages.push(
+      chatMessage('person', j ? `What was due on ${day(-j)}?` : entry.thread.title),
+      chatMessage('assistant', chatAnswer, 7),
+    );
+  }
+  return entry;
+});
+
+async function assistantChat(route: string, method: string, init?: RequestInit) {
+  const url = new URL(route, location.origin);
+  const [, , projectId, , path, id] = url.pathname.split('/');
+  const before = url.searchParams.get('before');
+  const ready = chatMode !== 'locked' && chatMode !== 'off';
+  if (path === 'status') {
+    if (chatMode === 'status-error')
+      return Response.json({ error: 'Could not load chat.' }, { status: 500 });
+    return Response.json(
+      harnessRole === 'admin' ? { ready, reason: ready ? null : chatMode } : { ready },
+    );
+  }
+  const projectThreads = conversations.filter(
+    ({ thread }) => thread.project_id === Number(projectId),
+  );
+  if (path === 'threads' && !id) {
+    const start = before ? projectThreads.findIndex(({ thread }) => thread.id === before) + 1 : 0;
+    const threads = projectThreads.slice(start, start + 20).map(({ thread }) => thread);
+    return Response.json({
+      threads,
+      next_before: projectThreads.length > start + 20 ? threads.at(-1)!.id : null,
+    });
+  }
+  const missing = () => Response.json({ error: 'Conversation not found.' }, { status: 404 });
+  if (path === 'threads') {
+    const entry = projectThreads.find(({ thread }) => thread.id === id);
+    if (!entry) return missing();
+    if (method === 'DELETE') {
+      conversations.splice(conversations.indexOf(entry), 1);
+      return Response.json({ ok: true });
+    }
+    const rows = entry.messages.filter((message) => !before || message.id < Number(before));
+    const messages = rows.slice(-50);
+    return Response.json({
+      thread: entry.thread,
+      messages,
+      next_before: rows.length > 50 ? messages[0].id : null,
+    });
+  }
+  if (!ready)
+    return Response.json({ error: 'The assistant is not switched on yet.' }, { status: 409 });
+  if (chatMode === 'busy')
+    return Response.json({ error: 'Wait for the current answer.' }, { status: 409 });
+  if (chatMode === 'limit')
+    return Response.json(
+      { error: "The assistant has reached this month's limit." },
+      { status: 409 },
+    );
+  if (chatMode === 'rate')
+    return Response.json({ error: 'Too many messages. Try again later.' }, { status: 429 });
+  await new Promise((resolve) => setTimeout(resolve, chatMode === 'slow' ? 5000 : 500));
+  if (chatMode === 'failing') {
+    const error = 'The assistant could not answer. Your message was not lost. Try again.';
+    return Response.json(harnessRole === 'admin' ? { error, kind: 'network' } : { error }, {
+      status: 502,
+    });
+  }
+  const { thread_id, text, context } = JSON.parse(String(init?.body));
+  const entry = thread_id
+    ? conversations.find(
+        ({ thread }) => thread.project_id === Number(projectId) && thread.id === thread_id,
+      )
+    : chatThread(Number(projectId), text);
+  if (!entry) return missing();
+  if (thread_id) conversations.splice(conversations.indexOf(entry), 1);
+  conversations.unshift(entry);
+  const person = chatMessage('person', text);
+  const message = chatMessage(
+    'assistant',
+    chatAnswer,
+    projectId === '2' ? (context.company_id ?? 7) : undefined,
+  );
+  entry.messages.push(person, message);
+  return Response.json({ thread_id: entry.thread.id, message });
+}
+
 const routes: Array<[RegExp, (route: string) => unknown]> = [
   [/^\/projects\/\d+\/assistant\/brief(\?.*)?$/, assistantBrief],
   [
@@ -926,6 +1048,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = (init?.method || 'GET').toUpperCase();
   const match = routes.find(([pattern]) => pattern.test(route));
   const headers = { 'Content-Type': 'application/json' };
+  if (/^\/projects\/\d+\/assistant\/(status|threads|messages)\b/.test(route))
+    return assistantChat(route, method, init);
   if (route === '/admin/view-as' && (method === 'POST' || method === 'DELETE')) {
     const id = method === 'POST' ? JSON.parse(String(init?.body)).account_id : null;
     const person = [people.researcher, people.sales].find((user) => user.id === id);
