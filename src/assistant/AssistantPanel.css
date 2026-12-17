@@ -1,0 +1,127 @@
+/* Keep the top bar across both columns, including its extra View as row. */
+@media (width >= 900px) {
+  .main-shell:has(> .assistant-panel) {
+    --assistant-top: 62px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: auto 1fr;
+  }
+
+  .main-shell:has(> .assistant-panel) > .topbar {
+    grid-column: 1 / -1;
+  }
+
+  .main-shell:has(> .assistant-panel) > .main-content {
+    margin-block: 0;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .assistant-panel {
+    position: sticky;
+    inset: var(--assistant-top) auto auto;
+    height: calc(100dvh - var(--assistant-top));
+  }
+}
+
+@media (900px <= width <= 1150px) {
+  .main-shell:has(> .assistant-panel):has(.topbar .view-as) {
+    --assistant-top: 100px;
+  }
+}
+
+.topbar:has(#assistant-toggle) .breadcrumb {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.topbar:has(#assistant-toggle) .breadcrumb > :is(strong, button:not(.mobile-menu)) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .topbar:has(#assistant-toggle) .breadcrumb > :not(.mobile-menu) {
+    display: none;
+  }
+}
+
+#assistant-toggle[aria-expanded='true'] {
+  background: var(--action-soft);
+  color: var(--action);
+  border-color: var(--action);
+}
+
+.assistant-panel {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 20px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--panel);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 900px) {
+  .assistant-panel {
+    position: fixed;
+    inset: 0;
+    height: 100dvh;
+    border: 0;
+    overscroll-behavior: contain;
+  }
+
+  body:has(.assistant-panel:modal) {
+    overflow: hidden;
+  }
+}
+
+.assistant-panel > header,
+.assistant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.assistant-panel > header {
+  margin-bottom: 16px;
+}
+
+.assistant-panel h2 {
+  margin: 0;
+  font: 700 var(--fs-18) / 1.25 var(--font-display);
+}
+
+.assistant-items {
+  margin: 0;
+  padding-left: 22px;
+}
+
+.assistant-items li {
+  padding: 14px 0 14px 4px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.assistant-items li::marker,
+.assistant-more summary {
+  font-weight: 600;
+  color: var(--action);
+}
+
+.assistant-row p {
+  margin: 4px 0 0;
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+
+.assistant-more summary {
+  cursor: pointer;
+  padding: 10px 0;
+}

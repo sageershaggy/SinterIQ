@@ -64,6 +64,8 @@ import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { CommandPalette } from './CommandPalette';
 import { AnalysisIndicator } from './AnalysisIndicator';
+import { AssistantPanel, useAssistantOpen } from './assistant/AssistantPanel';
+import { pageContext } from './assistant/pageContext';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
 import { ConversionDashboard } from './ConversionDashboard';
@@ -266,6 +268,14 @@ export default function App({
       : view === 'today'
         ? (routeProject ?? project)
         : routeProject;
+  const assistant = useAssistantOpen(user.id);
+  const assistantContext =
+    activeProject &&
+    !activeProject.archived_at &&
+    route.view === view &&
+    (route.projectId === null || route.projectId === activeProject.id)
+      ? pageContext(route, activeProject.id)
+      : null;
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
     ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
@@ -806,6 +816,19 @@ export default function App({
             <strong>{headings[view]}</strong>
           </div>
           <div className="topbar-right">
+            {assistantContext && (
+              <button
+                type="button"
+                id="assistant-toggle"
+                className="button secondary small"
+                data-readonly-allow="1"
+                aria-expanded={assistant.open}
+                aria-controls={assistant.open ? 'assistant-panel' : undefined}
+                onClick={assistant.toggle}
+              >
+                Assistant
+              </button>
+            )}
             {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <ViewAsSwitcher />
@@ -1199,6 +1222,9 @@ export default function App({
             </Suspense>
           )}
         </main>
+        {assistantContext && assistant.open && (
+          <AssistantPanel context={assistantContext} refresh={refresh} onClose={assistant.toggle} />
+        )}
       </div>
       {notice && (
         <div className="toast" role="status">

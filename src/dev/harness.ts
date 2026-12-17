@@ -12,6 +12,8 @@
  */
 import { harnessAssignees, leadFacets, leadsPage } from './lead-fixtures';
 import { roles, type Role } from '../../shared/roles';
+import type { DayBrief, DayItem } from '../../shared/assistant';
+import type { ViewAsTarget } from '../../shared/view-as';
 import { callStage } from '../../shared/calls';
 import type { CallOutcome } from '../../shared/types';
 import { shellRoutes } from './shell-fixtures';
@@ -725,18 +727,92 @@ const requestedRole = new URLSearchParams(location.search).get('role');
 const harnessRole: Role = roles.includes(requestedRole as Role)
   ? (requestedRole as Role)
   : 'admin';
+const people = {
+  sales: { id: 5, username: 'omar', name: 'Omar Al Hashimi', role: 'sales' },
+  researcher: { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher' },
+  admin: { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' },
+} as const;
 const signedInAs = {
-  user:
-    harnessRole === 'sales'
-      ? { id: 5, username: 'omar', name: 'Omar Al Hashimi', role: 'sales' as const }
-      : harnessRole === 'researcher'
-        ? { id: 4, username: 'dana', name: 'Dana Prakash', role: 'researcher' as const }
-        : { id: 1, username: 'admin', name: 'Workspace Administrator', role: 'admin' as const },
+  user: people[harnessRole],
+  view_as: null as ViewAsTarget | null,
   csrf_token: 'harness',
   setup_required: false,
 };
 
+function assistantBrief(route: string): DayBrief {
+  const person = signedInAs.view_as ?? signedInAs.user;
+  const items: DayItem[] = [];
+  function add(id: string, title: string, reason: string, path: string, count = 1) {
+    const action = path.startsWith('leads/') ? 'Open' : 'Show';
+    items.push({ id, title, reason, count, href: '#projects/2/' + path, action });
+  }
+  if (route.startsWith('/projects/2/')) {
+    if (person.role === 'admin') {
+      add(
+        'waiting_for_sales',
+        `${lead.name} needs a Sales person`,
+        'Nobody in Sales has taken them.',
+        'sales?tab=new&who=all',
+      );
+    }
+    if (person.role !== 'sales') {
+      add('replies', 'Answer 2 replies', 'People are waiting for an answer.', 'inbox', 2);
+    }
+    if (person.role === 'researcher') {
+      add(
+        'hand_over',
+        `Review ${lead.name}'s reply`,
+        'If they are interested, give them to Sales.',
+        'leads/7/profile',
+      );
+      add('calls_due', 'Make 1 call', 'Due today or late.', 'calls');
+      add(
+        'review_check',
+        `Decide on ${researched.name}`,
+        'The check is finished and needs your decision.',
+        'leads/8/profile',
+      );
+    } else if (person.role === 'sales') {
+      add('overdue_call', `Call ${lead.name}`, 'This was booked for 09:00.', 'leads/7/profile');
+      add(
+        'take',
+        `Take ${researched.name}`,
+        'No Sales person has them yet.',
+        'sales?tab=new&who=all',
+      );
+    } else {
+      add(
+        'no_person',
+        'Assign 1 company',
+        'Nobody is working on them.',
+        'leads?assignee=none&lead_status=NEW',
+      );
+    }
+  }
+  return {
+    person,
+    today: day(0),
+    top: items.slice(0, 3),
+    more: items.slice(3),
+    empty: items.length ? null : 'You are all caught up.',
+  };
+}
+
 const routes: Array<[RegExp, (route: string) => unknown]> = [
+  [/^\/projects\/\d+\/assistant\/brief(\?.*)?$/, assistantBrief],
+  [
+    /^\/users$/,
+    () =>
+      Object.values(people).map((user) => ({
+        ...user,
+        status: 'active',
+        project_ids: [2],
+        email: null,
+        last_seen_at: null,
+        link_pending: false,
+        link_delivered: null,
+      })),
+  ],
   [/^\/projects\/2\/signals\?/, signalsFixture],
   [/^\/projects\/2\/signals\/queries$/, () => sourceQueriesFixture],
   // The training library's copies and reads; ?library-copies swaps in the duplicated library.
@@ -850,6 +926,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = (init?.method || 'GET').toUpperCase();
   const match = routes.find(([pattern]) => pattern.test(route));
   const headers = { 'Content-Type': 'application/json' };
+  if (route === '/admin/view-as' && (method === 'POST' || method === 'DELETE')) {
+    const id = method === 'POST' ? JSON.parse(String(init?.body)).account_id : null;
+    const person = [people.researcher, people.sales].find((user) => user.id === id);
+    signedInAs.view_as = person ? { ...person, project_ids: [2] } : null;
+    return new Response(JSON.stringify({ view_as: signedInAs.view_as }), { headers });
+  }
   if (
     method === 'GET' &&
     route.startsWith('/projects/2/signals?') &&
