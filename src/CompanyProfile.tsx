@@ -208,6 +208,7 @@ export function CompanyProfile({
       <aside className="company-profile-side" aria-label="Company details and contacts">
         {(lead.handoff || lead.has_handoff) && (
           <LeadSales
+            refreshKey={refreshKey}
             projectId={project.id}
             lead={lead}
             user={user}

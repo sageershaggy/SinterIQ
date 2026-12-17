@@ -46,6 +46,7 @@ export function LeadSales({
   notify,
   onOpenReply,
   onOpenCall,
+  refreshKey,
 }: {
   projectId: number;
   lead: Lead;
@@ -55,6 +56,7 @@ export function LeadSales({
   notify: (message: string) => void;
   onOpenReply?: (messageId: number) => void;
   onOpenCall?: (callLogId: number) => void;
+  refreshKey: number;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [sales, setSales] = useState<LeadSalesData | null>(null);
@@ -85,7 +87,7 @@ export function LeadSales({
     return () => {
       cancelled = true;
     };
-  }, [projectId, lead.id, lead.stage, lead.updated_at]);
+  }, [projectId, lead.id, lead.stage, lead.updated_at, refreshKey]);
 
   useEffect(() => {
     if (user.role !== 'admin') return;

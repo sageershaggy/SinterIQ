@@ -202,7 +202,7 @@ Only Managers see the **Assistant** section in **Settings** (directly below **AI
 ## What the Assistant cannot do
 
 - **Start my day** uses no AI and never spends AI credits. **Ask IMT** uses AI only when unlocked, turned on by a Manager, and you send a question.
-- **Start my day** changes nothing. **Ask IMT** changes nothing by itself — only a Manager pressing **Confirm** on an assignment card assigns unassigned companies. Chat can never move a company from one person to another, edit a company, change a stage, mark a company **Qualified** or **Not a fit**, choose a brand, hand over to Sales, book or log a call, send an email, start a sequence, run a check, or change settings.
+- **Start my day** changes nothing. **Ask IMT** changes nothing by itself — only a Manager pressing **Confirm** on an assignment card assigns unassigned companies. A company given to a BDA moves from **New** to **Assigned**, as on the screens. Chat can never move a company from one person to another, edit a company, change any other stage, mark a company **Qualified** or **Not a fit**, choose a brand, hand over to Sales, book or log a call, send an email, start a sequence, run a check, or change settings.
 - **Ask IMT** cannot browse the web, read uploaded documents, or see companies in other projects (each conversation belongs to one project).
 - There is no voice input, no word-by-word streaming, and IMT never starts a chat message by itself.
 - The Assistant shows only projects your account is allowed to reach, and stays hidden on archived projects.

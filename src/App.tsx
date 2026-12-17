@@ -1103,7 +1103,6 @@ export default function App({
               )}
               {activeProject && view === 'inbox' && isProjectViewVisible('inbox', effectiveUser.role) && (
                 <Inbox
-                  refresh={refresh}
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
                   user={effectiveUser}
@@ -1135,6 +1134,7 @@ export default function App({
                 isProjectViewVisible('campaigns', effectiveUser.role) && (
                   <Campaigns
                     key={activeProject.id}
+                    refresh={refresh}
                     project={activeProject}
                     user={effectiveUser}
                     notify={setNotice}

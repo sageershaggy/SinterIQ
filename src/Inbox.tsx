@@ -54,13 +54,11 @@ function CategoryChip({
 
 export default function Inbox({
   project,
-  refresh: pageRefresh,
   user,
   notify,
   onChange,
 }: {
   project: Project;
-  refresh: number;
   user: User;
   notify: (message: string) => void;
   onChange: () => void;
@@ -107,7 +105,7 @@ export default function Inbox({
     return () => {
       cancelled = true;
     };
-  }, [project.id, filter, page, refresh, pageRefresh]);
+  }, [project.id, filter, page, refresh]);
 
   const items = data?.items ?? [];
   const selected: InboxItem | null =

@@ -233,15 +233,23 @@ const assignment = z.strictObject({
   person: z.string().max(200).optional(),
 });
 
+// Whole words only: Ann is not typed in Annette.
+function typed(text: string, name: string) {
+  const words = (value: string) =>
+    ' ' + (value.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).join(' ') + ' ';
+  return words(name).trim() !== '' && words(text).includes(words(name));
+}
+
 // Prepares a card and changes nothing. The AI learns only that the card is ready, never who is on it.
 function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): Result {
   const { db, project, companyId, clock } = ctx;
   const all_unassigned = args.all_unassigned || undefined;
   const person = args.person?.trim() || undefined;
   // Checked before any lookup, so the AI cannot try names to learn who works here.
-  if (person && !ctx.text.toLowerCase().includes(person.toLowerCase()))
+  if (person && !typed(ctx.text, person))
     return refuse('Use a name only when the person typed it in this message.');
-  const ids = args.company_ids?.length ? args.company_ids : undefined;
+  // Models send an empty list beside all_unassigned. Alone it means nothing was found.
+  const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
   const plan = proposeAssign(db, project, { kind: args.to, company_ids, all_unassigned, person }, clock);
   if ('error' in plan) return refuse(plan.error);

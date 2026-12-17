@@ -1799,6 +1799,7 @@ function LeadDetail({
     [editing, setEditing] = useState(false),
     [refresh, setRefresh] = useState(0);
   const [runId, setRunId] = useState<number | null>(null);
+  const newestRun = useRef<number | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
@@ -1824,7 +1825,10 @@ function LeadDetail({
       .then((data) => {
         if (!cancelled) {
           setLead(data);
-          setRunId(data.runs?.[0]?.id || null);
+          // Move to a new check only. Any other refresh keeps the check the person is reading.
+          const newest = data.runs?.[0]?.id ?? null;
+          if (newest !== newestRun.current) setRunId(newest);
+          newestRun.current = newest;
 
         }
       })
@@ -2221,7 +2225,7 @@ function LeadDetail({
                     ready={!!ready}
                     readOnly={readOnly}
                     readOnlyTip={readOnlyTip}
-                    refreshKey={refresh}
+                    refreshKey={refresh + pageRefresh}
                     onEditWebsite={isSales || busy || researching ? undefined : () => setEditing(true)}
                     checkPanelRef={checkPanelRef}
                     brandPanelRef={brandPanelRef}

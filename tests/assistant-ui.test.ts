@@ -331,17 +331,16 @@ test('API errors preserve HTTP status and the server message', async (t) => {
   );
 });
 
-test('one company follows Someone else and distinguishes people with the same name', async () => {
+test('one company follows Someone else, which is hidden when nobody else can take it', async () => {
   const html = await card({ action: proposal });
   assert.match(html, /Give Pinecrest Machinery to Sami Sales \(2 open companies\)/);
   assert.match(html, /Someone else.*<select.*Confirm.*Cancel/s);
   assert.doesNotMatch(html, /left out|#5/);
   const changed = await card({ action: proposal }, 6);
   assert.match(changed, /Give Pinecrest Machinery to Dana \(1 open company\)/);
-  const same = await card({
-    action: { ...proposal, choices: [sami, { ...dana, name: sami.name }] },
-  });
-  assert.match(same, /Sami Sales #5.*Sami Sales #6/s);
+  const alone = await card({ action: { ...proposal, choices: [sami] } });
+  assert.match(alone, /to Sami Sales \(2 open companies\).*Confirm/s);
+  assert.doesNotMatch(alone, /<select|Someone else/);
 });
 
 test('batches group escaped company names by person and show the number left out', async () => {
@@ -353,11 +352,11 @@ test('batches group escaped company names by person and show the number left out
       left_out: 3,
       groups: [
         { ...sami, companies: [pine, { id: 8, name: '<East>' }] },
-        { ...dana, name: sami.name, companies: [{ id: 9, name: 'West' }] },
+        { ...dana, companies: [{ id: 9, name: 'West' }] },
       ],
     },
   });
-  assert.match(html, /Sami Sales #5.*Pinecrest Machinery.*&lt;East&gt;.*Sami Sales #6.*West/s);
+  assert.match(html, /Sami Sales.*Pinecrest Machinery.*&lt;East&gt;.*Dana.*West/s);
   assert.match(html, /3 more are left out/);
   assert.doesNotMatch(html, /<select|Someone else|<East>/);
 });
@@ -512,9 +511,11 @@ test('only managers outside View as get cards, keyed by action across older mess
 test('after assignment the panel refreshes the open page including company details', () => {
   const app = source('App');
   assert.match(app, /<AssistantPanel\s[\s\S]*?onChanged=\{reload\}/);
-  for (const name of ['Today', 'Leads', 'SalesLeads', 'Calls', 'Inbox']) {
+  for (const name of ['Today', 'Leads', 'SalesLeads', 'Calls', 'Campaigns']) {
     assert.match(app, new RegExp('<' + name + '\\s[^>]*refresh=\\{refresh\\}'), name);
   }
+  // An open reply draft must survive, and an assignment changes nothing in the inbox.
+  assert.doesNotMatch(app, /<Inbox\s[^>]*refresh=/);
   assert.match(source('Leads'), /<LeadDetail\s[\s\S]*?refresh=\{refresh\}/);
 });
 
@@ -576,4 +577,18 @@ test('the selector, Confirm and Cancel invoke their respective handlers', async 
   }
   visit(view);
   assert.deepEqual(events, [6, 'Confirm', 'confirm', 'Cancel', 'cancel']);
+});
+
+test('closing the panel during Confirm still refreshes the page and leaves the card alone', async (t) => {
+  const controller = new AbortController();
+  const mock = t.mock.method(globalThis, 'fetch', async () => {
+    controller.abort();
+    return Response.json({ action: { ...proposal, status: 'done' } });
+  });
+  let changed = 0;
+  await saveAction(base, { action: proposal }, 'confirm', undefined, controller.signal, () => assert.fail('closed'), () => {
+    changed++;
+  });
+  assert.equal(changed, 1);
+  assert.equal(mock.mock.callCount(), 1);
 });

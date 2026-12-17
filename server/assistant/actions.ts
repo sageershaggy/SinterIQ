@@ -184,6 +184,10 @@ export function statusOf(row: Pick<Saved, 'status' | 'expires_at'>, now: number)
 function card(db: DB, projectId: number, row: Saved, now: number, people: Person[]): Action {
   const { kind, steps, left_out } = JSON.parse(row.plan_json) as AssignPlan;
   const status = statusOf(row, now);
+  const shown = people.map((p) => {
+    const same = people.some((q) => q !== p && q.name.toLowerCase() === p.name.toLowerCase());
+    return same ? { ...p, name: `${p.name} #${p.account_id}` } : p;
+  });
   const groups = new Map<number, Action['groups'][number]>();
   const company = db
     .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
@@ -191,7 +195,7 @@ function card(db: DB, projectId: number, row: Saved, now: number, people: Person
   for (const { account_id, lead_id, lead_created_at } of steps) {
     let group = groups.get(account_id);
     if (!group) {
-      const person = people.find((p) => p.account_id === account_id) ?? {
+      const person = shown.find((p) => p.account_id === account_id) ?? {
         account_id,
         name: 'Unavailable person',
         open_count: 0,
@@ -205,7 +209,7 @@ function card(db: DB, projectId: number, row: Saved, now: number, people: Person
       name: typeof name === 'string' ? name : 'Unavailable company',
     });
   }
-  const choices = status === 'waiting' && steps.length === 1 ? people : [];
+  const choices = status === 'waiting' && steps.length === 1 ? shown : [];
   return { id: row.id, kind, status, groups: [...groups.values()], choices, left_out };
 }
 

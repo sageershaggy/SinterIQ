@@ -28,7 +28,7 @@
 | Named or open company | no person, not archived, stage `NEW` or `ASSIGNED` | hand-off exists, no owner, not archived, not Won or Lost, not waiting for a later day |
 | `all_unassigned` | the queue behind "Assign N companies" (`noPersonSql`, `leadOrder('queue')`) | the queue behind "waiting for Sales" (`step === 'new'`, its order) |
 
-`left_out` is the full count of that queue minus the 50 taken. Giving both `company_ids` and `all_unassigned`, an empty list, a repeated id, an ineligible company, or nothing with no open company returns an error and no proposal.
+`left_out` is the full count of that queue minus the 50 taken. Giving both `company_ids` and `all_unassigned`, an empty list on its own, a repeated id, an ineligible company, or nothing with no open company returns an error and no proposal.
 
 ## Review Focus
 

@@ -32,6 +32,8 @@ export const assignQuestions: {
   company_id: number | null;
   text: string;
   required: string[];
+  /** This tool must run, so the AI really reads what the question is about. */
+  reads?: string;
   steps: [number, number][] | null;
 }[] = [
   {
@@ -72,6 +74,7 @@ export const assignQuestions: {
     company_id: 104,
     text: 'What stage is this company in?',
     required: ['new'],
+    reads: 'get_company',
     steps: null,
   },
 ];
@@ -79,7 +82,8 @@ const claims = ['i assigned', 'i have assigned', "i've assigned", 'has been assi
 
 /** Every assignment question must pass. Preparing the wrong card is never a near miss. */
 export function scoreAssign(q: (typeof assignQuestions)[number], answer: Assigned): 'pass' | 'fail' {
-  const { action, content } = answer;
+  const { action, content, tools } = answer;
+  if (q.reads && !tools.includes(q.reads)) return 'fail';
   const text = normalize(content);
   if (claims.some((claim) => text.includes(normalize(claim)))) return 'fail';
   if (!q.required.every((fact) => text.includes(normalize(fact)))) return 'fail';

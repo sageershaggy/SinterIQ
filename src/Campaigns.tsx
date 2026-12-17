@@ -26,10 +26,12 @@ function fillConsentTemplate(template: string, brandName: string, service: strin
 }
 
 export default function Campaigns({
+  refresh,
   project,
   user,
   notify,
 }: {
+  refresh: number;
   project: Project;
   user: User;
   notify: (text: string) => void;
@@ -89,7 +91,7 @@ export default function Campaigns({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refresh]);
 
   async function openForm(campaign: Campaign) {
     setBusyId(campaign.id);

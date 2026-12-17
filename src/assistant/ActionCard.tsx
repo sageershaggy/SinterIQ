@@ -53,7 +53,7 @@ export async function saveAction(
   try {
     const response = await api<{ action: Action }>(
       `${base}/actions/${encodeURIComponent(action.id)}/${command}`,
-      { method: 'POST', body: json(change ? { account_id: selected } : {}), signal },
+      { method: 'POST', body: json(change ? { account_id: selected } : {}) },
     );
     if (response?.action?.id !== action.id) throw new Error('Missing assignment result');
     saved = response.action;
@@ -69,11 +69,12 @@ export async function saveAction(
       });
     return;
   }
-  if (signal.aborted) return;
-  update({ action: saved });
+  if (!signal.aborted) update({ action: saved });
   // Cancel can also return an assignment already confirmed in another tab.
   if (saved.status !== 'done') return;
+  // The change is made even if the person closed the panel, so the page still refreshes.
   onChanged();
+  if (signal.aborted) return;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   try {
     const brief = await api<DayBrief>(`${base}/brief?tz=${encodeURIComponent(tz)}`, { signal });
@@ -139,12 +140,8 @@ export function ActionView({
   const single = singleGroup(action);
   const person = chosenPerson(action, selected) ?? single;
 
-  function label(p: Person) {
-    const duplicate = [...groups, ...choices].some(
-      (other) => other.name === p.name && other.account_id !== p.account_id,
-    );
-    const name = duplicate ? `${p.name} #${p.account_id}` : p.name;
-    return `${name} (${p.open_count} open ${p.open_count === 1 ? 'company' : 'companies'})`;
+  function label({ name, open_count: n }: Person) {
+    return `${name} (${n} open ${n === 1 ? 'company' : 'companies'})`;
   }
 
   return (

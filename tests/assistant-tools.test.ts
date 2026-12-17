@@ -268,6 +268,11 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
   assert.ok(run({ to: 'bda', company_ids: [3], all_unassigned: false, person: '' }).plan);
   assert.ok(run({ to: 'bda', company_ids: [], all_unassigned: true }, '', 1).plan);
   assert.ok(run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan);
+  db.exec("UPDATE accounts SET name='Ann' WHERE id=2");
+  error(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to Annette'));
+  assert.ok(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to ann, please.').plan);
+  db.exec("UPDATE accounts SET name='PrivateMate' WHERE id=2");
+  error(run({ to: 'bda', company_ids: [] }, '', 3));
   // A name the person did not type gets the same answer whether or not that person exists.
   assert.equal(
     error(run({ to: 'bda', company_ids: [3], person: 'PrivateMate' }, 'assign it')),

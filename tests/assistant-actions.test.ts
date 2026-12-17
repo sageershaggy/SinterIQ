@@ -476,3 +476,17 @@ test('a first name finds one person, a full name wins and a shared first name is
   f.db.exec("UPDATE accounts SET name='Bea' WHERE id=3");
   assert.equal(chosen('Bea'), 3);
 });
+
+test('people with the same name carry their number on every card, open or done', async (t) => {
+  const f = fixture(t);
+  f.lead(1);
+  f.lead(2);
+  f.db.exec("UPDATE accounts SET name='Amy' WHERE id IN (2,3)");
+  const saved = f.save(f.plan({ kind: 'bda', company_ids: [1], person: undefined }));
+  const read = await request(f.app).get(saved.thread).set(f.headers(1)).expect(200);
+  const { choices, groups } = read.body.messages[1].action;
+  assert.deepEqual(choices.map((p: { name: string }) => p.name), ['Amy #2', 'Amy #3']);
+  assert.equal(groups[0].name, 'Amy #2');
+  const done = await f.post(saved.id).expect(200);
+  assert.equal(done.body.action.groups[0].name, 'Amy #2');
+});
