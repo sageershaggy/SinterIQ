@@ -1,9 +1,9 @@
 # IMT Assistant Team Guide
 
-The **Assistant** panel sits on every active project page. Inside it are two read-only tools:
+The **Assistant** panel sits on every active project page. Inside it are two tools:
 
 - **Start my day** — a ranked list of what needs your attention next. It uses no AI and spends zero AI credits.
-- **Ask IMT** — a read-only chat that answers questions about the current project from IMT's own records. It is shipped locked and uses AI credits only when unlocked after testing and turned on by a Manager.
+- **Ask IMT** — a chat that answers questions about the current project from IMT's own records, and lets a Manager prepare company assignments to confirm. Chat changes nothing by itself; only a Manager pressing **Confirm** does. It is shipped locked and uses AI credits only when unlocked after testing and turned on by a Manager.
 
 ---
 
@@ -84,9 +84,9 @@ Your **Start my day** list shows your booked calls and Sales pipeline work in th
 
 ---
 
-## Ask IMT (read-only chat)
+## Ask IMT
 
-**Ask IMT** lets Managers, BDAs, and Sales ask plain-English questions about the active project.
+**Ask IMT** lets Managers, BDAs, and Sales ask plain-English questions about the active project. Chat changes nothing by itself; a Manager can also prepare an assignment card and press **Confirm** to assign unassigned companies.
 
 ### When chat is locked or off
 
@@ -109,6 +109,28 @@ If chat has not been unlocked on the server or turned on by a Manager, the panel
 - Answers keep three things clearly labelled and separate: the company check's outcome, any decision a person recorded, and verified website quotes. When no verified quote was saved, IMT says so.
 - Clickable company links below an answer are built by IMT itself from the records it actually read. Any web address written inside the AI's text stays plain text.
 - If the AI provider fails or times out, IMT shows **`The assistant could not answer. Your message was not lost. Try again.`** Your typed text stays in the box and nothing is saved to the conversation.
+
+### Assign companies from chat (Manager)
+
+Only a **Manager** can assign companies from chat, and not while using **View as**. **BDAs and Sales cannot do this.**
+
+Chat never changes anything by itself. When a Manager asks to assign companies, chat prepares an assignment card and nothing changes until the Manager presses **Confirm**.
+
+- **Example sentences:**
+  - `Give this company to whoever is free in Sales`
+  - `Assign this company to Sami`
+  - `Assign all unassigned companies to BDAs`
+- **Only companies nobody has:** Chat only assigns companies that nobody has yet (active unassigned companies at stage **New** or **Assigned** for BDA work, or unclaimed active Sales hand-offs that are not Won, Lost, or waiting for a later day). Moving a company from one person to another stays on the IMT screens.
+- **Up to 50 companies:** Each card handles **1 to 50 companies** (at most one card per answer). If more than 50 companies are waiting in the queue, the card takes the first 50 and shows **`<n> more is left out.`** or **`<n> more are left out.`**
+- **What "free" means:** "Free" means the eligible project member (an active BDA for BDA work, or an active Sales person for Sales — never a Manager) with the **fewest open companies**. When assigning several companies, IMT counts each company before placing the next, and breaks ties by name.
+- **Using a person's name:** A full name works, and a first name works when only one eligible person on the project has that name. IMT never sends colleagues' names to the AI provider — only a name you typed in your message.
+- **What the card shows:**
+  - Heading (**`BDA assignment`** or **`Sales assignment`**) and **`Currently unassigned`**.
+  - For **one company**: the sentence **`Give <Company> to <Person> (<n> open companies)`** and a **Someone else** list so you can pick another eligible person before confirming. (If two eligible people share the same name, their `#<id>` number is shown too.)
+  - For **several companies**: one group per person showing their open company count and their company names. There is no **Someone else** list for a group — click **Cancel** and ask again to change it.
+- **Confirm and Cancel:** Click **Confirm** to make the assignment once, or **Cancel** to drop it without changing anything.
+- **Done and Next:** After you click **Confirm**, the card shows **`Done`**, refreshes the page, and shows **`Next`** with a link to the top waiting item in your day (or **`Nothing else is waiting.`** when your day is empty).
+- **15-minute limit:** Every card expires after **15 minutes**. If it expires, or if someone else assigns a company or a chosen person loses access before you press **Confirm**, nothing changes and the card tells you to ask again.
 
 ### Conversations
 
@@ -160,7 +182,7 @@ Only Managers see the **Assistant** section in **Settings** (directly below **AI
 
 - **Contact details:** Contact names, email addresses, phone numbers, and researched contacts are never sent. Any email address, phone number, or link found inside IMT text (including earlier assistant replies) is replaced with `[redacted]`.
 - **Records named after a person:** Sent to the AI as `Person's record #<id>` with no website domain and the person's name masked in all text fields. Authorised team members still see the real name on screen in IMT.
-- **Teammates' names:** The AI only sees `you`, `someone else`, `nobody`, or `One BDA` — never a colleague's name.
+- **Teammates' names:** The AI only sees `you`, `someone else`, `nobody`, or `One BDA` — IMT never sends a colleague's name to the AI provider unless you typed it in your message.
 - **Private workspace text:** Lead notes, team comments, call notes, email and reply text, reviewer feedback, and evidence from notes or imported lists are never sent.
 - **Stored AI reasoning:** The AI's earlier qualification reasoning is never sent, because it can repeat private notes.
 - **Logs and Request history:** Chat messages are never written to server logs or shown on **Settings → Request history**.
@@ -180,7 +202,7 @@ Only Managers see the **Assistant** section in **Settings** (directly below **AI
 ## What the Assistant cannot do
 
 - **Start my day** uses no AI and never spends AI credits. **Ask IMT** uses AI only when unlocked, turned on by a Manager, and you send a question.
-- Neither **Start my day** nor **Ask IMT** can change anything in IMT: it never edits a company, changes a stage, assigns work, marks a company **Qualified** or **Not a fit**, chooses a brand, hands over to Sales, books or logs a call, sends an email, starts a sequence, runs a check, or changes settings.
+- **Start my day** changes nothing. **Ask IMT** changes nothing by itself — only a Manager pressing **Confirm** on an assignment card assigns unassigned companies. Chat can never move a company from one person to another, edit a company, change a stage, mark a company **Qualified** or **Not a fit**, choose a brand, hand over to Sales, book or log a call, send an email, start a sequence, run a check, or change settings.
 - **Ask IMT** cannot browse the web, read uploaded documents, or see companies in other projects (each conversation belongs to one project).
 - There is no voice input, no word-by-word streaming, and IMT never starts a chat message by itself.
 - The Assistant shows only projects your account is allowed to reach, and stays hidden on archived projects.

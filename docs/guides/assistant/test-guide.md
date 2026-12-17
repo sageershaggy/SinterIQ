@@ -1,6 +1,6 @@
 # IMT Assistant Test Guide
 
-Use these numbered checks to test both **Start my day** (Release 1, checks 1–34) and **Ask IMT** read-only chat (Release 2, checks 35–58) across Manager, BDA, and Sales accounts. See the [Team guide](user-guide.md) for what each role sees on screen.
+Use these numbered checks to test **Start my day** (Release 1, checks 1–34) and **Ask IMT** chat, including assigning companies with Confirm (checks 35–68), across Manager, BDA, and Sales accounts. See the [Team guide](user-guide.md) for what each role sees on screen.
 
 > **Safety rule:** Use fictional company names and test projects only (such as `North Demo Co`, `East Sample Ltd`, or `West Example Inc`). Never send real emails, make real calls, or put passwords or keys in test notes or chat messages.
 
@@ -11,7 +11,7 @@ Use these numbered checks to test both **Start my day** (Release 1, checks 1–3
 1. Open three separate browser profiles: one signed in as **Manager**, one as **BDA**, and one as **Sales** (for example `sb-manager`, `sb-bda`, and `sb-sales` on sandbox, or local test accounts).
 2. Assign the **BDA** and **Sales** accounts to one active test project (**Project A**). Keep a second project (**Project B**) where neither account is assigned.
 3. **Checks 1–34 (Start my day)** and **checks 35–38 (locked chat)** require **no AI provider key**.
-4. **Checks 39–58 (unlocked Ask IMT)** require an OpenAI-compatible AI provider configured in **Settings → AI provider**, the server started with `IMT_ASSISTANT_CHAT=1` and `IMT_ASSISTANT_TESTED` matching that tested model, and **`Enable assistant chat`** turned on in **Settings → Assistant**.
+4. **Checks 39–68 (unlocked Ask IMT)** require an OpenAI-compatible AI provider configured in **Settings → AI provider**, the server started with `IMT_ASSISTANT_CHAT=1` and `IMT_ASSISTANT_TESTED` matching that tested model, and **`Enable assistant chat`** turned on in **Settings → Assistant**.
 
 ---
 
@@ -78,7 +78,7 @@ Use these numbered checks to test both **Start my day** (Release 1, checks 1–3
 
 ---
 
-## Numbered checks: Ask IMT read-only chat (Release 2)
+## Numbered checks: Ask IMT chat (Release 2 and Assign with Confirm)
 
 ### Locks and Manager settings (2.2, 2.12)
 
@@ -123,3 +123,18 @@ Use these numbered checks to test both **Start my day** (Release 1, checks 1–3
 | 56 | BDA | Trigger a provider error or timeout (for example invalid key or offline upstream in local testing) and send a question. | Panel displays **`The assistant could not answer. Your message was not lost. Try again.`** The typed question remains in the text box and no broken turn is saved in **Conversations**. | |
 | 57 | Manager & BDA | While BDA has a turn in progress (**`Looking…`**), revoke access (sign out, remove BDA from **Project A**, change role, archive **Project A**, or have Manager start **View as** during Manager's own turn). | The turn stops immediately, saves nothing, and answers HTTP `409` **`Your access changed. Reload the page.`** | |
 | 58 | Manager | While a turn is running in a disposable test project, try to delete that project. After the turn finishes, delete the project and check **Settings → Assistant**. | While answering, project deletion is refused with HTTP `409` **`The assistant is answering in this project. Try again in a minute.`** After it finishes, deleting the project removes its conversations while keeping **Tokens used this month**. | |
+
+### Assign companies with Confirm (Manager)
+
+| # | Role | Steps | Expected result | Pass / Fail |
+|---|---|---|---|---|
+| 59 | Manager | Open an unassigned company in **Project A** (or name it) and ask chat to assign it to whoever is free in Sales (for an unclaimed hand-off) or to a BDA (including by unique first name). Check the company before and after clicking **Confirm**. | Chat shows a **`Sales assignment`** or **`BDA assignment`** card with **`Currently unassigned`**, **`Give <Company> to <Person> (<n> open companies)`**, **Someone else**, **Confirm**, and **Cancel**. Nothing changes before clicking **Confirm**. After **Confirm**, the card shows **`Done`** and the company is assigned to that person. | |
+| 60 | Manager | Prepare an assignment card for one unassigned company, pick another eligible person from the **Someone else** list, and click **Confirm**. | The **`Give <Company> to ...`** line updates to the chosen person before confirming. After **Confirm**, the card shows **`Done`** and the company is assigned to the person chosen in **Someone else**. | |
+| 61 | Manager | With several unassigned companies waiting (and test with more than 50 if available), ask chat to assign all unassigned companies to BDAs (or Sales), then click **Confirm**. | The card groups companies by person with each person's open count and shows no **Someone else** list. Companies are balanced by fewest open companies. When more than 50 wait, 50 are listed and the card says **`<n> more is left out.`** or **`<n> more are left out.`** Clicking **Confirm** assigns all listed companies once. | |
+| 62 | Manager | Prepare an assignment card and click **Cancel**. Then try sending `POST /api/projects/<projectAId>/assistant/actions/<id>/confirm`. | The card shows **`Cancelled`**, removes the buttons, and leaves every company unassigned. Confirming after cancel returns HTTP `409` **`This assignment was cancelled.`** | |
+| 63 | Manager | Open the same conversation in two tabs (or call `POST /api/projects/<projectAId>/assistant/actions/<id>/confirm` twice, the second time with another `account_id`). | The company is assigned only once with one audit entry and one notification. The second Confirm returns the same **`Done`** result and keeps the first person. | |
+| 64 | Manager | Prepare an assignment card for an unassigned company. Before clicking **Confirm**, assign that company to someone else on the **Companies** or **Sales leads** page. Then click **Confirm** on the card. | Confirm fails with HTTP `409` **`A company changed or was already assigned. Ask again.`**, disables **Confirm**, and leaves the earlier assignment unchanged. | |
+| 65 | Manager | Prepare an assignment card and wait 15 minutes (or move the test clock forward 15 minutes). Click **Confirm**, then reload the conversation. | Clicking **Confirm** fails with HTTP `409` **`This assignment expired. Ask again.`** and disables **Confirm**. After reload, the card shows **`Expired`** with no buttons. | |
+| 66 | BDA & Sales | Signed in as BDA and then as Sales, ask chat to assign an unassigned company. Also call `POST /api/projects/<projectAId>/assistant/actions/<managerActionId>/confirm`. | Chat shows no assignment card, says only a Manager can assign companies, and changes nothing. Direct confirm and cancel calls return HTTP `403` (**`Only a Manager can assign companies.`** for BDA; **`Sales cannot do this.`** for Sales). | |
+| 67 | Manager | Turn on **View as** for a BDA or Sales teammate, open **Assistant**, and call `POST /api/projects/<projectAId>/assistant/actions/<id>/confirm` while in **View as**. | Chat shows **`Chat is unavailable while viewing as someone else.`**, no assignment card can be created, and direct confirm and cancel calls return HTTP `403`. | |
+| 68 | Manager | Confirm an assignment card while another item is waiting in **Start my day**, then repeat when no other items are waiting in the project. | After **`Done`**, the page refreshes and the card shows **`Next`** with a link to the top waiting item from **Start my day** (or **`Nothing else is waiting.`** when the day is empty). | |
