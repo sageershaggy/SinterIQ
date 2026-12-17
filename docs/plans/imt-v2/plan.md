@@ -343,6 +343,9 @@ people, using today's single mailbox.
 
 ---
 
+### After Phase 6: IMT Assistant (awaiting approval)
+One assistant on every project page. See the [roadmap](assistant-roadmap.md) for its releases, design and detailed plan.
+
 ## 6. Timeline
 
 | Week | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13+ |
