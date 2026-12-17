@@ -26,7 +26,11 @@ const WAITING_SQL =
   "i.handled_at IS NULL AND i.reply_category<>'OUT_OF_OFFICE' AND i.notice NOT LIKE '%Delivery failure report%'";
 
 /** Read-only count of waiting replies for the project sidebar badge. Sales always receives 0. */
-export function countInboxWaiting(db: DB, projectId: number, user: User): number {
+export function countInboxWaiting(
+  db: DB,
+  projectId: number,
+  user: Pick<User, 'id' | 'role'>,
+): number {
   if (user.role === 'sales') return 0;
   const isAdmin = user.role === 'admin' ? 1 : 0;
   const me = user.id;
