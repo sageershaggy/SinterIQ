@@ -1,0 +1,307 @@
+import { domainToUnicode } from 'node:url';
+import { z } from 'zod';
+import { isPersonProfileUrl } from '../../shared/dna';
+import { flowGuide } from '../../shared/flow';
+import type { Lead, Project, User } from '../../shared/types';
+import type { DB } from '../database';
+import { scrubContactDetails } from '../dna-sources';
+import { looksLikePerson } from '../enrich';
+import { currentStage } from '../stages';
+import { decisionSchema, HttpError } from '../validation';
+
+export interface SafeCompany {
+  id: number;
+  name: string;
+  city: string;
+  country: string;
+  industry: string;
+  website_host: string;
+  stage: string;
+  owner: 'you' | 'someone else' | 'nobody';
+  brand: string | null;
+  next_step: string;
+  person_decision: { outcome: string; reason: string } | null;
+  check: null | {
+    recommendation: string;
+    score: number | null;
+    current: boolean;
+    checked_on: string;
+    rules: Array<{
+      rule: string;
+      kind: 'must' | 'exclude';
+      outcome: string;
+      explanation: string;
+      quote: string | null;
+      page: string | null;
+    }>;
+  };
+}
+
+const mask = '[redacted]';
+
+// Free text (including previous answers) needs no links. Only verified citations get a URL.
+export function safeText(value: string): string {
+  const text = value
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s*@\s*/g, '@')
+    .replace(/\S+/gu, (word) =>
+      /@|&(?:#\d+|#x[\da-f]+|commat);|%[\da-f]{2}|https?:\/\/|mailto:|tel:|\.\p{L}+[/?#]/iu.test(
+        word,
+      )
+        ? mask
+        : word,
+    )
+    .replace(/\+?\p{Nd}(?:[\s\p{Pd}\p{M}()+./·]*\p{Nd}){4,}/gu, (number) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(number) ? number : mask,
+    );
+  return scrubContactDetails(text);
+}
+
+function nameKey(value: string) {
+  return value
+    .normalize('NFKD')
+    .toUpperCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function contactNames(db: DB, lead: Lead) {
+  return [
+    lead.contact_name,
+    ...(db
+      .prepare(
+        'SELECT name FROM lead_contacts WHERE project_id=? AND lead_id=? ' +
+          "UNION SELECT value FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field='contact_name'",
+      )
+      .pluck()
+      .all(lead.project_id, lead.id, lead.project_id, lead.id) as string[]),
+  ];
+}
+
+function namesPerson(lead: Lead, names: string[]) {
+  const key = nameKey(lead.name);
+  return (
+    looksLikePerson(lead) || Boolean(key && names.some((name) => name && nameKey(name) === key))
+  );
+}
+
+export function isPersonRecord(db: DB, lead: Lead): boolean {
+  return namesPerson(lead, contactNames(db, lead));
+}
+
+function privacy(db: DB, lead: Lead) {
+  const names = contactNames(db, lead);
+  const person = namesPerson(lead, names);
+  if (person) names.push(lead.name);
+  names.push(...(db.prepare('SELECT name FROM accounts').pluck().all() as string[]));
+
+  // A full name of several words is matched even in slugs, joined words and decomposed Unicode.
+  // A single word must stand alone and look like a name, so "Ali" leaves "quality" as it is and
+  // "Mark" leaves "mark".
+  const anywhere = new Set<string>();
+  const whole = new Set<string>();
+  const parts = new Set<string>();
+  for (const name of names) {
+    const words =
+      (name || '')
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .match(/[\p{L}\p{N}]+/gu) ?? [];
+    // Upper case turns "ß" into "SS", so both spellings are needed.
+    if (words.length > 1)
+      for (const key of [words.join(''), nameKey(name)])
+        anywhere.add([...key].join('[^\\p{L}\\p{N}]*'));
+    for (const word of words) {
+      if (words.length > 1 && [...word].length < 3) continue;
+      for (const form of [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()])
+        (words.length > 1 ? parts : whole).add(
+          '(?<![\\p{L}\\p{N}])' + [...form].join('\\p{M}*') + '\\p{M}*(?![\\p{L}\\p{N}])',
+        );
+    }
+  }
+  const any = (patterns: Iterable<string>, flags: string) => {
+    const source = [...patterns].join('|');
+    return source ? new RegExp(source, flags) : null;
+  };
+  const fullNames = [any(anywhere, 'giu'), any(whole, 'gu')];
+  function hide(value: string, patterns: Array<RegExp | null>) {
+    let text = safeText(value).normalize('NFKD');
+    for (const pattern of patterns) if (pattern) text = text.replace(pattern, mask);
+    return text.normalize('NFC');
+  }
+  const allNames = [...fullNames, any(parts, 'gu')];
+  const clean = (value: string) => hide(value, allNames);
+  // Many companies carry their owner's family name: "Weber GmbH" stays readable.
+  return { person, clean, name: person ? "Person's record #" + lead.id : hide(lead.name, fullNames) };
+}
+
+export function modelName(db: DB, lead: Lead): string {
+  return privacy(db, lead).name;
+}
+
+type Clean = (value: string) => string;
+
+function publicPage(raw: string, clean: Clean) {
+  try {
+    const url = new URL(raw);
+    if (!['http:', 'https:'].includes(url.protocol) || isPersonProfileUrl(raw)) return null;
+    const host = domainToUnicode(url.hostname);
+    if (!host || clean(host) !== host) return null;
+    const path = decodeURIComponent(url.pathname);
+    // Never pass credentials, query, fragment or an encoded personal path through.
+    return {
+      host: url.hostname,
+      page: url.origin + (clean(path) === path && !/[%@?#]/.test(path) ? url.pathname : ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Parse only fields we may use. In particular, rule.evidence is model reasoning.
+const storedRule = z.object({
+  criterion: z.string(),
+  outcome: z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN']),
+  source_ids: z.array(z.string().min(1)).catch([]),
+  trigger_quote: z.string().optional().catch(undefined),
+});
+const storedCheck = z.object({
+  decision: decisionSchema,
+  score: z.number().min(0).max(100).nullable().catch(null),
+  criteria: z.array(storedRule).default([]),
+  exclusions: z.array(storedRule).default([]),
+});
+const storedSources = z
+  .array(
+    z.object({
+      id: z.string(),
+      kind: z.string(),
+      content: z.string(),
+      url: z.string().default(''),
+    }),
+  )
+  .catch([]);
+
+function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
+  if (!lead.latest_run_id) return null;
+  const row = db
+    .prepare(
+      'SELECT result_json,evidence_json,created_at FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?',
+    )
+    .get(lead.project_id, lead.id, lead.latest_run_id) as
+    { result_json: string; evidence_json: string; created_at: string } | undefined;
+  if (!row) return null;
+  const result = storedCheck.safeParse(JSON.parse(row.result_json)).data;
+  if (!result) return null;
+  const sources = storedSources.parse(JSON.parse(row.evidence_json));
+  /** The first cited page, when every source the rule cites is website evidence. */
+  function citedPage(rule: z.infer<typeof storedRule>) {
+    let page: string | null = null;
+    for (const id of rule.source_ids) {
+      const matches = sources.filter((source) => source.id === id);
+      if (matches.length !== 1 || matches[0].kind !== 'website') return null;
+      page ??= publicPage(matches[0].url, clean)?.page ?? null;
+    }
+    return page;
+  }
+  function proof(rule: z.infer<typeof storedRule>) {
+    const quote = rule.trigger_quote?.trim().replace(/\s+/g, ' ');
+    if (!quote || !rule.source_ids.length) return null;
+    const masked = clean(quote);
+    let page: string | null = null;
+    for (const id of rule.source_ids) {
+      const matches = sources.filter((source) => source.id === id);
+      if (matches.length !== 1 || matches[0].kind !== 'website') return null;
+      const source = matches[0];
+      const content = source.content.replace(/\s+/g, ' ');
+      // A substring can stop halfway through a contact detail. Check it again
+      // with the surrounding text present when masking.
+      if (content.includes(quote) && clean(content).includes(masked)) {
+        page ??= publicPage(source.url, clean)?.page ?? null;
+      }
+    }
+    return page ? { quote: masked, page } : null;
+  }
+  function projectRule(rule: z.infer<typeof storedRule>, kind: 'must' | 'exclude') {
+    const citation = proof(rule);
+    const page = citation?.page ?? citedPage(rule);
+    return {
+      rule: clean(rule.criterion),
+      kind,
+      outcome: rule.outcome,
+      explanation: citation
+        ? rule.outcome + ': ' + citation.quote
+        : page
+          ? rule.outcome + '. The check cites this page, but no exact quote was saved.'
+          : 'No website proof recorded.',
+      quote: citation?.quote ?? null,
+      page,
+    };
+  }
+  return {
+    recommendation: result.decision,
+    score: result.score,
+    current: !lead.stale,
+    checked_on: row.created_at,
+    rules: [
+      ...result.criteria.map((rule) => projectRule(rule, 'must')),
+      ...result.exclusions.map((rule) => projectRule(rule, 'exclude')),
+    ],
+  };
+}
+
+export function safeCompany(db: DB, project: Project, user: User, lead: Lead): SafeCompany {
+  if (lead.project_id !== project.id) throw new HttpError(404, 'Lead not found in this project.');
+  const { person, name, clean } = privacy(db, lead);
+  const stage = lead.stage ?? currentStage(db, project.id, lead.id);
+  const sales = db
+    .prepare('SELECT owner_id FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+    .get(project.id, lead.id) as { owner_id: number | null } | undefined;
+  const owner = user.role === 'sales' ? sales?.owner_id : lead.assigned_to;
+  const brand = lead.brand_id
+    ? (db.prepare('SELECT name FROM brands WHERE id=?').pluck().get(lead.brand_id) as string)
+    : null;
+  const check = readCheck(db, lead, clean);
+  const guide = flowGuide(
+    {
+      stage,
+      assigned_to: lead.assigned_to,
+      brand_id: lead.brand_id,
+      has_check: Boolean(check?.current),
+      sales,
+    },
+    user,
+  );
+  // Requests for further research only have a review. Its notes are private.
+  const decision = db
+    .prepare(
+      `SELECT outcome,reason FROM (
+         SELECT to_status AS outcome,reason,created_at,1 AS stage_event,id
+         FROM lead_status_events WHERE project_id=? AND lead_id=? AND cause='person'
+           AND to_status IN ('QUALIFIED','NOT_A_FIT')
+         UNION ALL
+         SELECT r.decision,'',r.created_at,0,r.id FROM reviews r
+         JOIN qualification_runs q ON q.id=r.run_id
+         WHERE q.project_id=? AND q.lead_id=? AND q.id=?
+           AND r.decision IN ('QUALIFIED','NOT_A_TARGET','NEEDS_REVIEW')
+       ) ORDER BY created_at DESC,stage_event DESC,id DESC LIMIT 1`,
+    )
+    .get(project.id, lead.id, project.id, lead.id, lead.latest_run_id) as
+    SafeCompany['person_decision'] | undefined;
+  return {
+    id: lead.id,
+    name,
+    city: clean(lead.city),
+    country: clean(lead.country),
+    industry: clean(lead.industry),
+    website_host: person ? '' : (publicPage(lead.website, clean)?.host ?? ''),
+    stage,
+    owner: owner == null ? 'nobody' : owner === user.id ? 'you' : 'someone else',
+    brand: brand ? clean(brand) : null,
+    next_step: guide.action?.label ?? guide.title,
+    person_decision: decision
+      ? { outcome: decision.outcome, reason: clean(decision.reason) }
+      : null,
+    check,
+  };
+}
