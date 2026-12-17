@@ -892,6 +892,17 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ['/assistant/threads', 200],
     ];
 
+    const question = {
+      thread_id: null,
+      text: 'What is next?',
+      context: { view: 'sales', company_id: null },
+      tz: 'UTC',
+    };
+    await sales.call('post', `/projects/${p1.id}/assistant/messages`, question).expect(409, {
+      error: 'The assistant is not switched on yet.',
+    });
+    await sales.call('post', `/projects/${p2.id}/assistant/messages`, question).expect(404);
+    await sales.call('post', `/projects/${p1.id}/assistant/messages/extra`, question).expect(403);
     const thread = crypto.randomUUID();
     for (const method of ['get', 'delete'] as const) {
       const base = `/projects/${p1.id}/assistant/threads/`;
@@ -1083,6 +1094,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /assistant/threads',
       'GET /assistant/threads/:id',
       'DELETE /assistant/threads/:id',
+      'POST /assistant/messages',
       'GET /scorecard',
       'GET /revenue/deals',
     ]);

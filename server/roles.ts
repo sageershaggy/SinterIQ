@@ -215,6 +215,7 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/assistant/threads', pattern: /^\/assistant\/threads$/i },
   { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
+  { method: 'POST', path: '/assistant/messages', pattern: /^\/assistant\/messages$/i },
   { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
   { method: 'GET', path: '/revenue/deals', pattern: /^\/revenue\/deals$/i },
 ];
