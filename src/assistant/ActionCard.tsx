@@ -1,0 +1,230 @@
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import type { DayBrief, DayItem } from '../../shared/assistant';
+import { api, ApiError, json } from '../api';
+
+interface Person {
+  account_id: number;
+  name: string;
+  open_count: number;
+}
+
+export interface Action {
+  id: string;
+  kind: 'sales' | 'bda';
+  status: 'waiting' | 'expired' | 'done' | 'cancelled';
+  groups: (Person & { companies: { id: number; name: string }[] })[];
+  choices: Person[];
+  left_out: number;
+}
+
+export interface CardState {
+  action: Action;
+  saving?: boolean;
+  blocked?: boolean;
+  error?: string;
+  next?: DayItem | null;
+}
+
+type Command = 'confirm' | 'cancel';
+
+function singleGroup({ groups }: Action) {
+  return groups.length === 1 && groups[0].companies.length === 1 ? groups[0] : null;
+}
+
+function chosenPerson(action: Action, selected?: number) {
+  if (action.status === 'waiting' && singleGroup(action))
+    return action.choices.find((person) => person.account_id === selected);
+}
+
+export async function saveAction(
+  base: string,
+  state: CardState,
+  command: Command,
+  selected: number | undefined,
+  signal: AbortSignal,
+  update: (state: CardState) => void,
+  onChanged: () => void,
+) {
+  const { action, blocked } = state;
+  const person = chosenPerson(action, selected);
+  const change =
+    command === 'confirm' && person && person.account_id !== action.groups[0].account_id;
+  let saved: Action;
+  try {
+    const response = await api<{ action: Action }>(
+      `${base}/actions/${encodeURIComponent(action.id)}/${command}`,
+      { method: 'POST', body: json(change ? { account_id: selected } : {}), signal },
+    );
+    if (response?.action?.id !== action.id) throw new Error('Missing assignment result');
+    saved = response.action;
+  } catch (error) {
+    if (!signal.aborted)
+      update({
+        action,
+        blocked: blocked || (error instanceof ApiError && error.status === 409),
+        error:
+          error instanceof ApiError
+            ? error.message
+            : 'Could not check the result. Please try again.',
+      });
+    return;
+  }
+  if (signal.aborted) return;
+  update({ action: saved });
+  // Cancel can also return an assignment already confirmed in another tab.
+  if (saved.status !== 'done') return;
+  onChanged();
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  try {
+    const brief = await api<DayBrief>(`${base}/brief?tz=${encodeURIComponent(tz)}`, { signal });
+    if (!signal.aborted) update({ action: saved, next: brief.top[0] ?? null });
+  } catch {
+    // The assignment succeeded even if the next item is unavailable.
+  }
+}
+
+export function ActionCard({
+  action,
+  base,
+  onChanged,
+}: {
+  action: Action;
+  base: string;
+  onChanged: () => void;
+}) {
+  const [selected, choose] = useState<number>();
+  const [result, update] = useState<CardState>();
+  const pending = useRef<AbortController | null>(null);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+  const finished = !!result && !result.saving;
+  useLayoutEffect(() => {
+    if (finished) resultRef.current?.focus();
+  }, [finished]);
+
+  // A newly loaded thread can include a decision made in another tab.
+  const state: CardState = action.status !== 'waiting' ? { action } : (result ?? { action });
+
+  function save(command: Command) {
+    if (state.saving || (command === 'confirm' && state.blocked)) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    update({ ...state, saving: true, error: undefined });
+    void saveAction(base, state, command, selected, controller.signal, update, onChanged);
+  }
+
+  return (
+    <ActionView {...state} resultRef={resultRef} selected={selected} choose={choose} save={save} />
+  );
+}
+
+export function ActionView({
+  action,
+  selected,
+  saving,
+  error,
+  blocked,
+  next,
+  resultRef,
+  choose,
+  save,
+}: CardState & {
+  resultRef?: Ref<HTMLParagraphElement>;
+  selected?: number;
+  choose: (id: number) => void;
+  save: (command: Command) => void;
+}) {
+  const { groups, choices, status, left_out } = action;
+  const waiting = status === 'waiting';
+  const single = singleGroup(action);
+  const person = chosenPerson(action, selected) ?? single;
+
+  function label(p: Person) {
+    const duplicate = [...groups, ...choices].some(
+      (other) => other.name === p.name && other.account_id !== p.account_id,
+    );
+    const name = duplicate ? `${p.name} #${p.account_id}` : p.name;
+    return `${name} (${p.open_count} open ${p.open_count === 1 ? 'company' : 'companies'})`;
+  }
+
+  return (
+    <section className="assistant-action" aria-label="Assignment">
+      <strong>{action.kind === 'sales' ? 'Sales' : 'BDA'} assignment</strong>
+      {waiting && <p className="assistant-note">Currently unassigned</p>}
+      {!single &&
+        groups.map((group) => (
+          <div key={group.account_id}>
+            <strong>{label(group)}</strong>
+            <ul>
+              {group.companies.map((company) => (
+                <li key={company.id}>{company.name}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      {left_out > 0 && (
+        <p>
+          {left_out} more {left_out === 1 ? 'is' : 'are'} left out.
+        </p>
+      )}
+      {waiting && single && person && (
+        <label>
+          Someone else
+          <select
+            disabled={saving || blocked}
+            value={person.account_id}
+            onChange={(event) => choose(Number(event.target.value))}
+          >
+            {!choices.some((p) => p.account_id === single.account_id) && (
+              <option disabled value={single.account_id}>
+                {label(single)}
+              </option>
+            )}
+            {choices.map((p) => (
+              <option key={p.account_id} value={p.account_id}>
+                {label(p)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {single && person && (
+        <p>
+          {waiting && 'Give '}
+          {single.companies[0].name} to {label(person)}
+        </p>
+      )}
+      {waiting && (
+        <div className="assistant-row">
+          <button
+            type="button"
+            className="button primary small"
+            disabled={saving || blocked}
+            onClick={() => save('confirm')}
+          >
+            Confirm
+          </button>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={saving}
+            onClick={() => save('cancel')}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {(error || !waiting) && (
+        <p ref={resultRef} tabIndex={-1} role="status">
+          {error || (status === 'done' ? 'Done' : status === 'expired' ? 'Expired' : 'Cancelled')}
+        </p>
+      )}
+      {next === null && <p>Nothing else is waiting.</p>}
+      {next && (
+        <p>
+          <strong>Next</strong> <a href={next.href}>{next.title}</a>
+        </p>
+      )}
+    </section>
+  );
+}

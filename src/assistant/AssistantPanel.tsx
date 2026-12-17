@@ -74,6 +74,7 @@ function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | 
 
 interface PanelProps {
   refresh: number;
+  onChanged: () => void;
   onClose: () => void;
   onRepeatList: () => void;
 }
@@ -92,6 +93,7 @@ export function AssistantPanel({
 function PanelDialog({
   context,
   refresh,
+  onChanged,
   onClose,
   onRepeatList,
   draft,
@@ -195,6 +197,8 @@ function PanelDialog({
         context={context}
         accountId={realUser.id}
         viewing={!!viewAs}
+        canAssign={realUser.role === 'admin' && !viewAs}
+        onChanged={onChanged}
         draft={draft}
         setDraft={setDraft}
       >

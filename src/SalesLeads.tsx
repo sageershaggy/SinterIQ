@@ -76,12 +76,14 @@ export default function SalesLeads({
   project,
   user,
   query = '',
-  onChange,
+  refresh,
+  onChange: reload,
   notify,
 }: {
   project: Project;
   user: User;
   query?: string;
+  refresh: number;
   onChange: () => void;
   notify: (message: string) => void;
 }) {
@@ -95,7 +97,6 @@ export default function SalesLeads({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState('');
-  const [refresh, setRefresh] = useState(0);
   const [dialog, setDialog] = useState<DialogState>(null);
 
   useEffect(() => {
@@ -136,11 +137,6 @@ export default function SalesLeads({
       cancelled = true;
     };
   }, []);
-
-  const reload = () => {
-    setRefresh((n) => n + 1);
-    onChange();
-  };
 
   const tabRows = useMemo(
     () => (data?.rows ?? []).filter((row) => row.step === tab),

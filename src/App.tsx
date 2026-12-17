@@ -919,6 +919,7 @@ export default function App({
               )}
               {activeProject && view === 'today' && (
                 <Today
+                  refresh={refresh}
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
                   user={effectiveUser}
@@ -1102,6 +1103,7 @@ export default function App({
               )}
               {activeProject && view === 'inbox' && isProjectViewVisible('inbox', effectiveUser.role) && (
                 <Inbox
+                  refresh={refresh}
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
                   user={effectiveUser}
@@ -1140,6 +1142,7 @@ export default function App({
                 )}
               {activeProject && view === 'calls' && (
                 <Calls
+                  refresh={refresh}
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   project={activeProject}
                   user={effectiveUser}
@@ -1150,6 +1153,7 @@ export default function App({
                 view === 'sales' &&
                 isProjectViewVisible('sales', effectiveUser.role) && (
                   <SalesLeads
+                    refresh={refresh}
                     key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                     project={activeProject}
                     user={effectiveUser}
@@ -1185,6 +1189,7 @@ export default function App({
                 (view === 'leads' ||
                   (view === 'review' && isProjectViewVisible('review', effectiveUser.role))) && (
                   <Leads
+                    refresh={refresh}
                     key={`${activeProject.id}-${view}-${viewAs?.id ?? 'self'}`}
                     project={activeProject}
                     user={effectiveUser}
@@ -1233,6 +1238,7 @@ export default function App({
             open={assistant.open}
             context={assistantContext}
             refresh={refresh}
+            onChanged={reload}
             onClose={assistant.toggle}
             onRepeatList={() => setListRequest({ query: route.query })}
           />

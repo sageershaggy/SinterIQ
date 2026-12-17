@@ -224,11 +224,13 @@ function rowToTarget(row: SalesLeadRow): SalesDialogTarget {
 export default function Today({
   project,
   user,
-  onChange,
+  refresh,
+  onChange: reload,
   notify,
 }: {
   project: Project;
   user: User;
+  refresh: number;
   onChange: () => void;
   notify: (message: string) => void;
 }) {
@@ -237,7 +239,6 @@ export default function Today({
   const [data, setData] = useState<TodayData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [localRefresh, setLocalRefresh] = useState(0);
 
   // Manager "Add companies" menu & modals.
   const addRef = useRef<HTMLDivElement | null>(null);
@@ -257,11 +258,6 @@ export default function Today({
   const [brands, setBrands] = useState<Brand[]>([]);
   const [salesDialog, setSalesDialog] = useState<SalesDialogState>(null);
   const [busyKey, setBusyKey] = useState('');
-
-  const reload = () => {
-    setLocalRefresh((n) => n + 1);
-    onChange();
-  };
 
   useEffect(() => {
     let cancelled = false;
@@ -285,7 +281,7 @@ export default function Today({
     return () => {
       cancelled = true;
     };
-  }, [project.id, viewerTz.raw, localRefresh, viewAs?.id]);
+  }, [project.id, viewerTz.raw, refresh, viewAs?.id]);
 
   useEffect(() => {
     if (!addOpen) return;
@@ -471,7 +467,7 @@ export default function Today({
         <TodayWhatChanged
           projectId={project.id}
           kind={data.kind}
-          refreshKey={localRefresh}
+          refreshKey={refresh}
         />
       )}
 

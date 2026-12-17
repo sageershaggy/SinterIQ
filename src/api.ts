@@ -19,6 +19,11 @@ export function setSession(session: Session) {
 export function setApiViewAs(active: boolean) {
   viewAsActive = active;
 }
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   if (
@@ -26,7 +31,7 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
     !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
     !isViewAsAllowedWrite(method, url)
   ) {
-    throw new Error(VIEW_AS_READ_ONLY_ERROR);
+    throw new ApiError(VIEW_AS_READ_ONLY_ERROR, 403);
   }
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'Innovista');
@@ -44,7 +49,7 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
   if (!response.ok) {
     if (response.status === 401 && !url.startsWith('/auth/'))
       window.dispatchEvent(new Event('innovista:session-expired'));
-    throw new Error(data.error || 'The request failed. Please retry.');
+    throw new ApiError(data.error || 'The request failed. Please retry.', response.status);
   }
   return data as T;
 }
