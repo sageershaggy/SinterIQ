@@ -403,3 +403,34 @@ test('normal www hosts survive but a quote cannot cut an email in half', (t) => 
   assert.equal(company.check!.rules[0].page, 'https://www.example.org/about');
   assert.doesNotMatch(JSON.stringify(company), /private/i);
 });
+
+test('review notes copied into the stage reason stay private, a typed reason does not', (t) => {
+  const { db, read } = fixture(t);
+  check(db, [rule], [website]);
+  db.exec(`
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,cause,reason,created_by,created_at)
+      VALUES(1,1,'ASSIGNED','NOT_A_FIT','person','Outside our region','Viewer','${at}')`);
+  assert.equal(read().person_decision?.reason, 'Outside our region');
+  db.exec(`
+    INSERT INTO reviews(run_id,decision,notes,created_by,created_at)
+      SELECT id,'NOT_A_TARGET','Budget dispute with management','Viewer','${at}' FROM qualification_runs;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,cause,reason,created_by,created_at)
+      VALUES(1,1,'ASSIGNED','NOT_A_FIT','person','Budget dispute with management','Viewer','2026-12-18')`);
+  assert.deepEqual(read().person_decision, { outcome: 'NOT_A_FIT', reason: '' });
+});
+
+test('small-letter names, dotted phone numbers and bare web addresses are hidden', (t) => {
+  const { db, read } = fixture(t);
+  db.exec(`
+    UPDATE accounts SET name='Nimzella' WHERE id=2;
+    UPDATE leads SET contact_name='Ravi' WHERE project_id=1 AND id=1;
+    INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,source_url,evidence,created_at,created_by)
+      VALUES(1,1,'Mark','mark','','other','','','${at}','Viewer');
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,cause,reason,created_by,created_at)
+      VALUES(1,1,'ASSIGNED','NOT_A_FIT','person',
+        'Ask nimzella or ravi on 212•555•0199 at www.example.org. Mark left a mark.','Viewer','${at}')`);
+  const { reason } = read().person_decision!;
+  assert.doesNotMatch(reason, /nimzella|ravi|212|0199|www|Mark/);
+  assert.match(reason, /left a mark/);
+  assert.equal(safeText('Founded 2019, 120 people, 3 sites'), 'Founded 2019, 120 people, 3 sites');
+});

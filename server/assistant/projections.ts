@@ -48,17 +48,28 @@ export function safeText(value: string): string {
     .replace(/\p{Cf}/gu, '')
     .replace(/\s*@\s*/g, '@')
     .replace(/\S+/gu, (word) =>
-      /@|&(?:#\d+|#x[\da-f]+|commat);|%[\da-f]{2}|https?:\/\/|mailto:|tel:|\.\p{L}+[/?#]/iu.test(
+      /@|^\P{L}*www\.|&(?:#\d+|#x[\da-f]+|commat);|%[\da-f]{2}|https?:\/\/|mailto:|tel:|\.\p{L}+[/?#]/iu.test(
         word,
       )
         ? mask
         : word,
     )
-    .replace(/\+?\p{Nd}(?:[\s\p{Pd}\p{M}()+./·]*\p{Nd}){4,}/gu, (number) =>
+    .replace(/\+?\p{Nd}(?:[\s\p{Pd}\p{M}()+./·•∙⋅‧_~*|]*\p{Nd}){4,}/gu, (number) =>
       /^\d{4}-\d{2}-\d{2}$/.test(number) ? number : mask,
     );
   return scrubContactDetails(text);
 }
+
+/** Names that are also everyday words in company text. Hiding these in small letters would spoil it. */
+const ordinaryWords = new Set(
+  (
+    'art baker bank banks best bill bishop black brown carpenter chase church clay cook cooper dale dean do drew ' +
+    'field fields fischer fisher forest frank gold grace grant gray green hall hill hope hunter iris jack joy king ' +
+    'lake lane law little long major mark marks may miller mine page park parks pat penny pierce price rich river ' +
+    'rob rock rose sales silver sky smith star stone strong sue summer taylor turner van von walker ward waters ' +
+    'weaver west white will win wise wolf wood woods young admin manager example'
+  ).split(' '),
+);
 
 function nameKey(value: string) {
   return value
@@ -107,8 +118,8 @@ function privacy(db: DB, lead: Lead) {
   names.push(...(db.prepare('SELECT name FROM accounts').pluck().all() as string[]));
 
   // A full name of several words is matched even in slugs, joined words and decomposed Unicode.
-  // A single word must stand alone and look like a name, so "Ali" leaves "quality" as it is and
-  // "Mark" leaves "mark".
+  // A single word must stand alone, so "Ali" leaves "quality" as it is. People type names in small
+  // letters too, but a name that is also an ordinary word ("Mark") leaves the small form ("mark").
   const anywhere = new Set<string>();
   const whole = new Set<string>();
   const parts = new Set<string>();
@@ -124,7 +135,10 @@ function privacy(db: DB, lead: Lead) {
         anywhere.add([...key].join('[^\\p{L}\\p{N}]*'));
     for (const word of words) {
       if (words.length > 1 && [...word].length < 3) continue;
-      for (const form of [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()])
+      const small = word.toLowerCase();
+      const forms = [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()];
+      if (!ordinaryWords.has(small)) forms.push(small);
+      for (const form of forms)
         (words.length > 1 ? parts : whole).add(
           '(?<![\\p{L}\\p{N}])' + [...form].join('\\p{M}*') + '\\p{M}*(?![\\p{L}\\p{N}])',
         );
@@ -143,7 +157,8 @@ function privacy(db: DB, lead: Lead) {
   const allNames = [...fullNames, any(parts, 'gu')];
   const clean = (value: string) => hide(value, allNames);
   // Many companies carry their owner's family name: "Weber GmbH" stays readable.
-  return { person, clean, name: person ? "Person's record #" + lead.id : hide(lead.name, fullNames) };
+  const cleanHost = (value: string) => hide(value.replace(/^www\./i, ''), fullNames);
+  return { person, clean, cleanHost, name: person ? "Person's record #" + lead.id : hide(lead.name, fullNames) };
 }
 
 export function modelName(db: DB, lead: Lead): string {
@@ -152,12 +167,12 @@ export function modelName(db: DB, lead: Lead): string {
 
 type Clean = (value: string) => string;
 
-function publicPage(raw: string, clean: Clean) {
+function publicPage(raw: string, clean: Clean, cleanHost: Clean) {
   try {
     const url = new URL(raw);
     if (!['http:', 'https:'].includes(url.protocol) || isPersonProfileUrl(raw)) return null;
     const host = domainToUnicode(url.hostname);
-    if (!host || clean(host) !== host) return null;
+    if (!host || cleanHost(host) !== host.replace(/^www\./i, '')) return null;
     const path = decodeURIComponent(url.pathname);
     // Never pass credentials, query, fragment or an encoded personal path through.
     return {
@@ -194,7 +209,7 @@ const storedSources = z
   )
   .catch([]);
 
-function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
+function readCheck(db: DB, lead: Lead, clean: Clean, cleanHost: Clean): SafeCompany['check'] {
   if (!lead.latest_run_id) return null;
   const row = db
     .prepare(
@@ -220,7 +235,7 @@ function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
     for (const id of rule.source_ids) {
       const source = capturedPage(id);
       if (!source) return null;
-      page ??= publicPage(source.url, clean)?.page ?? null;
+      page ??= publicPage(source.url, clean, cleanHost)?.page ?? null;
     }
     return page;
   }
@@ -236,7 +251,7 @@ function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
       // A substring can stop halfway through a contact detail. Check it again
       // with the surrounding text present when masking.
       if (content.includes(quote) && clean(content).includes(masked)) {
-        page ??= publicPage(source.url, clean)?.page ?? null;
+        page ??= publicPage(source.url, clean, cleanHost)?.page ?? null;
       }
     }
     return page ? { quote: masked, page } : null;
@@ -271,7 +286,7 @@ function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
 
 export function safeCompany(db: DB, project: Project, user: User, lead: Lead): SafeCompany {
   if (lead.project_id !== project.id) throw new HttpError(404, 'Lead not found in this project.');
-  const { person, name, clean } = privacy(db, lead);
+  const { person, name, clean, cleanHost } = privacy(db, lead);
   const stage = lead.stage ?? currentStage(db, project.id, lead.id);
   const sales = db
     .prepare('SELECT owner_id FROM sales_handoffs WHERE project_id=? AND lead_id=?')
@@ -280,7 +295,7 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
   const brand = lead.brand_id
     ? (db.prepare('SELECT name FROM brands WHERE id=?').pluck().get(lead.brand_id) as string)
     : null;
-  const check = readCheck(db, lead, clean);
+  const check = readCheck(db, lead, clean, cleanHost);
   const ready = stage === 'QUALIFIED' && check?.current && db
     .prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
       AND ${firstEmailReadySql(project)}`)
@@ -296,12 +311,15 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
     },
     user,
   );
-  // Requests for further research only have a review. Its notes are private.
+  // Review notes are private. A review that rejects a company also copies them into the stage reason.
   const decision = db
     .prepare(
       `SELECT outcome,reason FROM (
-         SELECT to_status AS outcome,reason,created_at,1 AS stage_event,id
-         FROM lead_status_events WHERE project_id=? AND lead_id=? AND cause='person'
+         SELECT to_status AS outcome,CASE WHEN EXISTS (
+             SELECT 1 FROM reviews v JOIN qualification_runs w ON w.id=v.run_id
+             WHERE w.project_id=e.project_id AND w.lead_id=e.lead_id AND TRIM(v.notes)=TRIM(e.reason)
+           ) THEN '' ELSE reason END AS reason,created_at,1 AS stage_event,id
+         FROM lead_status_events e WHERE project_id=? AND lead_id=? AND cause='person'
            AND to_status IN ('QUALIFIED','NOT_A_FIT')
          UNION ALL
          SELECT r.decision,'',r.created_at,0,r.id FROM reviews r
@@ -318,7 +336,7 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
     city: clean(lead.city),
     country: clean(lead.country),
     industry: clean(lead.industry),
-    website_host: person ? '' : (publicPage(lead.website, clean)?.host ?? ''),
+    website_host: person ? '' : (publicPage(lead.website, clean, cleanHost)?.host ?? ''),
     stage,
     owner: owner == null ? 'nobody' : owner === user.id ? 'you' : 'someone else',
     brand: brand ? clean(brand) : null,

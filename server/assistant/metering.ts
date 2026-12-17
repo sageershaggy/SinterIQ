@@ -52,6 +52,12 @@ export function meteredConverse(
             if (usage) {
               report(usage);
               onUsage(usage);
+            } else if (charged) {
+              // The platform allowance must also count a paid call that did not report its size.
+              onUsage({
+                input_tokens: estimate - request.max_tokens,
+                output_tokens: request.max_tokens,
+              });
             }
             settle(db, id, usage ? usage.input_tokens + usage.output_tokens : charged ? null : 0);
             recordAiUsage(db, {

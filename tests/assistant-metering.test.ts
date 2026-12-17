@@ -85,7 +85,7 @@ for (const [name, failure, reported, used] of [
       [{ used, closed: 1 }],
     );
     assert.equal(usedThisMonth(db, Date.now()), used ?? estimate);
-    assert.equal(limitsFor(db)[0].used, reported ? 42 : 0);
+    assert.equal(limitsFor(db)[0].used, used ?? estimate);
     assert.deepEqual(
       db
         .prepare(
