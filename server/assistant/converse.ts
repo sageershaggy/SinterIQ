@@ -55,6 +55,10 @@ function wireMessage(message: ChatMessage) {
   };
 }
 
+// OpenAI's Chat Completions refuses tools on GPT-6 Luna unless reasoning is off, and its own tool
+// examples switch it off for GPT-5.6. Other models may reject the field, so it is sent only here.
+const reasoningOff = /^gpt-(?:5\.[46]|6-luna)(?:-|$)/;
+
 export function requestBody(config: AiConfig, request: ConverseRequest): string {
   const openai = new URL(config.base_url).hostname === 'api.openai.com';
   return JSON.stringify({
@@ -63,6 +67,7 @@ export function requestBody(config: AiConfig, request: ConverseRequest): string 
     tools: request.tools.length
       ? request.tools.map((tool) => ({ type: 'function', function: tool }))
       : undefined,
+    reasoning_effort: openai && reasoningOff.test(config.model) ? 'none' : undefined,
     [openai ? 'max_completion_tokens' : 'max_tokens']: Math.min(request.max_tokens, 4000),
   });
 }

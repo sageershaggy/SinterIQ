@@ -9,6 +9,7 @@ import { createApp } from '../server/app';
 import { reserve } from '../server/assistant/budget';
 import { AiFailure, type Converse, type ConverseRequest } from '../server/assistant/converse';
 import { configKey, saveAssistantSettings } from '../server/assistant/settings';
+import { linksFor } from '../server/assistant/turn';
 import { hash } from '../server/database';
 import { guardAiCall, installLimits } from '../server/limits';
 import { roles } from '../shared/roles';
@@ -495,4 +496,15 @@ test('twenty messages per account in fifteen minutes across two sessions and pro
   await send({}, 2).expect(200);
   script.now++;
   await send().expect(200);
+});
+
+test('links follow the companies the answer names, with a short fallback', () => {
+  const read = Array.from({ length: 20 }, (_, i) => ({
+    name: `Example ${String.fromCharCode(65 + i)} Ltd`,
+    target: { view: 'leads' as const, company_id: i + 1, company_created_at: at },
+  }));
+  const ids = (answer: string) => linksFor(answer, read).map((link) => link.company_id);
+  assert.deepEqual(ids('Start with **example C ltd**, then Example A Ltd.'), [1, 3]);
+  assert.deepEqual(ids('There are 20 companies.'), [1, 2, 3, 4, 5]);
+  assert.deepEqual(linksFor('None.', []), []);
 });

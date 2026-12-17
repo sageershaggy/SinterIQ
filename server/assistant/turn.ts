@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../../shared/lead-filters';
 import { pageTitles, type View } from '../../shared/project-nav';
-import type { User } from '../../shared/types';
+import type { Lead, User } from '../../shared/types';
 import { HttpError } from '../validation';
 import { liveAccess } from './access';
 import { AiFailure, type Converse } from './converse';
 import { meteredConverse } from './metering';
-import { safeText } from './projections';
+import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
 import { assistantReady, configKey, readAssistantSettings } from './settings';
 import { pickSkill, systemPrompt } from './skills';
@@ -50,6 +50,16 @@ function boundedConverse({ converse, clock }: AssistantDeps): Converse {
       clearTimeout(timer);
     }
   };
+}
+
+/**
+ * A search can read 20 companies for an answer that names one. Show the named ones, or the first few
+ * when the answer names none in full.
+ */
+export function linksFor(answer: string, read: Array<{ target: LinkTarget; name: string }>) {
+  const text = answer.toLowerCase();
+  const named = read.filter(({ name }) => name && text.includes(name.toLowerCase()));
+  return (named.length ? named : read.slice(0, 5)).map(({ target }) => target);
 }
 
 export function createTurns(deps: AssistantDeps) {
@@ -187,6 +197,12 @@ export function createTurns(deps: AssistantDeps) {
           (project_id,thread_id,author,content,skill,config_key,tools_json,links_json,created_at)
           VALUES(?,?,?,?,?,?,?,?,?)`);
           insert.run(projectId, id, 'person', text, skill.id, key, '[]', '[]', at);
+          const read = [...links.values()].flatMap((target) => {
+            const lead = db
+              .prepare('SELECT * FROM leads WHERE project_id=? AND id=? AND created_at=?')
+              .get(projectId, target.company_id, target.company_created_at) as Lead | undefined;
+            return lead ? [{ target, name: modelName(db, lead) }] : [];
+          });
           insert.run(
             projectId,
             id,
@@ -195,7 +211,7 @@ export function createTurns(deps: AssistantDeps) {
             skill.id,
             key,
             JSON.stringify(names),
-            linksJson([...links.values()]),
+            linksJson(linksFor(answer, read)),
             at,
           );
           const message = readThread(db, projectId, owner, id, undefined).messages.at(-1)!;

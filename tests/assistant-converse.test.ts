@@ -246,3 +246,19 @@ test('DNS timeouts and deadlines before sending are free, later timeouts stay ch
   const connected = createConverse(async () => { throw new HttpError(504, 'Timed out'); });
   await assert.rejects(connected(config, request()), { kind: 'timeout', charged: true });
 });
+
+test('reasoning is switched off only for the OpenAI models whose tools need it', () => {
+  const effort = (base_url: string, model: string) =>
+    JSON.parse(
+      requestBody(
+        { provider: 'openai_compatible', preset: 'custom', base_url, model, api_key: 'k', source: 'database' },
+        { system: '', messages: [], tools: [], max_tokens: 10, deadline: 0 },
+      ),
+    ).reasoning_effort;
+  const openai = 'https://api.openai.com/v1';
+  for (const model of ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.4-mini'])
+    assert.equal(effort(openai, model), 'none', model);
+  for (const model of ['gpt-4.1-mini', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-lunar'])
+    assert.equal(effort(openai, model), undefined, model);
+  assert.equal(effort('https://model.example/v1', 'gpt-6-luna'), undefined);
+});
