@@ -2,6 +2,8 @@
 
 **Status:** Releases 1, 2 and Assign with Confirm built. [Design](../../superpowers/specs/2026-12-17-imt-assistant-design.md) · [Detailed plan for Releases 1 and 2](../../superpowers/plans/2026-12-17-imt-assistant-releases-1-2.md) · [Assign with Confirm plan](../../superpowers/plans/2026-12-17-imt-assistant-confirm-assign.md)
 
+A comparison with Salesforce Agentforce and the phases it suggests are in [research/salesforce-2026-12](../../research/salesforce-2026-12/README.md) (18 Dec 2026, waiting for the user's choice).
+
 Each release is useful alone, is tested on the user's computer first with their OpenAI key, and ends with a team guide and a test guide. Sandbox and then production follow only when the user is satisfied and has decided the keys. The user approves each one before the next starts. Later releases get their own detailed plan once the one before has been used.
 
 | Release | What people get | Paid AI | Can start when |
