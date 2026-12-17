@@ -167,7 +167,13 @@ export function ActionView({
           {left_out} more {left_out === 1 ? 'is' : 'are'} left out.
         </p>
       )}
-      {waiting && single && person && (
+      {single && person && (
+        <p>
+          {waiting && 'Give '}
+          {single.companies[0].name} to {label(person)}
+        </p>
+      )}
+      {waiting && single && person && choices.some((p) => p.account_id !== single.account_id) && (
         <label>
           Someone else
           <select
@@ -187,12 +193,6 @@ export function ActionView({
             ))}
           </select>
         </label>
-      )}
-      {single && person && (
-        <p>
-          {waiting && 'Give '}
-          {single.companies[0].name} to {label(person)}
-        </p>
       )}
       {waiting && (
         <div className="assistant-row">

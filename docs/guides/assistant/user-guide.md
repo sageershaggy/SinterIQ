@@ -126,7 +126,7 @@ Chat never changes anything by itself. When a Manager asks to assign companies, 
 - **Using a person's name:** A full name works, and a first name works when only one eligible person on the project has that name. IMT never sends colleagues' names to the AI provider — only a name you typed in your message.
 - **What the card shows:**
   - Heading (**`BDA assignment`** or **`Sales assignment`**) and **`Currently unassigned`**.
-  - For **one company**: the sentence **`Give <Company> to <Person> (<n> open companies)`** and a **Someone else** list so you can pick another eligible person before confirming. (If two eligible people share the same name, their `#<id>` number is shown too.)
+  - For **one company**: the sentence **`Give <Company> to <Person> (<n> open companies)`** and a **Someone else** list so you can pick another eligible person before confirming. The list is shown only when somebody else can take the work. (If two eligible people share the same name, their `#<id>` number is shown too.)
   - For **several companies**: one group per person showing their open company count and their company names. There is no **Someone else** list for a group — click **Cancel** and ask again to change it.
 - **Confirm and Cancel:** Click **Confirm** to make the assignment once, or **Cancel** to drop it without changing anything.
 - **Done and Next:** After you click **Confirm**, the card shows **`Done`**, refreshes the page, and shows **`Next`** with a link to the top waiting item in your day (or **`Nothing else is waiting.`** when your day is empty).
