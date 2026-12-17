@@ -232,12 +232,44 @@ export function siteLinks(html: string, base: string, limit = 40): string[] {
   }
   return [...links];
 }
+export interface SiteLink {
+  url: string;
+  text: string;
+}
+
+/** Keep labels for discovery, independently of the category and contact plans. */
+export function extractSiteLinks(html: string, base: string): SiteLink[] {
+  const origin = new URL(base);
+  origin.hash = '';
+  const links = new Map<string, SiteLink>();
+  const visible = html.replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  for (const match of visible.matchAll(/<a\s+([^<>]*)>([^]*?)(?=<\/a\s*>|<a\s|$)/gi)) {
+    const href = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[1]);
+    if (!href) continue;
+    try {
+      const url = new URL((href[1] ?? href[2] ?? href[3]).replace(/&amp;/g, '&'), origin);
+      url.hash = '';
+      if (url.origin !== origin.origin || url.href === origin.href || url.href.length > 2048) continue;
+      checkedUrl(url.href);
+      if (!links.get(url.href)?.text) {
+        const text = websiteText(match[2].replace(/\p{Cc}/gu, ' ')).slice(0, 80);
+        links.set(url.href, { url: url.href, text });
+      }
+      if (links.size === 150) break;
+    } catch {
+      // Ignore malformed or non-public addresses.
+    }
+  }
+  return [...links.values()];
+}
+
 export interface WebsitePage {
   url: string;
   content: string;
   truncated: boolean;
   /** Same-site links to pages of a known kind (siteLinks), for the crawl to choose from. */
   links?: string[];
+  site_links?: SiteLink[];
   /** Same-site contact, team, imprint and about pages, for finding the company's people. */
   contact_links?: string[];
   health?: SiteHealthMeasurements;
@@ -263,10 +295,24 @@ export function extractHtmlTitle(html: string): string {
     .trim()
     .slice(0, 500);
 }
+export function websiteText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 export async function fetchWebsite(
   raw: string,
   options: {
     measureHealth?: boolean;
+    deadline?: number;
     maxBytes?: number;
     timeout?: number;
     maxContentLength?: number;
@@ -278,6 +324,7 @@ export async function fetchWebsite(
   const maxBytes =
     options.maxBytes ?? (options.measureHealth ? siteHealthByteLimit : undefined);
   const response = await publicRequest(raw, {
+    deadline: options.deadline,
     allowUrl: (url) => !profileSiteInfo(url.href) && (options.allowUrl?.(url) ?? true),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
@@ -295,17 +342,7 @@ export async function fetchWebsite(
       422,
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
-  const text = response.text
-    .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;|&#160;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const text = websiteText(response.text);
   if (text.length < 80)
     throw new HttpError(
       422,
@@ -318,6 +355,7 @@ export async function fetchWebsite(
     content: text.slice(0, maxContent),
     truncated: text.length > maxContent,
     links: siteLinks(response.text, response.url),
+    site_links: isHtml ? extractSiteLinks(response.text, response.url) : [],
     contact_links: researchLinks(response.text, response.url, contactLinkPattern, 3),
     status: response.status,
     ...(isHtml ? { title: extractHtmlTitle(response.text) } : {}),
