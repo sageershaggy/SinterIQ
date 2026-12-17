@@ -847,6 +847,24 @@ test('the counts above the table cover the whole project and each one is a worki
   }
 });
 
+test('company detail reports first email eligibility from the delivery ledger', async (t) => {
+  const f = fixture();
+  t.after(() => f.dispose());
+  await f.setup();
+  const project = await readyProject(f);
+  const base = '/projects/' + project.id + '/leads';
+  const { id } = (await f.post(base, { name: 'Ledger Pumps' })).body;
+  const detail = async () => (await f.agent.get('/api' + base + '/' + id).expect(200)).body;
+  assert.equal((await detail()).is_first_email, true);
+  for (const status of ['FAILED', 'BLOCKED', 'UNKNOWN', 'SENDING', 'SENT']) {
+    f.db.prepare(
+      `INSERT OR REPLACE INTO email_deliveries
+       (delivery_key,project_id,lead_id,recipient,status,started_at) VALUES (?,?,?,?,?,?)`,
+    ).run('first', project.id, id, 'buyer@example.org', status, Date.now());
+    assert.equal((await detail()).is_first_email, status === 'FAILED' || status === 'BLOCKED', status);
+  }
+});
+
 test('a real qualification lands in Qualified, and editing the lead leaves it Qualified', async () => {
   const f = fixture();
   try {

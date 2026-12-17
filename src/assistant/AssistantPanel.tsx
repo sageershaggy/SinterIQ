@@ -72,14 +72,34 @@ function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | 
   return brief ? <DayBriefView brief={brief} /> : <Spinner text="Loading your day…" />;
 }
 
+interface PanelProps {
+  refresh: number;
+  onClose: () => void;
+  onRepeatList: () => void;
+}
+
+// App keys this state by project, account, role and View as, independently of the dialog.
 export function AssistantPanel({
+  open,
+  context,
+  ...props
+}: PanelProps & { open: boolean; context: PageContext | null }) {
+  const [draft, setDraft] = useState('');
+  if (!open || !context) return null;
+  return <PanelDialog {...props} context={context} draft={draft} setDraft={setDraft} />;
+}
+
+function PanelDialog({
   context,
   refresh,
   onClose,
-}: {
+  onRepeatList,
+  draft,
+  setDraft,
+}: PanelProps & {
   context: PageContext;
-  refresh: number;
-  onClose: () => void;
+  draft: string;
+  setDraft: (value: string) => void;
 }) {
   const { realUser, viewAs } = useViewAs();
   const viewedId = viewAs?.id ?? null;
@@ -140,16 +160,23 @@ export function AssistantPanel({
         onClose();
       }}
       onClick={(event) => {
+        const link = (event.target as HTMLElement).closest('a');
         if (
-          event.currentTarget.matches(':modal') &&
-          (event.target as HTMLElement).closest('a') &&
-          !event.currentTarget.querySelector('textarea')?.value &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.shiftKey &&
-          !event.altKey
+          !link ||
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey
         )
-          onClose();
+          return;
+        if (
+          link.hash === window.location.hash &&
+          (context.view === 'leads' || context.view === 'review') &&
+          context.company_id === null
+        )
+          onRepeatList();
+        if (event.currentTarget.matches(':modal') && !draft) onClose();
       }}
     >
       <header>
@@ -165,10 +192,11 @@ export function AssistantPanel({
         </button>
       </header>
       <Chat
-        key={`${context.project_id}:${realUser.id}:${realUser.role}:${viewedId}`}
         context={context}
         accountId={realUser.id}
         viewing={!!viewAs}
+        draft={draft}
+        setDraft={setDraft}
       >
         {!viewAs && <h2>Start my day</h2>}
         <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />

@@ -520,6 +520,17 @@ test('a Qualified company with an outdated check needs another check before firs
   }
 });
 
+test('the company header uses delivery eligibility even when the message looks failed', () => {
+  const lead = {
+    stage: 'QUALIFIED', latest_run_id: 1, status: 'QUALIFIED', brand_id: 1,
+    emails: [{ status: 'FAILED' }],
+  } as Lead;
+  for (const is_first_email of [true, false]) {
+    const input = flowInputFromLead({ ...lead, is_first_email }, []);
+    assert.equal(flowGuide(input, manager).action?.id, is_first_email ? 'send_first_email' : 'qualify_or_not');
+  }
+});
+
 test('the company header avoids first email after a changed decision or a sent email', () => {
   const lead = { stage: 'QUALIFIED', latest_run_id: 1, status: 'QUALIFIED', brand_id: 1 };
   for (const record of [

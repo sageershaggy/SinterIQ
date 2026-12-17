@@ -329,6 +329,7 @@ export interface Lead {
   /** Sales leads summary (task 1.9), optional until Sales leads merges. */
   sales?: import('./flow').FlowSales | null;
   emails?: EmailMessage[];
+  is_first_email?: boolean;
   outreach_status?: string;
   campaigns?: Array<
     import('./funnels').Enrollment & {

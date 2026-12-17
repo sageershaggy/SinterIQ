@@ -152,7 +152,7 @@ export function flowInputFromLead(lead: Lead, brands: readonly Brand[]): FlowInp
     assigned_to: lead.assigned_to,
     assigned_to_name: lead.assigned_to_name ?? null,
     has_check,
-    first_email_ready: lead.status === 'QUALIFIED' && !lead.emails?.some((mail) => mail.status === 'SENT'),
+    first_email_ready: lead.status === 'QUALIFIED' && lead.is_first_email === true,
     score: lead.score,
     brand_id,
     brand_name,

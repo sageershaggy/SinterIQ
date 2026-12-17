@@ -118,6 +118,13 @@ export function buildAssistantSavePayload(
   };
 }
 
+export function applyProviderRefresh(
+  data: AssistantSettingsResponse,
+  { provider, model, reason }: AssistantSettingsResponse,
+): AssistantSettingsResponse {
+  return { ...data, provider, model, reason };
+}
+
 export function applyAssistantSave(
   data: AssistantSettingsResponse,
   saved: AssistantSettingsSaved,
@@ -332,10 +339,12 @@ export function AssistantSettingsView({
 
 export function AssistantSettings({
   notify,
+  providerSaves,
   readOnly = false,
   readOnlyTip = VIEW_AS_READ_ONLY_TIP,
 }: {
   notify: (message: string) => void;
+  providerSaves: number;
   readOnly?: boolean;
   readOnlyTip?: string;
 }) {
@@ -350,14 +359,19 @@ export function AssistantSettings({
   const [stale, setStale] = useState(false);
   const mounted = useRef(true);
   const requestSeq = useRef(0);
+  const lastProviderSave = useRef(providerSaves);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (providerOnly = false) => {
     const seq = ++requestSeq.current;
     setLoading(true);
-    setError('');
+    if (!providerOnly) setError('');
     try {
       const res = await api<AssistantSettingsResponse>('/settings/assistant');
       if (!mounted.current || seq !== requestSeq.current) return;
+      if (providerOnly) {
+        setData((current) => current && applyProviderRefresh(current, res));
+        return;
+      }
       setData(res);
       setDraft({ enabled: res.enabled, monthly_tokens: String(res.monthly_tokens) });
       setStale(false);
@@ -376,6 +390,12 @@ export function AssistantSettings({
       mounted.current = false;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (loading || saving || providerSaves === lastProviderSave.current) return;
+    lastProviderSave.current = providerSaves;
+    void load(data !== null);
+  }, [providerSaves, loading, saving, data, load]);
 
   async function save(event: FormEvent) {
     event.preventDefault();

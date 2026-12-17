@@ -6,6 +6,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import {
+  applyProviderRefresh,
   applyAssistantSave,
   ASSISTANT_STATE_TEXT,
   AssistantSettingsView,
@@ -292,6 +293,24 @@ test('4. handles 409 revision conflicts with error alert + Refresh button, and d
     readOnlyHtml,
     new RegExp(`type="submit"[^>]*disabled=""[^>]*title="${VIEW_AS_READ_ONLY_TIP}"`),
   );
+});
+
+test('a provider save refreshes readiness without replacing the draft or advancing its revision', () => {
+  const settings = fs.readFileSync('src/Settings.tsx', 'utf8');
+  assert.ok(!settings.includes('key={providerSaves}'));
+  assert.ok(settings.includes('providerSaves={providerSaves}'));
+  const original = sampleData({ reason: 'off' });
+  const fresh = sampleData({ provider: 'gemini', model: 'new-model', reason: 'wrong_provider', revision: 2 });
+  const data = applyProviderRefresh(original, fresh);
+  assert.equal(data.revision, original.revision);
+  const draft = { enabled: true, monthly_tokens: '123456' };
+  const html = renderToStaticMarkup(React.createElement(AssistantSettingsView, { data, draft }));
+  assert.ok(html.includes('new-model') && html.includes('Google Gemini'));
+  assert.ok(html.includes(assistantStateText('wrong_provider')));
+  assert.ok(html.includes('value="123456"'));
+  assert.deepEqual(buildAssistantSavePayload(applyProviderRefresh(data, original), draft), {
+    ok: true, payload: { enabled: true, monthly_tokens: 123456, revision: 1 },
+  });
 });
 
 test('5. Settings.tsx hides AssistantSettings from BDA and Sales (admin-only mounting) and wires View as readOnly', () => {
