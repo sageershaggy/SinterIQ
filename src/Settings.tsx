@@ -622,7 +622,7 @@ export default function Settings({
           )}
           {user.role === 'admin' && (
             <AssistantSettings
-              key={providerSaves}
+              providerSaves={providerSaves}
               notify={notify}
               readOnly={readOnly}
               readOnlyTip={readOnlyTip}

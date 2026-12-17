@@ -309,9 +309,7 @@ function Conversation({
   );
 }
 
-// This component lives for one project and person. Only the conversation resets on navigation.
-export function Chat({ viewing, ...page }: Page & { viewing: boolean }) {
-  const [draft, setDraft] = useState('');
+export function Chat({ viewing, ...page }: Page & Draft & { viewing: boolean }) {
   const [status, setStatus] = useState<Status>(viewing ? 'viewing' : 'loading');
   const projectId = page.context.project_id;
   useEffect(() => {
@@ -336,8 +334,6 @@ export function Chat({ viewing, ...page }: Page & { viewing: boolean }) {
       key={page.context.company_id}
       notice={notice}
       {...page}
-      draft={draft}
-      setDraft={setDraft}
     />
   );
 }

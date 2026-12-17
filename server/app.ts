@@ -20,6 +20,7 @@ import { installGuides } from './guides';
 import { salesGuard } from './roles';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
+import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createFunnels } from './funnels';
@@ -2313,6 +2314,7 @@ export function createApp(options: {
         .all(lead.id, project.id),
       ...leadCrm(db, project.id, lead.id, req.user),
       handoff: readHandoff(db, project.id, lead.id),
+      is_first_email: isFirstEmail(db, project.id, lead.id),
       emails: db
         .prepare(
           'SELECT * FROM email_messages WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',

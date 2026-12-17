@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { createElement } from 'react';
@@ -40,7 +41,7 @@ test('assistant list links replace the previous search and queue but keep explic
     },
   });
   t.after(() => hooks.deregister());
-  const { listFiltersFromQuery } = await import('../src/Leads');
+  const { listFiltersFromQuery, defaultListFilters } = await import('../src/Leads');
   const link = 'assignee=none&lead_status=NEW';
   const filters = listFiltersFromQuery(link, false)!;
   assert.equal(filters.search, '');
@@ -52,6 +53,35 @@ test('assistant list links replace the previous search and queue but keep explic
   assert.equal(explicit.status, 'RESEARCH_QUEUE');
   assert.equal(listFiltersFromQuery(link, true)?.status, 'REVIEW_QUEUE');
   assert.equal(listFiltersFromQuery('setup=import', false), null);
+  assert.deepEqual(defaultListFilters(false, 'admin').facets.assignee, []);
+  assert.deepEqual(defaultListFilters(false, 'researcher').facets.assignee, ['me']);
+  assert.equal(defaultListFilters(true, 'researcher').status, 'REVIEW_QUEUE');
+});
+
+const source = (file: string) => readFileSync(new URL('../src/' + file + '.tsx', import.meta.url), 'utf8');
+
+test('repeated Show and menu clicks request fresh list filters even without a hash change', () => {
+  const app = source('App');
+  const panel = source('assistant/AssistantPanel');
+  const leads = source('Leads');
+  assert.ok(app.includes('listRequest={listRequest}'));
+  assert.ok(app.includes("setListRequest({ query: '' })"));
+  assert.ok(app.includes('onRepeatList={() => setListRequest({ query: route.query })}'));
+  assert.ok(panel.includes('link.hash === window.location.hash'));
+  assert.ok(panel.includes('onRepeatList()'));
+  assert.ok(leads.includes('[filters, listRequest,'));
+});
+
+test('the scoped draft stays mounted when the dialog closes and resets on identity changes', () => {
+  const app = source('App');
+  const panel = source('assistant/AssistantPanel');
+  const mount = app.match(/<AssistantPanel\s[^>]+/)?.[0] ?? '';
+  assert.ok(!app.includes('assistantContext && assistant.open &&'));
+  assert.ok(mount.includes('key={`${assistantProject.id}:${user.id}:${user.role}:${viewAs?.id}`}'));
+  assert.ok(mount.includes('open={assistant.open}'));
+  assert.ok(/const \[draft, setDraft\] = useState\(''\);\s+if \(!open/.test(panel));
+  assert.ok(!source('assistant/Chat').includes('const [draft, setDraft] = useState'));
+  assert.doesNotMatch(panel, /localStorage[^\n]*draft/i);
 });
 
 test('Settings, Projects and Welcome have no assistant context', () => {
@@ -154,7 +184,9 @@ const idle = () => {};
 test('the brief is visible before chat loads and in View as', () => {
   for (const viewing of [true, false]) {
     const html = renderToStaticMarkup(
-      createElement(Chat, { context: today, accountId: 1, viewing, children: 'Your day' }),
+      createElement(Chat, {
+        context: today, accountId: 1, viewing, draft: '', setDraft: idle, children: 'Your day',
+      }),
     );
     assert.match(html, viewing ? /Your day.*viewing as/s : /Your day.*Loading chat/s);
     assert.doesNotMatch(html, /textarea|Send|Conversations/);

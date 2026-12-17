@@ -129,6 +129,14 @@ export function listFiltersFromQuery(query: string, queue: boolean) {
   } as const;
 }
 
+export function defaultListFilters(queue: boolean, role: User['role']) {
+  return {
+    search: '',
+    status: queue ? 'REVIEW_QUEUE' : 'ALL',
+    facets: { ...emptyFacets, assignee: role === 'researcher' ? [ASSIGNED_TO_ME] : [] },
+  } as const;
+}
+
 export default function Leads({
   project,
   user,
@@ -140,6 +148,7 @@ export default function Leads({
   detailTab,
   detailSection,
   initialQuery = '',
+  listRequest = null,
 }: {
   project: Project;
   user: User;
@@ -151,6 +160,7 @@ export default function Leads({
   detailTab: LeadTab;
   detailSection?: LeadSection;
   initialQuery?: string;
+  listRequest?: { query: string } | null;
 }) {
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id;
@@ -180,7 +190,8 @@ export default function Leads({
   // The page's view: the Review queue, or every lead (the count tiles and the queue's "Show").
   // Everything else the old status dropdown offered is a facet in the filter bar now.
   const filters = useMemo(() => listFiltersFromQuery(initialQuery, queue), [initialQuery, queue]);
-  const defaultStatus = queue ? 'REVIEW_QUEUE' : 'ALL';
+  const defaults = useMemo(() => defaultListFilters(queue, user.role), [queue, user.role]);
+  const defaultStatus = defaults.status;
   const [search, setSearch] = useState(filters?.search ?? ''),
     [query, setQuery] = useState(filters?.search ?? ''),
     [status, setStatus] = useState(filters?.status ?? defaultStatus);
@@ -188,23 +199,24 @@ export default function Leads({
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   // The filter bar's facets and sort, and what the server says about the whole project.
-  const [facets, setFacets] = useState<LeadFacets>(() =>
-      filters?.facets ?? {
-        ...emptyFacets,
-        assignee: isAdmin || isSales ? [] : [ASSIGNED_TO_ME],
-      },
-    ),
+  const [facets, setFacets] = useState<LeadFacets>(filters?.facets ?? defaults.facets),
     [pages, setPages] = useState(1),
     [summary, setSummary] = useState<LeadSummary | null>(null);
+  // An explicit list click can repeat the same hash. Closing a detail still keeps manual filters.
+  const lastRequest = useRef(listRequest);
   useEffect(() => {
-    if (filters) {
-      setSearch(filters.search);
-      setQuery(filters.search);
-      setStatus(filters.status);
-      setFacets(filters.facets);
+    const next = listRequest && listRequest !== lastRequest.current
+      ? listFiltersFromQuery(listRequest.query, queue) ?? defaults
+      : filters;
+    lastRequest.current = listRequest;
+    if (next) {
+      setSearch(next.search);
+      setQuery(next.search);
+      setStatus(next.status);
+      setFacets(next.facets);
       setPage(1);
     }
-  }, [filters]);
+  }, [filters, listRequest, queue, defaults]);
   const facetOptions = useLeadFacetOptions(base, refresh);
   const [filtersOpen, setFiltersOpen] = useState(false),
     filterBarId = useId();

@@ -210,6 +210,7 @@ export default function App({
   );
   const [switchingViewAs, setSwitchingViewAs] = useState(false);
   const [route, setRoute] = useState(readRoute);
+  const [listRequest, setListRequest] = useState<{ query: string } | null>(null);
   const [view, setView] = useState<View>(route.view),
     [selected, setSelected] = useState<number | null>(
       () => route.projectId ?? readStoredProjectId(user.id),
@@ -269,6 +270,8 @@ export default function App({
         ? (routeProject ?? project)
         : routeProject;
   const assistant = useAssistantOpen(user.id);
+  // The menu can change view before the new project hash arrives from Settings.
+  const assistantProject = route.projectId === null ? project : activeProject;
   const assistantContext =
     activeProject &&
     !activeProject.archived_at &&
@@ -500,6 +503,7 @@ export default function App({
       return;
     }
     if (!targetId) return;
+    if (next === 'leads' || next === 'review') setListRequest({ query: '' });
     window.location.hash = `projects/${targetId}/${next}`;
     setView(next);
     setNavGroups((prev) => {
@@ -1187,7 +1191,8 @@ export default function App({
                     detailId={route.leadId}
                     detailTab={route.tab}
                     detailSection={route.section}
-                    initialQuery={route.query}
+                    initialQuery={route.view === view ? route.query : ''}
+                    listRequest={listRequest}
                     queue={view === 'review'}
                     onChange={reload}
                     onTraining={() => navigate('training')}
@@ -1222,8 +1227,15 @@ export default function App({
             </Suspense>
           )}
         </main>
-        {assistantContext && assistant.open && (
-          <AssistantPanel context={assistantContext} refresh={refresh} onClose={assistant.toggle} />
+        {assistantProject && !assistantProject.archived_at && (
+          <AssistantPanel
+            key={`${assistantProject.id}:${user.id}:${user.role}:${viewAs?.id}`}
+            open={assistant.open}
+            context={assistantContext}
+            refresh={refresh}
+            onClose={assistant.toggle}
+            onRepeatList={() => setListRequest({ query: route.query })}
+          />
         )}
       </div>
       {notice && (
