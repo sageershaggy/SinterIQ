@@ -49,8 +49,7 @@ import { titleCase } from '../shared/text-format';
 import { installResearchSettings, researchSearch } from './research-settings';
 import { listActiveBrands } from './brand-schema';
 import { installBrands } from './brands';
-import { brandContextForLead, brandContextsForLeads } from './brand-suggestion';
-import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/brands';
+import { brandContextsForLeads } from './brand-suggestion';
 import { installCampaigns } from './campaigns';
 import { installCampaignForm } from './campaign-form';
 import { readChannels, readLanes } from './workspace-lists';
@@ -81,7 +80,6 @@ import {
   installQuickDecisions,
   quickDecisionFor,
   quickSummarySql,
-  readQuickSummary,
 } from './quick-decision';
 import {
   createDecision,
@@ -108,7 +106,7 @@ import { getQualifyThreshold, runRecommendation, installCheckDecision } from './
 import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
 import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
-import type { IntakeHow, LeadIntakeSummary } from '../shared/intake';
+import type { IntakeHow } from '../shared/intake';
 import {
   advanceStage,
   currentStage,
@@ -116,12 +114,11 @@ import {
   markQualified,
   qualifiesForStage,
   retrainingChangedByLead,
-  retrainingChangedForLead,
   stageSql,
 } from './stages';
 import { countSalesNew, installSales, readWorkingHours } from './sales';
-import { redactContact, stageOpen } from './gate';
-import { defaultStage, normalizeStageParam, settledStages, type Stage } from '../shared/stages';
+import { stageOpen } from './gate';
+import { settledStages, type Stage } from '../shared/stages';
 import {
   acceptSignal,
   bulkSignalsAction,
@@ -169,12 +166,21 @@ import { installInspection, eraseInspection } from './inspection';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import {
-  facetWhere,
   installLeadFilters,
-  leadFacetShape,
   leadOrder,
   leadSummary,
 } from './lead-filters';
+import {
+  canReach,
+  getInternalLead,
+  getLead,
+  getProject,
+  leadFilter,
+  leadQuerySchema,
+  projectSelect,
+  serializeLead,
+  serializeProject,
+} from './lead-query';
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes } from './dna';
 import { addDnaCaptures, dnaEvidenceVersion, pruneSupersededDnaSources, type RobotsRequestFn } from './dna-sources';
@@ -194,7 +200,7 @@ import {
   text,
   webUrl,
 } from './validation';
-import { readImportRows, mapImportRows, storedListData } from './import';
+import { readImportRows, mapImportRows } from './import';
 import {
   checkImportLead,
   findDuplicate,
@@ -216,7 +222,6 @@ import {
   sendMail,
   type Send,
 } from './email';
-import { nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
 import type {
   Lead,
   LeadServiceFit,
@@ -227,50 +232,9 @@ import type {
   User,
 } from '../shared/types';
 
+export { canReach, getProject, leadQuerySchema } from './lead-query';
+
 const sourceColumns = 'id,project_id,kind,title,url,content,filename,sha256,created_at';
-const projectSelect = `SELECT p.*,
-  (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND legacy_id IS NOT NULL) preserved_lead_count,
-  (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind='contacts') preserved_contact_count,
-  (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind<>'contacts') preserved_activity_count,
-  (SELECT COUNT(*) FROM sources WHERE project_id=p.id) source_count,
-  (SELECT COUNT(*) FROM project_members m JOIN accounts a ON a.id=m.account_id WHERE m.project_id=p.id AND a.removed_at IS NULL) member_count,
-  (SELECT COUNT(*) FROM lead_feedback WHERE project_id=p.id AND applied_version IS NULL) pending_feedback_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL) lead_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status='QUALIFIED' AND training_version=p.active_version AND qualified_revision=revision AND p.trained_revision=p.revision) qualified_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status<>'DISQUALIFIED' AND (status IN ('UNREVIEWED','NEEDS_REVIEW') OR training_version IS NOT p.active_version OR qualified_revision IS NOT revision OR p.trained_revision IS NOT p.revision)) review_count
-  FROM projects p`;
-const serializeProject = (row: Record<string, unknown>) => {
-  const { rubric_json, ...rest } = row;
-  return {
-    ...rest,
-    is_starter: Boolean(rest.is_starter),
-    weak_site_opportunity: Boolean(rest.weak_site_opportunity),
-    archived_at: (rest.archived_at as string | null) ?? null,
-    archived_by: String(rest.archived_by ?? ''),
-    rubric: JSON.parse(String(rubric_json)),
-  } as unknown as Project;
-};
-/**
- * Administrators reach every project. A researcher reaches only assigned projects, and an
- * unassigned project is reported as missing so membership cannot be probed by ID.
- */
-export function getProject(db: DB, id: number, user?: User) {
-  const row = db.prepare(projectSelect + ' WHERE p.id=?').get(id) as
-    Record<string, unknown> | undefined;
-  if (!row || (user && !canReach(db, user, id))) throw new HttpError(404, 'Project not found.');
-  return { ...serializeProject(row), sales_new_count: countSalesNew(db, id) };
-}
-export function canReach(db: DB, user: User, projectId: number) {
-  return (
-    user.role === 'admin' ||
-    Boolean(
-      db
-        .prepare('SELECT 1 FROM project_members WHERE project_id=? AND account_id=?')
-        .get(projectId, user.id),
-    )
-  );
-}
 function getSources(db: DB, projectId: number) {
   return db
     .prepare('SELECT ' + sourceColumns + ' FROM sources WHERE project_id=? ORDER BY id')
@@ -300,217 +264,6 @@ function changed(db: DB, id: number) {
 function assertRevision(actual: number, expected: unknown) {
   if (positiveId(expected) !== actual)
     throw new HttpError(409, 'This record changed in another session. Refresh before saving.');
-}
-function serializeLeadBase(
-  row: Lead,
-  project: Project,
-  activeBrands?: Brand[],
-  qualifyThreshold?: number,
-  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
-  latestIntake?: LeadIntakeSummary | null,
-  resultChangedAfterRetraining?: boolean,
-): Lead & { stage: Stage } {
-  const stale = Boolean(
-    row.latest_run_id &&
-    (row.training_version !== project.active_version ||
-      row.qualified_revision !== row.revision ||
-      project.revision !== project.trained_revision),
-  );
-  const stage: Stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
-  const service_fit = storedServiceFit(row.service_fit);
-  const brand_id = row.brand_id ?? null;
-  const brand_fixed_at = row.brand_fixed_at ?? null;
-  return {
-    ...row,
-    stage,
-    reviewed: Boolean(row.reviewed),
-    stale,
-    result_changed_after_retraining: Boolean(resultChangedAfterRetraining),
-    // A superseded result must not keep advertising an outreach step.
-    next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
-    service_fit,
-    brand_id,
-    brand_fixed_at,
-    came_to_us_at: row.came_to_us_at ?? null,
-    ...(latestIntake !== undefined ? { latest_intake: latestIntake } : {}),
-    campaign_id: row.campaign_id ?? null,
-    lane: row.lane ?? null,
-    channel: row.channel ?? null,
-    ...(activeBrands
-      ? {
-          brand: leadBrandInfo(
-            { brand_id, service_fit: brandContext?.service_fit ?? service_fit },
-            activeBrands,
-            brandContext,
-          ),
-        }
-      : {}),
-    ...(qualifyThreshold !== undefined ? { qualify_threshold: qualifyThreshold } : {}),
-    list_data: storedListData(row.list_data),
-    ...('has_handoff' in row
-      ? { has_handoff: Boolean((row as { has_handoff?: unknown }).has_handoff) }
-      : {}),
-    ...('quick_raw' in row
-      ? {
-          quick: readQuickSummary((row as { quick_raw?: unknown }).quick_raw, row, project),
-          quick_raw: undefined,
-        }
-      : {}),
-  };
-}
-function serializeLead(
-  row: Lead,
-  project: Project,
-  activeBrands?: Brand[],
-  qualifyThreshold?: number,
-  brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
-  latestIntake?: LeadIntakeSummary | null,
-  resultChangedAfterRetraining?: boolean,
-): Lead {
-  const base = serializeLeadBase(
-    row,
-    project,
-    activeBrands,
-    qualifyThreshold,
-    brandContext,
-    latestIntake,
-    resultChangedAfterRetraining,
-  );
-  return redactContact(base, base.stage);
-}
-/** leads.service_fit as stored (server/service-fit-schema.ts); anything unreadable is none. */
-function storedServiceFit(value: unknown): LeadServiceFit {
-  try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item): item is LeadServiceFit[number] =>
-            typeof item?.category === 'string' && (item.fit === 'GOOD' || item.fit === 'POSSIBLE'),
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
-export const leadQuerySchema = z.object({
-  search: text(200).default(''),
-  q: text(200).default(''),
-  status: z.enum(leadStatusFilters).default('ALL'),
-  assigned_to: z.enum(['any', 'me']).default('any'),
-  // The Filters panel: qualification, fit score, calls, industry, location, assignee, lead
-  // status, research, service fit, date added and the sort order (server/lead-filters.ts).
-  ...leadFacetShape,
-  // Archived leads are hidden from every default list; 'only' lists them for restoring.
-  archived: z.enum(['exclude', 'only']).default('exclude'),
-});
-/**
- * One filter definition, shared by the lead list and the CSV export so both agree.
- * Columns are qualified with `l.` so callers can join the assignee and call count.
- */
-function leadFilter(project: Project, input: z.infer<typeof leadQuerySchema>, viewerId: number) {
-  let where = 'l.project_id=?';
-  const params: (string | number)[] = [project.id];
-  where +=
-    input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
-  const searchQuery = input.search || input.q;
-  if (searchQuery) {
-    where +=
-      " AND (l.name LIKE ? ESCAPE '\\' OR l.website LIKE ? ESCAPE '\\' OR l.industry LIKE ? ESCAPE '\\' OR l.country LIKE ? ESCAPE '\\' OR l.city LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\')";
-    const q = '%' + searchQuery.replace(/[\\%_]/g, '\\$&') + '%';
-    params.push(q, q, q, q, q, q);
-  }
-  const current = [project.active_version || 0, project.trained_revision || 0, project.revision];
-  const stale =
-    '(l.training_version IS NOT ? OR l.qualified_revision IS NOT l.revision OR ? IS NOT ?)';
-  if(input.status==='RESEARCH_QUEUE'){
-    where+=" AND ("+stageSql+") IN ('NEW','ASSIGNED') AND (SELECT r.decision FROM reviews r JOIN qualification_runs q ON q.id=r.run_id WHERE q.project_id=l.project_id AND q.lead_id=l.id ORDER BY r.id DESC LIMIT 1)='NEEDS_REVIEW'";
-  }else if (input.status === 'REVIEW_QUEUE') {
-    // A lead someone disqualified by hand is off the queue: the decision it was waiting for
-    // has been made, and nothing a later run says puts it back without someone asking.
-    where +=
-      " AND l.status<>'DISQUALIFIED' AND (l.status IN ('UNREVIEWED','NEEDS_REVIEW')" +
-      ' OR l.assigned_to IS NOT NULL OR (l.latest_run_id IS NOT NULL AND ' +
-      stale +
-      '))';
-    params.push(...current);
-  } else if (input.status === 'STALE') {
-    where += ' AND l.latest_run_id IS NOT NULL AND ' + stale;
-    params.push(...current);
-  } else if (input.status === 'NO_WEBSITE') {
-    where += " AND l.website=''";
-  } else if (input.status === 'NEEDS_RESEARCH') {
-    // The facts a qualification actually leans on. Deliberately not "any blank field": a
-    // blank contact role is normal on a good record, so that would match almost everything
-    // and tell nobody anything.
-    where += " AND (l.website='' OR l.industry='' OR (l.city='' AND l.country=''))";
-  } else if (input.status === 'ASSIGNED') {
-    where += ' AND l.assigned_to IS NOT NULL';
-  } else if (input.status === 'UNASSIGNED') {
-    where += " AND l.assigned_to IS NULL AND (" + stageSql + ") IN ('NEW','ASSIGNED')";
-  } else if (
-    input.status === 'CALL_READY' ||
-    input.status === 'SEND_EMAIL' ||
-    input.status === 'REVIEW_WITH_CLIENT'
-  ) {
-    // Mirrors nextStepFor: outreach bands only describe results from the current training.
-    const band =
-      input.status === 'CALL_READY'
-        ? " AND l.status='QUALIFIED' AND l.score>=" + nextStepBands.call
-        : input.status === 'SEND_EMAIL'
-          ? " AND l.status='QUALIFIED' AND l.score>=" +
-            nextStepBands.email +
-            ' AND l.score<' +
-            nextStepBands.call
-          : " AND (l.status='NEEDS_REVIEW' OR (l.status='QUALIFIED' AND l.score>=" +
-            nextStepBands.review +
-            ' AND l.score<' +
-            nextStepBands.email +
-            '))';
-    where +=
-      band +
-      ' AND l.latest_run_id IS NOT NULL AND l.training_version IS ? AND l.qualified_revision IS l.revision AND ? IS ?';
-    params.push(...current);
-  } else if (input.status !== 'ALL') {
-    where += ' AND l.status=?';
-    params.push(input.status);
-  }
-  if (input.assigned_to === 'me') {
-    where += ' AND l.assigned_to=?';
-    params.push(viewerId);
-  }
-  where += facetWhere(project, input, params, { viewerId });
-  return { where, params };
-}
-function getRawLead(db: DB, project: Project, id: number): Lead {
-  const row = db
-    .prepare('SELECT l.*,(' + stageSql + ') stage FROM leads l WHERE l.id=? AND l.project_id=?')
-    .get(id, project.id) as Lead | undefined;
-  if (!row) throw new HttpError(404, 'Lead not found in this project.');
-  return row;
-}
-function getInternalLead(db: DB, project: Project, id: number): Lead {
-  const raw = getRawLead(db, project, id);
-  return serializeLeadBase(
-    raw,
-    project,
-    listActiveBrands(db),
-    getQualifyThreshold(db),
-    brandContextForLead(db, raw),
-    undefined,
-    retrainingChangedForLead(db, project.id, raw),
-  );
-}
-function getLead(db: DB, project: Project, id: number) {
-  const raw = getRawLead(db, project, id);
-  return serializeLead(
-    raw,
-    project,
-    listActiveBrands(db),
-    getQualifyThreshold(db),
-    brandContextForLead(db, raw),
-    undefined,
-    retrainingChangedForLead(db, project.id, raw),
-  );
 }
 
 export function createApp(options: {
