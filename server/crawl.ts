@@ -1,5 +1,7 @@
 import zlib from 'node:zlib';
-import type { WebsitePage } from './network';
+import { checkedUrl, extractSiteLinks, websiteText, type SiteLink, type WebsitePage } from './network';
+import { rankLinks, type RuleTerms } from './rule-search';
+import { DNA_MAX_HTML_BYTES } from '../shared/dna';
 import type { DB } from './database';
 import { siteHealthMeasurements } from './site-health';
 import { crawlCategories, type CrawlCategory, type PageRead } from '../shared/research';
@@ -50,7 +52,7 @@ function hostOf(url: string) {
   }
 }
 /** A link reduced to what identifies the page, so /about and /about/ are read once. */
-function pageKey(url: string) {
+export function pageKey(url: string) {
   try {
     const parsed = new URL(url);
     return (hostOf(url) + parsed.pathname.replace(/\/+$/, '') + parsed.search).toLowerCase();
@@ -186,6 +188,8 @@ export function parseRobotsTxt(
 }
 
 export interface ReuseStoredPagesOptions {
+  terms?: RuleTerms;
+  limit?: number;
   db: DB;
   projectId: number;
   leadId: number;
@@ -237,7 +241,21 @@ export function loadFreshStoredPages(
       : crawlCategories.includes(row.page_kind as CrawlCategory)
         ? (row.page_kind as CrawlCategory)
         : categorize(row.url);
-    return { row, category };
+    let site_links: SiteLink[] = [];
+    let truncated = false;
+    let health: WebsitePage['health'];
+    if (row.html_gz) {
+      try {
+        const html = zlib.gunzipSync(row.html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
+        site_links = extractSiteLinks(html, row.url);
+        truncated = websiteText(html).length > row.text.length;
+        if (opts.measureHealth && category === 'home')
+          health = siteHealthMeasurements(html, row.url, Buffer.byteLength(html), 0, row.text);
+      } catch {
+        // A damaged archive does not invalidate the stored text.
+      }
+    }
+    return { row, category, site_links, truncated, health };
   });
   categorized.sort((a, b) => rank(a.category) - rank(b.category));
 
@@ -254,6 +272,17 @@ export function loadFreshStoredPages(
       more.push(item);
     }
   }
+  if (opts.terms) {
+    const labels = new Map<string, string>();
+    for (const { site_links } of categorized)
+      for (const link of site_links) labels.set(pageKey(link.url), link.text);
+    const ranked = rankLinks(more.map(({ row }) => ({
+      url: row.url,
+      text: (labels.get(pageKey(row.url)) ?? '') + ' ' + row.title + ' ' + row.text,
+    })), opts.terms);
+    const positions = new Map(ranked.map((link, i) => [link.url, i]));
+    more.sort((a, b) => (positions.get(a.row.url) ?? ranked.length) - (positions.get(b.row.url) ?? ranked.length));
+  }
   const subPlan = [...first, ...more].slice(0, Math.max(0, limit));
   for (const category of ensure) {
     if (!subPlan.length || subPlan.some((item) => item.category === category)) continue;
@@ -265,24 +294,16 @@ export function loadFreshStoredPages(
 
   const pages: CrawledPage[] = [];
   const maxPages = Math.max(1, 1 + limit);
-  for (const { row, category } of chosen) {
+  for (const { row, category, site_links, truncated, health } of chosen) {
     if (pages.length >= maxPages) break;
     if (pages.some((known) => known.page.content === row.text)) continue;
-    let health: WebsitePage['health'];
-    if (opts.measureHealth && category === 'home' && row.html_gz) {
-      try {
-        const html = zlib.gunzipSync(row.html_gz).toString('utf8');
-        health = siteHealthMeasurements(html, row.url, Buffer.byteLength(html), 0, row.text);
-      } catch {
-        // ignore corrupted gzip
-      }
-    }
     pages.push({
       category,
       page: {
         url: row.url,
         content: row.text,
-        truncated: false,
+        truncated,
+        site_links,
         title: row.title || undefined,
         status: row.http_status ?? undefined,
         links: [],
@@ -291,6 +312,7 @@ export function loadFreshStoredPages(
       },
     });
   }
+  if (pages.length) pages[0].storedUrls = matching.map(row => row.url);
   return pages;
 }
 
@@ -309,7 +331,7 @@ export function crawlPlan(
   const seen = new Set([pageKey(home.url)]);
   const candidates: PageRead[] = [];
   for (const url of [...(home.links || []), ...(home.contact_links || [])]) {
-    if (!url || hostOf(url) !== site || notAPage.test(url.split(/[?#]/)[0])) continue;
+    if (!url || hostOf(url) !== site || !readablePath(new URL(url))) continue;
     if (options.isAllowed && !options.isAllowed(url)) continue;
     const key = pageKey(url);
     if (seen.has(key)) continue;
@@ -343,6 +365,10 @@ export function crawlPlan(
 export interface CrawledPage {
   page: WebsitePage;
   category: CrawlCategory | 'home' | 'other';
+  /** Retained on the first page when research hands its reading to qualification. */
+  storedUrls?: string[];
+  failedUrls?: string[];
+  attemptedUrls?: string[];
 }
 export interface SiteReading {
   /** The home page first, then the pages read in plan order. Empty when the home page failed. */
@@ -383,7 +409,7 @@ export async function readSite(
     const stored = loadFreshStoredPages(
       startUrl,
       options.reuseStored,
-      options.limit ?? crawlLimit,
+      options.reuseStored.limit ?? options.limit ?? crawlLimit,
       options.ensure ?? [],
     );
     if (stored.length) {
@@ -414,6 +440,8 @@ export async function readSite(
     }
   }
   const plan = crawlPlan(home, options);
+  reading.pages[0].attemptedUrls = plan.map(item => item.url);
+  reading.pages[0].failedUrls = reading.failures;
   const results: Array<CrawledPage | null> = plan.map(() => null);
   await readAll(
     plan.map((item, index) => ({ ...item, index })),
@@ -446,3 +474,112 @@ export async function readSite(
 /** What a run says it read: each page and the category it was chosen for. */
 export const pagesRead = (reading: Pick<SiteReading, 'pages'>): PageRead[] =>
   reading.pages.map(({ page, category }) => ({ url: page.url, category }));
+
+export interface UnreadLink extends SiteLink {
+  reason: 'PDF' | 'failed' | 'robots' | 'no place left';
+}
+
+export class RobotsRefusal extends Error {}
+
+const indexPage = /\b(resources|forms|downloads|documents|support|customers|partners|formulare|dokumente|service|kunden)\b/i;
+const pdf = /\.pdf(?:\/|$)/i;
+
+export function readablePath(url: URL) {
+  try {
+    const path = decodeURIComponent(url.pathname).replace(/\/+$/, '');
+    return !notAPage.test(path) && !pdf.test(path);
+  } catch {
+    return false;
+  }
+}
+
+/** Two rounds only. Every attempt shares the same absolute deadline, including robots and DNS. */
+export async function followRules(
+  pages: CrawledPage[],
+  terms: RuleTerms,
+  fetchPage: (url: string) => Promise<WebsitePage>,
+  options: { loads: number; deadline: number; failures?: string[] },
+): Promise<{ pages: CrawledPage[]; unread: UnreadLink[] }> {
+  const added: CrawledPage[] = [];
+  if (!pages.length || !terms.words.size) return { pages: added, unread: [] };
+  const site = hostOf(pages[0].page.url);
+  const seen = new Set(pages.map(({ page }) => pageKey(page.url)));
+  const stored = new Set(pages[0].storedUrls?.map(pageKey));
+  const reasons = new Map<string, UnreadLink['reason']>();
+  for (const url of pages[0].attemptedUrls ?? []) seen.add(pageKey(url));
+  for (const url of options.failures ?? pages[0].failedUrls ?? []) {
+    seen.delete(pageKey(url));
+    reasons.set(pageKey(url), 'failed');
+  }
+  const links = new Map<string, SiteLink>();
+  function collect(items: CrawledPage[]) {
+    for (const { page } of items) {
+      const extracted = page.site_links ?? (page.html ? extractSiteLinks(page.html, page.url) : []);
+      for (const link of extracted) {
+        const key = pageKey(link.url);
+        if (links.has(key) || hostOf(link.url) !== site) continue;
+        try {
+          const url = checkedUrl(link.url);
+          if (pdf.test(decodeURIComponent(url.pathname))) reasons.set(key, 'PDF');
+          else if (!readablePath(url)) continue;
+          links.set(key, link);
+        } catch {
+          // Do not offer unsafe URLs for manual checks either.
+        }
+      }
+    }
+  }
+  let remaining = Math.min(4, options.loads);
+  const available = ({ url }: SiteLink) => {
+    const key = pageKey(url);
+    return !seen.has(key) && !stored.has(key) && !reasons.has(key);
+  };
+  const ranked = () => rankLinks([...links.values()], terms);
+  async function visit(plan: SiteLink[]) {
+    for (const link of plan) {
+      const ms = options.deadline - Date.now();
+      if (remaining <= 0 || ms <= 0) break;
+      if (!available(link)) continue;
+      remaining--;
+      const key = pageKey(link.url);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const page = await Promise.race([
+          fetchPage(link.url),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              remaining = 0;
+              reject(new Error('Deadline reached'));
+            }, ms);
+          }),
+        ]);
+        if (hostOf(page.url) !== site || !readablePath(checkedUrl(page.url))) throw new Error('Outside crawl');
+        seen.add(key);
+        seen.add(pageKey(page.url));
+        if (![...pages, ...added].some(p => p.page.content === page.content))
+          added.push({ page, category: categorize(page.url) });
+      } catch (error) {
+        reasons.set(key, error instanceof RobotsRefusal ? 'robots' : 'failed');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  collect(pages);
+  const first = ranked().filter(available).slice(0, 2);
+  const index = [...links.values()].find(link => available(link) && !first.includes(link) &&
+    indexPage.test(link.text + ' ' + new URL(link.url).pathname));
+  if (index) first.push(index);
+  await visit(first);
+  collect(added);
+  const second = ranked().filter(available);
+  const previous = added.length;
+  await visit(second);
+  collect(added.slice(previous));
+  const promising = ranked();
+  if (index && reasons.has(pageKey(index.url)) && !promising.includes(index)) promising.push(index);
+  const unread = promising.filter(link => !seen.has(pageKey(link.url)))
+    .map((link): UnreadLink => ({ ...link, reason: reasons.get(pageKey(link.url)) ?? 'no place left' }));
+  return { pages: added, unread };
+}

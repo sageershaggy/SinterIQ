@@ -1,7 +1,12 @@
 import zlib from 'node:zlib';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
-import { categorize, parseRobotsTxt, readSite, type CrawledPage } from './crawl';
+import {
+  categorize, crawlLimit, followRules, pageKey, parseRobotsTxt, readablePath, readSite,
+  RobotsRefusal, type CrawledPage, type UnreadLink,
+} from './crawl';
+import type { RuleTerms } from './rule-search';
+import { crawlCategories } from '../shared/research';
 import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
 import { HttpError } from './validation';
@@ -304,6 +309,7 @@ export async function addDnaCaptures(
   evidence: Evidence[],
   pages: { url: string; category: string }[],
   options: Pick<GuardedCompanyFetchOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>,
+  skipVerification: string[] = [],
 ) {
   const captures = db.prepare(`SELECT url,title,text,fetched_at FROM dna_sources
     WHERE project_id=? AND lead_id=? AND kind='capture' AND superseded_at IS NULL
@@ -312,6 +318,7 @@ export async function addDnaCaptures(
   if (!captures.length || !lead.website) return;
   const limits = getDnaLimits(db);
   const seen = new Set(pages.map((page) => page.url));
+  const skipped = new Set(skipVerification.map(pageKey));
   const attempts = Math.min(2, Math.max(0, limits.pageLimit - pages.length));
   let count = 0, tried = 0;
   let guarded: GuardedCompanyFetch | undefined;
@@ -329,7 +336,8 @@ export async function addDnaCaptures(
     let verified: WebsitePage | undefined;
     // Never replay a query string or follow a browser action link. Do not
     // fetch a public profile, another domain or a downgrade from HTTPS.
-    if (!url.search && !url.pathname.includes('%') && url.protocol === 'https:' && !isDnaExampleWebsite(url.href) &&
+    if (readablePath(url) && !skipped.has(pageKey(url.href)) &&
+        !url.search && !url.pathname.includes('%') && url.protocol === 'https:' && !isDnaExampleWebsite(url.href) &&
         !/\/(?:logout|signout|unsubscribe|opt-out|delete|remove)(?:[/.]|$)/i.test(url.pathname) &&
         tried < attempts) {
       tried++;
@@ -387,6 +395,7 @@ export function sameCompanyHost(start: URL, target: URL): boolean {
 export type RobotsRequestFn = (
   url: string,
   options?: {
+    deadline?: number;
     timeout?: number;
     maxBytes?: number;
     allowUrl?: (target: URL) => boolean;
@@ -398,6 +407,7 @@ export async function fetchRobotsPolicy(
   fetchText?: (url: string) => Promise<string>,
   skipNetwork = false,
   requestFn: RobotsRequestFn = publicRequest,
+  deadline?: number,
 ): Promise<(url: string) => boolean> {
   let robotsUrl: string;
   let robotsOrigin: URL;
@@ -416,6 +426,7 @@ export async function fetchRobotsPolicy(
       body = await fetchText(robotsUrl);
     } else {
       const res = await requestFn(robotsUrl, {
+        deadline,
         timeout: 5_000,
         maxBytes: 512 * 1024,
         allowUrl: (target) => {
@@ -437,6 +448,7 @@ export async function fetchRobotsPolicy(
 }
 
 export interface GuardedCompanyFetchOptions {
+  deadline?: number;
   allowTarget?: (target: URL) => boolean;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
@@ -452,7 +464,7 @@ export interface GuardedCompanyFetch {
   startUrl: URL;
   isAllowed: (url: string) => boolean;
   allowUrl: (target: URL) => boolean;
-  fetchPage: (targetUrl: string) => Promise<WebsitePage>;
+  fetchPage: (targetUrl: string, deadline?: number) => Promise<WebsitePage>;
 }
 
 /**
@@ -478,6 +490,7 @@ export async function createGuardedCompanyFetch(
     options.fetchText,
     isCustomFetch && !options.robotsRequest,
     options.robotsRequest,
+    options.deadline,
   );
   const allowUrl = (target: URL) => {
     try {
@@ -491,25 +504,29 @@ export async function createGuardedCompanyFetch(
   const maxBytes = options.maxBytes ?? DNA_MAX_HTML_BYTES;
   const timeout = options.timeout ?? DNA_FETCH_TIMEOUT_MS;
 
-  const guardedFetch = async (targetUrl: string): Promise<WebsitePage> => {
+  const guardedFetch = async (targetUrl: string, deadline = options.deadline): Promise<WebsitePage> => {
     const cleanTarget = targetUrl.trim();
     const checked = checkedUrl(cleanTarget);
-    if (!allowUrl(checked)) {
+    if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
+    if (deadline !== undefined && !isAllowed(checked.href)) throw new RobotsRefusal();
+    const allowed = (target: URL) => allowUrl(target) && (deadline === undefined || readablePath(target));
+    if (!allowed(checked)) {
       throw new HttpError(400, 'Website address is outside the allowed crawl.');
     }
     const fetchTarget = baseFetch === fetchWebsite ? checked.href : cleanTarget;
     const page = await baseFetch(fetchTarget, {
+      deadline,
       timeout,
       maxBytes,
       ...(options.maxContentLength !== undefined
         ? { maxContentLength: options.maxContentLength }
         : {}),
       ...(options.includeHtml ? { includeHtml: true } : {}),
-      allowUrl,
+      allowUrl: allowed,
     });
     // Re-check final URL after any redirects (also guards custom test fetch stubs).
     const finalChecked = checkedUrl(page.url);
-    if (!allowUrl(finalChecked)) {
+    if (!allowed(finalChecked)) {
       throw new HttpError(400, 'Redirected outside the allowed company site.');
     }
     if (page.html && Buffer.byteLength(page.html, 'utf8') > maxBytes) {
@@ -527,6 +544,7 @@ export async function createGuardedCompanyFetch(
 }
 
 export interface CollectSourcesOptions {
+  terms?: RuleTerms;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   /** Optional publicRequest-compatible transport for robots.txt when fetchText is omitted. */
@@ -536,11 +554,32 @@ export interface CollectSourcesOptions {
 }
 
 export interface CollectSourcesResult {
+  unread: UnreadLink[];
   website_pages: number;
   internal_sources: number;
   inserted: number;
   superseded: number;
   notes: string[];
+}
+
+/** Reuse the DNA robots policy when available. Otherwise load it only for an actual candidate. */
+export async function discoverCompanyPages(
+  website: string,
+  pages: CrawledPage[],
+  terms: RuleTerms,
+  limits: DnaLimits,
+  options: Pick<GuardedCompanyFetchOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>,
+  guarded?: GuardedCompanyFetch,
+) {
+  const deadline = Date.now() + 20_000;
+  const used = pages[0]?.storedUrls?.length ?? (1 + (pages[0]?.attemptedUrls?.length ?? 0));
+  const loads = Math.min(4, Math.max(0, limits.pageLimit - Math.max(used, pages.length)));
+  return followRules(pages, terms, async url => {
+    guarded ??= await createGuardedCompanyFetch(website, {
+      ...options, deadline, maxBytes: limits.maxHtmlBytes, maxContentLength: limits.maxSourceChars,
+    });
+    return guarded.fetchPage(url, deadline);
+  }, { loads, deadline });
 }
 
 export async function collectSources(
@@ -571,6 +610,8 @@ export async function collectSources(
   }
 
   const crawledPages: CrawledPage[] = [];
+  let unread: UnreadLink[] = [];
+  let reused = 0;
   const rawWebsite = lead.website.trim();
 
   if (rawWebsite) {
@@ -597,12 +638,20 @@ export async function collectSources(
         });
 
         const reading = await readSite(validStart.href, guarded.fetchPage, {
-          limit: Math.max(0, limits.pageLimit - 1),
+          limit: options.terms ? Math.min(crawlCategories.length, limits.pageLimit - 1) : limits.pageLimit - 1,
+          reuseStored: options.terms
+            ? { db, projectId, leadId, terms: options.terms, limit: Math.min(crawlLimit + 4, limits.pageLimit - 1) }
+            : undefined,
           isAllowed: guarded.isAllowed,
         });
         notes.push(...reading.notes);
-        for (const item of reading.pages) {
-          crawledPages.push(item);
+        // Never renew the age or snapshot of a page that came from the cache.
+        if (reading.pages[0]?.storedUrls) reused = reading.pages.length;
+        else crawledPages.push(...reading.pages);
+        if (options.terms) {
+          const extra = await discoverCompanyPages(validStart.href, reading.pages, options.terms, limits, options, guarded);
+          crawledPages.push(...extra.pages);
+          unread = extra.unread;
         }
       }
     }
@@ -900,7 +949,8 @@ export async function collectSources(
   })();
 
   return {
-    website_pages: websitePagesStored,
+    unread,
+    website_pages: websitePagesStored + reused,
     internal_sources: internalSourcesStored,
     inserted,
     superseded,
