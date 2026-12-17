@@ -14,6 +14,7 @@ import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './w
 import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
+import { installAssistant } from './assistant/routes';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
 import { openCheckCounts, shareEvenly } from './assign-even';
@@ -272,6 +273,7 @@ export function createApp(options: {
   production?: boolean;
   origin?: string;
   generate?: Generate;
+  assistantConfig?: () => AiConfig;
   createDecision?: typeof createDecision;
   fetchWebsite?: typeof fetchWebsite;
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
@@ -848,6 +850,11 @@ export function createApp(options: {
     secrets,
     list: traceModels(options.listModels || listModels),
     limit: expensiveLimit,
+  });
+  installAssistant(app, {
+    db,
+    getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
+    clock,
   });
   // Fast decisions (TypeSafe Jev): its own budget, since one call is a fraction of a cent and a
   // second, and screening a page of leads must not use up the detailed qualification's budget.

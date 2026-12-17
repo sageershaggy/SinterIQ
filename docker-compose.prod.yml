@@ -56,6 +56,8 @@ services:
       # of data/.innovista-encryption-key — keep it stable across deploys or
       # previously stored provider keys stop decrypting.
       INNOVISTA_ENCRYPTION_KEY: ${INNOVISTA_ENCRYPTION_KEY:-}
+      IMT_ASSISTANT_CHAT: ${IMT_ASSISTANT_CHAT:-0}
+      IMT_ASSISTANT_TESTED: ${IMT_ASSISTANT_TESTED:-}
 
       # Legacy SinterIQ key, only needed to migrate old encrypted provider keys.
       SINTERIQ_ENCRYPTION_KEY: ${SINTERIQ_ENCRYPTION_KEY:-}
