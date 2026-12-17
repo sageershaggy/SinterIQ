@@ -1,0 +1,38 @@
+import type { DB } from '../database';
+
+export function installAssistantSchema(db: DB) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS assistant_threads (
+      id TEXT PRIMARY KEY NOT NULL,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      role TEXT NOT NULL CHECK(role IN ('admin','researcher','sales')),
+      title TEXT NOT NULL CHECK(length(title) <= 60),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE(project_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS assistant_threads_owner
+      ON assistant_threads(project_id, account_id, role, updated_at);
+
+    CREATE TABLE IF NOT EXISTS assistant_messages (
+      id INTEGER PRIMARY KEY,
+      project_id INTEGER NOT NULL, thread_id TEXT NOT NULL,
+      author TEXT NOT NULL CHECK(author IN ('person','assistant')),
+      content TEXT NOT NULL, skill TEXT NOT NULL, config_key TEXT NOT NULL,
+      tools_json TEXT NOT NULL DEFAULT '[]', links_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS assistant_messages_thread
+      ON assistant_messages(project_id, thread_id, id);
+
+    -- Workspace usage survives deletion of any project or conversation.
+    CREATE TABLE IF NOT EXISTS assistant_budget (
+      id TEXT PRIMARY KEY NOT NULL, month TEXT NOT NULL,
+      reserved INTEGER NOT NULL CHECK(reserved >= 0),
+      used INTEGER CHECK(used >= 0),
+      created_at TEXT NOT NULL, settled_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS assistant_budget_month ON assistant_budget(month);
+  `);
+}
