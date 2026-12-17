@@ -6,6 +6,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { z } from 'zod';
 import { createApp } from '../server/app';
+import { getLead, getProject, leadFilter, leadQuerySchema } from '../server/lead-query';
 import { addedRange, leadFacetShape } from '../server/lead-filters';
 import { HttpError } from '../server/validation';
 import { type Generate } from '../server/ai';
@@ -1270,6 +1271,44 @@ test('creator filter narrows the list', async () => {
 
     // Invalid creator value is refused with 400.
     assert.equal((await f.agent.get('/api' + base + '?creator=someone')).status, 400);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('leadFilter searchContacts=false excludes contact_name matches', async () => {
+  const f = fixture();
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const adminId = (
+      f.db.prepare("SELECT id FROM accounts WHERE username='test-admin'").get() as { id: number }
+    ).id;
+    const created = await f.post('/projects/' + project.id + '/leads', {
+      name: 'Quiet Valve Co',
+      contact_name: 'Zebulon Contactonly',
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const loadedProject = getProject(f.db, project.id);
+    const loadedLead = getLead(f.db, loadedProject, created.body.id as number);
+    assert.equal(loadedLead.name, 'Quiet Valve Co');
+
+    const run = (search: string, searchContacts?: boolean) => {
+      const input = leadQuerySchema.parse({ search });
+      const { where, params } =
+        searchContacts === undefined
+          ? leadFilter(loadedProject, input, adminId)
+          : leadFilter(loadedProject, input, adminId, searchContacts);
+      return (
+        f.db.prepare('SELECT l.name FROM leads l WHERE ' + where).all(...params) as {
+          name: string;
+        }[]
+      ).map((row) => row.name);
+    };
+
+    assert.deepEqual(run('Zebulon'), ['Quiet Valve Co']);
+    assert.deepEqual(run('Zebulon', false), []);
+    assert.deepEqual(run('Quiet Valve', false), ['Quiet Valve Co']);
   } finally {
     f.dispose();
   }
