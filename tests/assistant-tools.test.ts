@@ -47,6 +47,7 @@ function fixture(t: TestContext, user = bda) {
     user,
     project: getProject(db, 1),
     companyId: null,
+    text: '',
     tz: 'Asia/Dubai',
     clock: () => Date.parse(at),
   };
@@ -76,7 +77,7 @@ test('every view and role gets exactly its tools, with an open company taking pr
         const specs = toolSpecs(skill, role);
         assert.deepEqual(
           specs.map((s) => s.name),
-          tools[expected],
+          role === 'admin' ? [...tools[expected], 'propose_assignment'] : tools[expected],
         );
         for (const spec of specs) assert.equal(spec.parameters.additionalProperties, false);
       }
@@ -246,4 +247,41 @@ test('large results stay valid JSON and link only to companies still in the resu
   assert.equal(JSON.parse(company.content).shortened, true);
   assert.equal(JSON.parse(company.content).id, 1);
   assert.equal(company.links[0].company_id, 1);
+});
+
+test('only a Manager prepares an assignment, by typed name only, and nothing changes', (t) => {
+  const { db, ctx } = fixture(t, manager);
+  const skill = pickSkill('today', null, 'admin');
+  const run = (args: object, text = '', companyId: number | null = null, user = manager) =>
+    runTool({ ...ctx, text, companyId, user }, skill, 'propose_assignment', JSON.stringify(args));
+  const error = (result: ReturnType<typeof runTool>) => {
+    assert.equal(result.plan, undefined);
+    const message = JSON.parse(result.content).error as string;
+    assert.doesNotMatch(message, /PrivateMate|Seller|Ada/);
+    return message;
+  };
+  for (const user of [bda, sales]) assert.equal(error(run({ to: 'bda' }, '', 3, user)), 'Tool not allowed.');
+  const open = run({ to: 'bda' }, 'give it to whoever is free', 3);
+  assert.deepEqual(JSON.parse(open.content), { ready: true, companies: 1, left_out: 0 });
+  assert.deepEqual(open.plan?.steps.map((s) => [s.lead_id, s.account_id]), [[3, 2]]);
+  // Models often fill unused fields with false or an empty list.
+  assert.ok(run({ to: 'bda', company_ids: [3], all_unassigned: false, person: '' }).plan);
+  assert.ok(run({ to: 'bda', company_ids: [], all_unassigned: true }, '', 1).plan);
+  assert.ok(run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan);
+  // A name the person did not type gets the same answer whether or not that person exists.
+  assert.equal(
+    error(run({ to: 'bda', company_ids: [3], person: 'PrivateMate' }, 'assign it')),
+    error(run({ to: 'bda', company_ids: [3], person: 'Nobody' }, 'assign it')),
+  );
+  for (const args of [
+    { to: 'bda' },
+    { to: 'bda', company_ids: [1] },
+    { to: 'bda', company_ids: [2] },
+    { to: 'bda', company_ids: [3], all_unassigned: true },
+    { to: 'sales', company_ids: [3] },
+    { to: 'other', company_ids: [3] },
+  ])
+    error(run(args));
+  assert.equal(db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=3').pluck().get(), null);
+  assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
 });

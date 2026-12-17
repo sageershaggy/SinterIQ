@@ -1,7 +1,7 @@
 import type { User } from '../../shared/types';
 import type { DB } from '../database';
 import { HttpError, positiveId } from '../validation';
-import { threadActions } from './actions';
+import { statusOf, threadActions, type Saved } from './actions';
 import { safeText } from './projections';
 import type { ChatMessage, LinkTarget } from './types';
 
@@ -127,27 +127,41 @@ export function readThread(
   return { thread, messages, next_before: more ? messages[0].id : null };
 }
 
+const outcomes = {
+  waiting: 'waiting for Confirm',
+  done: 'confirmed',
+  cancelled: 'cancelled',
+  expired: 'expired',
+};
+
 // The caller supplies an owned thread. Stop at the first change even if an older config matches.
 export function historyFor(
   db: DB,
   thread: { id: string; project_id: number },
   configKey: string,
+  now: number,
 ): ChatMessage[] {
   const rows = db
     .prepare(
-      `SELECT author,content,config_key FROM assistant_messages
-       WHERE project_id=? AND thread_id=? ORDER BY id DESC LIMIT 12`,
+      `SELECT m.author,m.content,m.config_key,a.status,a.expires_at FROM assistant_messages m
+       LEFT JOIN assistant_actions a ON a.project_id=m.project_id AND a.message_id=m.id
+       WHERE m.project_id=? AND m.thread_id=? ORDER BY m.id DESC LIMIT 12`,
     )
     .all(thread.project_id, thread.id) as {
     author: Message['author'];
     content: string;
     config_key: string;
+    status: Saved['status'] | null;
+    expires_at: number;
   }[];
   const history: ChatMessage[] = [];
   let remaining = 24_000;
   for (const row of rows) {
     if (row.config_key !== configKey) break;
-    const content = row.author === 'assistant' ? safeText(row.content) : row.content;
+    let content = row.author === 'assistant' ? safeText(row.content) : row.content;
+    // Written by code, so the AI knows what the person did with the card.
+    if (row.status)
+      content += `\n[Assignment: ${outcomes[statusOf({ status: row.status, expires_at: row.expires_at }, now)]}]`;
     if (content.length > remaining) break;
     remaining -= content.length;
     history.push(

@@ -235,24 +235,24 @@ test('history stops at a config change, masks only assistant text and stays in t
   message(id, 'typed@example.org');
   message(id, 'reply@example.org', 'assistant');
   const ref = { id, project_id: 1 };
-  assert.deepEqual(historyFor(db, ref, 'A'), [
+  assert.deepEqual(historyFor(db, ref, 'A', 0), [
     { role: 'user', content: 'typed@example.org' },
     { role: 'assistant', content: '[redacted]', tool_calls: [] },
   ]);
-  assert.deepEqual(historyFor(db, ref, 'B'), []);
-  assert.deepEqual(historyFor(db, { id, project_id: 2 }, 'A'), []);
+  assert.deepEqual(historyFor(db, ref, 'B', 0), []);
+  assert.deepEqual(historyFor(db, { id, project_id: 2 }, 'A', 0), []);
 });
 
 test('history keeps the latest 12 messages within 24,000 characters', (t) => {
   const { db, thread, message } = fixture(t);
   const ref = { id: thread(), project_id: 1 };
   for (let i = 0; i < 13; i++) message(ref.id, String(i));
-  const history = historyFor(db, ref, 'A');
+  const history = historyFor(db, ref, 'A', 0);
   assert.equal(history.length, 12);
   assert.equal(history[0].content, '1');
   for (let i = 0; i < 6; i++) message(ref.id, 'a'.repeat(4000));
   assert.equal(
-    historyFor(db, ref, 'A')
+    historyFor(db, ref, 'A', 0)
       .map((row) => row.content)
       .join('').length,
     24_000,

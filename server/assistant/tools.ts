@@ -13,6 +13,7 @@ import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { HttpError } from '../validation';
+import { proposeAssign, type AssignPlan } from './actions';
 import { rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
 import { readDayQueues, type QueueHead } from './queues';
@@ -24,6 +25,8 @@ export interface ToolContext {
   project: Project;
   user: User;
   companyId: number | null;
+  /** What the person typed this time. */
+  text: string;
   tz: string;
   clock: () => number;
 }
@@ -31,6 +34,7 @@ export interface ToolContext {
 interface Result {
   content: string;
   links: LinkTarget[];
+  plan?: AssignPlan;
 }
 
 function refuse(error: string): Result {
@@ -222,13 +226,41 @@ function getCompany(ctx: ToolContext, args: { company_id?: number }): Result {
   );
 }
 
+const assignment = z.strictObject({
+  to: z.enum(['sales', 'bda']),
+  company_ids: z.array(z.int().positive()).max(50).optional(),
+  all_unassigned: z.boolean().optional(),
+  person: z.string().max(200).optional(),
+});
+
+// Prepares a card and changes nothing. The AI learns only that the card is ready, never who is on it.
+function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): Result {
+  const { db, project, companyId, clock } = ctx;
+  const all_unassigned = args.all_unassigned || undefined;
+  const person = args.person?.trim() || undefined;
+  // Checked before any lookup, so the AI cannot try names to learn who works here.
+  if (person && !ctx.text.toLowerCase().includes(person.toLowerCase()))
+    return refuse('Use a name only when the person typed it in this message.');
+  const ids = args.company_ids?.length ? args.company_ids : undefined;
+  const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
+  const plan = proposeAssign(db, project, { kind: args.to, company_ids, all_unassigned, person }, clock);
+  if ('error' in plan) return refuse(plan.error);
+  const { steps, left_out } = plan;
+  return {
+    content: JSON.stringify({ ready: true, companies: steps.length, left_out }),
+    links: [],
+    plan,
+  };
+}
+
 function tool<T extends z.ZodType>(
   description: string,
   input: T,
   run: (ctx: ToolContext, args: z.infer<T>) => Result,
+  allowedRoles: readonly Role[] = roles,
 ) {
   return {
-    roles,
+    roles: allowedRoles,
     description,
     parameters: z.toJSONSchema(input),
     execute(ctx: ToolContext, args: unknown) {
@@ -249,6 +281,12 @@ const tools = {
     'Read a company by ID or use the open company.',
     z.strictObject({ company_id: z.int().positive().optional() }),
     getCompany,
+  ),
+  propose_assignment: tool(
+    'Prepare a card that gives companies with nobody assigned to a Sales person or a BDA. It changes nothing until the person presses Confirm. IMT picks whoever has the fewest open companies and shows the name on the card. Use to=sales for companies that need a Sales person and to=bda for companies nobody is working on. Give company_ids, or all_unassigned for the whole queue, or neither for the open company. Give person only when the person typed a name.',
+    assignment,
+    proposeAssignment,
+    ['admin'],
   ),
 };
 

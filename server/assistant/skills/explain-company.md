@@ -1,5 +1,5 @@
 # Explain a company
-Tools: get_company, get_my_day
+Tools: get_company, get_my_day, propose_assignment
 
 Read the open company unless the person asks about another company by number.
 Give the stage or next step when the question is about progress or what to do.

@@ -238,7 +238,7 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
   assert.match(inputs[0].system, /Open company ID: none/);
   assert.deepEqual(
     inputs[0].tools.map((tool) => tool.name),
-    ['get_my_day', 'find_companies'],
+    ['get_my_day', 'find_companies', 'propose_assignment'],
   );
   assert.equal(JSON.parse(results(inputs[1])[0].content).error, 'Tool not allowed.');
 });
@@ -507,4 +507,71 @@ test('links follow the companies the answer names, with a short fallback', () =>
   assert.deepEqual(ids('Start with **example C ltd**, then Example A Ltd.'), [1, 3]);
   assert.deepEqual(ids('There are 20 companies.'), [1, 2, 3, 4, 5]);
   assert.deepEqual(linksFor('None.', []), []);
+});
+
+test('a proposal is saved with its answer, names stay out of every request, and history follows Confirm', async (t) => {
+  const { app, db, script, inputs, send, headers } = fixture(t);
+  db.exec("UPDATE accounts SET name='Hidden Helper' WHERE id=2; UPDATE accounts SET name='Hidden Seller' WHERE id=3");
+  const propose = (args = {}) => call('propose_assignment', { to: 'bda', ...args });
+  const context = { view: 'leads', company_id: 1 };
+  const owner = () => db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=1').pluck().get();
+  let replies: Awaited<ReturnType<Converse>>[] = [];
+  script.reply = async () => replies.shift() ?? answer;
+
+  // A failed try does not use up the one proposal. Repeats after a ready one are refused.
+  replies = [
+    ask(propose({ company_ids: [999] })),
+    ask(propose(), propose()),
+    ask(propose(), propose({ company_ids: [1] })),
+  ];
+  const { thread_id, message } = (await send({ text: 'assign it', context }).expect(200)).body;
+  const outputs = results(inputs[3]).map((m) => JSON.parse(m.content));
+  assert.match(outputs[0].error, /cannot be assigned/);
+  assert.deepEqual(outputs[1], { ready: true, companies: 1, left_out: 0 });
+  for (const output of outputs.slice(2)) assert.deepEqual(output, { error: 'One assignment at a time.' });
+  assert.equal(message.action.status, 'waiting');
+  assert.equal(message.action.groups[0].name, 'Hidden Helper');
+  assert.equal(owner(), null);
+
+  const last = () => inputs.at(-1)!.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+  await send({ thread_id, context }).expect(200);
+  assert.match(last()[0], /\[Assignment: waiting for Confirm\]$/);
+  await request(app)
+    .post(`${base}/actions/${message.action.id}/confirm`)
+    .set(headers(1))
+    .send({})
+    .expect(200);
+  assert.equal(owner(), 2);
+  await send({ thread_id, context }).expect(200);
+  assert.match(last()[0], /\[Assignment: confirmed\]$/);
+
+  db.exec('UPDATE leads SET assigned_to=NULL WHERE project_id=1 AND id=1');
+  replies = [ask(propose())];
+  await send({ thread_id, context }).expect(200);
+  script.now += 15 * 60_000;
+  await send({ thread_id, context }).expect(200);
+  assert.match(last().join('|'), /\[Assignment: expired\]/);
+  assert.doesNotMatch(JSON.stringify(inputs), /Hidden/);
+});
+
+test('a BDA is never offered the tool, and a forced call makes no card', async (t) => {
+  const { db, script, inputs, send } = fixture(t);
+  script.reply = async () =>
+    inputs.length === 1 ? ask(call('propose_assignment', { to: 'bda', company_ids: [1] })) : answer;
+  const { message } = (await send({}, 2).expect(200)).body;
+  assert.equal(message.action, null);
+  assert.deepEqual(inputs[0].tools.map((tool) => tool.name), ['get_my_day', 'find_companies']);
+  assert.match(results(inputs[1])[0].content, /Tool not allowed/);
+  assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+});
+
+test('when the proposal cannot be saved, neither is the answer', async (t) => {
+  const { db, script, inputs, send, empty } = fixture(t);
+  db.exec(`CREATE TRIGGER fail_action BEFORE INSERT ON assistant_actions
+    BEGIN SELECT RAISE(ABORT, 'test rollback'); END`);
+  t.mock.method(console, 'error', () => {});
+  script.reply = async () =>
+    inputs.length === 1 ? ask(call('propose_assignment', { to: 'bda', company_ids: [1] })) : answer;
+  await send().expect(500);
+  empty();
 });

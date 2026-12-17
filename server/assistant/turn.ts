@@ -5,6 +5,7 @@ import { pageTitles, type View } from '../../shared/project-nav';
 import type { Lead, User } from '../../shared/types';
 import { HttpError } from '../validation';
 import { liveAccess } from './access';
+import { saveAction, type AssignPlan } from './actions';
 import { AiFailure, type Converse } from './converse';
 import { meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
@@ -30,6 +31,7 @@ const question = z.strictObject({
 });
 const locked = 'The assistant is not switched on yet.';
 const refused = '{"error":"Tool limit reached."}';
+const onePlan = '{"error":"One assignment at a time."}';
 
 // Keep the timeout inside metering so a stalled provider cannot leave the queue
 // occupied or write usage a second time when its late reply arrives.
@@ -96,7 +98,7 @@ export function createTurns(deps: AssistantDeps) {
       const system = systemPrompt(skill, { role, today, companyId });
       const tools = toolSpecs(skill, role);
       const messages: ChatMessage[] = thread_id
-        ? historyFor(db, ownedThread(db, projectId, user, thread_id), key)
+        ? historyFor(db, ownedThread(db, projectId, user, thread_id), key, start)
         : [];
       messages.push({ role: 'user', content: text });
 
@@ -124,6 +126,7 @@ export function createTurns(deps: AssistantDeps) {
       const cache = new Map<string, ReturnType<typeof runTool>>();
       const names: string[] = [];
       const links = new Map<number, LinkTarget>();
+      let plan: AssignPlan | undefined;
       let remaining = 60_000;
       let answer = '';
       for (let pass = 1; pass <= 8; pass++) {
@@ -149,12 +152,14 @@ export function createTurns(deps: AssistantDeps) {
           checkTime();
           const current = access();
           let result = refused;
-          if (i < 4) {
+          if (plan && call.name === 'propose_assignment') {
+            result = onePlan;
+          } else if (i < 4) {
             const cacheKey = JSON.stringify([call.name, call.arguments]);
             let output = cache.get(cacheKey);
             if (!output && cache.size < 12) {
               output = runTool(
-                { db, ...current, companyId, tz, clock },
+                { db, ...current, companyId, text, tz, clock },
                 skill,
                 call.name,
                 call.arguments,
@@ -164,6 +169,7 @@ export function createTurns(deps: AssistantDeps) {
             }
             if (output && output.content.length <= remaining) {
               result = output.content;
+              plan ??= output.plan;
               for (const link of output.links) {
                 if (link.company_id !== null) links.set(link.company_id, link);
               }
@@ -203,7 +209,7 @@ export function createTurns(deps: AssistantDeps) {
               .get(projectId, target.company_id, target.company_created_at) as Lead | undefined;
             return lead ? [{ target, name: modelName(db, lead) }] : [];
           });
-          insert.run(
+          const { lastInsertRowid } = insert.run(
             projectId,
             id,
             'assistant',
@@ -214,7 +220,11 @@ export function createTurns(deps: AssistantDeps) {
             linksJson(linksFor(answer, read)),
             at,
           );
-          const message = readThread(db, projectId, owner, id, undefined).messages.at(-1)!;
+          if (plan) {
+            const messageId = Number(lastInsertRowid);
+            saveAction(db, { projectId, threadId: id, messageId, accountId }, plan, clock);
+          }
+          const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();
           return { thread_id: id, message };
         })

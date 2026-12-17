@@ -184,6 +184,7 @@ const standIn: Post = async ({ db, assistantConfig, converse }, body) => {
     project: getProject(db, 1),
     user,
     companyId: company_id,
+    text: body.text,
     tz: body.tz,
     clock: Date.now,
   };

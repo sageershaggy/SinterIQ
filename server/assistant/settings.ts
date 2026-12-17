@@ -26,9 +26,12 @@ export function readAssistantSettings(db: DB): AssistantSettings {
     : { enabled: false, monthly_tokens: 5_000_000, revision: 1 };
 }
 
+/** Raise this when the chat can do something new, so a model must pass the questions again. */
+const testVersion = 2;
+
 export function configKey(config: AiConfig): string {
   return createHash('sha256')
-    .update(JSON.stringify([config.provider, config.base_url, config.model]))
+    .update(JSON.stringify([config.provider, config.base_url, config.model, testVersion]))
     .digest('hex');
 }
 

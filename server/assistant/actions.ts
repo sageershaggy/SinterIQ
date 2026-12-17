@@ -168,14 +168,14 @@ export function saveAction(
   if (!result.changes) throw new HttpError(404, 'Answer not found.');
 }
 
-type Saved = {
+export type Saved = {
   id: string;
   status: 'waiting' | 'cancelled' | 'done';
   expires_at: number;
   plan_json: string;
 };
 
-function statusOf(row: Saved, now: number): Action['status'] {
+export function statusOf(row: Pick<Saved, 'status' | 'expires_at'>, now: number): Action['status'] {
   return row.status === 'waiting' && now >= row.expires_at ? 'expired' : row.status;
 }
 
