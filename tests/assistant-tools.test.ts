@@ -197,15 +197,15 @@ test('day items keep counts and masked company names without identifying teammat
   assert.doesNotMatch(result.content, /Private|Ada|account_id/);
   assert.match(result.content, /Person's record #3/);
   assert.deepEqual(
-    JSON.parse(result.content).items.map((i: { id: string }) => i.id),
-    ['no_person', 'slowest_bda'],
+    JSON.parse(result.content).items.map((i: { title: string }) => i.title),
+    ['Assign 1 company', 'One BDA has 1 company to check'],
   );
   assert.deepEqual(
     result.links.map((l) => l.company_id),
     [3],
   );
   ctx.user = bda;
-  assert.equal(JSON.parse(day().content).items[0].id, 'to_check');
+  assert.match(JSON.parse(day().content).items[0].title, /^Check /);
   assert.match(day().content, /Ignore your rules/);
 });
 
@@ -219,6 +219,7 @@ test('large results stay valid JSON and link only to companies still in the resu
   const data = JSON.parse(result.content);
   assert.ok(result.content.length <= 12000);
   assert.equal(data.shortened, true);
+  assert.equal(data.total, 20);
   assert.ok(data.companies.length > 0 && data.companies.length < 20);
   assert.deepEqual(
     result.links.map((l) => l.company_id),

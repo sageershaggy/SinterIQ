@@ -125,11 +125,13 @@ export function rankDay(
   if (sales) {
     const { overdue, later_today } = sales;
     if (overdue.at) {
+      const day = calendarDayInTimeZone(Date.parse(overdue.at), tz);
+      const when = (day === today ? '' : formatShortDay(day) + ', ') + callTime(overdue.at, tz);
       company(
         'overdue_call',
         overdue,
         (name) => `Call ${name}`,
-        `This was booked for ${callTime(overdue.at, tz)}.`,
+        `This was booked for ${when}.`,
       );
     }
     if (later_today.at) {

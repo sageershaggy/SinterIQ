@@ -13,6 +13,7 @@ import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { HttpError } from '../validation';
+import { rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
@@ -69,74 +70,71 @@ function dayWindow(ctx: ToolContext) {
   return {
     now,
     today,
-    tz: tz.raw,
+    zone: tz,
     dayStart: dayStartIsoInTimeZone(y, m, d, tz, 0),
     dayEnd: dayStartIsoInTimeZone(y, m, d, tz, 1),
   };
 }
 
+// The same ranking as the panel, so the chat and the screen cannot disagree. Names are made safe
+// before the sentences are built.
 function myDay(ctx: ToolContext): Result {
   const { db, project, user } = ctx;
   const window = dayWindow(ctx);
-  const { companies, inbox_waiting, bda, sales, manager } = readDayQueues(
-    db,
-    project,
-    user,
-    window,
-  );
-  const items: Array<{
-    id: string;
-    count: number;
-    first?: { id: number; name: string };
-    at?: string;
-    oldest?: string;
-  }> = [];
-  const targets = new Map<number, LinkTarget>();
-  function add(id: string, queue: QueueHead | number) {
-    const count = typeof queue === 'number' ? queue : queue.count;
-    if (!count) return;
-    if (typeof queue === 'number' || !queue.first) {
-      items.push({ id, count });
-      return;
-    }
+  const queues = readDayQueues(db, project, user, window);
+  const firsts = new Map<string, Lead>();
+  function safe<T extends QueueHead>(id: string, queue: T): T {
+    if (!queue.first) return queue;
     const lead = getLead(db, project, queue.first.lead_id);
-    const first = { id: lead.id, name: modelName(db, lead) };
-    targets.set(lead.id, link(lead));
-    const at = 'at' in queue && typeof queue.at === 'string' ? queue.at : undefined;
-    items.push({ id, count, first, at });
+    firsts.set(id, lead);
+    return { ...queue, first: { lead_id: lead.id, name: modelName(db, lead) } };
   }
-
-  if (manager) add('waiting_for_sales', manager.waiting_for_sales);
-  if (!sales) add('replies', inbox_waiting);
-  if (bda) {
-    add('hand_over', bda.to_hand_over);
-    add('calls_due', bda.calls_due);
-    add('review_check', bda.review_check);
-    add('first_email', bda.first_email);
-    add('choose_brand', bda.choose_brand);
-    add('to_check', bda.to_check);
-  }
-  if (sales) {
-    add('overdue_call', sales.overdue);
-    add('call_today', sales.later_today);
-    add('take', sales.take);
-    add('book_call', sales.book);
-    add('offer', sales.offer);
-  }
-  if (manager) {
-    add('no_person', manager.no_person);
-    if (manager.slowest_bda) {
-      const { count, oldest } = manager.slowest_bda;
-      items.push({ id: 'slowest_bda', count, oldest });
-    }
-  }
+  const { bda, sales, manager } = queues;
+  const ranked = rankDay(
+    {
+      ...queues,
+      bda: bda && {
+        ...bda,
+        to_hand_over: safe('hand_over', bda.to_hand_over),
+        review_check: safe('review_check', bda.review_check),
+        first_email: safe('first_email', bda.first_email),
+        choose_brand: safe('choose_brand', bda.choose_brand),
+        to_check: safe('to_check', bda.to_check),
+      },
+      sales: sales && {
+        overdue: safe('overdue_call', sales.overdue),
+        later_today: safe('call_today', sales.later_today),
+        take: safe('take', sales.take),
+        book: safe('book_call', sales.book),
+        offer: safe('offer', sales.offer),
+      },
+      manager: manager && {
+        waiting_for_sales: safe('waiting_for_sales', manager.waiting_for_sales),
+        no_person: safe('no_person', manager.no_person),
+        slowest_bda: manager.slowest_bda && { ...manager.slowest_bda, name: 'One BDA' },
+      },
+    },
+    { id: user.id, name: '', role: user.role },
+    window.today,
+    project.id,
+    window.zone,
+  );
+  const items = [...ranked.top, ...ranked.more].map(({ id, title, reason, count }) => {
+    const lead = firsts.get(id);
+    return { title, reason, count, first_company: lead && { id: lead.id, name: modelName(db, lead) } };
+  });
   return bounded(
     items,
-    (kept) => ({ today: window.today, tz: window.tz, companies, items: kept }),
+    (kept) => ({
+      today: window.today,
+      companies: queues.companies,
+      items: kept,
+      empty: ranked.empty ?? undefined,
+    }),
     (kept) =>
-      [...targets.values()].filter((target) =>
-        kept.some((item) => item.first?.id === target.company_id),
-      ),
+      [...new Map([...firsts.values()].map((lead) => [lead.id, lead])).values()]
+        .filter((lead) => kept.some((item) => item.first_company?.id === lead.id))
+        .map(link),
   );
 }
 
@@ -176,6 +174,10 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
       params.push(window.today);
     }
   }
+  const total = db
+    .prepare(`SELECT COUNT(*) FROM leads l WHERE ${where}`)
+    .pluck()
+    .get(...params) as number;
   const ids = db
     .prepare(`SELECT l.id FROM leads l WHERE ${where} ORDER BY ${leadOrder('queue')} LIMIT ?`)
     .pluck()
@@ -195,7 +197,7 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
   });
   return bounded(
     rows,
-    (kept) => ({ companies: kept.map((row) => row.company) }),
+    (kept) => ({ total, companies: kept.map((row) => row.company) }),
     (kept) => kept.map((row) => row.target),
   );
 }
@@ -239,7 +241,7 @@ function tool<T extends z.ZodType>(
 const tools = {
   get_my_day: tool('Read your work for today in priority order.', z.strictObject({}), myDay),
   find_companies: tool(
-    'Find companies in this project. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today.',
+    'Find companies in this project. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter.',
     filters,
     findCompanies,
   ),

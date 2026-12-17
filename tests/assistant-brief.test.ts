@@ -88,6 +88,19 @@ test('BDA ranks all seven queues, preserves plain names and opens the first comp
   assert.equal(plural.top[1].title, 'Make 8 calls');
 });
 
+test('a call missed on an earlier day names that day', () => {
+  const none = { count: 0, first: null };
+  const queues = {
+    overdue: { ...head(1, 'One'), at: '2026-12-15T11:30:00Z' },
+    later_today: { ...none, at: null },
+    take: none,
+    book: none,
+    offer: none,
+  };
+  const [item] = rankDay({ ...base, sales: queues }, sales, today, 7, tz).top;
+  assert.match(item.reason, /^This was booked for .*15.*, 15:30\.$/);
+});
+
 test('Sales ranks calls in Dubai time before the three Sales lists', () => {
   const queues = {
     overdue: { ...head(1, 'One'), at: '2026-12-16T21:05:00Z' },
