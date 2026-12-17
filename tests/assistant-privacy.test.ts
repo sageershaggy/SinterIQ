@@ -189,6 +189,81 @@ test('every citation must resolve to website evidence and the quote must occur o
   assert.equal(rules.at(-1)?.quote, quote);
 });
 
+test('a research summary is neither a quoted page nor a page citation', (t) => {
+  const { db, read } = fixture(t);
+  const summary = {
+    ...website,
+    id: 'R',
+    title: 'Details found by research on the company website',
+    url: 'https://example.org/',
+    content: 'Opportunity (Works worldwide): “' + quote + '”',
+  };
+  check(
+    db,
+    [
+      { ...rule, source_ids: ['R'] },
+      { ...rule, source_ids: ['R'], trigger_quote: undefined },
+      { ...rule, source_ids: ['W', 'R'] },
+      rule,
+    ],
+    [summary, website],
+  );
+  const rules = read().check!.rules;
+  for (const result of rules.slice(0, 3)) {
+    assert.equal(result.quote, null);
+    assert.equal(result.page, null);
+    assert.equal(result.explanation, 'No website proof recorded.');
+  }
+  assert.equal(rules[3].page, 'https://example.org/about');
+  assert.equal(rules[3].quote, quote);
+});
+
+test('a person stays masked after employer research and later edits until renamed', (t) => {
+  const { db, lead, read } = fixture(t);
+  db.exec(`
+    UPDATE leads SET name='Hannah Weber',contact_name='',revision=3 WHERE project_id=1 AND id=1;
+    INSERT INTO lead_research_runs(project_id,lead_id,origin,lead_revision,result_revision,
+      summary_json,created_at,created_by) VALUES
+      (1,1,'manual',1,2,'{"person_record":true}','${at}','Researcher'),
+      (1,1,'qualification',3,3,'{}','2026-12-18','Researcher');
+  `);
+  assert.ok(isPersonRecord(db, lead()));
+  assert.equal(modelName(db, lead()), "Person's record #1");
+  assert.equal(read().name, "Person's record #1");
+  assert.equal(read().website_host, '');
+  db.exec(`
+    INSERT INTO lead_field_history(project_id,lead_id,field,previous_value,new_value,origin,changed_at,changed_by)
+      VALUES(1,1,'name','Hannah Weber','Example Ltd','person','2026-12-19','Viewer');
+    UPDATE leads SET name='Example Ltd',revision=4 WHERE project_id=1 AND id=1;
+  `);
+  assert.equal(read().name, 'Example Ltd');
+  assert.equal(read().website_host, 'example.org');
+});
+
+test('chat recommends a first email or brand only for current, qualified, unmailed companies', (t) => {
+  const { db, read } = fixture(t);
+  check(db, [rule], [website]);
+  db.exec(`
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,1,'ASSIGNED','QUALIFIED','Viewer','${at}');
+    UPDATE leads SET status='QUALIFIED' WHERE project_id=1 AND id=1;
+  `);
+  for (const brand of [null, 1]) {
+    db.prepare('UPDATE leads SET brand_id=? WHERE project_id=1 AND id=1').run(brand);
+    assert.equal(read().next_step, brand ? 'Send first email' : 'Choose the brand');
+    db.exec('UPDATE leads SET revision=2 WHERE project_id=1 AND id=1');
+    assert.match(read().next_step, /check.*again/i);
+    db.exec("UPDATE leads SET revision=1,status='NOT_A_TARGET' WHERE project_id=1 AND id=1");
+    assert.doesNotMatch(read().next_step, /first email|brand/i);
+    db.exec("UPDATE leads SET status='QUALIFIED' WHERE project_id=1 AND id=1");
+  }
+  db.exec(`INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at)
+    VALUES('earlier',1,1,'to@example.com','SENT',1)`);
+  assert.doesNotMatch(read().next_step, /first email|brand/i);
+  db.exec('UPDATE leads SET brand_id=NULL WHERE project_id=1 AND id=1');
+  assert.doesNotMatch(read().next_step, /first email|brand/i);
+});
+
 test('person detection includes sparse records and stored contact names even with a website', (t) => {
   const { db, project, lead } = fixture(t);
   assert.equal(isPersonRecord(db, lead()), false);

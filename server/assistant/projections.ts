@@ -6,8 +6,10 @@ import type { Lead, Project, User } from '../../shared/types';
 import type { DB } from '../database';
 import { scrubContactDetails } from '../dna-sources';
 import { looksLikePerson } from '../enrich';
+import { researchSummaryTitle } from '../lead-research';
 import { currentStage } from '../stages';
 import { decisionSchema, HttpError } from '../validation';
+import { firstEmailReadySql } from './queues';
 
 export interface SafeCompany {
   id: number;
@@ -66,15 +68,24 @@ function nameKey(value: string) {
 }
 
 function contactNames(db: DB, lead: Lead) {
+  // Research can fill the employer website and defeat looksLikePerson on later reads.
+  // The first rename after a person pass records the name that pass saw.
   return [
     lead.contact_name,
     ...(db
       .prepare(
-        'SELECT name FROM lead_contacts WHERE project_id=? AND lead_id=? ' +
-          "UNION SELECT value FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field='contact_name'",
+        `SELECT name FROM lead_contacts WHERE project_id=@project AND lead_id=@lead
+         UNION SELECT value FROM lead_research_citations
+           WHERE project_id=@project AND lead_id=@lead AND field='contact_name'
+         UNION SELECT COALESCE((
+           SELECT previous_value FROM lead_field_history
+           WHERE project_id=@project AND lead_id=@lead AND field='name' AND changed_at>r.created_at
+           ORDER BY id LIMIT 1
+         ), @name) FROM lead_research_runs r
+           WHERE r.project_id=@project AND r.lead_id=@lead AND json_extract(r.summary_json,'$.person_record')=1`,
       )
       .pluck()
-      .all(lead.project_id, lead.id, lead.project_id, lead.id) as string[]),
+      .all({ project: lead.project_id, lead: lead.id, name: lead.name }) as string[]),
   ];
 }
 
@@ -176,6 +187,7 @@ const storedSources = z
     z.object({
       id: z.string(),
       kind: z.string(),
+      title: z.string().optional(),
       content: z.string(),
       url: z.string().default(''),
     }),
@@ -194,13 +206,21 @@ function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
   const result = storedCheck.safeParse(JSON.parse(row.result_json)).data;
   if (!result) return null;
   const sources = storedSources.parse(JSON.parse(row.evidence_json));
+  // Both old and new research summaries use kind 'website' but combine several pages.
+  function capturedPage(id: string) {
+    const matches = sources.filter((source) => source.id === id);
+    const source = matches[0];
+    return matches.length === 1 && source.kind === 'website' && source.title !== researchSummaryTitle
+      ? source
+      : null;
+  }
   /** The first cited page, when every source the rule cites is website evidence. */
   function citedPage(rule: z.infer<typeof storedRule>) {
     let page: string | null = null;
     for (const id of rule.source_ids) {
-      const matches = sources.filter((source) => source.id === id);
-      if (matches.length !== 1 || matches[0].kind !== 'website') return null;
-      page ??= publicPage(matches[0].url, clean)?.page ?? null;
+      const source = capturedPage(id);
+      if (!source) return null;
+      page ??= publicPage(source.url, clean)?.page ?? null;
     }
     return page;
   }
@@ -210,9 +230,8 @@ function readCheck(db: DB, lead: Lead, clean: Clean): SafeCompany['check'] {
     const masked = clean(quote);
     let page: string | null = null;
     for (const id of rule.source_ids) {
-      const matches = sources.filter((source) => source.id === id);
-      if (matches.length !== 1 || matches[0].kind !== 'website') return null;
-      const source = matches[0];
+      const source = capturedPage(id);
+      if (!source) return null;
       const content = source.content.replace(/\s+/g, ' ');
       // A substring can stop halfway through a contact detail. Check it again
       // with the surrounding text present when masking.
@@ -262,12 +281,17 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
     ? (db.prepare('SELECT name FROM brands WHERE id=?').pluck().get(lead.brand_id) as string)
     : null;
   const check = readCheck(db, lead, clean);
+  const ready = stage === 'QUALIFIED' && check?.current && db
+    .prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
+      AND ${firstEmailReadySql(project)}`)
+    .get(project.id, lead.id, project.id);
   const guide = flowGuide(
     {
       stage,
       assigned_to: lead.assigned_to,
       brand_id: lead.brand_id,
       has_check: Boolean(check?.current),
+      first_email_ready: Boolean(ready),
       sales,
     },
     user,

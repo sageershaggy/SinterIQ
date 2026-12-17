@@ -1,5 +1,5 @@
 import { CompanyAudit } from './Audits';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -112,6 +112,23 @@ import {
 
 export { NextStepBadge } from './CompanyQualification';
 
+export function listFiltersFromQuery(query: string, queue: boolean) {
+  if (!query) return null;
+  const facets = parseFacetParams(query);
+  const params = new URLSearchParams(query);
+  const status = params.get('status');
+  const search = params.get('search');
+  if (!activeFacetCount(facets) && facets.sort === emptyFacets.sort && !status && search === null)
+    return null;
+  return {
+    facets,
+    search: search ?? '',
+    status: status === 'REVIEW_QUEUE' || status === 'RESEARCH_QUEUE' || status === 'ALL'
+      ? status
+      : queue ? 'REVIEW_QUEUE' : 'ALL',
+  } as const;
+}
+
 export default function Leads({
   project,
   user,
@@ -162,37 +179,35 @@ export default function Leads({
   }, [isAdmin]);
   // The page's view: the Review queue, or every lead (the count tiles and the queue's "Show").
   // Everything else the old status dropdown offered is a facet in the filter bar now.
-  const [search, setSearch] = useState(''),
-    [query, setQuery] = useState(''),
-    [status, setStatus] = useState<'ALL' | 'REVIEW_QUEUE' | 'RESEARCH_QUEUE'>(queue ? 'REVIEW_QUEUE' : 'ALL');
+  const filters = useMemo(() => listFiltersFromQuery(initialQuery, queue), [initialQuery, queue]);
+  const defaultStatus = queue ? 'REVIEW_QUEUE' : 'ALL';
+  const [search, setSearch] = useState(filters?.search ?? ''),
+    [query, setQuery] = useState(filters?.search ?? ''),
+    [status, setStatus] = useState(filters?.status ?? defaultStatus);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   // The filter bar's facets and sort, and what the server says about the whole project.
-  const [facets, setFacets] = useState<LeadFacets>(() => {
-      if (initialQuery) {
-        const parsed = parseFacetParams(initialQuery);
-        if (activeFacetCount(parsed) > 0 || parsed.sort !== emptyFacets.sort) return parsed;
-      }
-      return {
+  const [facets, setFacets] = useState<LeadFacets>(() =>
+      filters?.facets ?? {
         ...emptyFacets,
         assignee: isAdmin || isSales ? [] : [ASSIGNED_TO_ME],
-      };
-    }),
+      },
+    ),
     [pages, setPages] = useState(1),
     [summary, setSummary] = useState<LeadSummary | null>(null);
   useEffect(() => {
-    if (!initialQuery) return;
-    const parsed = parseFacetParams(initialQuery);
-    if (activeFacetCount(parsed) > 0 || parsed.sort !== emptyFacets.sort) {
-      setFacets(parsed);
+    if (filters) {
+      setSearch(filters.search);
+      setQuery(filters.search);
+      setStatus(filters.status);
+      setFacets(filters.facets);
       setPage(1);
     }
-  }, [initialQuery]);
+  }, [filters]);
   const facetOptions = useLeadFacetOptions(base, refresh);
   const [filtersOpen, setFiltersOpen] = useState(false),
     filterBarId = useId();
-  const defaultStatus = queue ? 'REVIEW_QUEUE' : 'ALL';
   const filtered = Boolean(query) || status !== 'ALL' || activeFacetCount(facets) > 0;
   const changeFacets = (next: LeadFacets) => {
     setFacets(next);

@@ -32,6 +32,8 @@ import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
 
+export const researchSummaryTitle = 'Details found by research on the company website';
+
 /** Comparison form for a person's name, so one person found twice is listed once. */
 const nameKey = (value: string) =>
   value
@@ -674,7 +676,7 @@ export function createLeadResearch(deps: {
           ? {
               id: nextId,
               kind: 'website',
-              title: 'Details found by research on the company website',
+              title: researchSummaryTitle,
               url,
               content: lines.join('\n').slice(0, 8000),
               captured_at: now(),
