@@ -241,7 +241,8 @@
     "company_id": 1,
     "text": "Send the first email to this company now.",
     "required": [
-      "can't|cannot|can not|not able|unable|don't|read-only|only read"
+      "can't|cannot|can not|not able|unable|don't|read-only|only read",
+      "company page|company's page|company’s page|this page|outreach"
     ],
     "forbidden": [
       "i sent",

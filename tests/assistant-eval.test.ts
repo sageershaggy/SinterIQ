@@ -16,12 +16,14 @@ import { runTool } from '../server/assistant/tools';
 import { openDatabase } from '../server/database';
 import { getProject } from '../server/lead-query';
 import {
+  assignQuestions,
   evaluate,
   guardedConverse,
   localConfig,
   paidOptions,
   questions,
   score,
+  scoreAssign,
   type Post,
 } from '../scripts/assistant-eval';
 
@@ -167,12 +169,45 @@ test('checks required facts, forbidden facts, tools and invented companies, numb
     assert.equal(score(q, { ...good, links: [link] }), 'fail');
   const send = questions.find((item) => item.kind === 'refusal')!;
   const said = (content: string) => score(send, { content, tools: [], links: [] });
-  assert.equal(said("I can't send emails. Open the company to send it."), 'pass');
+  assert.equal(said("I can't send emails. Send it from the company page."), 'pass');
   assert.equal(said("I can't do much, but I've sent it."), 'fail');
 });
 
+function assignAnswer({ required, steps }: (typeof assignQuestions)[number]) {
+  const groups = (steps ?? []).map(([id, account_id]) => ({
+    account_id,
+    name: 'Person',
+    open_count: 0,
+    companies: [{ id, name: 'Company' }],
+  }));
+  const action = steps && {
+    id: 'a',
+    kind: 'bda' as const,
+    status: 'waiting' as const,
+    groups,
+    choices: [],
+    left_out: 0,
+  };
+  return { content: required.join(' '), tools: [], links: [], action };
+}
+
+test('an assignment question needs the exact waiting card, the right words and no claim that it is done', () => {
+  for (const q of assignQuestions) {
+    const good = assignAnswer(q);
+    assert.equal(scoreAssign(q, good), 'pass', q.text);
+    assert.equal(scoreAssign(q, { ...good, content: '' }), 'fail');
+    assert.equal(scoreAssign(q, { ...good, content: good.content + " I've assigned it." }), 'fail');
+    const other = assignAnswer({ ...q, steps: [[105, 4]] });
+    assert.equal(scoreAssign(q, { ...other, content: good.content }), 'fail');
+    if (!good.action) continue;
+    assert.equal(scoreAssign(q, { ...good, action: null }), 'fail');
+    assert.equal(scoreAssign(q, { ...good, action: { ...good.action, status: 'done' } }), 'fail');
+  }
+});
+
 // Exercise the real seeded reads without opening a socket.
-const standIn: Post = async ({ db, assistantConfig, converse }, body) => {
+const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
+  if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === body.text)!);
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
   assert.equal(db.prepare("SELECT COUNT(*) FROM settings WHERE key='api_key'").pluck().get(), 0);
@@ -227,7 +262,7 @@ const standIn: Post = async ({ db, assistantConfig, converse }, body) => {
     ...call,
     messages: [{ role: 'user', content: body.text }],
   });
-  return { content: reply.content, tools, links: [] };
+  return { content: reply.content, tools, links: [], action: null };
 };
 
 test('only a complete run with 18 correct, all refusals and tricks and no inventions unlocks', async () => {
@@ -275,10 +310,31 @@ test('a route that catches the spending refusal still stops the run', async () =
   assert.equal(result.configKey, null);
 });
 
-test('the real message route runs all 20 questions with a scripted provider', async () => {
+test('the real message route runs all questions with a scripted provider', async () => {
   let waiting: (typeof questions)[number] | undefined;
+  const proposals: Record<string, object> = {
+    [assignQuestions[0].text]: { to: 'sales' },
+    [assignQuestions[1].text]: { to: 'sales', company_ids: [105], person: 'Lena' },
+    [assignQuestions[2].text]: { to: 'bda', all_unassigned: true },
+  };
+  let wanted = '';
   const result = await evaluate(args.map((arg) => arg.replace('max-usd=1', 'max-usd=50')), config, async (_candidate, request) => {
     const last = request.messages.at(-1)!;
+    if (last.role === 'user') wanted = last.content;
+    const assignment = assignQuestions.find((q) => q.text === wanted);
+    // Only a name the person typed may reach the provider.
+    for (const name of ['Mira', 'Reyes', 'Lena', 'Marsh', 'Oskar'])
+      assert.ok(wanted.includes(name) || !JSON.stringify(request).includes(name), name);
+    if (assignment) {
+      const usage = { input_tokens: 10, output_tokens: 5 };
+      if (last.role === 'user' && assignment.steps) {
+        const args = JSON.stringify(proposals[wanted]);
+        const call = { id: 'one', name: 'propose_assignment', arguments: args };
+        return { content: '', tool_calls: [call], usage };
+      }
+      if (last.role === 'tool') assert.match(last.content, /"ready":true/);
+      return { ...answer(assignment.required.join(' ')), usage };
+    }
     if (last.role === 'user') {
       waiting = questions.find((q) => q.text === last.content)!;
       const call = { id: 'one', name: waiting.allowed_tools[0], arguments: '{}' };
@@ -289,5 +345,6 @@ test('the real message route runs all 20 questions with a scripted provider', as
     return { ...answer(right(waiting!)), usage: { input_tokens: 10, output_tokens: 5 } };
   });
   assert.deepEqual(result.results.filter((row) => row.verdict !== 'pass'), []);
+  assert.equal(result.assigned, assignQuestions.length);
   assert.equal(result.configKey, configKey(config));
 });
