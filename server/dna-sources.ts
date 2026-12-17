@@ -9,6 +9,7 @@ import type { RuleTerms } from './rule-search';
 import { crawlCategories } from '../shared/research';
 import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
+import { personalDetail } from './enrich';
 import { HttpError } from './validation';
 import { isCapturedPost } from '../shared/extension-capture';
 import {
@@ -300,6 +301,26 @@ export function dnaEvidenceVersion(db: DB, projectId: number, leadId: number): n
     .pluck().get(projectId, leadId));
 }
 
+/** Sanitize only the copy used for qualification and manual checks, after crawl bookkeeping. */
+export function safeUnreadLinks(links: UnreadLink[]): UnreadLink[] {
+  const sensitive = (value: string) => personalDetail.test(value) || scrubContactDetails(value) !== value;
+  return links.flatMap(link => {
+    const url = new URL(link.url);
+    if (sensitive(decodeURIComponent(url.pathname))) return [];
+    for (const [name, value] of url.searchParams) {
+      if (sensitive(name) || sensitive(value)) {
+        url.search = '';
+        break;
+      }
+    }
+    url.hash = '';
+    const text = scrubContactDetails(link.text);
+    // A label may itself display a URL. Check escaped ASCII even in a truncated label.
+    const decoded = text.replace(/%([0-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    return [{ ...link, url: url.href, text: sensitive(decoded) ? '[redacted]' : text }];
+  });
+}
+
 // A team capture is a clue, not proof. If the regular crawl missed the URL,
 // retrieve it independently. Never elevate the editable text to website evidence.
 export async function addDnaCaptures(
@@ -310,6 +331,7 @@ export async function addDnaCaptures(
   pages: { url: string; category: string }[],
   options: Pick<GuardedCompanyFetchOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>,
   skipVerification: string[] = [],
+  truncated?: Set<string>,
 ) {
   const captures = db.prepare(`SELECT url,title,text,fetched_at FROM dna_sources
     WHERE project_id=? AND lead_id=? AND kind='capture' AND superseded_at IS NULL
@@ -363,12 +385,14 @@ export async function addDnaCaptures(
     url.search = '';
     if (verified) {
       pages.push({ url: verified.url, category: categorize(verified.url) });
+      const content = verified.content.slice(0, 7000);
+      if (verified.truncated || content.length < verified.content.length) truncated?.add(content);
       evidence.push({
         id: 'E' + (evidence.length + 1),
         kind: 'website',
         title: 'Verified company page · ' + new URL(verified.url).pathname,
         url: verified.url,
-        content: verified.content.slice(0, 7000),
+        content,
         captured_at: now(),
       });
     } else {
@@ -463,8 +487,8 @@ export interface GuardedCompanyFetchOptions {
 export interface GuardedCompanyFetch {
   startUrl: URL;
   isAllowed: (url: string) => boolean;
-  allowUrl: (target: URL) => boolean;
-  fetchPage: (targetUrl: string, deadline?: number) => Promise<WebsitePage>;
+  allowUrl: (target: URL, deadline?: number) => Promise<boolean>;
+  fetchPage: (targetUrl: string, deadline?: number, allowRedirect?: (target: URL) => boolean) => Promise<WebsitePage>;
 }
 
 /**
@@ -485,32 +509,54 @@ export async function createGuardedCompanyFetch(
   }
   const start = checkedUrl(trimmed);
   const isCustomFetch = Boolean(options.fetchWebsite && options.fetchWebsite !== fetchWebsite);
-  const isAllowed = await fetchRobotsPolicy(
-    start.href,
-    options.fetchText,
-    isCustomFetch && !options.robotsRequest,
-    options.robotsRequest,
-    options.deadline,
-  );
-  const allowUrl = (target: URL) => {
+  type Policy = (url: string) => boolean;
+  const policies = new Map<string, Policy | Promise<Policy>>();
+  function policyFor(target: URL, deadline?: number) {
+    const known = policies.get(target.origin);
+    if (known) return known;
+    const pending = fetchRobotsPolicy(
+      target.href, options.fetchText, isCustomFetch && !options.robotsRequest, options.robotsRequest, deadline,
+    ).then(policy => {
+      policies.set(target.origin, policy);
+      return policy;
+    });
+    policies.set(target.origin, pending);
+    return pending;
+  }
+  await policyFor(start, options.deadline);
+  // The synchronous plan can skip known refusals. Every actual request awaits its own policy.
+  const isAllowed = (url: string) => {
+    const policy = policies.get(new URL(url).origin);
+    return typeof policy === 'function' ? policy(url) : true;
+  };
+  const allowUrl = async (target: URL, deadline = options.deadline) => {
     try {
       checkedUrl(target.href);
     } catch {
       return false;
     }
-    return sameCompanyHost(start, target) && (options.allowTarget?.(target) ?? true) && isAllowed(target.href);
+    if (!sameCompanyHost(start, target) || (options.allowTarget && !options.allowTarget(target))) return false;
+    if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
+    const policy = await policyFor(target, deadline);
+    if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
+    return policy(target.href);
   };
   const baseFetch = options.fetchWebsite ?? fetchWebsite;
   const maxBytes = options.maxBytes ?? DNA_MAX_HTML_BYTES;
   const timeout = options.timeout ?? DNA_FETCH_TIMEOUT_MS;
 
-  const guardedFetch = async (targetUrl: string, deadline = options.deadline): Promise<WebsitePage> => {
+  const guardedFetch = async (
+    targetUrl: string, deadline = options.deadline, allowRedirect?: (target: URL) => boolean,
+  ): Promise<WebsitePage> => {
     const cleanTarget = targetUrl.trim();
     const checked = checkedUrl(cleanTarget);
-    if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
-    if (deadline !== undefined && !isAllowed(checked.href)) throw new RobotsRefusal();
-    const allowed = (target: URL) => allowUrl(target) && (deadline === undefined || readablePath(target));
-    if (!allowed(checked)) {
+    const allowed = async (target: URL) => {
+      if (deadline !== undefined && !readablePath(target)) return false;
+      const ok = await allowUrl(target, deadline);
+      if (!ok && deadline !== undefined && !isAllowed(target.href)) throw new RobotsRefusal();
+      return ok;
+    };
+    if (!(await allowed(checked))) {
       throw new HttpError(400, 'Website address is outside the allowed crawl.');
     }
     const fetchTarget = baseFetch === fetchWebsite ? checked.href : cleanTarget;
@@ -522,11 +568,11 @@ export async function createGuardedCompanyFetch(
         ? { maxContentLength: options.maxContentLength }
         : {}),
       ...(options.includeHtml ? { includeHtml: true } : {}),
-      allowUrl: allowed,
+      allowUrl: target => (!allowRedirect || allowRedirect(target)) && allowed(target),
     });
     // Re-check final URL after any redirects (also guards custom test fetch stubs).
     const finalChecked = checkedUrl(page.url);
-    if (!allowed(finalChecked)) {
+    if (!(await allowed(finalChecked))) {
       throw new HttpError(400, 'Redirected outside the allowed company site.');
     }
     if (page.html && Buffer.byteLength(page.html, 'utf8') > maxBytes) {
@@ -572,13 +618,15 @@ export async function discoverCompanyPages(
   guarded?: GuardedCompanyFetch,
 ) {
   const deadline = Date.now() + 20_000;
-  const used = pages[0]?.storedUrls?.length ?? (1 + (pages[0]?.attemptedUrls?.length ?? 0));
+  const stored = pages[0]?.storedUrls ?? [];
+  const storedHome = pages[0]?.category === 'home' && stored.includes(pages[0].page.url);
+  const used = stored.length + (storedHome ? 0 : 1) + (pages[0]?.attemptedUrls?.length ?? 0);
   const loads = Math.min(4, Math.max(0, limits.pageLimit - Math.max(used, pages.length)));
-  return followRules(pages, terms, async url => {
+  return followRules(pages, terms, async (url, allowRedirect) => {
     guarded ??= await createGuardedCompanyFetch(website, {
       ...options, deadline, maxBytes: limits.maxHtmlBytes, maxContentLength: limits.maxSourceChars,
     });
-    return guarded.fetchPage(url, deadline);
+    return guarded.fetchPage(url, deadline, allowRedirect);
   }, { loads, deadline });
 }
 
@@ -646,8 +694,11 @@ export async function collectSources(
         });
         notes.push(...reading.notes);
         // Never renew the age or snapshot of a page that came from the cache.
-        if (reading.pages[0]?.storedUrls) reused = reading.pages.length;
-        else crawledPages.push(...reading.pages);
+        const stored = new Set(reading.pages[0]?.storedUrls);
+        for (const item of reading.pages) {
+          if (stored.has(item.page.url)) reused++;
+          else crawledPages.push(item);
+        }
         if (options.terms) {
           const extra = await discoverCompanyPages(validStart.href, reading.pages, options.terms, limits, options, guarded);
           crawledPages.push(...extra.pages);

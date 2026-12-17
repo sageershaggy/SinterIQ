@@ -52,10 +52,88 @@ test('fetchWebsite refuses an expired deadline before DNS', async () => {
 
 import * as crawl from '../server/crawl';
 import { ruleTerms } from '../server/rule-search';
+import { discoverCompanyPages } from '../server/dna-sources';
+
+const limits = { pageLimit: 20, maxHtmlBytes: 100000, maxSourceChars: 30000,
+  maxSources: 50, maxActiveQuestions: 10, tokenBudget: 50000 };
 
 function fixture(url: string, html: string) {
   return { url, content: url + ' ' + html, truncated: false, site_links: network.extractSiteLinks(html, url) };
 }
+
+test('discovery redirects cannot revisit read, stored, failed or refused pages', async () => {
+  const home = fixture(base, ['a', 'b', 'c', 'd'].map(path => anchor(path, 'Credit')).join(''));
+  const reached: string[] = [];
+  const destinations = [base, base + 'stored/', base + 'failed', base + 'refused'];
+  const calls: string[] = [];
+  await discoverCompanyPages(base, [{ page: home, category: 'home', storedUrls: [base + 'stored'],
+    failedUrls: [base + 'failed'], attemptedUrls: [base + 'refused'] }], ruleTerms(['credit']), limits, {
+    fetchWebsite: async (url, options) => {
+      const target = destinations[calls.length];
+      calls.push(url);
+      if (!await options!.allowUrl!(new URL(target))) throw new Error('blocked');
+      reached.push(target);
+      return fixture(target, 'proof');
+    },
+  });
+  assert.equal(calls.length, 4);
+  assert.deepEqual(reached, []);
+});
+
+test('a link that redirects to a page already read is covered, not listed as unread', async () => {
+  const home = fixture(base, anchor('a', 'Credit') + anchor('b', 'Credit'));
+  const result = await discoverCompanyPages(base, [{ page: home, category: 'home' }], ruleTerms(['credit']), limits, {
+    fetchWebsite: async (url, options) => {
+      const target = url.endsWith('a') ? base : base + 'private/area';
+      if (!url.endsWith('a') || !(await options!.allowUrl!(new URL(target)))) throw new Error('blocked');
+      return fixture(target, 'proof');
+    },
+  });
+  assert.deepEqual(result.unread.map(({ url, reason }) => [url, reason]), [[base + 'b', 'failed']]);
+});
+
+test('discovery checks each redirect hop before DNS and stops loops and later retries', async () => {
+  const home = fixture(base, anchor('a', 'Credit') + anchor('b', 'Credit') + anchor('c', 'Credit'));
+  const reached: string[] = [];
+  await discoverCompanyPages(base, [{ page: home, category: 'home' }], ruleTerms(['credit']), limits, {
+    fetchWebsite: async (url, options) => {
+      for (const hop of [url, base + 'middle', base + 'end', base + 'middle']) {
+        if (!(await options!.allowUrl!(new URL(hop)))) throw new Error('blocked');
+        reached.push(hop);
+      }
+      throw new Error('failed');
+    },
+  });
+  assert.deepEqual(reached, ['a', 'middle', 'end', 'b', 'c'].map(path => base + path));
+});
+
+test('discovery redirects check robots once per exact origin within the same deadline', async () => {
+  const home = fixture(base, ['a', 'b', 'c', 'd', 'e'].map(path => anchor(path, 'Credit')).join(''));
+  const reached: string[] = [];
+  const policies: string[] = [];
+  const deadlines: (number | undefined)[] = [];
+  const www = 'https://www.widget.co.uk/';
+  const http = 'http://www.widget.co.uk/';
+  const result = await discoverCompanyPages(base, [{ page: home, category: 'home' }],
+    ruleTerms(['credit']), limits, {
+      robotsRequest: async (url, options) => {
+        policies.push(url);
+        deadlines.push(options?.deadline);
+        return { status: 200, text: url.startsWith(www) ? 'User-agent: *\nDisallow: /private' : '' };
+      },
+      fetchWebsite: async (url, options) => {
+        deadlines.push(options?.deadline);
+        const target = (url.endsWith('c') ? http : www) + (url.endsWith('d') ? 'public' : 'private') + url.at(-1);
+        if (!await options!.allowUrl!(new URL(target))) throw new Error('blocked');
+        reached.push(target);
+        return fixture(target, 'proof');
+      },
+    });
+  assert.deepEqual(reached, [http + 'privatec', www + 'publicd']);
+  assert.deepEqual(policies, [base, www, http].map(origin => origin + 'robots.txt'));
+  assert.equal(result.pages.length, 2);
+  assert.ok(deadlines[0] && deadlines.every(value => value === deadlines[0]));
+});
 
 test('two hops use the German index and stop at four attempts including failures, skipping PDFs', async () => {
   const home = fixture(base, anchor('a', 'Credit') + anchor('b', 'Credit') +

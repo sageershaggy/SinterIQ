@@ -70,12 +70,12 @@ async function startFakeSite(initial: Record<string, FakeRoute | string>) {
 
   const rawHttpGet = async (
     rawUrl: string,
-    opts: { maxBytes?: number; timeout?: number; allowUrl?: (url: URL) => boolean } = {},
+    opts: { maxBytes?: number; timeout?: number; allowUrl?: (url: URL) => boolean | Promise<boolean> } = {},
     redirects = 0,
   ): Promise<{ url: string; status: number; contentType: string; text: string }> => {
     // Enforce real server/network.ts URL validation BEFORE any request.
     const parsed = checkedUrl(rawUrl);
-    if (opts.allowUrl && !opts.allowUrl(parsed)) throw new Error('Blocked by URL policy');
+    if (opts.allowUrl && !(await opts.allowUrl(parsed))) throw new Error('Blocked by URL policy');
     requests.push(parsed.href);
     const localUrl = `http://127.0.0.1:${basePort}${parsed.pathname}${parsed.search}`;
     const maxBytes = opts.maxBytes ?? 2 * 1024 * 1024;
@@ -2107,12 +2107,15 @@ async function discoveryWorkspace() {
     fetchWebsite: async (url, options) => {
       const path = new URL(url).pathname;
       calls.push(path);
+      if (docs[path] === 'unavailable') throw new Error('unavailable');
       if (options?.deadline) deadlines.push(options.deadline);
       if (path === '/out') {
-        if (!options?.allowUrl?.(new URL('https://other.example/'))) throw new Error('blocked');
+        if (!(await options?.allowUrl?.(new URL('https://other.example/')))) throw new Error('blocked');
         calls.push('off-site');
       }
       const html = '<p>Example Works ' + path + '</p>' + docs[path];
+      if (path === '/verification')
+        return { url, content: websiteText(html).slice(0, options?.maxContentLength), truncated: true };
       return { url, html, content: websiteText(html), truncated: false,
         links: siteLinks(html, url), site_links: extractSiteLinks(html, url) };
     },
@@ -2120,6 +2123,78 @@ async function discoveryWorkspace() {
   const project = await ws.createProject('Discover published terms', true);
   return { ...ws, project, inputs, calls, deadlines, docs };
 }
+
+test('unread links keep contact details out of the prompt list and saved gaps', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.docs['/'] = '<a href="/a.pdf?to=pat%40factory.example">Equipment +49 123 456789</a>' +
+    '<a href="/b.pdf?tel=%2B49%20123%20456789">Equipment pat@factory.example</a>' +
+    '<a href="/pat%40factory.example/c.pdf">Equipment</a>' +
+    '<a href="/49123456789/d.pdf">Equipment</a>' +
+    '<a href="/e.pdf?v=2">Equipment guide pat%40factory.example</a>';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  const links = ws.inputs[0].links_not_read;
+  assert.deepEqual(links.map(link => link.url), ['a.pdf', 'b.pdf', 'e.pdf?v=2'].map(path => lead.website + path));
+  assert.doesNotMatch(JSON.stringify([links, res.body.result.gaps]), /pat|456789/);
+  assert.ok(res.body.result.gaps.some((gap: string) => gap.includes('Equipment [redacted]')));
+});
+
+test('an expired home is refreshed without fetching or renewing a fresh subpage', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.docs['/'] = '<a href="/about">About</a>';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const check = () => ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  await check();
+  const recent = new Date(Date.now() - 2 * 86400000).toISOString();
+  ws.db.prepare("UPDATE dna_sources SET fetched_at=CASE WHEN page_kind='home' THEN ? ELSE ? END WHERE project_id=? AND lead_id=? AND kind='website'")
+    .run(new Date(Date.now() - 8 * 86400000).toISOString(), recent, ws.project.id, lead.id);
+  ws.docs['/'] += ' Updated home <a href="/p">Equipment</a>';
+  ws.calls.length = 0;
+  await check();
+  assert.deepEqual(ws.calls, ['/', '/p']);
+  assert.equal(ws.db.prepare("SELECT fetched_at FROM dna_sources WHERE project_id=? AND lead_id=? AND page_kind='about'")
+    .pluck().get(ws.project.id, lead.id), recent);
+  const pages = ws.inputs.at(-1)!.evidence.filter(e => e.kind === 'website');
+  assert.match(pages[0].content, /Updated home/);
+  assert.ok(pages.some(e => e.url === lead.website + 'about'));
+});
+
+test('website health never uses a fresh subpage when home is missing and unavailable', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.db.prepare('UPDATE projects SET weak_site_opportunity=1 WHERE id=?').run(ws.project.id);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  ws.db.prepare("INSERT INTO dna_sources(project_id,lead_id,kind,url,title,page_kind,text,content_hash,fetched_at) VALUES (?,?,'website',?,'About','about','Fresh text',?,?)")
+    .run(ws.project.id, lead.id, lead.website + 'about', hash('Fresh text'), now());
+  ws.docs['/'] = 'unavailable';
+  await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  const evidence = ws.inputs[0].evidence;
+  const health = evidence.find(e => e.kind === 'site_health');
+  assert.equal(health?.url, lead.website);
+  assert.match(health!.content, /could not be read/);
+  assert.ok(evidence.some(e => e.content === 'Fresh text'));
+  assert.deepEqual(ws.calls, ['/']);
+});
+
+test('shortened verified captures retain the omission mark within the evidence limit', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.docs['/verification'] = 'Industrial equipment. '.repeat(500);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const route = '/api/projects/' + ws.project.id + '/leads/' + lead.id;
+  const url = lead.website + 'verification';
+  await ws.admin.post(route + '/dna/capture').set(ws.adminHeaders)
+    .send({ url, title: 'Equipment', text: 'Team supplied equipment information.' }).expect(201);
+  await ws.admin.post(route + '/check').set(ws.adminHeaders).send({}).expect(200);
+  const capture = ws.inputs[0].evidence.find(e => e.kind === 'website' && e.url === url)!;
+  assert.ok(capture.content.length <= 7000);
+  assert.ok(capture.content.endsWith('\n[… text left out …]\n'));
+});
 
 test('Check stores the proof behind Resources, sharing one deadline and reusing fresh pages', async t => {
   const ws = await discoveryWorkspace();

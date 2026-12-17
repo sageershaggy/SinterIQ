@@ -233,3 +233,16 @@ test('a slow DNS lookup stops at the absolute deadline', async (t) => {
     status: 504,
   });
 });
+
+test('DNS timeouts and deadlines before sending are free, later timeouts stay charged', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const lookup = t.mock.method(dns, 'lookup', () => new Promise<never>(() => {}));
+  const pending = createConverse()(config, { ...request(), deadline: 1035 });
+  t.mock.timers.tick(35);
+  await assert.rejects(pending, { kind: 'timeout', charged: false });
+  const delayed = createConverse((url, options) => publicRequest(url, { ...options, deadline: Date.now() }));
+  await assert.rejects(delayed(config, request()), { kind: 'timeout', charged: false });
+  assert.equal(lookup.mock.callCount(), 1);
+  const connected = createConverse(async () => { throw new HttpError(504, 'Timed out'); });
+  await assert.rejects(connected(config, request()), { kind: 'timeout', charged: true });
+});

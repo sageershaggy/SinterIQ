@@ -1769,10 +1769,7 @@ test('21. pre-DNS redirect guard (allowUrl) blocks cross-host, profile-site, rob
 
   const h = createHarness(t, {
     robotsRequest: async (url) => {
-      assert.ok(
-        url === 'https://hopco1.example.com/robots.txt' ||
-          url === 'https://hopco2.example.com/robots.txt',
-      );
+      assert.match(url, /^https:\/\/(www\.)?hopco[12]\.example\.com\/robots\.txt$/);
       return { status: 200, text: 'User-agent: *\nDisallow: /private/\n' };
     },
     fetchPage: async (url, options) => {
@@ -1821,7 +1818,7 @@ test('21. pre-DNS redirect guard (allowUrl) blocks cross-host, profile-site, rob
 
       let finalUrl = url;
       for (const hop of chain) {
-        if (!allowUrl(new URL(hop))) {
+        if (!(await allowUrl(new URL(hop)))) {
           blockedHops.push(hop);
           throw new Error('Blocked redirect hop before DNS: ' + hop);
         }
@@ -3226,14 +3223,14 @@ test('29. createApp integration: fetch guards (robotsRequest + pre-DNS allowUrl)
       }
       if (url === 'https://guardco.example.com/hop-offsite') {
         const next = new URL('https://attacker.example.net/steal');
-        if (!allowUrl(next)) {
+        if (!(await allowUrl(next))) {
           blockedHops.push(next.href);
           throw new Error('Blocked cross-host redirect');
         }
       }
       if (url === 'https://guardco.example.com/hop-profile') {
         const next = new URL('https://www.linkedin.com/company/guardco');
-        if (!allowUrl(next)) {
+        if (!(await allowUrl(next))) {
           blockedHops.push(next.href);
           throw new Error('Blocked profile redirect');
         }
