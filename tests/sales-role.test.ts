@@ -887,6 +887,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       [`/leads/${lead1.id}/sales`, 200],
       ['/assignees', 200],
       ['/today', 200],
+      ['/assistant/brief', 200],
     ];
 
     for (const [suffix, expected] of simpleReads) {
@@ -1067,6 +1068,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /changes',
       'GET /leads/:leadId/dna/changes',
       'GET /today',
+      'GET /assistant/brief',
       'GET /scorecard',
       'GET /revenue/deals',
     ]);
