@@ -631,3 +631,146 @@ test('10. production-mode app with sandbox origin keeps strict CSP intact on /ap
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('11. assistant guides are served on sandbox to signed-in users, 404 elsewhere, and other directories stay refused', async () => {
+  const f = await createGuideFixture({ origin: SANDBOX_ORIGIN });
+  try {
+    for (const p of [
+      '/api/guides/assistant',
+      '/api/guides/assistant/user-guide',
+      '/api/guides/assistant/user-guide.md',
+      '/api/guides/assistant/test-guide',
+      '/api/guides/assistant/test-guide.md',
+    ]) {
+      const anon = await f.anonGet(p);
+      assert.equal(anon.status, 401, `${p} expected 401 for anonymous caller`);
+    }
+
+    for (const [label, user] of [
+      ['Manager', f.admin],
+      ['BDA', f.bda],
+      ['Sales', f.sales],
+    ] as const) {
+      const index = await user.get('/api/guides');
+      assert.equal(index.status, 200, `${label} index failed: ${index.text}`);
+      assert.ok(index.text.includes('id="assistant"'), `${label} index missing assistant card`);
+      assert.ok(index.text.includes('>Assistant<'), `${label} index missing Assistant badge`);
+      assert.ok(!index.text.includes('Phase nt'), `${label} index must not slice assistant as Phase`);
+      assert.ok(index.text.includes('/api/guides/assistant/user-guide'), `${label} missing assistant user guide`);
+      assert.ok(index.text.includes('/api/guides/assistant/test-guide'), `${label} missing assistant test guide`);
+
+      const redir = await user.get('/api/guides/assistant');
+      assert.equal(redir.status, 302, `${label} /api/guides/assistant should redirect`);
+      assert.equal(redir.headers.location, '/api/guides#assistant');
+
+      const userGuide = await user.get('/api/guides/assistant/user-guide');
+      assert.equal(userGuide.status, 200, `${label} assistant user-guide failed`);
+      assert.match(userGuide.headers['content-type'] || '', /text\/html/i);
+      assert.ok(userGuide.text.includes('<span>Assistant</span>'), `${label} breadcrumb should say Assistant`);
+      assert.ok(!/<script/i.test(userGuide.text));
+
+      const testGuide = await user.get('/api/guides/assistant/test-guide');
+      assert.equal(testGuide.status, 200, `${label} assistant test-guide failed`);
+      assert.match(testGuide.headers['content-type'] || '', /text\/html/i);
+      assert.ok(!/<script/i.test(testGuide.text));
+
+      const userMd = await user.get('/api/guides/assistant/user-guide.md');
+      assert.equal(userMd.status, 200);
+      assert.match(
+        userMd.headers['content-disposition'] || '',
+        /attachment;\s*filename="assistant-user-guide\.md"/i,
+      );
+
+      const testMd = await user.get('/api/guides/assistant/test-guide.md');
+      assert.equal(testMd.status, 200);
+      assert.match(
+        testMd.headers['content-disposition'] || '',
+        /attachment;\s*filename="assistant-test-guide\.md"/i,
+      );
+    }
+
+    // Other directory names remain refused even if files exist on disk.
+    const extraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-guides-extra-'));
+    try {
+      fs.mkdirSync(path.join(extraDir, 'assistant'), { recursive: true });
+      fs.mkdirSync(path.join(extraDir, 'assistant-2'), { recursive: true });
+      fs.mkdirSync(path.join(extraDir, 'other'), { recursive: true });
+      fs.writeFileSync(path.join(extraDir, 'assistant', 'user-guide.md'), '# Assistant guide\n', 'utf8');
+      fs.writeFileSync(path.join(extraDir, 'assistant-2', 'user-guide.md'), '# Blocked 2\n', 'utf8');
+      fs.writeFileSync(path.join(extraDir, 'other', 'user-guide.md'), '# Blocked other\n', 'utf8');
+      const fExtra = await createGuideFixture({ origin: SANDBOX_ORIGIN, guidesDir: extraDir });
+      try {
+        const idx = await fExtra.admin.get('/api/guides');
+        assert.equal(idx.status, 200);
+        assert.ok(idx.text.includes('/api/guides/assistant/user-guide'));
+        assert.ok(!idx.text.includes('assistant-2'));
+        assert.ok(!idx.text.includes('Blocked other'));
+        for (const bad of [
+          '/api/guides/assistant-2/user-guide',
+          '/api/guides/assistant-2/user-guide.md',
+          '/api/guides/other/user-guide',
+          '/api/guides/other/user-guide.md',
+        ]) {
+          const res = await fExtra.admin.get(bad);
+          assert.equal(res.status, 404, `${bad} expected 404, got ${res.status}`);
+        }
+      } finally {
+        fExtra.dispose();
+      }
+    } finally {
+      fs.rmSync(extraDir, { recursive: true, force: true });
+    }
+  } finally {
+    f.dispose();
+  }
+
+  for (const origin of [PROD_ORIGIN, undefined]) {
+    const fNon = await createGuideFixture({ origin });
+    try {
+      for (const user of [fNon.admin, fNon.bda, fNon.sales]) {
+        for (const p of [
+          '/api/guides/assistant/user-guide',
+          '/api/guides/assistant/user-guide.md',
+          '/api/guides/assistant/test-guide',
+          '/api/guides/assistant/test-guide.md',
+        ]) {
+          const res = await user.get(p).set('X-Forwarded-Host', SANDBOX_HOST);
+          assert.equal(res.status, 404, `origin=${String(origin)} ${p} expected 404`);
+        }
+      }
+    } finally {
+      fNon.dispose();
+    }
+  }
+});
+
+test('12. assistant guides are present in the Docker copy rules and allowed by .dockerignore', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8');
+  const dockerignore = fs.readFileSync(path.join(repoRoot, '.dockerignore'), 'utf8');
+
+  const sandboxBlock = dockerfile.match(
+    /if \[ "\$INNOVISTA_ORIGIN" = "https:\/\/imt\.sb\.zengineeringapp\.com" \]; then[\s\S]*?done; fi/,
+  );
+  assert.ok(sandboxBlock, 'Dockerfile must have a sandbox-only guides copy block');
+  assert.ok(
+    sandboxBlock[0].includes('assistant/user-guide.md'),
+    'Dockerfile sandbox copy rules must include assistant/user-guide.md',
+  );
+  assert.ok(
+    sandboxBlock[0].includes('assistant/test-guide.md'),
+    'Dockerfile sandbox copy rules must include assistant/test-guide.md',
+  );
+  assert.ok(
+    dockerignore.includes('!docs/guides\n') || dockerignore.includes('!docs/guides\r\n'),
+    '.dockerignore must allow docs/guides',
+  );
+  assert.ok(
+    dockerignore.includes('!docs/guides/**'),
+    '.dockerignore must allow docs/guides/**',
+  );
+  assert.ok(
+    !dockerignore.includes('docs/guides/assistant'),
+    '.dockerignore must not exclude docs/guides/assistant',
+  );
+});

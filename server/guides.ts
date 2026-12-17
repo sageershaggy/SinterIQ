@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
  * Strictly gated on the exact server-configured sandbox origin (never request headers) and
  * mounted after installAuth so all three signed-in roles (Manager, BDA, Sales) may read guides
  * on the sandbox while anonymous callers receive 401 and non-sandbox deployments receive 404.
- * Only the reviewed allowlist under docs/guides/phase-[1-6] is ever discovered or served.
+ * Only the reviewed allowlist under docs/guides/phase-[1-6] and docs/guides/assistant is ever discovered or served.
  */
 
 export const SANDBOX_GUIDES_ORIGIN = 'https://imt.sb.zengineeringapp.com';
@@ -22,10 +22,11 @@ const ALLOWED_PHASES = [
   'phase-4',
   'phase-5',
   'phase-6',
+  'assistant',
 ] as const;
 type AllowedPhase = (typeof ALLOWED_PHASES)[number];
 
-const PHASE_RE = /^phase-[1-6]$/;
+const PHASE_RE = /^(?:phase-[1-6]|assistant)$/;
 const SIMPLE_PNG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png$/;
 const LOCAL_IMAGE_TARGET_RE = /^(?:\.\/)?img\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png)$/;
 const ANCHOR_RE = /^#[a-zA-Z0-9_-]{1,80}$/;
@@ -53,6 +54,7 @@ function routeParam(value: string | string[] | undefined): string {
 }
 
 function phaseLabel(phase: string): string {
+  if (phase === 'assistant') return 'Assistant';
   const num = phase.slice('phase-'.length);
   return `Phase ${num}`;
 }

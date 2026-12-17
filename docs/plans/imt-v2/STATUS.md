@@ -1,9 +1,13 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 14 Dec 2026.
+Updated after every merge. Last update: 17 Dec 2026.
 
 > **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
+
+## Assistant Release 1 (17 Dec 2026)
+
+- **Start my day (no AI):** Tasks 1.1 to 1.7 complete on the assistant worktree. Added the team guide and 34-check test guide under `docs/guides/assistant/`, allowed the `assistant` guide folder in `server/guides.ts` and `Dockerfile`, and recorded the brief invariant in `AGENTS.md`. Local verification and walkthrough pending; nothing pushed or deployed.
 
 ## Latest handoff (14 Dec 2026)
 

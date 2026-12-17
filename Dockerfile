@@ -45,9 +45,12 @@ ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
 # Keep guides outside the public bundle. Only the sandbox runtime receives them.
 RUN mkdir /app/sandbox-guides && if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
     test -s docs/guides/phase-1/test-guide.md && test -s docs/guides/phase-2/user-guide.md && \
+    test -s docs/guides/assistant/user-guide.md && test -s docs/guides/assistant/test-guide.md && \
     cd docs/guides && \
     for file in phase-[1-6]/user-guide.md phase-[1-6]/test-guide.md \
-                phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png; do \
+                phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png \
+                assistant/user-guide.md assistant/test-guide.md \
+                assistant/test-companies.csv assistant/img/*.png; do \
       [ -f "$file" ] || continue; \
       cp --parents "$file" /app/sandbox-guides/ || exit 1; \
     done; fi
