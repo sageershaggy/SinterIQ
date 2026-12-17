@@ -108,6 +108,7 @@ export function proposeAssign(
   const { ids, total } = all_unassigned
     ? queue(db, project.id, kind, clock)
     : { ids: company_ids ?? [], total: company_ids?.length ?? 0 };
+  if (all_unassigned && !total) return { error: 'No company is waiting to be assigned.' };
   if (!validSelection(ids)) return { error: selectionError };
 
   let people = eligiblePeople(db, project.id, kind);

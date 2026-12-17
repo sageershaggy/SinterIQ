@@ -221,7 +221,9 @@ test('invalid selections and absent or ambiguous people give nameless errors and
     assert.ok('error' in result);
     assert.doesNotMatch(result.error, /Amy|Outside|Nobody|Sam|Company 1/);
   }
-  assert.ok('error' in f.propose({ kind: 'sales', all_unassigned: true }));
+  assert.deepEqual(f.propose({ kind: 'sales', all_unassigned: true }), {
+    error: 'No company is waiting to be assigned.',
+  });
   f.db.exec('DELETE FROM project_members WHERE project_id=1');
   assert.ok('error' in f.propose(single));
 });
