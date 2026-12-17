@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
 import { stageOpen } from './gate';
 import { currentStage } from './stages';
-import { researchMissing, researchableFields, type ResearchTraining } from './enrich';
-import type { AiConfig, Generate, ResearchContext } from './ai';
+import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
+import { researchSummaryTitle, type AiConfig, type Generate, type ResearchContext } from './ai';
 import type { WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
@@ -32,7 +32,7 @@ import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
 
-export const researchSummaryTitle = 'Details found by research on the company website';
+export { researchSummaryTitle };
 
 /** Comparison form for a person's name, so one person found twice is listed once. */
 const nameKey = (value: string) =>
@@ -640,26 +640,27 @@ export function createLeadResearch(deps: {
       if (!value) continue;
       const fromResearch = cited.some((item) => item.field === field);
       origin[field] = fromResearch ? 'research' : 'record';
-      if (!fromResearch && !field.startsWith('contact_')) recordOnly[field] = value;
+      if (!fromResearch && !field.startsWith('contact_'))
+        recordOnly[field] = field === 'website' ? safeWebsiteUrl(value) : value;
     }
     // Opportunity first: the evaluation looks for what the project could do for the company
     // before it weighs an exclusion, and these are the company's own words about it.
     const lines = [
       ...opportunities.map(
-        (item) => 'Opportunity (' + item.rule + '): “' + item.quote + '” (' + item.source_url + ')',
+        (item) => 'Opportunity (' + item.rule + '): “' + item.quote + '” (' + safeWebsiteUrl(item.source_url) + ')',
       ),
       ...cited.map(
         (item) =>
           item.field +
           ': ' +
-          item.value +
+          (item.field === 'website' ? safeWebsiteUrl(item.value) : item.value) +
           (item.evidence ? ' — “' + item.evidence + '”' : ' — verified as the company’s own site') +
           ' (' +
-          item.source_url +
+          safeWebsiteUrl(item.source_url) +
           ')',
       ),
       ...facts.map(
-        (fact) => 'On "' + fact.rule + '": “' + fact.quote + '” (' + fact.source_url + ')',
+        (fact) => 'On "' + fact.rule + '": “' + fact.quote + '” (' + safeWebsiteUrl(fact.source_url) + ')',
       ),
     ];
     const url =

@@ -9,7 +9,7 @@ import type { RuleTerms } from './rule-search';
 import { crawlCategories } from '../shared/research';
 import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
-import { personalDetail } from './enrich';
+import { safeWebsiteUrl, scrubPublicContacts, sensitiveLinkText, sensitivePath } from './enrich';
 import { HttpError } from './validation';
 import { isCapturedPost } from '../shared/extension-capture';
 import {
@@ -142,14 +142,7 @@ export function scrubContactDetails(
       out = out.replace(new RegExp('\\+?' + flex, 'g'), '[redacted]');
     }
   }
-  // General email addresses
-  out = out.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[redacted]');
-  // General phone numbers (with international prefix, parens, or multi-group separators), avoiding ISO dates.
-  out = out.replace(
-    /(?<!\d)(?:\+\d{1,3}[\s.-]?)(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,5}(?!\d)|(?<!\d)(?:\(\d{2,4}\)[\s.-]?)\d{3,4}[\s.-]\d{3,4}(?!\d)|(?<!\d)\d{3}[\s.-]\d{3}[\s.-]\d{4}(?!\d)/g,
-    (match) => (/^\d{4}-\d{2}-\d{2}$/.test(match) ? match : '[redacted]'),
-  );
-  return out;
+  return scrubPublicContacts(out);
 }
 
 /**
@@ -249,8 +242,12 @@ function upsertDnaSource(
   if (existing && existing.content_hash === contentHash) {
     // Revalidating identical content renews the crawl cache without invalidating a verdict.
     if (input.kind === 'website') {
-      db.prepare(`UPDATE dna_sources SET fetched_at=? WHERE project_id=? AND lead_id=? AND id=?
-        AND fetched_at < ?`).run(input.fetchedAt, input.projectId, input.leadId, existing.id, input.fetchedAt);
+      db.prepare(`UPDATE dna_sources SET fetched_at=?, html_gz=?, title=?, page_kind=?, http_status=?
+        WHERE project_id=? AND lead_id=? AND id=? AND fetched_at <= ?`).run(
+        input.fetchedAt, input.htmlGz ?? null, input.title.trim().slice(0, 500),
+        (input.pageKind || '').trim().slice(0, 80), input.httpStatus ?? null,
+        input.projectId, input.leadId, existing.id, input.fetchedAt,
+      );
     }
     return { id: existing.id, inserted: false, superseded: false };
   }
@@ -301,23 +298,14 @@ export function dnaEvidenceVersion(db: DB, projectId: number, leadId: number): n
     .pluck().get(projectId, leadId));
 }
 
-/** Sanitize only the copy used for qualification and manual checks, after crawl bookkeeping. */
 export function safeUnreadLinks(links: UnreadLink[]): UnreadLink[] {
-  const sensitive = (value: string) => personalDetail.test(value) || scrubContactDetails(value) !== value;
   return links.flatMap(link => {
-    const url = new URL(link.url);
-    if (sensitive(decodeURIComponent(url.pathname))) return [];
-    for (const [name, value] of url.searchParams) {
-      if (sensitive(name) || sensitive(value)) {
-        url.search = '';
-        break;
-      }
-    }
-    url.hash = '';
+    if (sensitivePath(new URL(link.url))) return [];
+    const url = safeWebsiteUrl(link.url);
     const text = scrubContactDetails(link.text);
     // A label may itself display a URL. Check escaped ASCII even in a truncated label.
     const decoded = text.replace(/%([0-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    return [{ ...link, url: url.href, text: sensitive(decoded) ? '[redacted]' : text }];
+    return [{ ...link, url, text: sensitiveLinkText(decoded) ? '[redacted]' : text }];
   });
 }
 
@@ -551,7 +539,7 @@ export async function createGuardedCompanyFetch(
     const cleanTarget = targetUrl.trim();
     const checked = checkedUrl(cleanTarget);
     const allowed = async (target: URL) => {
-      if (deadline !== undefined && !readablePath(target)) return false;
+      if (!readablePath(target)) return false;
       const ok = await allowUrl(target, deadline);
       if (!ok && deadline !== undefined && !isAllowed(target.href)) throw new RobotsRefusal();
       return ok;
@@ -601,6 +589,8 @@ export interface CollectSourcesOptions {
 
 export interface CollectSourcesResult {
   unread: UnreadLink[];
+  attemptedUrls: string[];
+  failedUrls: string[];
   website_pages: number;
   internal_sources: number;
   inserted: number;
@@ -658,6 +648,8 @@ export async function collectSources(
   }
 
   const crawledPages: CrawledPage[] = [];
+  const attemptedUrls: string[] = [];
+  const failedUrls: string[] = [];
   let unread: UnreadLink[] = [];
   let reused = 0;
   const rawWebsite = lead.website.trim();
@@ -693,6 +685,8 @@ export async function collectSources(
           isAllowed: guarded.isAllowed,
         });
         notes.push(...reading.notes);
+        attemptedUrls.push(validStart.href, ...(reading.pages[0]?.attemptedUrls ?? []));
+        failedUrls.push(...reading.failures);
         // Never renew the age or snapshot of a page that came from the cache.
         const stored = new Set(reading.pages[0]?.storedUrls);
         for (const item of reading.pages) {
@@ -702,6 +696,7 @@ export async function collectSources(
         if (options.terms) {
           const extra = await discoverCompanyPages(validStart.href, reading.pages, options.terms, limits, options, guarded);
           crawledPages.push(...extra.pages);
+          attemptedUrls.push(...extra.attemptedUrls);
           unread = extra.unread;
         }
       }
@@ -1001,6 +996,8 @@ export async function collectSources(
 
   return {
     unread,
+    attemptedUrls,
+    failedUrls,
     website_pages: websitePagesStored + reused,
     internal_sources: internalSourcesStored,
     inserted,

@@ -31,7 +31,7 @@ import {
 } from './validation';
 import { extraTokens, traceGemini, traceRepair, withSafeInstruction } from './operations';
 import { publicRequest } from './network';
-import { citationSupports } from './enrich';
+import { citationSupports, safeWebsiteUrl } from './enrich';
 import {
   providerPresetIds,
   providerPresets,
@@ -445,7 +445,23 @@ const qualifySystem = (project: string, hasSiteHealth: boolean) =>
   'Compare the record with the website: when website evidence states a different city, country, industry or employee_count for THIS company than the lead record holds, add a conflict with the field, record_value exactly as the lead record has it, found_value as the page states it, quote (the sentence from that page, verbatim, that states it) and source_ids naming that page. Report a conflict only when the page states the value about this company itself, never about a customer, partner, event or another office, and never for a blank record field, contact details or the website. In the summary, when the record and the website disagree, name both — for example "The record says Arverne; the company’s website gives Brooklyn, NY" — instead of silently using one. ' +
   'Also fill outreach. contact_name and contact_role: only a named business role holder that the supplied website evidence itself publishes (for example an engineering or purchasing contact on an imprint or team page), with contact_source_ids naming that website evidence. Never guess, infer from email patterns, or carry a name over from earlier research, provided_list or job_posting; leave both empty when the website does not publish one. why_qualified: two or three sentences citing the matched rules. call_script: a short factual call opener a researcher can read aloud, grounded only in the evidence — no invented references, discounts, urgency or claims about the company. Leave why_qualified and call_script empty when the lead is not a target. ' +
   'Return {"decision":"QUALIFIED"|"NOT_A_TARGET"|"NEEDS_REVIEW","score":integer 0–100,"confidence":integer 0–100,"summary":string,"blocker":string,"opportunity":{"summary":string,"source_ids":string[]},"criteria":[{"criterion":"C1"|"C2"|…,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[]}],"exclusions":[{"criterion":"X1"|"X2"|…,"outcome":"MATCH"|"NO_MATCH"|"UNKNOWN","evidence":string,"source_ids":string[],"trigger_quote":string}],"service_fit":[{"category":string,"fit":"GOOD"|"POSSIBLE"|"NONE","reason":string,"source_ids":string[]}],"conflicts":[{"field":"city"|"country"|"industry"|"employee_count","record_value":string,"found_value":string,"quote":string,"source_ids":string[]}],"gaps":string[],"next_steps":string[],"outreach":{"contact_name":string,"contact_role":string,"contact_source_ids":string[],"why_qualified":string,"call_script":string}}. Return concise decision reasoning, not speculative purchasing predictions.';
+export const researchSummaryTitle = 'Details found by research on the company website';
+
 // Hard exclusions override every positive criterion. An ID alone cannot prove one.
+function supportsExclusion(source: Evidence, quote: string) {
+  if (source.kind !== 'website' || source.title !== researchSummaryTitle)
+    return containsQuote(source.content, quote);
+  // Only the quoted passage on each line came from the site. A rule can itself
+  // contain quotes, even the delimiter. Never fall back to one inside the rule
+  // if the last line of the summary was cut short.
+  return source.content.split(/\r?\n/).some(line => {
+    const prefix = /^(?:Opportunity \(.*\): |On ".*": |\w+: .* — )“/.exec(line);
+    if (!prefix) return false;
+    const passage = /^(.+)”(?: \((?:https?:\/\/\S+)?\))?$/.exec(line.slice(prefix[0].length));
+    return !!passage && containsQuote(passage[1], quote);
+  });
+}
+
 function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.parse>, evidence: Evidence[]) {
   const cite = citationReader(evidence);
   const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -461,7 +477,7 @@ function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.par
     return !evidence.some((source) =>
       ids.has(source.id) &&
       ['website', 'provided_list', 'job_posting'].includes(source.kind) &&
-      containsQuote(source.content, quote),
+      supportsExclusion(source, quote),
     );
   });
 }
@@ -492,7 +508,7 @@ export async function qualify(
     rule_checklist: ruleChecklist(snapshot.rubric.criteria, snapshot.rubric.exclusions),
     lead: {
       name: lead.name,
-      website: lead.website,
+      website: safeWebsiteUrl(lead.website),
       country: lead.country,
       city: lead.city,
       industry: lead.industry,

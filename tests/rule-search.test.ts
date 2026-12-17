@@ -52,7 +52,32 @@ test('fetchWebsite refuses an expired deadline before DNS', async () => {
 
 import * as crawl from '../server/crawl';
 import { ruleTerms } from '../server/rule-search';
-import { discoverCompanyPages } from '../server/dna-sources';
+import { createGuardedCompanyFetch, discoverCompanyPages } from '../server/dna-sources';
+
+test('ordinary website reads reject PDF targets and redirects before fetching them', async t => {
+  const pdf = base + 'brochure%2Epdf';
+  const guarded = await createGuardedCompanyFetch(base, {
+    fetchText: async () => '',
+    fetchWebsite: async (url, options) => {
+      if (!await options!.allowUrl!(new URL(pdf))) throw new Error('blocked');
+      return fixture(url, 'downloaded');
+    },
+  });
+  await assert.rejects(guarded.fetchPage(base + 'about'), /blocked/);
+  await assert.rejects(guarded.fetchPage(pdf), /outside/);
+  const dns = await import('node:dns/promises');
+  const lookup = t.mock.method(dns.default, 'lookup', async () => { throw new Error('unexpected DNS'); });
+  await assert.rejects(network.fetchWebsite(pdf), /outside/);
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('anchored robots wildcards match the final occurrence without overlapping earlier parts', () => {
+  const allowed = crawl.parseRobotsTxt('User-agent: *\nDisallow: /*secret$\nDisallow: /a*end*end$');
+  assert.equal(allowed(base + 'secret/secret'), false);
+  assert.equal(allowed(base + 'secret/public'), true);
+  assert.equal(allowed(base + 'a/end'), true);
+  assert.equal(allowed(base + 'a/end/end/end'), false);
+});
 
 const limits = { pageLimit: 20, maxHtmlBytes: 100000, maxSourceChars: 30000,
   maxSources: 50, maxActiveQuestions: 10, tokenBudget: 50000 };
@@ -185,4 +210,13 @@ test('discovery can use saved HTML alone, and records a refused index without an
   const result = await crawl.followRules([{ page: home, category: 'home' }], ruleTerms(['credit']),
     async () => { throw new crawl.RobotsRefusal(); }, { loads: 4, deadline: Date.now() + 20_000 });
   assert.deepEqual(result.unread, [{ url: base + 'library', text: 'Documents', reason: 'robots' }]);
+});
+
+test('page addresses keep product numbers and dates but lose contact details', async () => {
+  const { safeWebsiteUrl } = await import('../server/enrich');
+  for (const url of [base + 'product/1234567', base + 'news/20261217', base + 'a?id=12'])
+    assert.equal(safeWebsiteUrl(url), url);
+  assert.equal(safeWebsiteUrl(base + 'team/pat%40example.org'), base);
+  assert.equal(safeWebsiteUrl(base + 'call/+49-30-1234567'), base);
+  assert.equal(safeWebsiteUrl(base + 'equipment?to=pat%40example.org'), base + 'equipment');
 });

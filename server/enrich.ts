@@ -668,6 +668,44 @@ function plausibleName(name: string) {
  */
 export const personalDetail = /@|(?:\d[\s().-]?){7,}/;
 
+export function scrubPublicContacts(out: string): string {
+  // General email addresses
+  out = out.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[redacted]');
+  // General phone numbers (with international prefix, parens, or multi-group separators), avoiding ISO dates.
+  out = out.replace(
+    /(?<!\d)(?:\+\d{1,3}[\s.-]?)(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,5}(?!\d)|(?<!\d)(?:\(\d{2,4}\)[\s.-]?)\d{3,4}[\s.-]\d{3,4}(?!\d)|(?<!\d)\d{3}[\s.-]\d{3}[\s.-]\d{4}(?!\d)/g,
+    (match) => (/^\d{4}-\d{2}-\d{2}$/.test(match) ? match : '[redacted]'),
+  );
+  return out;
+}
+
+export const sensitiveLinkText = (value: string) => personalDetail.test(value) || scrubPublicContacts(value) !== value;
+
+/** Product numbers and dates are common in page addresses, so only a longer run of digits is a phone. */
+export function sensitivePath(url: URL): boolean {
+  const path = decodeURIComponent(url.pathname);
+  return /@|(?:\d[\s().-]?){9,}/.test(path) || scrubPublicContacts(path) !== path;
+}
+
+/** Only for evidence and provider copies. A page with a contact in its path keeps just the site. Keep the original URL for crawl bookkeeping. */
+export function safeWebsiteUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (sensitivePath(url)) return url.origin + '/';
+    for (const [name, value] of url.searchParams) {
+      if (sensitiveLinkText(name) || sensitiveLinkText(value)) {
+        url.search = '';
+        url.hash = '';
+        return url.href;
+      }
+    }
+    return raw.split('#')[0];
+  } catch {
+    return '';
+  }
+}
+
 /** The project's training, as far as research needs it. */
 export interface ResearchTraining {
   summary: string;
@@ -1103,12 +1141,12 @@ export async function researchMissing(options: {
       clipLists(
         await generate(config, extractSystem, {
           company: lead.name,
-          page_url: page.url,
+          page_url: safeWebsiteUrl(page.url),
           requested_fields: wanted,
           // The home page in full and the others shorter, so reading eight pages costs about
           // what reading four did.
           pages: pages.map((item, index) => ({
-            url: item.url,
+            url: safeWebsiteUrl(item.url),
             text: item.content.slice(0, index === 0 ? 20000 : 6000),
           })),
           qualification_criteria: training?.criteria ?? [],
@@ -1200,7 +1238,7 @@ export async function researchMissing(options: {
                   find_contacts: false,
                   correction:
                     'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
-                  pages: matches.map(({ url, content }) => ({ url, text: content.slice(0, 6000) })),
+                  pages: matches.map(({ url, content }) => ({ url: safeWebsiteUrl(url), text: content.slice(0, 6000) })),
                 }),
               ),
             );

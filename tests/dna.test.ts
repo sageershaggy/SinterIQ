@@ -362,6 +362,7 @@ async function setupWorkspace(opts: {
 
 /** Fake AI supporting DNA prompts, research extraction, and qualification prompts. */
 function makeEchoAi(options?: {
+  incomplete?: boolean;
   onCall?: (system: string, input: unknown) => void;
   usage?: { input_tokens: number; output_tokens: number };
   overrideAnswers?: (
@@ -392,9 +393,9 @@ function makeEchoAi(options?: {
         score: 100,
         confidence: 90,
         summary: 'Matches industrial criteria based on website evidence.',
-        criteria: qualInput.approved_training.rubric.criteria.map((criterion) => ({
+        criteria: qualInput.approved_training.rubric.criteria.map((criterion, index) => ({
           criterion,
-          outcome: 'MATCH',
+          outcome: options?.incomplete ? (index ? 'UNKNOWN' : 'NO_MATCH') : 'MATCH',
           evidence: 'Confirmed by company website.',
           source_ids: [siteId],
         })),
@@ -2082,7 +2083,7 @@ test('fresh DNA restores links and truncation and retains matching proof among t
   assert.deepEqual(pages.slice(0, 5).map(p => p.page.url), ['', 'about', 'services', 'news/0', 'p'].map(p => website + p));
 });
 
-async function discoveryWorkspace() {
+async function discoveryWorkspace(incomplete = false) {
   const { extractSiteLinks, siteLinks, websiteText } = await import('../server/network');
   const calls: string[] = [];
   interface Evaluation {
@@ -2092,6 +2093,7 @@ async function discoveryWorkspace() {
     links_not_read: UnreadLink[];
   }
   const inputs: Evaluation[] = [];
+  const prompts: unknown[] = [];
   const deadlines: number[] = [];
   const docs: Record<string, string> = {
     '/': '<a href="/library">Resources</a> <a href="/file.pdf">Equipment brochure</a>',
@@ -2099,7 +2101,8 @@ async function discoveryWorkspace() {
     '/p': 'Our production line builds unique machinery.',
   };
   const ws = await setupWorkspace({
-    generate: makeEchoAi({ onCall: (system, input) => {
+    generate: makeEchoAi({ incomplete, onCall: (system, input) => {
+      prompts.push(input);
       if (system.includes('Evaluate this lead'))
         inputs.push({ ...(input as Omit<Evaluation, 'system'>), system });
     } }),
@@ -2114,6 +2117,8 @@ async function discoveryWorkspace() {
         calls.push('off-site');
       }
       const html = '<p>Example Works ' + path + '</p>' + docs[path];
+      if (docs[path] === 'duplicate home')
+        return { url, content: websiteText('<p>Example Works /</p>' + docs['/']), truncated: false };
       if (path === '/verification')
         return { url, content: websiteText(html).slice(0, options?.maxContentLength), truncated: true };
       return { url, html, content: websiteText(html), truncated: false,
@@ -2121,8 +2126,96 @@ async function discoveryWorkspace() {
     },
   });
   const project = await ws.createProject('Discover published terms', true);
-  return { ...ws, project, inputs, calls, deadlines, docs };
+  return { ...ws, project, inputs, prompts, calls, deadlines, docs };
 }
+
+test('successful page addresses keep contact data in the crawl only', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const path = 'equipment?to=pat%40factory.example';
+  ws.docs['/'] = '<a href="/' + path + '">Equipment</a><a href="/p?v=2">Clients</a>';
+  ws.docs['/equipment'] = 'Industrial machinery.';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  assert.ok(ws.db.prepare("SELECT id FROM dna_sources WHERE project_id=? AND lead_id=? AND url=?")
+    .get(ws.project.id, lead.id, lead.website + path));
+  const saved = ws.db.prepare('SELECT evidence_json FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?')
+    .pluck().get(ws.project.id, lead.id, res.body.run_id) as string;
+  assert.doesNotMatch(saved, /pat%40/);
+  assert.doesNotMatch(JSON.stringify(ws.prompts), /pat%40/);
+  assert.ok(ws.inputs[0].evidence.some(e => e.url === lead.website + 'equipment'));
+  assert.ok(ws.inputs[0].evidence.some(e => e.url === lead.website + 'p?v=2'));
+});
+
+for (const route of ['qualify', 'check']) {
+  test(route + ' carries ordinary page failures into an uncertain decision', async t => {
+    const ws = await discoveryWorkspace(true);
+    t.after(ws.cleanup);
+    ws.docs['/'] = '<a href="/products">Products</a>';
+    ws.docs['/products'] = 'unavailable';
+    const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+    const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/' + route)
+      .set(ws.adminHeaders).send({}).expect(200);
+    assert.deepEqual(ws.calls, ['/', '/products']);
+    assert.equal(res.body.result.decision, 'NEEDS_REVIEW');
+    assert.match(res.body.result.next_steps.join(' '), /\/products/);
+  });
+}
+
+test('Check skips capture verification for failed and duplicate ordinary pages', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.docs['/'] = '<a href="/about">About</a><a href="/services">Services</a>';
+  ws.docs['/about'] = 'unavailable';
+  ws.docs['/services'] = 'duplicate home';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const route = '/api/projects/' + ws.project.id + '/leads/' + lead.id;
+  for (const path of ['about', 'services']) {
+    await ws.admin.post(route + '/dna/capture').set(ws.adminHeaders)
+      .send({ url: lead.website + path, title: 'Details', text: 'Team supplied company information.' }).expect(201);
+  }
+  await ws.admin.post(route + '/check').set(ws.adminHeaders).send({}).expect(200);
+  assert.deepEqual(ws.calls.sort(), ['/', '/about', '/services']);
+});
+
+test('identical website text renews HTML links without invalidating an existing check', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.docs['/'] = '<a href="/old-form">Apply</a>';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  const source = () => ws.db.prepare("SELECT id,html_gz FROM dna_sources WHERE project_id=? AND lead_id=? AND page_kind='home' AND superseded_at IS NULL")
+    .get(ws.project.id, lead.id) as { id: number; html_gz: Buffer };
+  const id = source().id;
+  ws.db.prepare("UPDATE dna_sources SET fetched_at='2020-01-01' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(ws.project.id, lead.id, id);
+  const html = '<p>Example Works /</p><a href="/new-form">Apply</a>';
+  await collectSources(ws.db, ws.project.id, lead.id, {
+    fetchText: async () => '',
+    fetchWebsite: async url => ({ url, html, content: 'Example Works / Apply', truncated: false }),
+  });
+  assert.equal(source().id, id);
+  assert.ok(ws.db.prepare('SELECT id FROM leads WHERE project_id=? AND id=? AND qualified_revision=revision')
+    .get(ws.project.id, lead.id));
+  assert.equal(zlib.gunzipSync(source().html_gz).toString(), html);
+});
+
+test('a fresh About page without a home page gets the subpage allowance', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const text = 'About the company. '.repeat(650);
+  ws.db.prepare("INSERT INTO dna_sources(project_id,lead_id,kind,url,title,page_kind,text,content_hash,fetched_at) VALUES (?,?,'website',?,'About','about',?,?,?)")
+    .run(ws.project.id, lead.id, lead.website + 'about', text, hash(text), now());
+  ws.docs['/'] = 'unavailable';
+  await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  const about = ws.inputs[0].evidence.find(e => e.url === lead.website + 'about')!;
+  assert.ok(about.content.length <= 7000);
+  assert.match(about.content, /text left out/);
+});
 
 test('unread links keep contact details out of the prompt list and saved gaps', async t => {
   const ws = await discoveryWorkspace();

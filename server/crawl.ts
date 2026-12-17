@@ -155,6 +155,8 @@ export function parseRobotsTxt(
       if (i === 0) {
         if (!target.startsWith(part)) return false;
         pos = part.length;
+      } else if (anchoredEnd && i === parts.length - 1) {
+        return target.length - part.length >= pos && target.endsWith(part);
       } else {
         const idx = target.indexOf(part, pos);
         if (idx < 0) return false;
@@ -503,9 +505,10 @@ export async function followRules(
   terms: RuleTerms,
   fetchPage: (url: string, allowRedirect: (target: URL) => boolean) => Promise<WebsitePage>,
   options: { loads: number; deadline: number; failures?: string[] },
-): Promise<{ pages: CrawledPage[]; unread: UnreadLink[] }> {
+): Promise<{ pages: CrawledPage[]; unread: UnreadLink[]; attemptedUrls: string[] }> {
   const added: CrawledPage[] = [];
-  if (!pages.length || !terms.words.size) return { pages: added, unread: [] };
+  const attemptedUrls: string[] = [];
+  if (!pages.length || !terms.words.size) return { pages: added, unread: [], attemptedUrls };
   const site = hostOf(pages[0].page.url);
   const seen = new Set(pages.map(({ page }) => pageKey(page.url)));
   const stored = new Set(pages[0].storedUrls?.map(pageKey));
@@ -543,6 +546,7 @@ export async function followRules(
       if (remaining <= 0 || ms <= 0) break;
       if (!available(link)) continue;
       remaining--;
+      attemptedUrls.push(link.url);
       const hops = new Set([pageKey(link.url)]);
       const requested = new Set<string>();
       // A link that leads to a page we already have is covered, not unread.
@@ -553,6 +557,7 @@ export async function followRules(
         covered ||= alreadyRead(next);
         if (!availableKey(next) || requested.has(target.href)) return false;
         requested.add(target.href);
+        if (target.href !== link.url) attemptedUrls.push(target.href);
         hops.add(next);
         return true;
       };
@@ -598,5 +603,5 @@ export async function followRules(
   if (index && reasons.has(pageKey(index.url)) && !promising.includes(index)) promising.push(index);
   const unread = promising.filter(link => !seen.has(pageKey(link.url)))
     .map((link): UnreadLink => ({ ...link, reason: reasons.get(pageKey(link.url)) ?? 'no place left' }));
-  return { pages: added, unread };
+  return { pages: added, unread, attemptedUrls };
 }

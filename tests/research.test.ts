@@ -11,7 +11,8 @@ import { collectSources } from '../server/dna-sources';
 import { installDnaSchema } from '../server/dna-schema';
 import { HttpError, parseJson } from '../server/validation';
 import { emailDomainCandidate, isSharedMailDomain } from '../server/enrich';
-import { specificBlocker, validateQualification, type Generate } from '../server/ai';
+import { qualify, specificBlocker, validateQualification, type Generate } from '../server/ai';
+import { researchSummaryTitle } from '../server/lead-research';
 import type { WebsitePage } from '../server/network';
 import type {
   Evidence,
@@ -255,6 +256,26 @@ test('Qualification history keeps project and company on a 502, then links the s
   } finally {
     f.dispose();
   }
+});
+
+test('research keeps the real link for fetching but cleans the page and summary addresses', async t => {
+  const home = 'https://example-pumps.example.com';
+  const page = home + '/products?to=pat%40example.org';
+  const quote = 'We manufacture pumps for export.';
+  const f = fixture({
+    extract: () => ({ fields: [], notes: [], facts: [{ rule: 'Makes pumps', quote, page_url: page }] }),
+  }, { 'https://example.org': trainingSite,
+    [home]: { url: home, content: 'Example Pumps', links: [page], truncated: false }, [page]: quote });
+  t.after(f.dispose);
+  await f.setup();
+  const project = await readyProject(f);
+  const { base } = await addLead(f, project.id, { name: 'Example Pumps', website: home });
+  const result = await f.post(base + '/qualify');
+  assert.equal(result.status, 200, result.text);
+  assert.ok(f.fetched.includes(page));
+  const { evidence } = f.calls.qualify[0] as { evidence: Evidence[] };
+  assert.ok(evidence.find(e => e.title === researchSummaryTitle)?.content.includes(quote));
+  assert.doesNotMatch(JSON.stringify([f.calls.extract, f.calls.qualify]), /pat%40/);
 });
 
 test('a reversed exclusion is repaired against the same evidence without changing the human stage', async () => {
@@ -1178,6 +1199,36 @@ function answer(met: number, extra: Record<string, unknown> = {}) {
 const judge = (raw: unknown) =>
   validateQualification(raw, fiveRules, [recordItem, pageItem], { name: 'Status Pumps' });
 const nonprofit = fiveRules.rubric.exclusions[1];
+
+test('research summaries prove exclusions only inside a single quoted website passage', async () => {
+  const summary = { ...pageItem, title: researchSummaryTitle, content: [
+    'Opportunity (Rule “We sell only to members”): “We make pumps for export.” (https://example.org/)',
+    'On "Rule": “We make bearings”": “We buy and sell pumps.” (https://example.org/)',
+    'industry: Pump production — “Our plant builds pumps.” (https://example.org/)',
+    'website: https://example.org/ — verified as the company’s own site (https://example.org/)',
+    'On "Rule": “A made up condition”": “A truncated quote',
+  ].join('\n') };
+  for (const [trigger_quote, expected] of [
+    ['We make pumps for export.', 'MATCH'], ['We buy and sell pumps.', 'MATCH'],
+    ['Our plant builds pumps.', 'MATCH'], ['We sell only to members', 'UNKNOWN'],
+    ['We make bearings', 'UNKNOWN'], ['industry: Pump production', 'UNKNOWN'],
+    ['verified as the company’s own site', 'UNKNOWN'],
+    ['A made up condition', 'UNKNOWN'],
+    ['sell pumps.” (https://example.org/) industry: Pump production', 'UNKNOWN'],
+  ]) {
+    const result = await qualify(
+      { provider: 'openai_compatible', preset: 'custom', api_key: '', base_url: '', model: '', source: 'database' },
+      fiveRules, { name: 'Status Pumps', website: pageItem.url } as Lead, [recordItem, summary],
+      async () => {
+        const reply = answer(5);
+        Object.assign(reply.exclusions[0], { outcome: 'MATCH', trigger_quote });
+        return reply;
+      },
+    );
+    assert.equal(result.exclusions[0].outcome, expected, trigger_quote);
+    assert.equal(result.score, expected === 'MATCH' ? 0 : 100);
+  }
+});
 
 test('missing information lowers the score and never causes review: 20/100 is Not a target', () => {
   // Everything the old checks sent to review at once: low confidence, gaps, unverified rules, a

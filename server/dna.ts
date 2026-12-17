@@ -2,7 +2,7 @@ import { staticInstruction } from './inspection-prompts';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { ruleTerms } from './rule-search';
-import type { UnreadLink } from './crawl';
+import { safeWebsiteUrl } from './enrich';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getAiConfig, type AiConfig, type Generate } from './ai';
@@ -20,6 +20,7 @@ import {
   missingProfilesForLead,
   scrubContactDetails,
   type CollectSourcesOptions,
+  type CollectSourcesResult,
   type RobotsRequestFn,
 } from './dna-sources';
 import { HttpError, positiveId } from './validation';
@@ -560,6 +561,7 @@ export async function runDna(
   // details never leave the server or appear in DNA answers.
   const selectedSources = selectedRaw.map((s) => ({
     ...s,
+    url: s.kind === 'website' ? safeWebsiteUrl(s.url) : s.url,
     text: scrubContactDetails(s.text, redact),
   }));
   const sourceById = new Map(selectedSources.map((s) => [s.id, s]));
@@ -581,7 +583,7 @@ export async function runDna(
     const promptInput = {
       company: {
         name: lead.name,
-        website: isProfileSiteUrl(lead.website) ? '' : lead.website,
+        website: isProfileSiteUrl(lead.website) ? '' : safeWebsiteUrl(lead.website),
         country: lead.country,
         city: lead.city,
         industry: lead.industry,
@@ -854,7 +856,7 @@ export interface DnaRouteDeps {
 }
 
 export interface LeadDnaExecutionResult {
-  unread?: UnreadLink[];
+  crawl?: Pick<CollectSourcesResult, 'unread' | 'attemptedUrls' | 'failedUrls'>;
   run: DnaRunView;
   missing: ReturnType<typeof missingProfilesForLead>;
   source_counts: ReturnType<typeof sourceCountsForLead>;
@@ -911,7 +913,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       });
       return {
         run,
-        ...(forQualification ? { unread: collected.unread } : {}),
+        ...(forQualification ? { crawl: collected } : {}),
         missing: missingProfilesForLead(db, project.id, lead.id),
         source_counts: sourceCountsForLead(db, project.id, lead.id),
         collected: {
