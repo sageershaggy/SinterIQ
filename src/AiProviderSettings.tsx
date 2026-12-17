@@ -43,7 +43,13 @@ type Connection =
  * listed and a good one is chosen; saving connects straight away and says whether it worked.
  * Every error is shown here, beside the fields that caused it.
  */
-export function AiProviderSettings({ notify }: { notify: (message: string) => void }) {
+export function AiProviderSettings({
+  notify,
+  onSaved,
+}: {
+  notify: (message: string) => void;
+  onSaved?: () => void;
+}) {
   const [settings, setSettings] = useState<AiSettings | null>(null),
     [preset, setPreset] = useState<ProviderPreset>('gemini'),
     [baseUrl, setBaseUrl] = useState(''),
@@ -219,6 +225,7 @@ export function AiProviderSettings({ notify }: { notify: (message: string) => vo
       setClearKey(false);
       setDetect({ state: 'idle' });
       notify('AI provider saved.');
+      onSaved?.();
       if (saved.has_api_key) await check('Connecting to ' + info.label + ' · ' + saved.model + '…');
     } catch (e) {
       setError((e as Error).message);

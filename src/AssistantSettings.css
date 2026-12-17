@@ -1,0 +1,95 @@
+/* Settings -> Assistant (Manager only) */
+
+.assistant-settings-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.assistant-settings-error > .alert {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.assistant-settings-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.assistant-settings-status > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.assistant-settings-status.is-ready {
+  border-color: var(--success-border);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.assistant-settings-status.is-locked,
+.assistant-settings-status.is-wrong_provider,
+.assistant-settings-status.is-no_key,
+.assistant-settings-status.is-untested_model {
+  border-color: var(--warning-border);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.assistant-settings-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.assistant-settings-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+
+.assistant-settings-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.assistant-settings-value {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.assistant-settings-cell small {
+  font-size: 11.5px;
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.assistant-settings-switch.is-disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .assistant-settings-summary {
+    grid-template-columns: 1fr;
+  }
+}
