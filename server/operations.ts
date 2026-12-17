@@ -1,5 +1,5 @@
 import { context, createContextKey, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
-import type { Generate } from './ai';
+import type { AiConfig, Generate, GenerateOptions } from './ai';
 import type { TavilySearchFn } from './tavily';
 import { tracer } from './request-telemetry';
 
@@ -158,6 +158,27 @@ export function traceGeneration(base: Generate): Generate {
       (result) => ({ system: safeSystem, input, result: result ?? null }),
     );
   };
+}
+// Assistant text is private even when a Manager enables inspection. Never
+// supply observe with a payload reader for this operation.
+export function traceAssistant<T>(
+  config: AiConfig,
+  run: (report: NonNullable<GenerateOptions['onUsage']>) => Promise<T>,
+) {
+  const details: Details = {
+    operation: 'Assistant',
+    feature: 'other',
+    ai: true,
+    provider: config.preset || config.provider,
+    model: config.model,
+    destination: safeHost(config.base_url),
+  };
+  return observe(details, () =>
+    run(({ input_tokens, output_tokens }) => {
+      details.input_tokens = input_tokens;
+      details.output_tokens = output_tokens;
+    }),
+  );
 }
 export function tracePreview(
   candidates: Array<{ website: string; screen?: { decision: string } | null }>,

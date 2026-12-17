@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { DB } from './database';
-import type { AiConfig, Generate } from './ai';
+import type { AiConfig, Generate, GenerateOptions } from './ai';
 import { HttpError } from './validation';
 
 const limit = z.number().int().nonnegative().safe().optional();
@@ -131,7 +131,55 @@ export function assertWithinAiAllowance(db: DB, config: AiConfig) {
   if (config.source==='environment') assertCanAdd(db,'ai_tokens_month');
 }
 
-const queues = new WeakMap<DB, Promise<void>>();
+const queues = new WeakMap<DB, Set<() => void>>();
+type QueueTimeout = { ms: number; error: Error };
+
+// A waiter must be removable even if the current provider call never returns.
+async function queued<T>(db: DB, run: () => Promise<T>, timeout?: QueueTimeout): Promise<T> {
+  const queue = queues.get(db) ?? new Set<() => void>();
+  if (!queues.has(db)) {
+    queues.set(db, queue);
+    await Promise.resolve();
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const start = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = timeout && setTimeout(() => {
+        queue.delete(start);
+        reject(timeout.error);
+      }, timeout.ms);
+      queue.add(start);
+    });
+  }
+  try {
+    return await run();
+  } finally {
+    const next = queue.values().next().value;
+    if (next) {
+      queue.delete(next);
+      next();
+    } else queues.delete(db);
+  }
+}
+
+type OnUsage = NonNullable<GenerateOptions['onUsage']>;
+export function guardAiCall<T>(
+  db: DB, config: AiConfig, call: (onUsage: OnUsage) => Promise<T>, timeout?: QueueTimeout,
+): Promise<T> {
+  if (config.source !== 'environment') return call(() => {});
+  const run = async () => {
+    assertWithinAiAllowance(db,config);
+    const period = month();
+    return call((usage) => {
+      const tokens = usage.input_tokens + usage.output_tokens;
+      if (Number.isSafeInteger(tokens) && tokens>0) record(db,'ai_tokens_month',tokens,period);
+    });
+  };
+  return plans.get(db)?.ai_tokens_month === undefined ? run() : queued(db, run, timeout);
+}
+
 const guarded = new WeakSet<Generate>();
 // One provider call at a time for a capped platform key. Token use is known
 // when the provider replies, so the final call may cross the allowance.
@@ -139,22 +187,13 @@ export function guardGeneration(db: DB, base: Generate): Generate {
   if (guarded.has(base)) return base;
   const call: Generate = async (config,system,input,options) => {
     if (config.source !== 'environment') return base(config,system,input,options);
-    const run = async () => {
-      assertWithinAiAllowance(db,config);
-      const period = month();
-      return base(config,system,input,{
-        ...options,
-        onUsage: (usage) => {
-          const tokens = usage.input_tokens + usage.output_tokens;
-          if (Number.isSafeInteger(tokens) && tokens>0) record(db,'ai_tokens_month',tokens,period);
-          options?.onUsage?.(usage);
-        },
-      });
-    };
-    if (plans.get(db)?.ai_tokens_month===undefined) return run();
-    const pending = (queues.get(db) ?? Promise.resolve()).then(run);
-    queues.set(db,pending.then(()=>undefined,()=>undefined));
-    return pending;
+    return guardAiCall(db, config, (onUsage) => base(config,system,input,{
+      ...options,
+      onUsage: (usage) => {
+        onUsage(usage);
+        options?.onUsage?.(usage);
+      },
+    }));
   };
   guarded.add(call);
   return call;
