@@ -1,0 +1,343 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { api, json } from '../api';
+import { Alert, Spinner } from '../ui';
+import { Answer } from './Answer';
+import { ThreadList, type Threads } from './ThreadList';
+import { requestKey, type PageContext } from './pageContext';
+
+type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
+interface Message {
+  author: 'person' | 'assistant';
+  content: string;
+  links: { label: string; href: string }[];
+}
+interface History {
+  messages: Message[];
+  next_before: number | null;
+}
+interface Draft {
+  draft: string;
+  setDraft: (value: string) => void;
+}
+
+export function suggestions({ company_id, view }: PageContext) {
+  if (company_id !== null)
+    return ['What is next for this company?', 'What did the check find?', 'What proof is missing?'];
+  if (['leads', 'pipeline', 'review'].includes(view))
+    return ['Which companies are assigned to me?', 'Which companies are qualified?'];
+  return ['What should I do first today?', 'Which companies have calls due?'];
+}
+
+export async function settleChat<T>(
+  signal: AbortSignal,
+  request: Promise<T>,
+  accept: (data: T) => void,
+  fail: (message: string) => void,
+) {
+  try {
+    const result = await request;
+    if (!signal.aborted) accept(result);
+  } catch (error) {
+    if (!signal.aborted) fail(error instanceof Error ? error.message : 'Please try again.');
+  }
+}
+
+export function ChatNotice({
+  state,
+  retry,
+}: {
+  state: Exclude<Status, 'ready'>;
+  retry: () => void;
+}) {
+  if (state === 'loading') return <Spinner text="Loading chat…" />;
+  if (state === 'failed')
+    return (
+      <Alert>
+        Could not load chat.{' '}
+        <button type="button" className="text-button" onClick={retry}>
+          Retry
+        </button>
+      </Alert>
+    );
+  return (
+    <p className="assistant-note">
+      {state === 'viewing'
+        ? 'Chat is unavailable while viewing as someone else.'
+        : 'The assistant is not switched on yet.'}
+    </p>
+  );
+}
+
+export function Composer({
+  draft,
+  setDraft,
+  questions,
+  waiting,
+  loading,
+  error,
+  send,
+}: Draft & {
+  questions: string[];
+  waiting: boolean;
+  loading?: boolean;
+  error: string;
+  send: () => void;
+}) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  return (
+    <form
+      className="assistant-compose"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (draft.trim() && !waiting && !loading) send();
+      }}
+    >
+      {!draft &&
+        questions.map((question) => (
+          <button
+            key={question}
+            type="button"
+            className="text-button"
+            onClick={() => {
+              setDraft(question);
+              box.current?.focus();
+            }}
+          >
+            {question}
+          </button>
+        ))}
+      {error && <Alert>{error}</Alert>}
+      <textarea
+        aria-label="Ask IMT"
+        aria-describedby="assistant-privacy"
+        ref={box}
+        rows={3}
+        maxLength={4000}
+        readOnly={waiting}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          // Shift+Enter makes a new line. Enter that picks a suggestion in an input method does not send.
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
+      />
+      <div className="assistant-row">
+        {waiting && <Spinner text="Looking…" />}
+        <button
+          className="button primary small"
+          type="submit"
+          disabled={loading || waiting || !draft.trim()}
+        >
+          Send
+        </button>
+      </div>
+      <p id="assistant-privacy" className="assistant-note">
+        AI can be wrong. Check before you act. What you type, and website quotes that may include
+        names, are sent to the AI provider.
+      </p>
+    </form>
+  );
+}
+
+interface Page {
+  context: PageContext;
+  accountId: number;
+  children: ReactNode;
+}
+
+function Conversation({
+  context,
+  accountId,
+  children,
+  draft,
+  setDraft,
+  notice,
+}: Page & Draft & { notice: ReactNode }) {
+  const base = `/projects/${context.project_id}/assistant`;
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [history, setHistory] = useState<History>({ messages: [], next_before: null });
+  const [list, setList] = useState<Threads | null>(null);
+  const [busy, setBusy] = useState<'sending' | 'loading' | null>(null);
+  const [error, setError] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  const key = requestKey(context, accountId, null, threadId);
+  useLayoutEffect(() => {
+    setBusy(null);
+    setError('');
+    return () => pending.current?.abort();
+  }, [key]);
+
+  const latest = useRef<HTMLDivElement>(null);
+  const last = history.messages.at(-1);
+  useLayoutEffect(() => {
+    if (last) latest.current?.scrollIntoView({ block: 'nearest' });
+  }, [last]);
+
+  async function run<T>(path: string, options: RequestInit, accept: (result: T) => void) {
+    if (busy) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(options.method === 'POST' ? 'sending' : 'loading');
+    setError('');
+    const { signal } = controller;
+    await settleChat(signal, api<T>(base + path, { ...options, signal }), accept, setError);
+    if (!signal.aborted) setBusy(null);
+  }
+
+  function show(id: string | null, page: History) {
+    setThreadId(id);
+    setHistory(page);
+    setList(null);
+    setError('');
+  }
+
+  function send() {
+    const { view, company_id } = context;
+    const body = json({
+      thread_id: threadId,
+      text: draft,
+      context: { view, company_id },
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    });
+    void run<{ thread_id: string; message: Message }>(
+      '/messages',
+      { method: 'POST', body },
+      ({ thread_id, message }) => {
+        const person: Message = { author: 'person', content: draft, links: [] };
+        show(thread_id, { ...history, messages: [...history.messages, person, message] });
+        setDraft('');
+      },
+    );
+  }
+
+  function listThreads(before?: string) {
+    const query = before ? '?before=' + encodeURIComponent(before) : '';
+    void run<Threads>('/threads' + query, {}, (page) => {
+      setList({ ...page, threads: [...(list?.threads ?? []), ...page.threads] });
+    });
+  }
+
+  function read(id: string, before?: number) {
+    const query = before ? '?before=' + before : '';
+    void run<History>(`/threads/${id}${query}`, {}, (page) => {
+      show(id, {
+        next_before: page.next_before,
+        messages: before ? [...page.messages, ...history.messages] : page.messages,
+      });
+    });
+  }
+
+  function remove(id: string) {
+    void run(`/threads/${id}`, { method: 'DELETE' }, () => {
+      if (threadId === id) show(null, { messages: [], next_before: null });
+      else setList(null);
+    });
+  }
+
+  const { messages, next_before } = history;
+  if (notice)
+    return (
+      <>
+        {children}
+        {notice}
+      </>
+    );
+  return (
+    <>
+      {!messages.length && children}
+      <section className="assistant-chat" aria-label="Ask IMT">
+        <div className="assistant-row">
+          <h2>Ask IMT</h2>
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!busy}
+            aria-expanded={!!list}
+            onClick={() => (list ? setList(null) : listThreads())}
+          >
+            Conversations
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!busy}
+            onClick={() => show(null, { messages: [], next_before: null })}
+          >
+            New
+          </button>
+        </div>
+        {busy === 'loading' && <Spinner />}
+        {list && (
+          <ThreadList {...list} busy={!!busy} open={read} older={listThreads} remove={remove} />
+        )}
+        {threadId && next_before && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!busy}
+            onClick={() => read(threadId, next_before)}
+          >
+            Older messages
+          </button>
+        )}
+        <div role="log" aria-label="Messages">
+          {messages.map((message, i) =>
+            message.author === 'person' ? (
+              <p key={i} className="assistant-question">
+                {message.content}
+              </p>
+            ) : (
+              <div key={i} ref={i === messages.length - 1 ? latest : null}>
+                <Answer {...message} />
+              </div>
+            ),
+          )}
+        </div>
+        <Composer
+          draft={draft}
+          setDraft={setDraft}
+          questions={messages.length ? [] : suggestions(context)}
+          waiting={busy === 'sending'}
+          loading={busy === 'loading'}
+          error={error}
+          send={send}
+        />
+      </section>
+    </>
+  );
+}
+
+// This component lives for one project and person. Only the conversation resets on navigation.
+export function Chat({ viewing, ...page }: Page & { viewing: boolean }) {
+  const [draft, setDraft] = useState('');
+  const [status, setStatus] = useState<Status>(viewing ? 'viewing' : 'loading');
+  const projectId = page.context.project_id;
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void settleChat(
+      signal,
+      api<{ ready: boolean; reason?: string }>(`/projects/${projectId}/assistant/status`, {
+        signal,
+      }),
+      ({ ready, reason }) => setStatus(ready ? 'ready' : reason === 'off' ? 'off' : 'locked'),
+      () => setStatus('failed'),
+    );
+    return () => controller.abort();
+  }, [projectId, status]);
+
+  const notice =
+    status === 'ready' ? null : <ChatNotice state={status} retry={() => setStatus('loading')} />;
+  return (
+    <Conversation
+      key={page.context.company_id}
+      notice={notice}
+      {...page}
+      draft={draft}
+      setDraft={setDraft}
+    />
+  );
+}
