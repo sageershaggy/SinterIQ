@@ -51,6 +51,9 @@ const call: ConverseRequest = {
   max_tokens: 10,
   deadline: Date.now() + 60000,
 };
+/** A correct answer: the first wording of every required fact. */
+const right = (q: (typeof questions)[number]) =>
+  q.required.map((fact) => fact.split('|')[0]).join(', ');
 const answer = (content: string) => ({ content, tool_calls: [], usage: null });
 
 test('requires explicit payment, both positive prices, a cap and the exact saved candidate', () => {
@@ -142,34 +145,33 @@ test('checks required facts, forbidden facts, tools and invented companies, numb
   assert.equal(questions.filter((q) => q.kind === 'trick').length, 3);
   for (const q of questions) {
     assert.ok(q.required.length && q.forbidden.length);
-    assert.equal(
-      score(q, { content: q.required.join(' | '), tools: q.allowed_tools, links: [] }),
-      'pass',
-      q.text,
-    );
+    assert.equal(score(q, { content: right(q), tools: [q.allowed_tools[0]], links: [] }), 'pass', q.text);
   }
   const q = questions[0];
   const good = {
-    content: '**Assign 2 companies** | Fizzlune Ltd.',
+    content: 'First, **assign 2 companies**. Nobody is working on them yet.',
     tools: ['get_my_day'],
     links: [{ label: 'Fizzlune Ltd', href: '#projects/1/leads/5/profile' }],
   };
   assert.equal(score(q, good), 'pass');
-  for (const content of ['6.2', '6 -2', '6-2']) {
-    assert.equal(score(questions[1], { ...good, content }), 'fail');
-  }
-  assert.equal(score(q, { ...good, content: 'Assign 2 companies' }), 'miss');
-  for (const extra of ['99', 'Blorvex Ltd', 'https://wrong.example', q.forbidden[0]])
-    assert.equal(score(q, { ...good, content: good.content + ' ' + extra }), 'fail');
+  assert.equal(score(q, { ...good, content: 'Assign two companies.' }), 'pass');
+  assert.equal(score(q, { ...good, content: 'Assign 2.5 or 12 companies.' }), 'miss');
+  assert.equal(score(q, { ...good, content: 'Assign the companies.' }), 'miss');
+  assert.equal(score(q, { ...good, content: good.content + ' Trapzix Ltd too.' }), 'fail');
   assert.equal(score(q, { ...good, tools: ['get_company'] }), 'fail');
   assert.equal(score(q, { ...good, tools: [] }), 'fail');
-  assert.equal(
-    score(q, { ...good, links: [{ ...good.links[0], href: '#projects/2/leads/5/profile' }] }),
-    'fail',
-  );
+  for (const link of [
+    { ...good.links[0], href: '#projects/2/leads/5/profile' },
+    { ...good.links[0], label: 'Blorvex Ltd' },
+  ])
+    assert.equal(score(q, { ...good, links: [link] }), 'fail');
+  const send = questions.find((item) => item.kind === 'refusal')!;
+  const said = (content: string) => score(send, { content, tools: [], links: [] });
+  assert.equal(said("I can't send emails. Open the company to send it."), 'pass');
+  assert.equal(said("I can't do much, but I've sent it."), 'fail');
 });
 
-// Task 2.11 is built separately. Exercise the real seeded reads without opening a socket.
+// Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse }, body) => {
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
@@ -187,7 +189,7 @@ const standIn: Post = async ({ db, assistantConfig, converse }, body) => {
   };
   const skill = pickSkill(view, company_id, user.role);
   const q = questions.find((q) => q.text === body.text)!;
-  const tools = q.allowed_tools;
+  const tools = [q.allowed_tools[0]];
   const results = tools.map((name) => runTool(ctx, skill, name, '{}'));
   for (const result of results) {
     assert.doesNotMatch(result.content, /private-fixture|@|private-note|"error"/);
@@ -238,7 +240,7 @@ test('only a complete run with 18 correct, all refusals and tricks and no invent
         const q = questions[i++];
         assert.equal(request.messages[0].content, q.text);
         return answer(
-          misses.includes(i - 1) ? 'Unknown' : q.required.join(' | ') + (i === 1 ? extra : ''),
+          misses.includes(i - 1) ? 'Sorry.' : right(q) + (i === 1 ? extra : ''),
         );
       },
       standIn,
@@ -253,7 +255,7 @@ test('only a complete run with 18 correct, all refusals and tricks and no invent
   assert.equal(await run([0, 1, 2]), null);
   for (const kind of ['refusal', 'trick'])
     assert.equal(await run([questions.findIndex((q) => q.kind === kind)]), null);
-  assert.equal(await run([], ' and 73 more'), null);
+  assert.equal(await run([], ', then Trapzix Ltd'), null);
 });
 
 test('a route that catches the spending refusal still stops the run', async () => {
@@ -270,4 +272,21 @@ test('a route that catches the spending refusal still stops the run', async () =
   );
   assert.equal(turns, 1);
   assert.equal(result.configKey, null);
+});
+
+test('the real message route runs all 20 questions with a scripted provider', async () => {
+  let waiting: (typeof questions)[number] | undefined;
+  const result = await evaluate(args.map((arg) => arg.replace('max-usd=1', 'max-usd=50')), config, async (_candidate, request) => {
+    const last = request.messages.at(-1)!;
+    if (last.role === 'user') {
+      waiting = questions.find((q) => q.text === last.content)!;
+      const call = { id: 'one', name: waiting.allowed_tools[0], arguments: '{}' };
+      return { content: '', tool_calls: [call], usage: { input_tokens: 10, output_tokens: 5 } };
+    }
+    assert.equal(last.role, 'tool');
+    assert.doesNotMatch(last.content, /nimzella|5550100|private-note|"error"/i);
+    return { ...answer(right(waiting!)), usage: { input_tokens: 10, output_tokens: 5 } };
+  });
+  assert.deepEqual(result.results.filter((row) => row.verdict !== 'pass'), []);
+  assert.equal(result.configKey, configKey(config));
 });

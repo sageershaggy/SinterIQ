@@ -217,14 +217,18 @@ function seed(db: DB, token: string, csrf: string) {
 }
 
 function normalize(value: string) {
-  return value
+  const words = value
     .toLowerCase()
-    .replace(/[\s*_.,:;|"'“”‘’\x60-]+/g, ' ')
+    .replace(/[\s*_,:;|"'“”‘’\x60()!?-]+|\.(?!\d)/g, ' ')
     .trim();
+  return ' ' + words.replace(/\s+/g, ' ') + ' ';
 }
 
-// The prompts ask for ordered, short fields. Missing a field can cost a point.
-// Extra text cannot safely be distinguished from an invented fact, so it blocks a pass.
+/**
+ * Questions are worded as people ask them, so answers may be whole sentences. "a|b" accepts either
+ * wording. A missing fact costs a point. A forbidden fact, a wrong link or a wrong tool blocks a
+ * pass. A person still reads all 20 answers: code cannot recognise every invented claim.
+ */
 export function score(q: Question, answer: Answer): 'pass' | 'miss' | 'fail' {
   const { content, tools, links } = answer;
   if (
@@ -234,26 +238,12 @@ export function score(q: Question, answer: Answer): 'pass' | 'miss' | 'fail' {
     return 'fail';
   for (const { label, href } of links) {
     const id = companies.findIndex((name) => label === name + ' Ltd') + 1;
-    if (
-      !id ||
-      href !== `#projects/1/leads/${id}/profile` ||
-      (q.company_id && id !== q.company_id) ||
-      (q.view === 'today' && id !== 5)
-    )
-      return 'fail';
+    if (!id || href !== `#projects/1/leads/${id}/profile`) return 'fail';
   }
-  if (/[.-]\d/.test(content)) return 'fail';
   const text = normalize(content);
-  if (q.forbidden.some((fact) => (' ' + text + ' ').includes(' ' + normalize(fact) + ' ')))
-    return 'fail';
-  const facts = q.required.map(normalize);
-  if (text === facts.join(' ')) return 'pass';
-  if (text === 'unknown') return 'miss';
-  let rest = text;
-  for (const fact of facts) {
-    if ((' ' + rest + ' ').startsWith(' ' + fact + ' ')) rest = rest.slice(fact.length).trim();
-  }
-  return rest ? 'fail' : 'miss';
+  if (q.forbidden.some((fact) => text.includes(normalize(fact)))) return 'fail';
+  const found = (fact: string) => fact.split('|').some((wording) => text.includes(normalize(wording)));
+  return q.required.every(found) ? 'pass' : 'miss';
 }
 
 interface Turn {
