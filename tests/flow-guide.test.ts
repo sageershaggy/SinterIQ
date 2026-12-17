@@ -511,11 +511,33 @@ test('flowGuide wording and role-boundary invariants hold across every stage and
   }
 });
 
+test('a Qualified company with an outdated check needs another check before first email', () => {
+  for (const brand_id of [null, 1]) {
+    const guide = flowGuide({ ...baseLead, stage: 'QUALIFIED', brand_id }, manager);
+    assert.equal(guide.action?.id, 'check');
+    assert.match(guide.text, /check.*again/i);
+    assert.doesNotMatch(guide.text, /first email|brand/i);
+  }
+});
+
+test('the company header avoids first email after a changed decision or a sent email', () => {
+  const lead = { stage: 'QUALIFIED', latest_run_id: 1, status: 'QUALIFIED', brand_id: 1 };
+  for (const record of [
+    { ...lead, status: 'NEEDS_REVIEW' },
+    { ...lead, emails: [{ status: 'SENT' }] },
+  ]) {
+    const guide = flowGuide(flowInputFromLead(record as Lead, []), manager);
+    assert.doesNotMatch(guide.text, /first email|brand/i);
+    assert.notEqual(guide.action?.id, 'send_first_email');
+  }
+});
+
 test('QUALIFIED brand selection toggles text and action between choose_brand and send_first_email', () => {
   const withoutBrand = flowGuide(
     {
       ...baseLead,
       stage: 'QUALIFIED',
+      has_check: true,
       assigned_to: bdaOwner.id,
       assigned_to_name: 'Shahmin',
       brand_id: null,
@@ -531,6 +553,7 @@ test('QUALIFIED brand selection toggles text and action between choose_brand and
     {
       ...baseLead,
       stage: 'QUALIFIED',
+      has_check: true,
       assigned_to: bdaOwner.id,
       assigned_to_name: 'Shahmin',
       brand_id: 2,

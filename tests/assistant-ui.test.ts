@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -28,6 +29,29 @@ test('pageContext identifies the open company, list and active project on Today'
     project_id: 3,
     company_id: null,
   });
+});
+
+test('assistant list links replace the previous search and queue but keep explicit filters', async (t) => {
+  const hooks = registerHooks({
+    load(url, context, next) {
+      return url.endsWith('.css')
+        ? { format: 'module', source: '', shortCircuit: true }
+        : next(url, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { listFiltersFromQuery } = await import('../src/Leads');
+  const link = 'assignee=none&lead_status=NEW';
+  const filters = listFiltersFromQuery(link, false)!;
+  assert.equal(filters.search, '');
+  assert.equal(filters.status, 'ALL');
+  assert.deepEqual(filters.facets.assignee, ['none']);
+  assert.deepEqual(filters.facets.lead_status, ['NEW']);
+  const explicit = listFiltersFromQuery(link + '&search=North&status=RESEARCH_QUEUE', false)!;
+  assert.equal(explicit.search, 'North');
+  assert.equal(explicit.status, 'RESEARCH_QUEUE');
+  assert.equal(listFiltersFromQuery(link, true)?.status, 'REVIEW_QUEUE');
+  assert.equal(listFiltersFromQuery('setup=import', false), null);
 });
 
 test('Settings, Projects and Welcome have no assistant context', () => {

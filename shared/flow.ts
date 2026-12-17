@@ -40,6 +40,7 @@ export interface FlowInput {
   assigned_to: number | null;
   assigned_to_name?: string | null;
   has_check: boolean;
+  first_email_ready?: boolean;
   score?: number | null;
   brand_id?: number | null;
   brand_name?: string | null;
@@ -151,6 +152,7 @@ export function flowInputFromLead(lead: Lead, brands: readonly Brand[]): FlowInp
     assigned_to: lead.assigned_to,
     assigned_to_name: lead.assigned_to_name ?? null,
     has_check,
+    first_email_ready: lead.status === 'QUALIFIED' && !lead.emails?.some((mail) => mail.status === 'SENT'),
     score: lead.score,
     brand_id,
     brand_name,
@@ -229,6 +231,22 @@ export function flowGuide(lead: FlowInput, viewer: { id: number; role: Role }): 
     }
 
     case 'QUALIFIED': {
+      if (!lead.has_check) {
+        return {
+          step: 3,
+          title: 'Step 3 of 7: Check again',
+          text: 'Check this company again before contacting it.',
+          ...bdaActionOrChip('check', 'Check the company again'),
+        };
+      }
+      if (lead.first_email_ready === false) {
+        return {
+          step: 3,
+          title: 'Step 3 of 7: Review qualification',
+          text: 'Review the decision and previous emails before contacting this company.',
+          ...bdaActionOrChip('qualify_or_not', 'Review qualification'),
+        };
+      }
       const hasBrand = lead.brand_id !== null && lead.brand_id !== undefined;
       if (!hasBrand) {
         const suggested = (lead.suggested_brand_name ?? lead.brand_name)?.trim();

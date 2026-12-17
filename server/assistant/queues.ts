@@ -60,6 +60,18 @@ function callHead(rows: SalesLeadRow[]) {
   return { ...salesHead(rows), at: rows[0]?.open_call?.scheduled_at ?? null };
 }
 
+function currentCheckSql(project: Project) {
+  return project.active_version === null
+    ? '0'
+    : `(l.latest_run_id IS NOT NULL AND NOT ${staleSql(project)})`;
+}
+
+/** Bind the project id for the delivery history. */
+export function firstEmailReadySql(project: Project) {
+  return `${qualifiedSql} AND ${currentCheckSql(project)} AND l.status = 'QUALIFIED'
+    AND l.id NOT IN (${priorEmailLeadsSql})`;
+}
+
 export function readDayQueues(
   db: DB,
   project: Project,
@@ -88,15 +100,11 @@ export function readDayQueues(
       : { count: 0, first: null };
   }
 
-  const current =
-    project.active_version === null
-      ? '0'
-      : `(l.latest_run_id IS NOT NULL AND NOT ${staleSql(project)})`;
+  const current = currentCheckSql(project);
   const unchecked = `${assignedSql} AND NOT ${current}`;
   if (person.role === 'researcher') {
     const mine = 'l.assigned_to = ?';
-    const ready = `${mine} AND ${qualifiedSql} AND ${current} AND l.status = 'QUALIFIED'
-      AND l.id NOT IN (${priorEmailLeadsSql})`;
+    const ready = `${mine} AND ${firstEmailReadySql(project)}`;
     return {
       ...base,
       bda: {
