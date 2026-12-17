@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import { test } from 'node:test';
 import { inspect } from 'node:util';
 import type { AiConfig } from '../server/ai';
@@ -245,6 +247,39 @@ test('DNS timeouts and deadlines before sending are free, later timeouts stay ch
   assert.equal(lookup.mock.callCount(), 1);
   const connected = createConverse(async () => { throw new HttpError(504, 'Timed out'); });
   await assert.rejects(connected(config, request()), { kind: 'timeout', charged: true });
+});
+
+test('a TCP connection timeout before sending is free', async t => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
+  t.mock.method(https, 'request', () => {
+    const req = new EventEmitter();
+    return Object.assign(req, {
+      end: () => req.emit('socket', Object.assign(new EventEmitter(), { connecting: true })),
+      destroy: (error: Error) => req.emit('error', error),
+    });
+  });
+  const converse = createConverse((url, options) => publicRequest(url, { ...options, connectTimeout: 1 }));
+  await assert.rejects(converse(config, request()), { kind: 'timeout', charged: false });
+});
+
+test('a socket timeout is free only before connect', async t => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
+  for (const connected of [false, true]) {
+    const fake = t.mock.method(https, 'request', () => {
+      const req = new EventEmitter();
+      return Object.assign(req, {
+        end() {
+          const socket = Object.assign(new EventEmitter(), { connecting: true });
+          req.emit('socket', socket);
+          if (connected) socket.emit('connect');
+          socket.emit('close');
+          req.emit('error', Object.assign(new Error(), { code: 'ETIMEDOUT' }));
+        },
+      });
+    });
+    await assert.rejects(createConverse()(config, request()), { kind: 'timeout', charged: connected });
+    fake.mock.restore();
+  }
 });
 
 test('reasoning is switched off only for the OpenAI models whose tools need it', () => {

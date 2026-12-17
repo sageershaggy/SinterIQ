@@ -45,7 +45,7 @@ import { installProjectDeletion } from './project-delete';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
 import { siteHealth } from './site-health';
-import { crawlLimit, pagesRead, readSite, type UnreadLink } from './crawl';
+import { crawlLimit, pagesRead, readSite } from './crawl';
 import { budgetWebsiteText, ruleTerms } from './rule-search';
 import { webSearch, type WebSearch } from './web-search';
 import { titleCase } from '../shared/text-format';
@@ -185,11 +185,12 @@ import {
   serializeProject,
 } from './lead-query';
 import { createLeadResearch } from './lead-research';
-import { installDnaRoutes } from './dna';
+import { installDnaRoutes, type LeadDnaExecutionResult } from './dna';
 import {
   addDnaCaptures, discoverCompanyPages, dnaEvidenceVersion, getDnaLimits,
   pruneSupersededDnaSources, safeUnreadLinks, type RobotsRequestFn,
 } from './dna-sources';
+import { safeWebsiteUrl } from './enrich';
 import { createDnaRefresh, saveSnapshot } from './dna-refresh';
 import { createTrainingLibrary } from './training-library';
 import {
@@ -2463,8 +2464,8 @@ export function createApp(options: {
    * evaluate against the published training and store the run. The single-lead endpoint and the
    * project-wide qualification job both come through here, so they can never judge differently.
    */
-  async function qualifyLead(project: Project, leadId: number, actor: string, dnaUnread?: UnreadLink[]) {
-    const dnaCollected = dnaUnread !== undefined;
+  async function qualifyLead(project: Project, leadId: number, actor: string, dnaCrawl?: LeadDnaExecutionResult['crawl']) {
+    const dnaCollected = dnaCrawl !== undefined;
     const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
@@ -2562,7 +2563,6 @@ export function createApp(options: {
       // industries, careers, news, case-study and contact pages (server/crawl.ts). The pages the
       // research pass just read are used as they are rather than fetched a second time.
       markStage(stageKey, researched.ranOut ? 'website read (research ran out)' : 'website read');
-      const fetchFailures: string[] = [];
       let oversizedHome = false;
       const readForQualification = async (url: string) => {
         // The DNA crawler already applied robots and site limits. Never retry a rejected page.
@@ -2580,7 +2580,7 @@ export function createApp(options: {
       const reading = !lead.website
         ? null
         : pages.length && !pages[0].storedUrls && websiteKey(pages[0].page.url) === websiteKey(lead.website)
-          ? { pages, failures: [], notes: [] }
+          ? { pages, failures: pages[0].failedUrls ?? [], notes: [] }
           : await readSite(lead.website, readForQualification, {
               limit: crawlLimit,
               reuseStored: {
@@ -2592,13 +2592,15 @@ export function createApp(options: {
                 limit: Math.min(crawlLimit + 4, limits.pageLimit - 1),
               },
             });
-      fetchFailures.push(...(reading?.failures || []));
-      let unread = dnaUnread ?? [];
+      const fetchFailures = [...new Set([...(dnaCrawl?.failedUrls ?? []), ...(reading?.failures ?? [])])];
+      const attempted = [...(dnaCrawl?.attemptedUrls ?? []), ...(reading?.pages[0]?.attemptedUrls ?? [])];
+      let unread = dnaCrawl?.unread ?? [];
       if (reading && !dnaCollected) {
         const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
           fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
         });
         reading.pages.push(...extra.pages);
+        attempted.push(...extra.attemptedUrls);
         unread = extra.unread;
       }
       for (const { page } of reading?.pages ?? [])
@@ -2665,13 +2667,21 @@ export function createApp(options: {
         fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
       }, [
         ...(reading?.pages[0]?.storedUrls ?? []),
-        ...(reading?.pages[0]?.attemptedUrls ?? []),
+        ...attempted,
+        ...fetchFailures,
         ...unread.map(link => link.url),
       ], truncated);
       // Only the evidence copies are shortened. Snapshot and health inputs keep their original text.
       const website = evidence.filter(item => item.kind === 'website' && item !== findings);
-      budgetWebsiteText(website, terms, truncated, 64_000 - (findings?.content.length ?? 0));
+      const homeUrl = reading?.pages.find(item => item.category === 'home')?.page.url;
+      budgetWebsiteText(website, terms, truncated, 64_000 - (findings?.content.length ?? 0), homeUrl);
       unread = safeUnreadLinks(unread.filter(link => !website.some(item => item.url === link.url))).slice(0, 10);
+      for (const item of evidence) {
+        if (!item.url) continue;
+        const safe = safeWebsiteUrl(item.url);
+        if (safe !== item.url.split('#')[0] && item.kind === 'website' && item !== findings) item.title = new URL(item.url).hostname;
+        item.url = safe;
+      }
       const posts = signalEvidence(db, project.id, lead.id);
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
@@ -2884,8 +2894,8 @@ export function createApp(options: {
       const lead = getLead(db, project, leadId);
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
-      const { unread, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
-      const qualified = await qualifyLead(project, leadId, req.user.name, unread);
+      const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
+      const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
       return res.json({ ...qualified, dna });
     }
     res.json(await qualifyLead(project, leadId, req.user.name));

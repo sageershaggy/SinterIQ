@@ -6,7 +6,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { HttpError } from './validation';
-import { categorize } from './crawl';
+import { categorize, readablePath } from './crawl';
 import {
   siteHealthByteLimit,
   siteHealthMeasurements,
@@ -47,7 +47,7 @@ export interface NetworkResponse {
   status: number;
   contentType: string;
 }
-/** A timeout known to have happened before the HTTP request existed. */
+/** A timeout known to have happened before the HTTP request could be sent. */
 export class UnsentTimeout extends HttpError {
   constructor(message: string) {
     super(504, message);
@@ -158,23 +158,32 @@ async function performPublicRequest(
     // Fail fast when the host cannot be reached at all, rather than sitting in SYN-retry until
     // the full `timeout` expires. Cleared as soon as the socket connects.
     const connectMs = options.connectTimeout ?? 10000;
+    let connecting = false;
     request.on('socket', (socket) => {
       if (!socket.connecting) return;
+      connecting = true;
       const deadline = setTimeout(() => {
         request.destroy(
-          new HttpError(
-            504,
+          new UnsentTimeout(
             'Could not reach ' + url.hostname + ' (no response within ' + Math.round(connectMs / 1000) +
               's of connecting). Check the provider URL and this server\'s outbound network.',
           ),
         );
       }, connectMs);
       const clear = () => clearTimeout(deadline);
-      socket.once('connect', clear);
+      socket.once('connect', () => {
+        connecting = false;
+        clear();
+      });
       socket.once('close', clear);
       socket.once('error', clear);
     });
-    request.on('error', reject);
+    request.on('error', (error: NodeJS.ErrnoException) => {
+      // The socket or overall deadline can expire before our connection timer.
+      if (connecting && (error.code === 'ETIMEDOUT' || error.name === 'AbortError'))
+        reject(new UnsentTimeout('Connection timed out.'));
+      else reject(error);
+    });
     request.end(options.body);
   });
   if (response.status >= 300 && response.status < 400) {
@@ -334,7 +343,7 @@ export async function fetchWebsite(
     options.maxBytes ?? (options.measureHealth ? siteHealthByteLimit : undefined);
   const response = await publicRequest(raw, {
     deadline: options.deadline,
-    allowUrl: (url) => !profileSiteInfo(url.href) && (options.allowUrl?.(url) ?? true),
+    allowUrl: (url) => readablePath(url) && !profileSiteInfo(url.href) && (options.allowUrl?.(url) ?? true),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
   });

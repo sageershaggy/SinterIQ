@@ -114,7 +114,7 @@ export function installCheckDecision(
       project: Project,
       leadId: number,
       actor: string,
-      unread: LeadDnaExecutionResult['unread'],
+      crawl: LeadDnaExecutionResult['crawl'],
     ) => Promise<{ run_id: number; result: Qualification }>;
     limit?: RequestHandler;
   },
@@ -140,8 +140,8 @@ export function installCheckDecision(
         if (!project.active_version || project.revision !== project.trained_revision) {
           throw new HttpError(409, 'Publish the current project training before qualifying leads.');
         }
-        const { unread, ...dna } = await deps.runLeadDna!(project, lead, req.user, true);
-        const qualified = await deps.qualifyLead!(project, lead.id, req.user.name, unread);
+        const { crawl, ...dna } = await deps.runLeadDna!(project, lead, req.user, true);
+        const qualified = await deps.qualifyLead!(project, lead.id, req.user.name, crawl);
         res.json({ ...qualified, dna });
       },
     );

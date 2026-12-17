@@ -135,13 +135,14 @@ export function relevantText(content: string, terms: RuleTerms, limit: number): 
 
 /** Allocate short pages first so their unused space is shared by all remaining pages. */
 export function budgetWebsiteText(
-  pages: { content: string }[],
+  pages: { content: string; url: string }[],
   terms: RuleTerms,
   truncated: Set<string>,
   budget: number,
+  homeUrl: string | undefined,
 ) {
-  const planned = pages.map((page, i) => ({
-    page, cut: truncated.has(page.content), cap: i === 0 ? 15000 : 7000,
+  const planned = pages.map(page => ({
+    page, cut: truncated.has(page.content), cap: page.url === homeUrl ? 15000 : 7000,
   }));
   planned.sort((a, b) => Math.min(a.page.content.length, a.cap) - Math.min(b.page.content.length, b.cap));
   for (const [index, { page, cut, cap }] of planned.entries()) {
