@@ -140,6 +140,7 @@ export function defaultListFilters(queue: boolean, role: User['role']) {
 export default function Leads({
   project,
   user,
+  refresh,
   queue,
   onChange,
   onTraining,
@@ -153,6 +154,7 @@ export default function Leads({
   project: Project;
   user: User;
   queue: boolean;
+  refresh: number;
   onChange: () => void;
   onTraining: () => void;
   notify: (text: string) => void;
@@ -196,8 +198,7 @@ export default function Leads({
     [query, setQuery] = useState(filters?.search ?? ''),
     [status, setStatus] = useState(filters?.status ?? defaultStatus);
   const [loading, setLoading] = useState(true),
-    [error, setError] = useState(''),
-    [refresh, setRefresh] = useState(0);
+    [error, setError] = useState('');
   // The filter bar's facets and sort, and what the server says about the whole project.
   const [facets, setFacets] = useState<LeadFacets>(filters?.facets ?? defaults.facets),
     [pages, setPages] = useState(1),
@@ -293,10 +294,7 @@ export default function Leads({
     [batchDrafting, setBatchDrafting] = useState(false),
     [matchingApollo, setMatchingApollo] = useState(false);
   const ready = project.active_version && project.revision === project.trained_revision;
-  const reload = () => {
-    setRefresh((n) => n + 1);
-    onChange();
-  };
+  const reload = onChange;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -1602,6 +1600,7 @@ export default function Leads({
       )}
       {detail && (
         <LeadDetail
+          refresh={refresh}
           key={detail}
           project={project}
           user={user}
@@ -1764,6 +1763,7 @@ function LeadForm({
 }
 function LeadDetail({
   project,
+  refresh: pageRefresh,
   user,
   brands,
   leadId,
@@ -1780,6 +1780,7 @@ function LeadDetail({
   user: User;
   brands: Brand[];
   leadId: number;
+  refresh: number;
   onDelete: (company: Lead) => void;
   onClose: () => void;
   onChange: () => void;
@@ -1833,7 +1834,7 @@ function LeadDetail({
     return () => {
       cancelled = true;
     };
-  }, [leadId, refresh, project.revision, project.active_version]);
+  }, [leadId, refresh, pageRefresh, project.revision, project.active_version]);
 
   useEffect(() => {
     if (tab !== 'outreach') {

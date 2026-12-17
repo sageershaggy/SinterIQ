@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { api, json } from '../api';
 import { Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
+import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
 import { requestKey, type PageContext } from './pageContext';
 
@@ -10,6 +11,7 @@ interface Message {
   author: 'person' | 'assistant';
   content: string;
   links: { label: string; href: string }[];
+  action?: Action | null;
 }
 interface History {
   messages: Message[];
@@ -144,12 +146,16 @@ export function Composer({
 interface Page {
   context: PageContext;
   accountId: number;
+  canAssign: boolean;
+  onChanged: () => void;
   children: ReactNode;
 }
 
 function Conversation({
   context,
   accountId,
+  canAssign,
+  onChanged,
   children,
   draft,
   setDraft,
@@ -289,8 +295,11 @@ function Conversation({
                 {message.content}
               </p>
             ) : (
-              <div key={i} ref={i === messages.length - 1 ? latest : null}>
+              <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
                 <Answer {...message} />
+                {canAssign && message.action && (
+                  <ActionCard action={message.action} base={base} onChanged={onChanged} />
+                )}
               </div>
             ),
           )}

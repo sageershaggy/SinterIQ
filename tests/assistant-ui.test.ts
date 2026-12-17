@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { createElement } from 'react';
+import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DayBrief, DayItem } from '../shared/assistant';
+import { ActionView, saveAction, type Action, type CardState } from '../src/assistant/ActionCard';
+import { api, ApiError } from '../src/api';
 import { readRoute } from '../src/navigation';
 import { pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
@@ -186,6 +188,7 @@ test('the brief is visible before chat loads and in View as', () => {
     const html = renderToStaticMarkup(
       createElement(Chat, {
         context: today, accountId: 1, viewing, draft: '', setDraft: idle, children: 'Your day',
+        canAssign: false, onChanged: idle,
       }),
     );
     assert.match(html, viewing ? /Your day.*viewing as/s : /Your day.*Loading chat/s);
@@ -296,4 +299,281 @@ test('a changed request key drops late successes and failures, even if the trans
   await settleChat(current.signal, Promise.resolve('answer'), record, record);
   await settleChat(current.signal, Promise.reject(new Error('failed')), record, record);
   assert.deepEqual(results, ['answer', 'failed']);
+});
+
+const sami = { account_id: 5, name: 'Sami Sales', open_count: 2 };
+const dana = { account_id: 6, name: 'Dana', open_count: 1 };
+const pine = { id: 7, name: 'Pinecrest Machinery' };
+const proposal: Action = {
+  id: 'one',
+  kind: 'sales',
+  status: 'waiting',
+  left_out: 0,
+  groups: [{ ...sami, companies: [pine] }],
+  choices: [sami, dana],
+};
+const base = '/projects/2/assistant';
+
+async function card(state: CardState, selected?: number) {
+  return renderToStaticMarkup(
+    createElement(ActionView, { ...state, selected, choose: idle, save: idle }),
+  );
+}
+
+test('API errors preserve HTTP status and the server message', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'Taken.' }, { status: 409 }),
+  );
+  await assert.rejects(
+    api(base),
+    (e) =>
+      e instanceof Error && e instanceof ApiError && e.status === 409 && e.message === 'Taken.',
+  );
+});
+
+test('one company follows Someone else and distinguishes people with the same name', async () => {
+  const html = await card({ action: proposal });
+  assert.match(html, /Give Pinecrest Machinery to Sami Sales \(2 open companies\)/);
+  assert.match(html, /Someone else.*<select.*Confirm.*Cancel/s);
+  assert.doesNotMatch(html, /left out|#5/);
+  const changed = await card({ action: proposal }, 6);
+  assert.match(changed, /Give Pinecrest Machinery to Dana \(1 open company\)/);
+  const same = await card({
+    action: { ...proposal, choices: [sami, { ...dana, name: sami.name }] },
+  });
+  assert.match(same, /Sami Sales #5.*Sami Sales #6/s);
+});
+
+test('batches group escaped company names by person and show the number left out', async () => {
+  const html = await card({
+    action: {
+      ...proposal,
+      kind: 'bda',
+      choices: [],
+      left_out: 3,
+      groups: [
+        { ...sami, companies: [pine, { id: 8, name: '<East>' }] },
+        { ...dana, name: sami.name, companies: [{ id: 9, name: 'West' }] },
+      ],
+    },
+  });
+  assert.match(html, /Sami Sales #5.*Pinecrest Machinery.*&lt;East&gt;.*Sami Sales #6.*West/s);
+  assert.match(html, /3 more are left out/);
+  assert.doesNotMatch(html, /<select|Someone else|<East>/);
+});
+
+test('saving disables both buttons and the list, settled and expired cards have no controls', async () => {
+  const saving = await card({ action: proposal, saving: true });
+  assert.match(saving, /<select[^>]*disabled/);
+  assert.equal(saving.match(/<button[^>]*disabled/g)?.length, 2);
+  for (const status of ['done', 'expired', 'cancelled'] as const) {
+    const html = await card({ action: { ...proposal, status, choices: [] } });
+    assert.match(html, new RegExp(status, 'i'));
+    assert.doesNotMatch(html, /<button|<select|Nothing else/);
+  }
+});
+
+test('Confirm posts only the changed person, shows the saved result, refreshes and fetches Next once', async (t) => {
+  const events: string[] = [];
+  const done = {
+    ...proposal,
+    status: 'done',
+    groups: [{ ...dana, companies: [pine] }],
+    choices: [],
+  };
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    events.push(url);
+    if (options.method === 'POST') {
+      events.push(String(options.body));
+      return Response.json({ action: done });
+    }
+    return Response.json({ top: [item('first', 'Call East'), item('second', 'Call West')] });
+  });
+  let state: CardState = { action: proposal };
+  await saveAction(
+    base,
+    state,
+    'confirm',
+    6,
+    new AbortController().signal,
+    (value) => {
+      state = value;
+      events.push(value.action.status);
+    },
+    () => events.push('refresh'),
+  );
+  assert.deepEqual(events, [
+    '/api' + base + '/actions/one/confirm',
+    '{"account_id":6}',
+    'done',
+    'refresh',
+    '/api' +
+      base +
+      '/brief?tz=' +
+      encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    'done',
+  ]);
+  const html = await card(state);
+  assert.match(html, /Done/);
+  assert.match(html, /Dana/);
+  assert.match(html, /Next.*href="#projects\/2\/leads\/7\/profile".*Call East/s);
+  assert.doesNotMatch(html, /Call West|Sami Sales|<button/);
+});
+
+test('Confirm keeps Done on a failed day request and explains an empty day', async (t) => {
+  for (const fails of [true, false]) {
+    const mock = t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+      if (options.method === 'POST')
+        return Response.json({ action: { ...proposal, status: 'done' } });
+      if (fails) throw new TypeError('offline');
+      return Response.json({ top: [] });
+    });
+    let state: CardState = { action: proposal };
+    await saveAction(
+      base,
+      state,
+      'confirm',
+      5,
+      new AbortController().signal,
+      (s) => (state = s),
+      idle,
+    );
+    assert.equal(mock.mock.calls[0].arguments[1]?.body, '{}');
+    assert.equal(mock.mock.callCount(), 2);
+    const html = await card(state);
+    assert.match(html, /Done/);
+    assert.equal(html.includes('Nothing else is waiting.'), !fails);
+    assert.doesNotMatch(html, /<button|offline/);
+    mock.mock.restore();
+  }
+});
+
+test('Cancel ignores the selection and respects a Confirm from another tab', async (t) => {
+  for (const status of ['cancelled', 'done']) {
+    const mock = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({ action: { ...proposal, status }, top: [] }),
+    );
+    let state: CardState = { action: proposal };
+    let changes = 0;
+    await saveAction(
+      base,
+      state,
+      'cancel',
+      6,
+      new AbortController().signal,
+      (s) => (state = s),
+      () => changes++,
+    );
+    const [url, options] = mock.mock.calls[0].arguments;
+    assert.equal(url, '/api' + base + '/actions/one/cancel');
+    assert.equal(options?.method, 'POST');
+    assert.equal(options?.body, '{}');
+    assert.equal(state.action.status, status);
+    assert.equal(changes, status === 'done' ? 1 : 0);
+    assert.equal(mock.mock.callCount(), 1 + changes);
+    mock.mock.restore();
+  }
+});
+
+test('400 and network errors allow another Confirm, 409 leaves only Cancel enabled', async (t) => {
+  for (const status of [400, 409, 0]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      if (!status) throw new TypeError('offline');
+      return Response.json({ error: 'The person changed.' }, { status });
+    });
+    let state: CardState = { action: proposal };
+    await saveAction(
+      base,
+      state,
+      'confirm',
+      undefined,
+      new AbortController().signal,
+      (s) => (state = s),
+      () => assert.fail('failed action refreshed'),
+    );
+    const html = await card(state);
+    assert.match(html, status ? /The person changed\./ : /try again/i);
+    assert.equal(/<button[^>]*disabled[^>]*>Confirm/.test(html), status === 409);
+    assert.match(html, />Confirm<.*>Cancel</s);
+    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>Cancel/);
+    mock.mock.restore();
+  }
+});
+
+test('only managers outside View as get cards, keyed by action across older messages', () => {
+  const panel = source('assistant/AssistantPanel');
+  const chat = source('assistant/Chat');
+  assert.ok(panel.includes("canAssign={realUser.role === 'admin' && !viewAs}"));
+  assert.ok(chat.includes('key={message.action?.id ?? i}'));
+  assert.ok(chat.includes('canAssign && message.action &&'));
+  assert.match(source('assistant/ActionCard'), /\.focus\(\)/);
+});
+
+test('after assignment the panel refreshes the open page including company details', () => {
+  const app = source('App');
+  assert.match(app, /<AssistantPanel\s[\s\S]*?onChanged=\{reload\}/);
+  for (const name of ['Today', 'Leads', 'SalesLeads', 'Calls', 'Inbox']) {
+    assert.match(app, new RegExp('<' + name + '\\s[^>]*refresh=\\{refresh\\}'), name);
+  }
+  assert.match(source('Leads'), /<LeadDetail\s[\s\S]*?refresh=\{refresh\}/);
+});
+
+test('Confirm never sends a stale choice absent from the displayed list or a batch override', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'No longer available.' }, { status: 409 }),
+  );
+  for (const action of [
+    { ...proposal, choices: [sami] },
+    { ...proposal, groups: [{ ...sami, companies: [pine, { id: 9, name: 'West' }] }], choices: [] },
+  ]) {
+    await saveAction(base, { action }, 'confirm', 6, new AbortController().signal, idle, idle);
+  }
+  assert.deepEqual(
+    mock.mock.calls.map((call) => call.arguments[1]?.body),
+    ['{}', '{}'],
+  );
+});
+
+test('an unreadable Confirm reply keeps the proposal available for retry', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(''));
+  let state: CardState = { action: proposal };
+  await saveAction(
+    base,
+    state,
+    'confirm',
+    undefined,
+    new AbortController().signal,
+    (s) => (state = s),
+    () => assert.fail('unknown result refreshed'),
+  );
+  const html = await card(state);
+  assert.match(html, /try again/i);
+  assert.match(html, />Confirm</);
+  assert.doesNotMatch(html, /disabled|Done/);
+});
+
+test('the selector, Confirm and Cancel invoke their respective handlers', async () => {
+  const events: (string | number)[] = [];
+  const record = (value: string | number) => events.push(value);
+  const view = ActionView({ action: proposal, choose: record, save: record });
+  function visit(node: ReactNode) {
+    Children.forEach(node, (child) => {
+      if (
+        !isValidElement<{
+          children?: ReactNode;
+          onChange: (event: { target: { value: string } }) => void;
+          onClick: () => void;
+        }>(child)
+      )
+        return;
+      if (child.type === 'select') child.props.onChange({ target: { value: '6' } });
+      if (child.type === 'button') {
+        events.push(String(child.props.children));
+        child.props.onClick();
+      }
+      visit(child.props.children);
+    });
+  }
+  visit(view);
+  assert.deepEqual(events, [6, 'Confirm', 'confirm', 'Cancel', 'cancel']);
 });

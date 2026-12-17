@@ -46,10 +46,12 @@ interface CallTarget {
  */
 export default function Calls({
   project,
+  refresh: pageRefresh,
   user,
   notify,
 }: {
   project: Project;
+  refresh: number;
   user: User;
   notify: (text: string) => void;
 }) {
@@ -93,7 +95,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh]);
+  }, [project.id, assignee, refresh, pageRefresh]);
 
   useEffect(() => {
     if (user.role === 'sales') {
@@ -114,7 +116,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh, user.role]);
+  }, [project.id, assignee, refresh, pageRefresh, user.role]);
 
   async function skipTask(task: SequenceTask) {
     setSkippingId(task.id);
@@ -148,7 +150,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, refresh, user.role]);
+  }, [project.id, refresh, pageRefresh, user.role]);
 
   async function assignWarmLead(lead: WarmEmailLead) {
     setAssigningId(lead.lead_id);
