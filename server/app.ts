@@ -274,6 +274,7 @@ export function createApp(options: {
   origin?: string;
   generate?: Generate;
   assistantConfig?: () => AiConfig;
+  assistantBusy?: (projectId: number) => boolean;
   createDecision?: typeof createDecision;
   fetchWebsite?: typeof fetchWebsite;
   /** Web search for lead research (server/web-search.ts); tests pass a stub, never OpenRouter. */
@@ -805,6 +806,7 @@ export function createApp(options: {
     dataDir: options.dataDir,
     getProject,
     mailboxSyncing: mailbox.syncing,
+    assistantBusy: options.assistantBusy,
   });
   const upload = multer({
     storage: multer.memoryStorage(),

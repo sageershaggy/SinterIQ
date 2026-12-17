@@ -129,6 +129,7 @@ export function installProjectDeletion(
     getProject: (db: DB, id: number, user: User) => Project;
     /** True while an incoming-mail poll for that project is in flight. */
     mailboxSyncing?: (projectId: number) => boolean;
+    assistantBusy?: (projectId: number) => boolean;
   },
 ) {
   const { db, dataDir, getProject } = options;
@@ -186,6 +187,8 @@ export function installProjectDeletion(
         409,
         'This project’s inbox is being checked right now. Wait a minute for it to finish, then delete the project.',
       );
+    if (options.assistantBusy?.(project.id))
+      throw new HttpError(409, 'The assistant is answering in this project. Try again in a minute.');
   }
 
   /** A consistent copy of the whole database, read back before anything is deleted. */
