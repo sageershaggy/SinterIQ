@@ -3,7 +3,11 @@
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
 Updated after every merge. Last update: 17 Dec 2026.
 
-> **Who is orchestrating now: CODEX (Claude stopped 13 Dec 2026 at 96% of its weekly limit).**
+> **Who is orchestrating now: CLAUDE (since 17 Dec 2026), with Codex as second coder and reviewer, and agy as assistant.**
+
+## Assistant Release 2 (17 Dec 2026)
+
+- **Ask IMT (read-only chat, shipped locked):** Tasks 2.1 to 2.15 built locally on the assistant worktree, not pushed or deployed. Adds private per-person conversations, Manager settings (`Settings → Assistant`) and double lock (`IMT_ASSISTANT_CHAT=1` + `IMT_ASSISTANT_TESTED`), durable monthly token budget, safe projections, built-in read-only skills/tools, live access re-checks, chat panel UI (`Assistant` with `Start my day` and `Ask IMT`), offline evaluation harness and spending guard, updated guides under `docs/guides/assistant/`, and Access/Privacy/Skills/Cost invariants in `AGENTS.md`. Full release check, fresh review and local paid test pending before unlocking or pushing.
 
 ## Assistant Release 1 (17 Dec 2026)
 
