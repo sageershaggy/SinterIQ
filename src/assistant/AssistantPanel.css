@@ -99,6 +99,10 @@
   font: 700 var(--fs-18) / 1.25 var(--font-display);
 }
 
+.assistant-panel > h2 + * {
+  margin-top: 12px;
+}
+
 .assistant-items {
   margin: 0;
   padding-left: 22px;
