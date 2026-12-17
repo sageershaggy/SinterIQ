@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../../shared/lead-filters';
+import { pageTitles, type View } from '../../shared/project-nav';
+import type { User } from '../../shared/types';
+import { HttpError } from '../validation';
+import { liveAccess } from './access';
+import { AiFailure, type Converse } from './converse';
+import { meteredConverse } from './metering';
+import { safeText } from './projections';
+import type { AssistantDeps } from './routes';
+import { assistantReady, configKey, readAssistantSettings } from './settings';
+import { pickSkill, systemPrompt } from './skills';
+import { historyFor, linksJson, ownedThread, readThread } from './threads';
+import { runTool, toolSpecs } from './tools';
+import type { ChatMessage, LinkTarget } from './types';
+
+const question = z.strictObject({
+  thread_id: z.uuid().nullable(),
+  text: z
+    .string()
+    .min(1)
+    .max(4000)
+    .refine((value) => !!value.trim()),
+  context: z.strictObject({
+    view: z.enum(Object.keys(pageTitles) as View[]),
+    company_id: z.int().positive().nullable(),
+  }),
+  tz: z.string().max(100),
+});
+const locked = 'The assistant is not switched on yet.';
+const refused = '{"error":"Tool limit reached."}';
+
+// Keep the timeout inside metering so a stalled provider cannot leave the queue
+// occupied or write usage a second time when its late reply arrives.
+function boundedConverse({ converse, clock }: AssistantDeps): Converse {
+  return async (config, request) => {
+    const remaining = request.deadline - clock();
+    if (remaining <= 0) throw new AiFailure('timeout');
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new AiFailure('timeout', true)), remaining);
+    });
+    try {
+      return await Promise.race([converse(config, request), timeout]);
+    } catch (error) {
+      if (error instanceof AiFailure) throw error;
+      throw new AiFailure('network', true);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export function createTurns(deps: AssistantDeps) {
+  const { db, getConfig, clock } = deps;
+  const base = boundedConverse(deps);
+  const recent = new Map<number, number[]>();
+  // One entry per answering account, even when several share the same project.
+  const active = new Map<number, number>();
+  const busy = (id: number) => [...active.values()].includes(id);
+
+  async function run(projectId: number, user: User, sessionHash: string, body: unknown) {
+    const start = clock();
+    const deadline = start + 60_000;
+    const { id: accountId, role } = user;
+    const access = liveAccess(db, { projectId, accountId, role, sessionHash });
+    access();
+    const config = { ...getConfig() };
+    if (!assistantReady(db, config).ready) throw new HttpError(409, locked);
+    const key = configKey(config);
+    const { thread_id, text, context, tz } = question.parse(body);
+    const times = (recent.get(accountId) ?? []).filter((time) => time > start - 15 * 60_000);
+    if (times.length >= 20) throw new HttpError(429, 'You can send 20 messages in 15 minutes.');
+    recent.set(accountId, [...times, start]);
+    if (active.has(accountId)) throw new HttpError(409, 'Wait for the current answer.');
+    active.set(accountId, projectId);
+    try {
+      const hint = context.company_id;
+      const companyId =
+        hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
+          ? hint
+          : null;
+      const skill = pickSkill(context.view, companyId, role);
+      const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
+      const system = systemPrompt(skill, { role, today, companyId });
+      const tools = toolSpecs(skill, role);
+      const messages: ChatMessage[] = thread_id
+        ? historyFor(db, ownedThread(db, projectId, user, thread_id), key)
+        : [];
+      messages.push({ role: 'user', content: text });
+
+      function checkTime() {
+        if (clock() >= deadline) throw new AiFailure('timeout');
+      }
+      const send = meteredConverse(db, base, {
+        projectId,
+        actor: user.name,
+        clock,
+        beforeSend() {
+          access();
+          const live = getConfig();
+          if (
+            !assistantReady(db, live).ready ||
+            configKey(live) !== key ||
+            live.api_key !== config.api_key ||
+            live.source !== config.source
+          )
+            throw new HttpError(409, locked);
+          return { monthlyTokens: readAssistantSettings(db).monthly_tokens };
+        },
+      });
+
+      const cache = new Map<string, ReturnType<typeof runTool>>();
+      const names: string[] = [];
+      const links = new Map<number, LinkTarget>();
+      let remaining = 60_000;
+      let answer = '';
+      for (let pass = 1; pass <= 8; pass++) {
+        checkTime();
+        access();
+        const reply = await send(config, {
+          system,
+          messages,
+          tools: pass === 8 ? [] : tools,
+          max_tokens: 4000,
+          deadline,
+        });
+        checkTime();
+        const { tool_calls, provider_data, content } = reply;
+        if (!tool_calls.length) {
+          if (!content.trim()) throw new AiFailure('reply');
+          answer = content;
+          break;
+        }
+        if (pass === 8) throw new AiFailure('reply');
+        messages.push({ role: 'assistant', content: safeText(content), tool_calls, provider_data });
+        for (const [i, call] of tool_calls.entries()) {
+          checkTime();
+          const current = access();
+          let result = refused;
+          if (i < 4) {
+            const cacheKey = JSON.stringify([call.name, call.arguments]);
+            let output = cache.get(cacheKey);
+            if (!output && cache.size < 12) {
+              output = runTool(
+                { db, ...current, companyId, tz, clock },
+                skill,
+                call.name,
+                call.arguments,
+              );
+              cache.set(cacheKey, output);
+              if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
+            }
+            if (output && output.content.length <= remaining) {
+              result = output.content;
+              for (const link of output.links) {
+                if (link.company_id !== null) links.set(link.company_id, link);
+              }
+            }
+          }
+          remaining -= result.length;
+          if (remaining < 0) throw new AiFailure('reply');
+          messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+        }
+      }
+
+      return db
+        .transaction(() => {
+          checkTime();
+          const { user: owner } = access();
+          const id = thread_id ?? randomUUID();
+          const at = new Date(clock()).toISOString();
+          if (thread_id) {
+            ownedThread(db, projectId, owner, id);
+            db.prepare(
+              `UPDATE assistant_threads SET updated_at=?
+            WHERE project_id=? AND account_id=? AND role=? AND id=?`,
+            ).run(at, projectId, accountId, role, id);
+          } else {
+            db.prepare(
+              `INSERT INTO assistant_threads(id,project_id,account_id,role,title,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?)`,
+            ).run(id, projectId, accountId, role, [...text].slice(0, 60).join(''), at, at);
+          }
+          const insert = db.prepare(`INSERT INTO assistant_messages
+          (project_id,thread_id,author,content,skill,config_key,tools_json,links_json,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?)`);
+          insert.run(projectId, id, 'person', text, skill.id, key, '[]', '[]', at);
+          insert.run(
+            projectId,
+            id,
+            'assistant',
+            answer,
+            skill.id,
+            key,
+            JSON.stringify(names),
+            linksJson([...links.values()]),
+            at,
+          );
+          const message = readThread(db, projectId, owner, id, undefined).messages.at(-1)!;
+          checkTime();
+          return { thread_id: id, message };
+        })
+        .immediate();
+    } finally {
+      active.delete(accountId);
+    }
+  }
+
+  return { run, busy };
+}

@@ -6,17 +6,21 @@ import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { readBrief } from './brief';
 import { usedThisMonth } from './budget';
+import { AiFailure, type Converse } from './converse';
 import { assistantReady, readAssistantSettings, saveAssistantSettings } from './settings';
 import { deleteThread, listThreads, readThread } from './threads';
+import { createTurns } from './turn';
 
 export interface AssistantDeps {
   db: DB;
   getConfig: () => AiConfig;
+  converse: Converse;
   clock: () => number;
 }
 
-export function installAssistant(app: Express, deps: AssistantDeps): void {
+export function installAssistant(app: Express, deps: AssistantDeps) {
   const { db, getConfig, clock } = deps;
+  const turns = createTurns(deps);
   function assistantProject(req: Request, brief = false) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (project.archived_at)
@@ -53,6 +57,18 @@ export function installAssistant(app: Express, deps: AssistantDeps): void {
     deleteThread(db, project.id, req.user, req.params.id);
     res.json({ ok: true });
   });
+  app.post('/api/projects/:projectId/assistant/messages', async (req, res) => {
+    const project = assistantProject(req);
+    try {
+      res.json(await turns.run(project.id, req.user, req.sessionHash, req.body));
+    } catch (error) {
+      if (!(error instanceof AiFailure)) throw error;
+      res.status(502).json({
+        error: 'The assistant could not answer. Your message was not lost. Try again.',
+        ...(req.user.role === 'admin' ? { kind: error.kind } : {}),
+      });
+    }
+  });
 
   app.get('/api/settings/assistant', adminOnly, (_req, res) => {
     const config = getConfig();
@@ -67,4 +83,5 @@ export function installAssistant(app: Express, deps: AssistantDeps): void {
   app.put('/api/settings/assistant', adminOnly, (req, res) => {
     res.json(saveAssistantSettings(db, req.body, req.user.name));
   });
+  return { busy: turns.busy };
 }

@@ -15,6 +15,7 @@ import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
 import { installAssistant } from './assistant/routes';
+import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
 import { openCheckCounts, shareEvenly } from './assign-even';
@@ -278,6 +279,7 @@ export function createApp(options: {
   origin?: string;
   generate?: Generate;
   assistantConfig?: () => AiConfig;
+  converse?: Converse;
   assistantBusy?: (projectId: number) => boolean;
   createDecision?: typeof createDecision;
   fetchWebsite?: typeof fetchWebsite;
@@ -805,12 +807,18 @@ export function createApp(options: {
   installEmailFiles(app, { db, getProject });
   installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
   installArchive(app, { db, getProject });
+  const assistant = installAssistant(app, {
+    db,
+    getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
+    converse: options.converse ?? createConverse(),
+    clock,
+  });
   installProjectDeletion(app, {
     db,
     dataDir: options.dataDir,
     getProject,
     mailboxSyncing: mailbox.syncing,
-    assistantBusy: options.assistantBusy,
+    assistantBusy: (id) => assistant.busy(id) || !!options.assistantBusy?.(id),
   });
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -856,11 +864,6 @@ export function createApp(options: {
     secrets,
     list: traceModels(options.listModels || listModels),
     limit: expensiveLimit,
-  });
-  installAssistant(app, {
-    db,
-    getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
-    clock,
   });
   // Fast decisions (TypeSafe Jev): its own budget, since one call is a fraction of a cent and a
   // second, and screening a page of leads must not use up the detailed qualification's budget.
