@@ -2001,3 +2001,26 @@ test('research that outruns its budget does not take the qualification down with
     f.dispose();
   }
 });
+
+test('an omission cannot join two passages into an exclusion quote or a city conflict', async t => {
+  const home = 'https://example-pumps.example.com';
+  const quote = 'We manufacture bearings in\n[… text left out …]\nMunich at our headquarters.';
+  const f = fixture({
+    qualify(input) {
+      const answer = complete(input);
+      const source_ids = answer.criteria[0].source_ids;
+      return { ...answer, exclusions: [{ ...answer.exclusions[0], outcome: 'MATCH',
+        evidence: 'Makes bearings.', trigger_quote: quote }],
+        conflicts: [{ field: 'city', record_value: 'Paris', found_value: 'Munich', quote, source_ids }] };
+    },
+  }, { 'https://example.org': trainingSite, [home]: quote });
+  t.after(f.dispose);
+  await f.setup();
+  const project = await readyProject(f);
+  const { base } = await addLead(f, project.id, { name: 'Example Pumps', website: home, city: 'Paris' });
+  const response = await f.post(base + '/qualify');
+  assert.equal(response.status, 200, response.text);
+  assert.deepEqual(response.body.result.conflicts, []);
+  assert.equal(response.body.result.exclusions[0].outcome, 'UNKNOWN');
+  assert.equal(response.body.result.score, 100);
+});

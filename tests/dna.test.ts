@@ -15,7 +15,8 @@ import { canRunDna, runDna } from '../server/dna';
 import { DNA_NOT_FOUND } from '../shared/dna';
 import { VIEW_AS_READ_ONLY_ERROR } from '../shared/view-as';
 import type { Generate } from '../server/ai';
-import type { TrainingSnapshot } from '../shared/types';
+import type { Evidence, TrainingSnapshot } from '../shared/types';
+import type { UnreadLink } from '../server/crawl';
 
 interface FakeRoute {
   status?: number;
@@ -2055,4 +2056,171 @@ test('16. View as refuses every DNA write with 403 while allowing DNA GET routes
     .send({ question: 'Blocked while viewing as?' })
     .expect(403);
   assert.equal(r4.body.error, VIEW_AS_READ_ONLY_ERROR);
+});
+
+test('fresh DNA restores links and truncation and retains matching proof among twelve pages', async t => {
+  const { loadFreshStoredPages } = await import('../server/crawl');
+  const { ruleTerms } = await import('../server/rule-search');
+  const ws = await setupWorkspace({ generate: makeEchoAi() });
+  t.after(ws.cleanup);
+  const project = await ws.createProject('Stored pages');
+  const website = 'https://stored.example/';
+  const lead = await ws.createLead(project.id, { name: 'Stored', website });
+  const paths = ['', 'about', 'services', ...Array.from({ length: 8 }, (_, i) => 'news/' + i), 'p'];
+  for (const path of paths) {
+    const text = path || 'Home';
+    const html = path ? '<p>' + path + '</p>' : 'Home page <a href="/p">Credit application</a>';
+    ws.db.prepare("INSERT INTO dna_sources(project_id,lead_id,kind,url,title,page_kind,html_gz,text,content_hash,fetched_at) VALUES (?,?,'website',?,?,?,?,?,?,?)")
+      .run(project.id, lead.id, website + path, text, path ? 'other' : 'home', zlib.gzipSync(html), text, hash(text), now());
+  }
+  const pages = loadFreshStoredPages(website, {
+    db: ws.db, projectId: project.id, leadId: lead.id, terms: ruleTerms(['credit forms']),
+  });
+  assert.deepEqual(pages[0].page.site_links, [{ url: website + 'p', text: 'Credit application' }]);
+  assert.equal(pages[0].page.truncated, true);
+  assert.equal(pages[1].page.truncated, false);
+  assert.deepEqual(pages.slice(0, 5).map(p => p.page.url), ['', 'about', 'services', 'news/0', 'p'].map(p => website + p));
+});
+
+async function discoveryWorkspace() {
+  const { extractSiteLinks, siteLinks, websiteText } = await import('../server/network');
+  const calls: string[] = [];
+  interface Evaluation {
+    system: string;
+    evidence: Evidence[];
+    evidence_index: { url: string }[];
+    links_not_read: UnreadLink[];
+  }
+  const inputs: Evaluation[] = [];
+  const deadlines: number[] = [];
+  const docs: Record<string, string> = {
+    '/': '<a href="/library">Resources</a> <a href="/file.pdf">Equipment brochure</a>',
+    '/library': '<a href="/p">Industrial equipment</a> <a href="/hidden">Clients</a> <a href="/out">Enterprise</a>',
+    '/p': 'Our production line builds unique machinery.',
+  };
+  const ws = await setupWorkspace({
+    generate: makeEchoAi({ onCall: (system, input) => {
+      if (system.includes('Evaluate this lead'))
+        inputs.push({ ...(input as Omit<Evaluation, 'system'>), system });
+    } }),
+    fetchText: async () => 'User-agent: *\nDisallow: /hidden',
+    fetchWebsite: async (url, options) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (options?.deadline) deadlines.push(options.deadline);
+      if (path === '/out') {
+        if (!options?.allowUrl?.(new URL('https://other.example/'))) throw new Error('blocked');
+        calls.push('off-site');
+      }
+      const html = '<p>Example Works ' + path + '</p>' + docs[path];
+      return { url, html, content: websiteText(html), truncated: false,
+        links: siteLinks(html, url), site_links: extractSiteLinks(html, url) };
+    },
+  });
+  const project = await ws.createProject('Discover published terms', true);
+  return { ...ws, project, inputs, calls, deadlines, docs };
+}
+
+test('Check stores the proof behind Resources, sharing one deadline and reusing fresh pages', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  for (const route of ['check', 'qualify']) {
+    const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/' + route)
+      .set(ws.adminHeaders).send({ include_dna: true }).expect(200);
+    assert.equal(res.body.result.score, 100);
+    assert.deepEqual(ws.calls, ['/', '/library', '/p', '/out'].concat(route === 'check' ? [] : ['/out']));
+    assert.match(ws.db.prepare("SELECT text FROM dna_sources WHERE project_id=? AND lead_id=? AND url=? AND kind='website'")
+      .pluck().get(ws.project.id, lead.id, lead.website + 'p') as string, /unique machinery/);
+    assert.ok(ws.inputs.at(-1)?.evidence.some(e => e.content.includes('unique machinery')));
+    assert.equal(ws.deadlines.length, route === 'check' ? 3 : 4);
+    assert.equal(new Set(ws.deadlines.slice(0, 3)).size, 1);
+  }
+});
+
+test('DNA page limit includes rule discovery', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  ws.db.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('dna_page_limit','2')").run();
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  assert.deepEqual(ws.calls, ['/', '/library']);
+});
+
+for (const route of ['direct', 'after research', 'check']) {
+  test('qualification ' + route + ' uses discovery once, reporting only unread links outside evidence', async t => {
+    const ws = await discoveryWorkspace();
+    t.after(ws.cleanup);
+    const lead = await ws.createLead(ws.project.id, {
+      name: 'Example Works', website: 'https://factory.example/',
+      ...(route === 'direct' ? { city: 'Bern', country: 'Switzerland', industry: 'Equipment',
+        employee_count: '100', contact_name: 'Anna Doe', contact_role: 'CEO',
+        contact_email: 'anna@factory.example', contact_phone: '+41 44 5550100' } : {}),
+    });
+    const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id +
+      (route === 'check' ? '/check' : '/qualify')).set(ws.adminHeaders).send({}).expect(200);
+    assert.deepEqual(ws.calls, ['/', '/library', '/p', '/out']);
+    assert.equal(ws.inputs.length, 1);
+    const input = ws.inputs[0];
+    assert.ok(input.evidence.some(e => e.content.includes('unique machinery')));
+    assert.deepEqual(input.links_not_read.map(link => link.reason), ['PDF', 'robots', 'failed']);
+    assert.ok(!input.evidence_index.some(e => input.links_not_read.some(link => e.url === link.url)));
+    assert.match(input.system, /links_not_read/);
+    assert.match(input.system, /UNKNOWN/);
+    assert.equal(res.body.result.score, 100);
+    assert.deepEqual(res.body.result.gaps.filter((line: string) => line.startsWith('Check by hand: ')),
+      input.links_not_read.map(link => 'Check by hand: ' + link.text + ' (' + link.url + ')'));
+  });
+}
+
+test('twelve long DNA pages share the qualification budget and keep the original proof intact', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const paths = ['about', 'services', 'products', 'industries', 'jobs', 'news', 'cases', 'a', 'b', 'c', 'd'];
+  const proof = 'Industrial equipment verified at our newest plant.';
+  ws.docs['/'] = paths.map(p => '<a href="/' + p + '">Equipment</a>').join('') + ' Home.'.repeat(4000);
+  for (const path of paths) ws.docs['/' + path] = ' Intro.'.repeat(3000) + proof + ' Tail.'.repeat(1000);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const res = await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  const evidence = ws.inputs[0].evidence.filter(e => e.kind === 'website');
+  assert.equal(evidence.length, 12);
+  assert.ok(evidence.reduce((sum, e) => sum + e.content.length, 0) <= 64000);
+  for (const e of evidence.slice(1)) {
+    assert.ok(e.content.length <= 7000);
+    assert.ok(e.content.includes(proof));
+  }
+  const stored = ws.db.prepare('SELECT evidence_json FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?')
+    .pluck().get(ws.project.id, lead.id, res.body.run_id) as string;
+  assert.deepEqual(JSON.parse(stored), ws.inputs[0].evidence);
+  const original = ws.db.prepare('SELECT text FROM dna_sources WHERE project_id=? AND lead_id=? AND url=?')
+    .pluck().get(ws.project.id, lead.id, lead.website + 'd') as string;
+  assert.ok(original.indexOf(proof) > 18000);
+});
+
+test('a captured PDF or a failed discovery address is never fetched again for verification', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  const route = '/api/projects/' + ws.project.id + '/leads/' + lead.id;
+  for (const path of ['out', 'file.pdf']) {
+    await ws.admin.post(route + '/dna/capture').set(ws.adminHeaders)
+      .send({ url: lead.website + path, title: 'Equipment', text: 'Team supplied equipment information.' })
+      .expect(201);
+  }
+  await ws.admin.post(route + '/check').set(ws.adminHeaders).send({}).expect(200);
+  assert.deepEqual(ws.calls, ['/', '/library', '/p', '/out']);
+});
+
+test('DNA preserves a first page of every category when making room for discovery', async t => {
+  const ws = await discoveryWorkspace();
+  t.after(ws.cleanup);
+  const paths = ['about', 'services', 'products', 'industries', 'jobs', 'news', 'cases', 'contact'];
+  ws.docs['/'] = paths.map(p => '<a href="/' + p + '">' + p + '</a>').join('') + '<a href="/library">Resources</a>';
+  const lead = await ws.createLead(ws.project.id, { name: 'Example Works', website: 'https://factory.example/' });
+  await ws.admin.post('/api/projects/' + ws.project.id + '/leads/' + lead.id + '/check')
+    .set(ws.adminHeaders).send({}).expect(200);
+  assert.ok(ws.calls.includes('/contact'));
+  assert.ok(ws.calls.includes('/p'));
 });
