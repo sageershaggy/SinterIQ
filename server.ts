@@ -27,7 +27,7 @@ if (!production) {
       req.path === '/' ||
       req.path === '/index.html' ||
       // shared/ holds the types and constants the browser and server both use.
-      /^\/(src\/|shared\/|node_modules\/|@vite\/|@react-refresh|@id\/|branding\/)/.test(req.path)
+      /^\/(src\/|shared\/|node_modules\/|fonts\/|@vite\/|@react-refresh|@id\/|branding\/)/.test(req.path)
     )
       return next();
     res.status(404).send('Not found');
