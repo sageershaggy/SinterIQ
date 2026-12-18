@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, MessageCircle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
@@ -545,14 +546,15 @@ export function CompanyWhatsApp({
               opt-out suppressions are kept so those numbers stay blocked.
             </p>
             <div className="form-actions">
-              <button
+              <TipButton
+                tip="Erase WhatsApp records while keeping opt-outs blocked."
                 type="button"
                 className="button primary"
                 disabled={busy === 'erase'}
                 onClick={() => void eraseRecords()}
               >
                 {busy === 'erase' ? <Spinner text="Erasing…" /> : 'Erase WhatsApp records'}
-              </button>
+              </TipButton>
               <button
                 type="button"
                 className="button secondary"

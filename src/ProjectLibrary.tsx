@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { ArrowRight, FolderOpen, History, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Project, User } from '../shared/types';
@@ -85,9 +86,9 @@ export function ProjectLibrary({
           <p>
             No project matches “{query.trim()}”. Search looks at project names and descriptions.
           </p>
-          <button type="button" className="text-button" onClick={() => setQuery('')}>
+          <TipButton tip="Return to the complete project list." type="button" className="text-button" onClick={() => setQuery('')}>
             Show all projects
-          </button>
+          </TipButton>
         </div>
       ) : (
         <>
@@ -147,9 +148,9 @@ function ProjectRow({
             {monogram(p.name)}
           </span>
           <div>
-            <button type="button" className="text-button" onClick={onOpen} title={p.name}>
+            <TipButton tip="Open this project to continue working." type="button" className="text-button" onClick={onOpen} title={p.name}>
               {p.name}
-            </button>
+            </TipButton>
             {p.archived_at && <Badge value="draft">Archived project</Badge>}
             {p.description ? (
               <p className="plib-desc" title={p.description}>

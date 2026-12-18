@@ -1,3 +1,4 @@
+import { TipButton } from '../ui/InfoTip';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
 import { api, json } from '../api';
@@ -60,9 +61,9 @@ export function ChatNotice({
     return (
       <Alert>
         Could not load chat.{' '}
-        <button type="button" className="text-button" onClick={retry}>
+        <TipButton tip="Try this assistant request again." type="button" className="text-button" onClick={retry}>
           Retry
-        </button>
+        </TipButton>
       </Alert>
     );
   return (
@@ -100,7 +101,8 @@ export function Composer({
     >
       {!draft &&
         questions.map((question) => (
-          <button
+          <TipButton
+            tip="Place this question in the editor for review."
             key={question}
             type="button"
             className="text-button"
@@ -110,7 +112,7 @@ export function Composer({
             }}
           >
             {question}
-          </button>
+          </TipButton>
         ))}
       {error && <Alert>{error}</Alert>}
       <textarea
@@ -327,7 +329,8 @@ function Conversation({
           </ActionWithTip>
         </div>
         {busy === 'loading' && <Spinner />}
-        <button
+        <TipButton
+          tip="Review changes suggested by the assistant."
           type="button"
           className="text-button"
           disabled={!!busy}
@@ -339,7 +342,7 @@ function Conversation({
           }}
         >
           Proposed changes
-        </button>
+        </TipButton>
         {changes && (
           <section aria-label="Proposed changes">
             {!changes.actions.length && <p>No proposed changes yet.</p>}
@@ -398,14 +401,15 @@ function Conversation({
             <a href={`#projects/${context.project_id}/answers`}>Approved answers</a>
             {canAssign && <a href={`#projects/${context.project_id}/training`}>Training coach</a>}
             {context.company_id && !canAssign && (
-              <button
+              <TipButton
+                tip="Start a practice call with the assistant."
                 type="button"
                 className="text-button"
                 disabled={!!busy}
                 onClick={() => send({ company_id: context.company_id, text: 'Practice a call' })}
               >
                 Practice a call
-              </button>
+              </TipButton>
             )}
           </div>
         )}
@@ -421,7 +425,8 @@ function Conversation({
                   'Triage the latest reply',
                 ]
             ).map((text) => (
-              <button
+              <TipButton
+                tip="Send this question to the assistant for this company."
                 key={text}
                 type="button"
                 className="text-button"
@@ -429,7 +434,7 @@ function Conversation({
                 onClick={() => send({ company_id: context.company_id!, text })}
               >
                 {text}
-              </button>
+              </TipButton>
             ))}
             {sales && <p>Sales can only use a prepared video reply.</p>}
           </details>

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -127,7 +128,8 @@ export function AccountMenu({
     typeof window !== 'undefined' && window.location.origin === SANDBOX_GUIDES_ORIGIN;
   return (
     <div className={'account-menu' + (sidebar ? ' is-sidebar' : '')} ref={root}>
-      <button
+      <TipButton
+        tip="Open account and workspace options."
         ref={trigger}
         className={
           'account-trigger' +
@@ -163,7 +165,7 @@ export function AccountMenu({
             <ChevronDown size={14} className={open ? 'is-open' : ''} aria-hidden="true" />
           </>
         )}
-      </button>
+      </TipButton>
       {open && (
         <div
           className={'account-dropdown' + (sidebar ? ' opens-up' : '')}
@@ -191,7 +193,8 @@ export function AccountMenu({
               <div className="account-menu-heading" role="none">
                 View as
               </div>
-              <button
+              <TipButton
+                tip="Return to your own workspace view."
                 type="button"
                 role="menuitem"
                 className={!viewAs ? 'is-current' : ''}
@@ -206,7 +209,7 @@ export function AccountMenu({
                 </span>
                 <span className="account-viewas-name">Me ({roleLabels[realUser.role]})</span>
                 {!viewAs && <Check size={14} className="account-viewas-check" aria-hidden="true" />}
-              </button>
+              </TipButton>
               {bdaPeople.length > 0 && (
                 <>
                   <div className="account-menu-group" role="none">
@@ -215,7 +218,8 @@ export function AccountMenu({
                   {bdaPeople.map((person) => {
                     const current = viewAs?.id === person.id;
                     return (
-                      <button
+                      <TipButton
+                        tip="Preview this person’s workspace in read-only mode."
                         key={person.id}
                         type="button"
                         role="menuitem"
@@ -233,7 +237,7 @@ export function AccountMenu({
                         {current && (
                           <Check size={14} className="account-viewas-check" aria-hidden="true" />
                         )}
-                      </button>
+                      </TipButton>
                     );
                   })}
                 </>
@@ -246,7 +250,8 @@ export function AccountMenu({
                   {salesPeople.map((person) => {
                     const current = viewAs?.id === person.id;
                     return (
-                      <button
+                      <TipButton
+                        tip="Preview this person’s workspace in read-only mode."
                         key={person.id}
                         type="button"
                         role="menuitem"
@@ -264,7 +269,7 @@ export function AccountMenu({
                         {current && (
                           <Check size={14} className="account-viewas-check" aria-hidden="true" />
                         )}
-                      </button>
+                      </TipButton>
                     );
                   })}
                 </>
@@ -278,7 +283,8 @@ export function AccountMenu({
             </div>
             <div className="theme-seg" role="group" aria-label="Theme">
               {THEME_OPTIONS.map((option) => (
-                <button
+                <TipButton
+                  tip="Choose how the workspace looks on this device."
                   key={option.value}
                   type="button"
                   role="menuitemradio"
@@ -288,7 +294,7 @@ export function AccountMenu({
                   onClick={() => setThemePref(option.value)}
                 >
                   {option.label}
-                </button>
+                </TipButton>
               ))}
             </div>
             <div className="account-menu-sep" role="separator" />
@@ -306,7 +312,8 @@ export function AccountMenu({
               Testing guides
             </a>
           )}
-          <button
+          <TipButton
+            tip="Manage workspace preferences and team settings."
             role="menuitem"
             className={active ? 'is-current' : ''}
             aria-current={active ? 'page' : undefined}
@@ -315,8 +322,9 @@ export function AccountMenu({
           >
             <SettingsIcon size={16} aria-hidden="true" />
             Workspace settings
-          </button>
-          <button
+          </TipButton>
+          <TipButton
+            tip="End your current session on this device."
             role="menuitem"
             className="account-signout"
             data-readonly-allow="1"
@@ -324,7 +332,7 @@ export function AccountMenu({
           >
             <LogOut size={16} aria-hidden="true" />
             Sign out
-          </button>
+          </TipButton>
         </div>
       )}
     </div>

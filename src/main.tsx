@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { StrictMode, useCallback, useEffect, useRef, useState, Component, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, setSession, type Session } from './api';
@@ -24,9 +25,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
       <div className="boot">
         <Brand />
         <Alert>The workspace could not be displayed. Your saved data is safe.</Alert>
-        <button className="button primary" onClick={() => location.reload()}>
+        <TipButton tip="Load the workspace again." className="button primary" onClick={() => location.reload()}>
           Reload workspace
-        </button>
+        </TipButton>
       </div>
     ) : (
       this.props.children
@@ -90,9 +91,9 @@ function Root() {
       <div className="boot">
         <Brand />
         <Alert>{error}</Alert>
-        <button className="button" onClick={boot}>
+        <TipButton tip="Try connecting to the workspace again." className="button" onClick={boot}>
           Retry connection
-        </button>
+        </TipButton>
       </div>
     );
   if (!session)

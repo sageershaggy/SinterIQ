@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { Archive, ArrowDown, ArrowUp, Plus, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import { defaultBrandColour, type Brand } from '../shared/brands';
@@ -322,14 +323,15 @@ export function BrandSettings({
                       {brand.services.map((service) => (
                         <span className="brand-service-chip" key={service}>
                           {service}
-                          <button
+                          <TipButton
+                            tip="Remove this service from the list."
                             type="button"
                             disabled={!!busy}
                             aria-label={'Remove ' + service}
                             onClick={() => void removeService(brand, service)}
                           >
                             ×
-                          </button>
+                          </TipButton>
                         </span>
                       ))}
                     </div>
@@ -362,13 +364,14 @@ export function BrandSettings({
                             ))}
                           </datalist>
                         )}
-                        <button
+                        <TipButton
+                          tip="Add another service for this brand."
                           type="submit"
                           className="button secondary small"
                           disabled={!!busy || !(serviceDrafts[brand.id] ?? '').trim()}
                         >
                           Add a service
-                        </button>
+                        </TipButton>
                       </form>
                     )}
                   </div>
@@ -430,7 +433,8 @@ export function BrandSettings({
                               </div>
                             ))}
                             {kit.tone_rules.length < MAX_TONE_RULES && (
-                              <button
+                              <TipButton
+                                tip="Add guidance for how this brand should sound."
                                 type="button"
                                 className="text-button"
                                 disabled={!!busy}
@@ -442,7 +446,7 @@ export function BrandSettings({
                                 }
                               >
                                 <Plus size={13} /> Add tone rule
-                              </button>
+                              </TipButton>
                             )}
                           </div>
 
@@ -493,7 +497,8 @@ export function BrandSettings({
                               </div>
                             ))}
                             {kit.proof_points.length < MAX_PROOF_POINTS && (
-                              <button
+                              <TipButton
+                                tip="Add a claim the brand can support."
                                 type="button"
                                 className="text-button"
                                 disabled={!!busy}
@@ -508,7 +513,7 @@ export function BrandSettings({
                                 }
                               >
                                 <Plus size={13} /> Add proof point
-                              </button>
+                              </TipButton>
                             )}
                           </div>
 
@@ -523,7 +528,8 @@ export function BrandSettings({
                               {kit.banned_phrases.map((phrase) => (
                                 <span className="brand-service-chip" key={phrase}>
                                   {phrase}
-                                  <button
+                                  <TipButton
+                                    tip="Remove this phrase from the list."
                                     type="button"
                                     disabled={!!busy}
                                     aria-label={'Remove ' + phrase}
@@ -537,7 +543,7 @@ export function BrandSettings({
                                     }
                                   >
                                     ×
-                                  </button>
+                                  </TipButton>
                                 </span>
                               ))}
                             </div>
@@ -574,7 +580,8 @@ export function BrandSettings({
                                     }
                                   }}
                                 />
-                                <button
+                                <TipButton
+                                  tip="Add wording to avoid in drafts."
                                   type="button"
                                   className="button secondary small"
                                   disabled={!!busy || !bannedDraft.trim()}
@@ -595,7 +602,7 @@ export function BrandSettings({
                                   }}
                                 >
                                   Add phrase
-                                </button>
+                                </TipButton>
                               </div>
                             )}
                           </div>

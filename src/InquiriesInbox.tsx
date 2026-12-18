@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, AlertTriangle, Inbox, RotateCcw } from 'lucide-react';
@@ -156,13 +157,14 @@ export function InquiriesInbox({
                         <td data-label="Company">
                           <div className="ii-company-cell">
                             {onOpenLead ? (
-                              <button
+                              <TipButton
+                                tip="Open this company to review its inquiry."
                                 type="button"
                                 className="ii-link"
                                 onClick={() => onOpenLead(item.lead_id)}
                               >
                                 {item.name}
-                              </button>
+                              </TipButton>
                             ) : (
                               <strong>{item.name}</strong>
                             )}

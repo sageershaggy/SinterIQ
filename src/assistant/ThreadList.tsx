@@ -1,3 +1,4 @@
+import { TipButton } from '../ui/InfoTip';
 import { Trash2 } from 'lucide-react';
 
 export interface Threads {
@@ -23,9 +24,9 @@ export function ThreadList({
       {!threads.length && <p>No conversations yet.</p>}
       {threads.map(({ id, title }) => (
         <div key={id} className="assistant-row">
-          <button type="button" className="text-button" disabled={busy} onClick={() => open(id)}>
+          <TipButton tip="Open this saved conversation." type="button" className="text-button" disabled={busy} onClick={() => open(id)}>
             {title}
-          </button>
+          </TipButton>
           <button
             type="button"
             className="icon-button"

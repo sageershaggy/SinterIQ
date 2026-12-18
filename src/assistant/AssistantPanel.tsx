@@ -1,3 +1,4 @@
+import { TipButton } from '../ui/InfoTip';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { DayBrief } from '../../shared/assistant';
@@ -84,7 +85,8 @@ function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | 
     return (
       <Alert>
         Could not load your day.{' '}
-        <button
+        <TipButton
+          tip="Try loading the assistant again."
           type="button"
           className="text-button"
           data-readonly-allow="1"
@@ -94,7 +96,7 @@ function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | 
           }}
         >
           Retry
-        </button>
+        </TipButton>
       </Alert>
     );
   }

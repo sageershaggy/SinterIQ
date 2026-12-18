@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, Clock, GitMerge, XCircle } from 'lucide-react';
 import type {
@@ -182,14 +183,15 @@ export function Duplicates({
               </p>
             </div>
             <div className="dup-header-actions">
-              <button
+              <TipButton
+                tip="Switch which company record will be kept."
                 type="button"
                 className="dup-btn"
                 onClick={() => void openMergePreview(preview.drop.id, preview.keep.id)}
               >
                 <ArrowLeftRight size={14} />
                 Swap surviving company
-              </button>
+              </TipButton>
               <button type="button" className="dup-btn" onClick={() => setPreview(null)}>
                 Cancel
               </button>

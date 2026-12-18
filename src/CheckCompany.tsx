@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { GuidedDecision } from './GuidedDecision';
 import { Lock } from 'lucide-react';
@@ -239,9 +240,9 @@ export function ContactLockedCard({ lead, onOpenCheck }: { lead: Lead; onOpenChe
         </div>
       </div>
       {stage !== 'NOT_A_FIT' && onOpenCheck && (
-        <button type="button" className="button primary small" onClick={onOpenCheck}>
+        <TipButton tip="See the company check and its evidence." type="button" className="button primary small" onClick={onOpenCheck}>
           Open the check
-        </button>
+        </TipButton>
       )}
     </section>
   );

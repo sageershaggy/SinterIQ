@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useViewAs } from './ViewAs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Play, Search, Sparkles } from 'lucide-react';
@@ -314,14 +315,15 @@ export function SignalSources({
                   <strong>{board.company_name}</strong> · {label(board.source)} ({board.board_token}
                   )
                 </span>
-                <button
+                <TipButton
+                  tip="Add this job board as a source of buying signals."
                   type="button"
                   className="button"
                   disabled={readOnly || busy || board.already_configured}
                   onClick={() => void addDiscoveredBoard(board)}
                 >
                   {board.already_configured ? 'Configured' : 'Add board'}
-                </button>
+                </TipButton>
               </li>
             ))}
           </ul>

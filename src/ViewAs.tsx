@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { roleLabels } from '../shared/roles';
@@ -16,7 +17,8 @@ export function ViewAsBar() {
   return (
     <div className="view-as-bar" role="status" data-readonly-bar="1">
       <span>{viewAsBarText(viewAs)}</span>
-      <button
+      <TipButton
+        tip="End the read-only preview and return to your account."
         type="button"
         className="button secondary small"
         data-back-to-my-view="1"
@@ -25,7 +27,7 @@ export function ViewAsBar() {
         onClick={() => void endViewAs()}
       >
         Back to my view
-      </button>
+      </TipButton>
     </div>
   );
 }
@@ -101,7 +103,8 @@ export function ViewAsSwitcher() {
           {pickerList.map((person) => {
             const active = viewAs?.id === person.id;
             return (
-              <button
+              <TipButton
+                tip="Preview this person’s workspace in read-only mode."
                 key={person.id}
                 type="button"
                 role="menuitem"
@@ -118,7 +121,7 @@ export function ViewAsSwitcher() {
                 </span>
                 <span className="view-as-picker-name">{person.name}</span>
                 {active && <Check size={14} className="view-as-check" aria-hidden="true" />}
-              </button>
+              </TipButton>
             );
           })}
         </div>
@@ -127,7 +130,8 @@ export function ViewAsSwitcher() {
         View as
       </span>
       <div className="view-as-seg" role="group" aria-labelledby={labelId}>
-        <button
+        <TipButton
+          tip="Return to your own Manager view."
           type="button"
           className={!viewAs ? 'is-selected' : ''}
           aria-pressed={!viewAs}
@@ -138,8 +142,9 @@ export function ViewAsSwitcher() {
           onClick={() => chooseRole('admin')}
         >
           {roleLabels.admin}
-        </button>
-        <button
+        </TipButton>
+        <TipButton
+          tip="Preview a business development workspace."
           type="button"
           className={viewAs?.role === 'researcher' ? 'is-selected' : ''}
           aria-pressed={viewAs?.role === 'researcher'}
@@ -158,8 +163,9 @@ export function ViewAsSwitcher() {
           onClick={() => chooseRole('researcher')}
         >
           {roleLabels.researcher}
-        </button>
-        <button
+        </TipButton>
+        <TipButton
+          tip="Preview a Sales workspace."
           type="button"
           className={viewAs?.role === 'sales' ? 'is-selected' : ''}
           aria-pressed={viewAs?.role === 'sales'}
@@ -178,7 +184,7 @@ export function ViewAsSwitcher() {
           onClick={() => chooseRole('sales')}
         >
           {roleLabels.sales}
-        </button>
+        </TipButton>
       </div>
     </div>
   );

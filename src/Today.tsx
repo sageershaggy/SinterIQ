@@ -348,6 +348,7 @@ export default function Today({
           <>
             {data?.kind === 'manager' && (
               <Menu
+                tip="companies.add_menu"
                 label="Add companies"
                 disabled={readOnly}
                 title={readOnly ? readOnlyTip : undefined}

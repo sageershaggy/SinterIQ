@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { isNonEmailStep } from '../shared/funnels';
 import { ArrowRight, GitBranch, Mail, Sparkles } from 'lucide-react';
 import type { CampaignOption, CampaignSuggestion } from '../shared/email';
@@ -123,10 +124,10 @@ export function CampaignPicker({
         </p>
       )}
       <div className="campaign-picker-actions">
-        <button type="button" className="button primary" onClick={onContinue}>
+        <TipButton tip="Open the email editor with this selection." type="button" className="button primary" onClick={onContinue}>
           Continue to the email
           <ArrowRight size={15} />
-        </button>
+        </TipButton>
       </div>
     </section>
   );

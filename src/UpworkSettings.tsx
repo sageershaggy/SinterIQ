@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Briefcase,
@@ -198,7 +199,8 @@ export function UpworkSettings({ notify }: { notify: (message: string) => void }
               OAuth 2.0 Redirect / Callback URL (use this in your Upwork Developer Portal app)
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                 <input type="text" readOnly value={settings.callback_url} />
-                <button
+                <TipButton
+                  tip="Copy this value to the clipboard."
                   type="button"
                   className="button"
                   onClick={copyCallback}
@@ -206,7 +208,7 @@ export function UpworkSettings({ notify }: { notify: (message: string) => void }
                 >
                   <Copy size={15} />
                   Copy
-                </button>
+                </TipButton>
               </div>
             </label>
           </div>
@@ -259,13 +261,14 @@ export function UpworkSettings({ notify }: { notify: (message: string) => void }
             </label>
 
             <div>
-              <button
+              <TipButton
+                tip="Show or hide manual authorization options."
                 type="button"
                 className="button"
                 onClick={() => setShowAdvanced((v) => !v)}
               >
                 {showAdvanced ? 'Hide manual OAuth token fields' : 'Advanced: paste OAuth token'}
-              </button>
+              </TipButton>
             </div>
 
             {showAdvanced && (

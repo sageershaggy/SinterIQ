@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
@@ -229,7 +230,8 @@ export default function Inbox({
   function renderRow(item: InboxItem) {
     const isSel = selected?.id === item.id;
     return (
-      <button
+      <TipButton
+        tip="Read this conversation and see response options."
         key={item.id}
         type="button"
         role="option"
@@ -254,7 +256,7 @@ export default function Inbox({
           </div>
         )}
         <div className="inbox-row-snippet">{item.snippet || item.subject}</div>
-      </button>
+      </TipButton>
     );
   }
 

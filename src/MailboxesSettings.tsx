@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -372,7 +373,8 @@ function SendingRulesCard({
           <div className="sending-ramp-block">
             <div className="sending-ramp-head">
               <span className="sending-ramp-label">Weekly ramp</span>
-              <button
+              <TipButton
+                tip="Add another week to the sending plan."
                 type="button"
                 className="text-button"
                 disabled={busy || policy.warmup_ramp.length >= 13}
@@ -380,7 +382,7 @@ function SendingRulesCard({
               >
                 <Plus size={13} />
                 Add week
-              </button>
+              </TipButton>
             </div>
             <div className="sending-ramp-grid">
               {policy.warmup_ramp.map((step, index) => (

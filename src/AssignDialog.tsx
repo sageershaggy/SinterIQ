@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import type { Assignee } from '../shared/types';
 import { api, json } from './api';
@@ -105,7 +106,8 @@ export function AssignDialog({
         ) : (
           <div className="assign-pick-grid" role="group" aria-label="Choose who gets these companies">
             {many && (
-              <button
+              <TipButton
+                tip="Distribute companies by current workload."
                 type="button"
                 className="assign-pick-card"
                 aria-pressed={choice === 'even'}
@@ -114,10 +116,11 @@ export function AssignDialog({
               >
                 <strong>Share evenly</strong>
                 <span>Everyone in business development gets the same number</span>
-              </button>
+              </TipButton>
             )}
             {bdas.map((person) => (
-              <button
+              <TipButton
+                tip="Choose this person to handle the selected companies."
                 key={person.id}
                 type="button"
                 className="assign-pick-card"
@@ -127,9 +130,10 @@ export function AssignDialog({
               >
                 <strong>{person.name}</strong>
                 <span>{person.open_count} waiting for a check now</span>
-              </button>
+              </TipButton>
             ))}
-            <button
+            <TipButton
+              tip="Leave these companies unassigned for now."
               type="button"
               className="assign-pick-card"
               aria-pressed={choice === null}
@@ -138,7 +142,7 @@ export function AssignDialog({
             >
               <strong>Decide later</strong>
               <span>Goes to the &ldquo;No person yet&rdquo; list</span>
-            </button>
+            </TipButton>
           </div>
         )}
         <div className="form-actions">

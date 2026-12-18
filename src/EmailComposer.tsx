@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -133,14 +134,15 @@ export function VideoEmailComposer({
           <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button
+          <TipButton
+            tip="Send the prepared video reply."
             type="button"
             className="button primary"
             onClick={() => void send()}
             disabled={busy || readOnly}
           >
             {busy ? 'Sending…' : 'Send the video'}
-          </button>
+          </TipButton>
         </div>
       </div>
     </Modal>
@@ -874,7 +876,8 @@ export function EmailComposer({
             leaves the mailbox. You can edit, reschedule, or cancel it in Outbox.
           </p>
         </div>
-        <button
+        <TipButton
+          tip="Start a new message for this company."
           className="button secondary"
           onClick={() => {
             setScheduledItem(null);
@@ -884,7 +887,7 @@ export function EmailComposer({
           }}
         >
           Write another email
-        </button>
+        </TipButton>
       </div>
     );
 
@@ -921,16 +924,17 @@ export function EmailComposer({
                 {sent.campaign.funnel_status !== 'ACTIVE' &&
                   'They wait until a Manager starts this sequence.'}
               </p>
-              <button className="text-button" onClick={onCampaign}>
+              <TipButton tip="Review this company’s sequence and progress." className="text-button" onClick={onCampaign}>
                 See the sequence on this company
-              </button>
+              </TipButton>
             </>
           ) : (
             <p>It is logged in this lead’s email history.</p>
           )}
           {sent.campaign_error && <Alert>{sent.campaign_error}</Alert>}
         </div>
-        <button
+        <TipButton
+          tip="Start a new message for this company."
           className="button secondary"
           onClick={() => {
             setSent(null);
@@ -940,7 +944,7 @@ export function EmailComposer({
           }}
         >
           Write another email
-        </button>
+        </TipButton>
       </div>
     );
 
@@ -974,7 +978,8 @@ export function EmailComposer({
       {preserveDraft && (
         <p>
           Another draft is saved.{' '}
-          <button
+          <TipButton
+            tip="Replace the current message with the proposed draft."
             className="text-button"
             type="button"
             disabled={readOnly}
@@ -982,7 +987,7 @@ export function EmailComposer({
             onClick={() => setPreserveDraft(false)}
           >
             Replace it with this draft
-          </button>
+          </TipButton>
         </p>
       )}
       {error &&
@@ -1002,7 +1007,8 @@ export function EmailComposer({
                 : 'One-off email'}
             </strong>
           </span>
-          <button
+          <TipButton
+            tip="Choose a sequence or a one-off message."
             type="button"
             className="text-button"
             disabled={readOnly || !!doc.reply_to_message_id}
@@ -1010,7 +1016,7 @@ export function EmailComposer({
             onClick={() => setStage('pick')}
           >
             Change
-          </button>
+          </TipButton>
         </div>
         <span className="compose-save" role="status">
           {saveState}
@@ -1045,7 +1051,8 @@ export function EmailComposer({
                               .map((p) => p.message)
                           : [];
                       return (
-                        <button
+                        <TipButton
+                          tip="Use this template for the current email."
                           key={'lib-' + template.id}
                           type="button"
                           role="menuitem"
@@ -1063,7 +1070,7 @@ export function EmailComposer({
                               Blocked for first email: {blocking.join(' ')}
                             </small>
                           )}
-                        </button>
+                        </TipButton>
                       );
                     })}
                   </div>
@@ -1072,7 +1079,8 @@ export function EmailComposer({
                   <div key={group.name} role="group" aria-label={group.name}>
                     <span className="compose-template-group">{group.name}</span>
                     {group.items.map((template) => (
-                      <button
+                      <TipButton
+                        tip="Use this template for the current email."
                         key={template.id}
                         type="button"
                         role="menuitem"
@@ -1080,7 +1088,7 @@ export function EmailComposer({
                       >
                         <strong>{template.name}</strong>
                         <small>{template.description}</small>
-                      </button>
+                      </TipButton>
                     ))}
                   </div>
                 ))}
@@ -1137,7 +1145,8 @@ export function EmailComposer({
             </strong>{' '}
             ({leadScheduled[0].recipient_tz_label})
           </span>
-          <button
+          <TipButton
+            tip="Cancel delivery of the scheduled message."
             type="button"
             className="text-button"
             disabled={readOnly}
@@ -1154,7 +1163,7 @@ export function EmailComposer({
             }}
           >
             Cancel scheduled
-          </button>
+          </TipButton>
         </div>
       )}
       {bouncedHere && (
@@ -1166,7 +1175,8 @@ export function EmailComposer({
       {campaign && blocked && (
         <Alert>
           {blocked}{' '}
-          <button
+          <TipButton
+            tip="Switch to a single message without sequence follow-ups."
             type="button"
             className="text-button"
             disabled={readOnly}
@@ -1174,13 +1184,14 @@ export function EmailComposer({
             onClick={() => void chooseCampaign(null)}
           >
             Send as a one-off email instead
-          </button>
+          </TipButton>
         </Alert>
       )}
       {conflict && (
         <Alert>
           This draft changed in another tab, so it is no longer being saved here.{' '}
-          <button
+          <TipButton
+            tip="Load the most recently saved copy of this email."
             type="button"
             className="text-button"
             onClick={() => {
@@ -1191,7 +1202,7 @@ export function EmailComposer({
             }}
           >
             Load the latest draft
-          </button>
+          </TipButton>
         </Alert>
       )}
       <div className="composer-grid">
@@ -1204,7 +1215,8 @@ export function EmailComposer({
                 <div className="compose-from-brand">
                   <BrandChip lead={lead} brands={brands} />
                   {!lead.brand_fixed_at && onChangeBrand && (
-                    <button
+                    <TipButton
+                      tip="Choose the brand for this company."
                       type="button"
                       className="text-button"
                       disabled={readOnly}
@@ -1212,7 +1224,7 @@ export function EmailComposer({
                       onClick={onChangeBrand}
                     >
                       Change brand
-                    </button>
+                    </TipButton>
                   )}
                 </div>
               )}
@@ -1281,7 +1293,8 @@ export function EmailComposer({
             }
           />
           <div className="compose-attachments">
-            <button
+            <TipButton
+              tip="Upload a file to attach to this message."
               type="button"
               className="button secondary small"
               disabled={readOnly || uploading || attachments.length >= emailFileLimits.count}
@@ -1290,7 +1303,7 @@ export function EmailComposer({
             >
               <Paperclip size={14} />
               {uploading ? 'Uploading…' : 'Attach files'}
-            </button>
+            </TipButton>
             <input
               ref={attachInput}
               type="file"
@@ -1351,14 +1364,16 @@ export function EmailComposer({
               <VoiceWarnings flags={suggestion.voice_flags} />
               {suggestion.notes && <p className="muted">{suggestion.notes}</p>}
               <div className="form-actions">
-                <button
+                <TipButton
+                  tip="Dismiss the suggestion and keep your text."
                   type="button"
                   className="button secondary"
                   onClick={() => setSuggestion(null)}
                 >
                   Ignore
-                </button>
-                <button
+                </TipButton>
+                <TipButton
+                  tip="Replace the current text with this suggestion."
                   type="button"
                   className="button primary"
                   disabled={readOnly}
@@ -1375,7 +1390,7 @@ export function EmailComposer({
                   }}
                 >
                   Use this version
-                </button>
+                </TipButton>
               </div>
             </section>
           )}
@@ -1576,7 +1591,8 @@ export function EmailComposer({
             )}
           </button>
         </ActionWithTip>
-        <button
+        <TipButton
+          tip="Return to the beginning of email preparation."
           type="button"
           className="text-button"
           disabled={readOnly || preserveDraft}
@@ -1595,7 +1611,7 @@ export function EmailComposer({
         >
           <RotateCcw size={13} />
           Start over
-        </button>
+        </TipButton>
         <span className="compose-actions-gap" />
         <ActionWithTip id="company.email_save_draft">
           <button
@@ -1826,9 +1842,9 @@ export function EmailComposer({
               >
                 Cancel
               </button>
-              <button className="button primary" disabled={!templateName.trim()}>
+              <TipButton tip="Store this draft as a reusable template." className="button primary" disabled={!templateName.trim()}>
                 Save draft template
-              </button>
+              </TipButton>
             </div>
           </form>
         </Modal>

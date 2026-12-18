@@ -531,7 +531,8 @@ export default function Calls({
               onChange={(e) => setCalledTo(e.target.value)}
             />
             {(calledFrom || calledTo) && (
-              <button
+              <TipButton
+                tip="Clear the current selection."
                 type="button"
                 className="text-button"
                 onClick={() => {
@@ -540,7 +541,7 @@ export default function Calls({
                 }}
               >
                 Clear
-              </button>
+              </TipButton>
             )}
           </div>
         </div>
@@ -560,7 +561,8 @@ export default function Calls({
         ) : !visible.length ? (
           <p className="calls-none">
             No calls match.{' '}
-            <button
+            <TipButton
+              tip="Show the full list of calls."
               className="text-button"
               onClick={() => {
                 setFocus('ALL');
@@ -568,7 +570,7 @@ export default function Calls({
               }}
             >
               Show all
-            </button>
+            </TipButton>
           </p>
         ) : (
           <DataTable

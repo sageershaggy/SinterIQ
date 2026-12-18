@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useRef, useLayoutEffect, useState, type ReactNode } from 'react';
 import {
   Calculator,
@@ -265,16 +266,17 @@ export function CostPlanner() {
       change={(n) => update({ [key]: n ?? min })}
     />
   );
-  const action = (text: string, fn: () => void, icon?: ReactNode) => (
-    <button type="button" className="button secondary small" onClick={fn}>
+  const action = (text: string, tip: string, fn: () => void, icon?: ReactNode) => (
+    <TipButton tip={tip} type="button" className="button secondary small" onClick={fn}>
       {icon}
       {text}
-    </button>
+    </TipButton>
   );
   return (
     <section className="panel cost-planner" id="cost-planner" aria-label="AI cost planner">
       <h2>
-        <button
+        <TipButton
+          tip="Estimate the cost of your AI usage."
           type="button"
           className="cp-toggle"
           onClick={() => setOpen(!open)}
@@ -282,7 +284,7 @@ export function CostPlanner() {
           aria-controls="cp-body"
         >
           <Calculator size={20} /> AI cost planner <ChevronDown size={18} />
-        </button>
+        </TipButton>
       </h2>
       <p className="cp-intro">
         Compare six monthly estimates for the same team workload. Changes stay in this preview and
@@ -291,8 +293,8 @@ export function CostPlanner() {
       {open && (
         <div id="cp-body" key={version}>
           <div className="cp-actions">
-            {action('Reset defaults', reset, <RotateCcw size={14} />)}
-            {action('Print', () => window.print(), <Printer size={14} />)}
+            {action('Reset defaults', 'Restore the original cost assumptions.', reset, <RotateCcw size={14} />)}
+            {action('Print', 'Open the print dialog for this estimate.', () => window.print(), <Printer size={14} />)}
             <ActionWithTip id="settings.cost_planner_csv">
               <button type="button" className="button primary small" onClick={() => download(state)}>
                 <Download size={14} />
@@ -326,9 +328,9 @@ export function CostPlanner() {
             <div className="cp-toolbar">
               <h3>Cost by feature</h3>
               <div className="cp-actions">
-                {action('Select all', () => select('all'))}
-                {action('Exclude proposed', () => select('current'))}
-                {action('Clear all', () => select('clear'))}
+                {action('Select all', 'Include every feature in the estimate.', () => select('all'))}
+                {action('Exclude proposed', 'Estimate costs for current features only.', () => select('current'))}
+                {action('Clear all', 'Exclude every feature from the estimate.', () => select('clear'))}
               </div>
             </div>
             <p>

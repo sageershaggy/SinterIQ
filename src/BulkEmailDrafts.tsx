@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState } from 'react';
@@ -344,7 +345,8 @@ export function BulkEmailDrafts({
                     item.status === 'skipped' && isGateMessage(item.reason || item.error);
                   return (
                     <li key={item.lead_id}>
-                      <button
+                      <TipButton
+                        tip="Inspect this company’s email draft."
                         type="button"
                         className={'bulk-drafts-item' + (selected ? ' is-active' : '')}
                         onClick={() => setActiveId(item.lead_id)}
@@ -368,7 +370,7 @@ export function BulkEmailDrafts({
                             <Badge value="QUALIFIED">AI drafted</Badge>
                           )}
                         </div>
-                      </button>
+                      </TipButton>
                     </li>
                   );
                 })}
@@ -512,14 +514,15 @@ export function BulkEmailDrafts({
                                 {saving ? 'Saving…' : 'Save draft'}
                               </button>
                             </ActionWithTip>
-                            <button
+                            <TipButton
+                              tip="Move to the next company draft."
                               type="button"
                               className="text-button"
                               onClick={() => advanceFrom(active.lead_id)}
                             >
                               <SkipForward size={15} />
                               Next lead
-                            </button>
+                            </TipButton>
                           </div>
                         </>
                       )}

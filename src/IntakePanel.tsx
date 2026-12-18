@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import {
@@ -156,14 +157,15 @@ export function IntakePanel({
             </button>
             {menuOpen && (
               <div className="intake-menu" role="menu">
-                <button
+                <TipButton
+                  tip="Change whether this company approached your team first."
                   type="button"
                   role="menuitem"
                   title={readOnly ? readOnlyTip : undefined} disabled={readOnly || saving}
                   onClick={() => void toggleCameToUs()}
                 >
                   {lead.came_to_us_at ? 'It did not come to us' : 'It came to us'}
-                </button>
+                </TipButton>
               </div>
             )}
           </div>

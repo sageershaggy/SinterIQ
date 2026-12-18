@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Inbox, RefreshCw } from 'lucide-react';
 import type { IncomingSettings as Settings } from '../shared/mailbox';
@@ -195,7 +196,8 @@ export function IncomingSettings({
             )}
             {settings.last_error && <Alert>{settings.last_error}</Alert>}
             <div className="form-actions">
-              <button
+              <TipButton
+                tip="Check the connection and sync incoming messages."
                 className="button secondary"
                 type="button"
                 disabled={
@@ -222,10 +224,10 @@ export function IncomingSettings({
                 }}
               >
                 <RefreshCw size={15} /> Verify & sync
-              </button>
-              <button className="button primary">
+              </TipButton>
+              <TipButton tip="Store these incoming mail settings." className="button primary">
                 {busy ? 'Working…' : 'Save incoming settings'}
-              </button>
+              </TipButton>
             </div>
           </fieldset>
         </form>

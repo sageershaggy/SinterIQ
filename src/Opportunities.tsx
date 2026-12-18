@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import type { DealList, Opportunity } from '../server/opportunities';
 import { dealConfidences, dealConfidenceLabels } from '../shared/deal-fields';
@@ -72,9 +73,9 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
   const rows = data.opportunities.map((deal) => (
     <tr key={deal.id}>
       <td>
-        <button type="button" className="text-button" onClick={() => open(deal)}>
+        <TipButton tip="View the details of this deal." type="button" className="text-button" onClick={() => open(deal)}>
           {deal.name}
-        </button>
+        </TipButton>
       </td>
       <td data-label="Stage">
         <Badge
@@ -305,7 +306,8 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
             {error && (
               <Alert>
                 {error}{' '}
-                <button
+                <TipButton
+                  tip="Fetch the latest saved deal details."
                   type="button"
                   className="text-button"
                   onClick={() => {
@@ -314,7 +316,7 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
                   }}
                 >
                   Reload
-                </button>
+                </TipButton>
               </Alert>
             )}
             <div className="crm-line">

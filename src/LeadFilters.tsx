@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { quickVerdictHints, quickVerdictLabels } from '../shared/quick-decision';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -218,7 +219,8 @@ export function LeadFiltersButton({
 }) {
   return (
     <div className="lead-filters">
-      <button
+      <TipButton
+        tip="Show or hide company filter options."
         type="button"
         className={'lead-filters-button' + (count ? ' is-active' : '')}
         aria-expanded={open}
@@ -237,7 +239,7 @@ export function LeadFiltersButton({
           aria-hidden="true"
           className={'filter-caret' + (open ? ' is-open' : '')}
         />
-      </button>
+      </TipButton>
     </div>
   );
 }
@@ -463,12 +465,12 @@ export function LeadFilterBar({
               ))}
             </select>
           ))}
-        <button type="button" className="button secondary small" onClick={clearAll}>
+        <TipButton tip="Reset all filter choices." type="button" className="button secondary small" onClick={clearAll}>
           Clear all
-        </button>
-        <button type="submit" className="button primary small">
+        </TipButton>
+        <TipButton tip="Update the list with these filters." type="submit" className="button primary small">
           Apply
-        </button>
+        </TipButton>
       </footer>
     </form>
   );
@@ -542,9 +544,9 @@ export function LeadFilterChips({
           </button>
         </span>
       ))}
-      <button type="button" className="text-button" onClick={onClearAll}>
+      <TipButton tip="Remove the active filters." type="button" className="text-button" onClick={onClearAll}>
         Clear all
-      </button>
+      </TipButton>
     </div>
   );
 }
@@ -696,7 +698,8 @@ export function SortHeader({
   const Arrow = !current ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
   return (
     <th aria-sort={current ? (ascending ? 'ascending' : 'descending') : undefined}>
-      <button
+      <TipButton
+        tip="Change the sort order for this column."
         type="button"
         className={'th-sort' + (current ? ' is-sorted' : '')}
         title={
@@ -709,7 +712,7 @@ export function SortHeader({
       >
         {children}
         <Arrow size={12} aria-hidden="true" />
-      </button>
+      </TipButton>
     </th>
   );
 }

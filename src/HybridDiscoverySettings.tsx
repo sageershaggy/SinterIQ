@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Activity,
@@ -253,14 +254,15 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
             <Activity size={19} />
             API Usage Tracker &amp; Monthly Hard Caps ({usage?.month || 'Current month'})
           </h2>
-          <button
+          <TipButton
+            tip="Reload current discovery usage."
             type="button"
             className="text-button"
             onClick={() => void loadAll()}
           >
             <RefreshCw size={14} />
             Refresh
-          </button>
+          </TipButton>
         </div>
         <p className="muted">
           Tracks credits and requests consumed this UTC month. When a provider hits its monthly hard
@@ -346,20 +348,22 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                     {usageBusy ? <Spinner text={usageBusy} /> : 'Save monthly caps'}
                   </button>
                 </ActionWithTip>
-                <button
+                <TipButton
+                  tip="Apply the India preset for Google Places."
                   type="button"
                   className="text-button"
                   onClick={() => setCaps((c) => ({ ...c, google_places: 6500 }))}
                 >
                   Set Google Places to India free cap (6,500)
-                </button>
-                <button
+                </TipButton>
+                <TipButton
+                  tip="Set the global limit to 950."
                   type="button"
                   className="text-button"
                   onClick={() => setCaps((c) => ({ ...c, google_places: 950 }))}
                 >
                   Global free cap (950)
-                </button>
+                </TipButton>
               </div>
             </form>
 
@@ -476,14 +480,15 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                     {src.companies.toLocaleString('en-US')} companies
                   </small>
                 </span>
-                <button
+                <TipButton
+                  tip="Remove this entry from the list."
                   type="button"
                   className="text-button"
                   disabled={Boolean(apolloBusy)}
                   onClick={() => void clearApollo(src.source_file)}
                 >
                   Remove
-                </button>
+                </TipButton>
               </li>
             ))}
           </ul>

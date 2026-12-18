@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useState } from 'react';
 import { ArrowUpRight, FileText, RefreshCw, X } from 'lucide-react';
 import {
@@ -257,9 +258,9 @@ export function CompanyDnaView({
       <div className="dna-overview-title">
         <h2>Company DNA</h2>
         {onJumpCheck && (
-          <button type="button" className="text-button" onClick={onJumpCheck}>
+          <TipButton tip="Review the qualification for this company." type="button" className="text-button" onClick={onJumpCheck}>
             Go to qualification
-          </button>
+          </TipButton>
         )}
       </div>
       {run && (
@@ -272,14 +273,15 @@ export function CompanyDnaView({
           {noWebsiteEvidence && <strong>No website pages were used in this analysis. </strong>}
           {guidance}
           {onEditWebsite && !readOnly && (
-            <button
+            <TipButton
+              tip="Set the website used for company research."
               type="button"
               className="text-button"
               disabled={running}
               onClick={onEditWebsite}
             >
               {website ? 'Edit website' : 'Add website'}
-            </button>
+            </TipButton>
           )}
         </div>
       )}

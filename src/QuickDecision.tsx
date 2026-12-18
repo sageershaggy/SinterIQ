@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { Sparkles, Zap } from 'lucide-react';
 import type { Lead } from '../shared/types';
@@ -106,7 +107,8 @@ export function QuickDecisionCard({
           </p>
         </div>
         <div className="quick-actions">
-          <button
+          <TipButton
+            tip="Screen this company against the published rules."
             type="button"
             className={'button ' + (shown ? 'secondary' : 'primary')}
             disabled={readOnly || busy || !ready}
@@ -121,9 +123,10 @@ export function QuickDecisionCard({
                 {shown ? 'Decide again' : 'Decide now'}
               </>
             )}
-          </button>
+          </TipButton>
           {shown?.verdict === 'LIKELY_QUALIFIED' && (
-            <button
+            <TipButton
+              tip="Research the company and run a full check."
               type="button"
               className="button primary"
               disabled={readOnly || busy}
@@ -132,7 +135,7 @@ export function QuickDecisionCard({
             >
               <Sparkles size={15} />
               Run full AI qualification
-            </button>
+            </TipButton>
           )}
         </div>
       </div>

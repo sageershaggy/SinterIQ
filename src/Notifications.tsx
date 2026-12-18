@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
@@ -154,7 +155,8 @@ export function Notifications({ refresh }: { refresh: number }) {
             <h3>
               Updates <Badge tone={unread ? 'warning' : 'neutral'}>{unread} unread</Badge>
             </h3>
-            <button
+            <TipButton
+              tip="Mark all your notifications as read."
               className="text-button"
               disabled={readOnly || !unread || !items.length}
               title={readOnly ? readOnlyTip : undefined}
@@ -162,14 +164,14 @@ export function Notifications({ refresh }: { refresh: number }) {
             >
               <CheckCheck size={15} />
               Mark all read
-            </button>
+            </TipButton>
           </div>
           {error && (
             <Alert>
               {error}{' '}
-              <button className="text-button" onClick={() => void load()}>
+              <TipButton tip="Try loading notifications again." className="text-button" onClick={() => void load()}>
                 Retry
-              </button>
+              </TipButton>
             </Alert>
           )}
           {!items.length && (

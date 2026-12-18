@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, CircleStop, History, LoaderCircle, RotateCw, X } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -204,7 +205,8 @@ export function QualificationJob({
               </small>
             </div>
             {job.can_stop && (
-              <button
+              <TipButton
+                tip="Stop checking after the current company."
                 type="button"
                 className="button danger"
                 disabled={readOnly || stopping || job.stopping}
@@ -213,7 +215,7 @@ export function QualificationJob({
               >
                 <CircleStop size={15} />
                 {job.stopping ? 'Stopping…' : 'Stop analysis'}
-              </button>
+              </TipButton>
             )}
           </div>
           <div

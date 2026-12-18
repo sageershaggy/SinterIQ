@@ -208,14 +208,15 @@ export function CompanyProfileFacts({
                     <span>{lockedMessage || 'Check and qualify this company first.'}</span>
                   </div>
                   {onOpenCheck && (
-                    <button
+                    <TipButton
+                      tip="See the company check and its evidence."
                       type="button"
                       className="button secondary small"
                       data-readonly-allow="1"
                       onClick={onOpenCheck}
                     >
                       Open the check
-                    </button>
+                    </TipButton>
                   )}
                 </div>
               )}
@@ -380,7 +381,8 @@ export function CompanyQualificationView({
             className={'company-qual-section' + (isOpen ? ' is-open' : '')}
             aria-labelledby={'lead-section-heading-' + sec.id}
           >
-            <button
+            <TipButton
+              tip="Show or hide the details for this section."
               type="button"
               id={'lead-section-heading-' + sec.id}
               className="company-qual-toggle"
@@ -394,7 +396,7 @@ export function CompanyQualificationView({
                 <ChevronRight size={16} aria-hidden="true" />
               )}
               <span>{sec.title}</span>
-            </button>
+            </TipButton>
             {isOpen && <div className="company-qual-body">{sec.body}</div>}
           </section>
         );

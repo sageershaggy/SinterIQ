@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 ﻿import { useEffect, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { Project, CriteriaTemplate } from '../shared/types';
@@ -71,7 +72,8 @@ export default function Onboarding({
         <>
           {state.steps.map(({ key, title, detail, done, skipped }, index) => (
             <article key={key} className="setup-card">
-              <button
+              <TipButton
+                tip="Show or hide instructions for this setup step."
                 type="button"
                 className="setup-summary"
                 aria-expanded={key === current}
@@ -88,7 +90,7 @@ export default function Onboarding({
                   {done ? 'Done' : skipped ? 'Skipped' : index < 2 ? 'Required' : 'Optional'}
                 </span>
                 <ChevronDown size={16} />
-              </button>
+              </TipButton>
               {key === current && (
                 <div className="setup-body">
                   {key === 'company' && (

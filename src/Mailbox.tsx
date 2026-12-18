@@ -282,10 +282,10 @@ export default function Mailbox({
         actions={
           <>
             {editorMode !== 'closed' ? (
-              <button className="button secondary" onClick={() => setEditorMode('closed')}>
+              <TipButton tip="Return to the message list." className="button secondary" onClick={() => setEditorMode('closed')}>
                 <Inbox size={15} />
                 Back to messages
-              </button>
+              </TipButton>
             ) : (
               <>
                 <ActionWithTip id="mailbox.defaults">
@@ -644,7 +644,8 @@ export default function Mailbox({
                     <Spinner text="Loading messages…" />
                   ) : data?.items.length ? (
                     data.items.map((row) => (
-                      <button
+                      <TipButton
+                        tip="Open this message in the mailbox."
                         className={
                           'mail-list-item ' +
                           (selected?.id === row.id && selected.kind === row.kind
@@ -669,7 +670,7 @@ export default function Mailbox({
                           <span>{row.address}</span>
                           <span>{label(row.status)}</span>
                         </span>
-                      </button>
+                      </TipButton>
                     ))
                   ) : (
                     <Empty
@@ -683,12 +684,13 @@ export default function Mailbox({
                       }
                       action={
                         !query && folder === 'inbox' && enabledMailboxes.length === 0 ? (
-                          <button
+                          <TipButton
+                            tip="Open mailbox configuration."
                             className="button secondary"
                             {...writeProps} onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
                           >
                             <Settings size={15} /> {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
-                          </button>
+                          </TipButton>
                         ) : undefined
                       }
                     >
@@ -731,9 +733,9 @@ export default function Mailbox({
                   ) : (
                     <>
                       <div className="mail-reader-actions">
-                        <button className="text-button" onClick={() => setSelected(null)}>
+                        <TipButton tip="Return to the message list." className="text-button" onClick={() => setSelected(null)}>
                           Back to messages
-                        </button>
+                        </TipButton>
                         <Badge value={selected.status === 'SENT' ? 'ready' : 'draft'}>
                           {label(selected.status)}
                         </Badge>

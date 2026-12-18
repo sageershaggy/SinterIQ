@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import { escapeHtml, maxImageWidth } from '../shared/email-html';
@@ -71,7 +72,8 @@ export function CompanyImage({
   return (
     <section className="company-image" aria-label="Company image" aria-busy={busy}>
       <div className="company-image-actions">
-        <button
+        <TipButton
+          tip="Generate an image for this company."
           type="button"
           className="button secondary small"
           disabled={busy || disabled || unchanged}
@@ -80,9 +82,10 @@ export function CompanyImage({
         >
           <ImagePlus size={14} aria-hidden="true" />
           Make company image
-        </button>
+        </TipButton>
         {facts && (
-          <button
+          <TipButton
+            tip="Place the company image in your draft."
             type="button"
             className="button secondary small"
             disabled={busy || disabled || !canInsert || !unchanged || inserted}
@@ -99,7 +102,7 @@ export function CompanyImage({
             }
           >
             Insert company image
-          </button>
+          </TipButton>
         )}
         {!canInsert && <small className="muted">Send the first email first.</small>}
       </div>

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { type ComponentProps, useId, useState, type ReactNode } from 'react';
 import {
   Building2,
@@ -458,7 +459,8 @@ export function LeadHeader({
                   <Phone size={15} /> Schedule call
                 </a>
               ) : (
-                <button
+                <TipButton
+                  tip="Choose a time for the company call."
                   type="button"
                   className="button secondary"
                   disabled
@@ -471,7 +473,7 @@ export function LeadHeader({
                   }
                 >
                   Schedule call
-                </button>
+                </TipButton>
               ))}
             {onEmail && (
               <ActionWithTip id="company.email">
@@ -603,7 +605,8 @@ export function LeadHeader({
                       {next.action.label}
                     </a>
                   ) : (
-                    <button
+                    <TipButton
+                      tip="Continue with the suggested next step for this company."
                       type="button"
                       className="button primary"
                       disabled={!lead || isReadOnly || nextBusy || busy || researching}
@@ -611,7 +614,7 @@ export function LeadHeader({
                       onClick={() => onNext?.(next.action!.id)}
                     >
                       {nextBusy ? <Spinner text="Working…" /> : next.action.label}
-                    </button>
+                    </TipButton>
                   )
                 ) : next?.chip ? (
                   <span className="flow-status-chip" role="status">
@@ -879,10 +882,10 @@ export function ActivityLog({ events }: { events: LogEvent[] }) {
           <div className="activity-text">
             <strong>
               {event.onOpen ? (
-                <button type="button" className="lead-activity-open" onClick={event.onOpen}>
+                <TipButton tip="Inspect this activity in the company history." type="button" className="lead-activity-open" onClick={event.onOpen}>
                   {event.title}
                   <ArrowUpRight size={12} />
-                </button>
+                </TipButton>
               ) : (
                 event.title
               )}

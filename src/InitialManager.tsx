@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState, type FormEvent } from 'react';
 import { api, json, type Session } from './api';
 import { LoginShell } from './Login';
@@ -36,7 +37,7 @@ export function InitialManager({token,onReady}:{token:string; onReady:(session:S
       <small>Use at least 15 characters.</small>
       <label>Confirm password<input name="confirm" type="password" autoComplete="new-password" minLength={15} maxLength={128} required /></label>
       {error && <Alert>{error}</Alert>}
-      <button className="button primary" disabled={busy}>{busy ? 'Creating account…' : 'Create Manager account'}</button>
+      <TipButton tip="Create the first Manager account." className="button primary" disabled={busy}>{busy ? 'Creating account…' : 'Create Manager account'}</TipButton>
     </form>
   </LoginShell>;
 }

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { isNonEmailStep, stepChannelLabels } from '../shared/funnels';
 import { useState } from 'react';
 import { CalendarClock, CircleCheck, GitBranch, MailCheck, X } from 'lucide-react';
@@ -158,7 +159,8 @@ export function ContactCampaigns({
         !open &&
         !running && (
           <div className="contact-campaign-trigger">
-            <button
+            <TipButton
+              tip="Choose a sequence for this contact."
               type="button"
               className="text-button contact-campaign-add"
               disabled={readOnly || disabled}
@@ -167,7 +169,7 @@ export function ContactCampaigns({
             >
               <GitBranch size={13} />
               Add to sequence
-            </button>
+            </TipButton>
             {!lead.contact_email?.trim() && (
               <span className="contact-campaign-ready">Ready to enroll</span>
             )}
@@ -271,14 +273,15 @@ export function ContactCampaigns({
                 ))}
               </div>
               <div className="contact-campaign-actions">
-                <button
+                <TipButton
+                  tip="Add the contact to the selected sequence."
                   type="button"
                   className="button primary"
                   disabled={selected === null || saving}
                   onClick={() => void add()}
                 >
                   {saving ? <Spinner text="Adding…" /> : 'Add to sequence'}
-                </button>
+                </TipButton>
                 <button type="button" className="button secondary" onClick={() => setOpen(false)}>
                   Cancel
                 </button>

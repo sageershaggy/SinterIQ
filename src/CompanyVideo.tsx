@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Video } from 'lucide-react';
 import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
@@ -90,9 +91,9 @@ export function CompanyVideo({
           <p className="muted">Video is made outside IMT. Paste the link here.</p>
           <div className="video-actions">
             {video && (
-              <button type="button" className="button secondary" onClick={() => setEditor(video)}>
+              <TipButton tip="Open the script for this company video." type="button" className="button secondary" onClick={() => setEditor(video)}>
                 {sent ? 'View script' : 'Edit script'}
-              </button>
+              </TipButton>
             )}
             <ActionWithTip id="company.video_prepare">
               <button
@@ -205,7 +206,8 @@ export function CompanyVideo({
             ))}
             {error && <Alert>{error}</Alert>}
             <div className="video-actions">
-              <button
+              <TipButton
+                tip="Copy the script to the clipboard."
                 type="button"
                 className="button secondary"
                 onClick={() =>
@@ -218,7 +220,7 @@ export function CompanyVideo({
                 }
               >
                 Copy script
-              </button>
+              </TipButton>
               {!sent && (
                 <ActionWithTip id="company.video_prepare">
                   <button

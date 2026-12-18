@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { Pencil, UserPlus } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
@@ -32,7 +33,8 @@ export function AssignRowButton({
       ? 'Assigned to ' + who + '. Change the person'
       : 'Assign';
   return (
-    <button
+    <TipButton
+      tip="Open assignment options for this company."
       type="button"
       className={'icon-button row-assign' + (who ? ' is-assigned' : '')}
       disabled={disabled || readOnly}
@@ -41,7 +43,7 @@ export function AssignRowButton({
       title={title}
     >
       {who ? <span className="assignee-avatar">{who[0]}</span> : <UserPlus size={17} />}
-    </button>
+    </TipButton>
   );
 }
 

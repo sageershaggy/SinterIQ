@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState, type FormEvent } from 'react';
 import { MessageSquare, Pencil, Trash2 } from 'lucide-react';
 import type { LeadComment, LeadCrm } from '../shared/crm';
@@ -235,9 +236,9 @@ function CommentItem({
               autoFocus
             />
             <div>
-              <button className="button primary" disabled={busy || !draft.trim()}>
+              <TipButton tip="Save the changes to your comment." className="button primary" disabled={busy || !draft.trim()}>
                 {busy ? <Spinner text="Saving…" /> : 'Save'}
-              </button>
+              </TipButton>
               <button type="button" className="button secondary" onClick={() => setEditing(false)}>
                 Cancel
               </button>
@@ -249,14 +250,15 @@ function CommentItem({
         {confirming && (
           <div className="lead-comment-confirm" role="alert">
             <span>Delete this comment? This cannot be undone.</span>
-            <button
+            <TipButton
+              tip="Permanently remove this comment."
               type="button"
               className="button danger"
               disabled={busy}
               onClick={() => void remove()}
             >
               {busy ? <Spinner text="Deleting…" /> : 'Delete'}
-            </button>
+            </TipButton>
             <button type="button" className="button secondary" onClick={() => setConfirming(false)}>
               Keep it
             </button>

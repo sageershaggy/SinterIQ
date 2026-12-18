@@ -1,3 +1,4 @@
+import { DomUtils, parseDocument } from 'htmlparser2';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -17,6 +18,10 @@ const hooks = registerHooks({
   },
 });
 const { ActionWithTip, InfoTip } = await import('../src/ui/InfoTip');
+const { default: Today } = await import('../src/Today');
+const { default: Leads } = await import('../src/Leads');
+const { default: SalesLeads } = await import('../src/SalesLeads');
+const { default: Pipeline } = await import('../src/Pipeline');
 hooks.deregister();
 
 function walkSourceFiles(dir: string): string[] {
@@ -34,11 +39,9 @@ function collectUsedActionIds(): { used: Set<string>; callSites: number } {
   let callSites = 0;
 
   const propRe =
-    /(?:<(?:ActionWithTip|InfoTip)\b[^>]*?\bid=|<(?:MenuItem)\b[^>]*?\btip=|\bnewTip=)(?:\s*'([^']+)'|\s*"([^"]+)"|\s*\{([^}]+)\})/gs;
-  const varRe =
-    /\b(?:tipId|actionTip)\s*(?::\s*ActionHelpId)?\s*=\s*([^;\n]+)/g;
-  const objPropRe =
-    /\b(?:tip|tipId|actionTip)\s*:\s*['"]([a-z0-9_]+\.[a-z0-9_]+)['"]/g;
+    /(?:<(?:ActionWithTip|InfoTip)\b[^>]*?\bid=|<(?:MenuItem|Menu)\b[^>]*?\btip=|\bnewTip=)(?:\s*'([^']+)'|\s*"([^"]+)"|\s*\{([^}]+)\})/gs;
+  const varRe = /\b(?:tipId|actionTip)\s*(?::\s*ActionHelpId)?\s*=\s*([^;\n]+)/g;
+  const objPropRe = /\b(?:tip|tipId|actionTip)\s*:\s*['"]([a-z0-9_]+\.[a-z0-9_]+)['"]/g;
   const actionIdLiteralRe = /['"]([a-z0-9_]+\.[a-z0-9_]+)['"]/g;
 
   for (const file of walkSourceFiles(path.join(repoRoot, 'src'))) {
@@ -77,13 +80,20 @@ test('every action id used in src/ exists in shared/action-help.ts and every reg
   const unknown = [...used].filter((id) => !defined.has(id)).sort();
   const unused = [...defined].filter((id) => !used.has(id)).sort();
 
-  assert.deepEqual(unknown, [], `Found unknown action help ids used in src/: ${unknown.join(', ')}`);
+  assert.deepEqual(
+    unknown,
+    [],
+    `Found unknown action help ids used in src/: ${unknown.join(', ')}`,
+  );
   assert.deepEqual(
     unused,
     [],
     `Found unused action help ids in shared/action-help.ts: ${unused.join(', ')}`,
   );
-  assert.ok(defined.size >= 250, `Expected comprehensive action coverage, found ${defined.size} ids`);
+  assert.ok(
+    defined.size >= 250,
+    `Expected comprehensive action coverage, found ${defined.size} ids`,
+  );
   assert.ok(callSites >= 400, `Expected at least 400 action tip call sites, found ${callSites}`);
 });
 
@@ -120,7 +130,9 @@ test('InfoTip renders a real button closed by default and accessible tooltip whe
   assert.ok(described, 'Opened InfoTip must link button to tooltip via aria-describedby');
   assert.match(
     opened,
-    new RegExp(`<span[^>]*id="${described[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*role="tooltip"`),
+    new RegExp(
+      `<span[^>]*id="${described[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*role="tooltip"`,
+    ),
   );
   assert.ok(opened.includes(actionHelp['companies.add_upload']));
 });
@@ -138,10 +150,68 @@ test('ActionWithTip places InfoTip as a sibling outside a disabled action button
   );
 
   // Disabled button keeps its disabled attribute and disabled-reason title
-  assert.match(html, /<button[^>]*disabled=""[^>]*title="Read-only preview"[^>]*>Run AI qualification<\/button>/);
+  assert.match(
+    html,
+    /<button[^>]*disabled=""[^>]*title="Read-only preview"[^>]*>Run AI qualification<\/button>/,
+  );
   // InfoTip is rendered as a sibling button right after the action button (never nested inside it)
   assert.match(
     html,
     /<\/button><button[^>]*type="button"[^>]*class="ui-info-tip-btn"[^>]*data-readonly-allow="1"/,
   );
+});
+
+test('main screens explain visible actions and menu triggers', () => {
+  const project = { id: 1, name: 'Demo' } as import('../shared/types').Project;
+  const user = { id: 1, name: 'Alex', username: 'alex', role: 'admin' as const };
+  const noop = () => {};
+  const props = { project, user, notify: noop, onChange: noop, refresh: 1 };
+  const list = { ...props, detailId: null, detailTab: 'profile' as const, onTraining: noop };
+  // The Today manager menu mounts only after the request completes.
+  assert.match(
+    fs.readFileSync(path.join(repoRoot, 'src/Today.tsx'), 'utf8'),
+    /<Menu\s+tip="companies.add_menu"\s+label="Add companies"/,
+  );
+  const screens = [
+    ['Today', h(Today, props), []],
+    [
+      'Companies',
+      h(Leads, { ...list, queue: false }),
+      ['companies.add_menu', 'companies.export_menu', 'companies.archive_menu', 'views.actions'],
+    ],
+    ['Review', h(Leads, { ...list, queue: true }), ['companies.add_menu', 'companies.export_menu']],
+    ['Pipeline', h(Pipeline, props), ['views.actions']],
+    ['Sales', h(SalesLeads, { ...props, user: { ...user, role: 'sales' } }), ['views.actions']],
+  ] as const;
+  const missing: string[] = [];
+  for (const [name, screen, expected] of screens) {
+    const root = parseDocument(renderToStaticMarkup(screen));
+    const buttons = DomUtils.getElementsByTagName('button', root);
+    for (const id of expected) {
+      const info = buttons.find((b) => b.attribs['data-action-help'] === id);
+      assert.equal(
+        info && DomUtils.prevElementSibling(info)?.name,
+        'button',
+        name + ' needs ' + id,
+      );
+    }
+    for (const button of buttons) {
+      const label = DomUtils.textContent(button).trim();
+      const attrs = button.attribs;
+      if (!label || /^(Cancel|Close)$/.test(label) || attrs.role === 'tab') continue;
+      if (
+        /(^| )(ui-page-help-toggle|lead-count|lead-chip|lead-pager-step)( |$)/.test(
+          attrs.class ?? '',
+        )
+      )
+        continue;
+      if (
+        attrs['data-hover-tip'] ||
+        DomUtils.nextElementSibling(button)?.attribs['data-action-help']
+      )
+        continue;
+      missing.push(name + ' / ' + label + ' (' + attrs.class + ')');
+    }
+  }
+  assert.deepEqual(missing, []);
 });
