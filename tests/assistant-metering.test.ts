@@ -13,7 +13,12 @@ import { createRequestTelemetry, tracedJob } from '../server/request-telemetry';
 import { HttpError } from '../server/validation';
 import { AccessChanged } from '../server/assistant/access';
 import { estimateTokens, usedThisMonth } from '../server/assistant/budget';
-import { AiFailure, requestBody, type ConverseRequest } from '../server/assistant/converse';
+import {
+  AiFailure,
+  createConverse,
+  requestBody,
+  type ConverseRequest,
+} from '../server/assistant/converse';
 import { meteredConverse } from '../server/assistant/metering';
 import { configKey } from '../server/assistant/settings';
 
@@ -321,6 +326,46 @@ test('a reasoning-off retry runs the live checks again and records its own usage
     .prepare('SELECT input_tokens, output_tokens FROM ai_usage_events ORDER BY id')
     .all() as { input_tokens: number | null; output_tokens: number | null }[];
   assert.deepEqual(rows[0], { input_tokens: 0, output_tokens: 0 });
+});
+
+test('later calls reserve the full learned reasoning-off body even without usage', async (t) => {
+  const { db } = fixture(t);
+  const target = { ...config, base_url: 'https://api.openai.com/v1', model: 'gpt-6-meter-test' };
+  const input = {
+    ...request(),
+    tools: [{ name: 't', description: 'd', parameters: {} }],
+    max_tokens: 10,
+  };
+  const bodies: string[] = [];
+  const base = createConverse(async (url, options) => {
+    bodies.push(options!.body!);
+    const refused = bodies.length === 1;
+    return {
+      url,
+      status: refused ? 400 : 200,
+      contentType: 'application/json',
+      text: JSON.stringify(
+        refused
+          ? { error: { message: 'Function tools with reasoning_effort are not supported' } }
+          : { choices: [{ message: { content: 'OK' } }] },
+      ),
+    };
+  });
+  const send = meteredConverse(db, base, ctx);
+  await send(target, input); // Refusal and retry.
+  await send(target, input); // New call, same model.
+  assert.equal(bodies.length, 3);
+  assert.equal(JSON.parse(bodies[2]).reasoning_effort, 'none');
+  assert.equal(bodies[2], bodies[1]);
+  const expected = estimateTokens(bodies[2], input.max_tokens);
+  assert.equal(usedThisMonth(db, Date.now()), 2 * expected);
+  assert.equal(limitsFor(db)[0].used, 2 * expected);
+  const limited = meteredConverse(db, base, {
+    ...ctx,
+    beforeSend: () => ({ monthlyTokens: 3 * expected - 1 }),
+  });
+  await assert.rejects(limited(target, input), /month's limit/);
+  assert.equal(bodies.length, 3);
 });
 
 test('no retry when access changed before it, or when the refusal reported usage', async (t) => {

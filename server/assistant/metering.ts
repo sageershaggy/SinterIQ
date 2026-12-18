@@ -7,6 +7,7 @@ import { HttpError } from '../validation';
 import { estimateTokens, reserve, settle } from './budget';
 import {
   AiFailure,
+  effectiveRequest,
   requestBody,
   type Converse,
   type ConverseReply,
@@ -62,7 +63,9 @@ export function meteredConverse(
           .transaction(() => {
             const { monthlyTokens } = ctx.beforeSend();
             const prepared = prepare?.() ?? initial;
-            const request = reasoningOff ? { ...prepared, reasoning_off: true } : prepared;
+            const request = reasoningOff
+              ? { ...prepared, reasoning_off: true }
+              : effectiveRequest(config, prepared);
             if (
               current.api_key !== config.api_key ||
               current.source !== config.source ||

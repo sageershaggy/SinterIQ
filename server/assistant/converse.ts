@@ -12,7 +12,7 @@ export interface ConverseRequest {
   tools: ToolSpec[];
   max_tokens: number;
   deadline: number;
-  /** Set by metering for its one retry after OpenAI refused tools with reasoning on. */
+  /** Set for the retry and subsequent calls after OpenAI refused tools with reasoning on. */
   reasoning_off?: boolean;
 }
 export interface ConverseReply {
@@ -74,6 +74,13 @@ const modelKey = (config: AiConfig) => new URL(config.base_url).origin + ' ' + c
 
 function isOpenAi(config: AiConfig) {
   return new URL(config.base_url).hostname === 'api.openai.com';
+}
+
+// Resolve the learned setting before reserving either budget, including on later turns.
+export function effectiveRequest(config: AiConfig, request: ConverseRequest): ConverseRequest {
+  return !request.reasoning_off && isOpenAi(config) && learnedReasoningOff.has(modelKey(config))
+    ? { ...request, reasoning_off: true }
+    : request;
 }
 
 export function requestBody(config: AiConfig, request: ConverseRequest): string {
@@ -167,8 +174,7 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
     if (!config.api_key) throw new AiFailure('key');
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');
-    if (isOpenAi(config) && learnedReasoningOff.has(modelKey(config)))
-      request = { ...request, reasoning_off: true };
+    request = effectiveRequest(config, request);
     const response = await post(send, config, request);
     if (response.status === 400 && isOpenAi(config) && request.tools.length > 0) {
       const message = errorMessage(response.text);

@@ -8,6 +8,7 @@ import type { AiConfig } from '../server/ai';
 import {
   AiFailure,
   createConverse,
+  effectiveRequest,
   requestBody,
   type ConverseRequest,
 } from '../server/assistant/converse';
@@ -366,10 +367,12 @@ test('OpenAI tool refusals with reasoning on ask metering for one retry; reasoni
 test('after one reasoning refusal the model is sent with reasoning off directly', async () => {
   const openai = { ...config, base_url: 'https://api.openai.com/v1', preset: 'custom' as const };
   const model = 'gpt-6-learned-example';
-  const bodies: Record<string, unknown>[] = [];
+  const target = { ...openai, model };
+  const input = request();
+  const sent: string[] = [];
   const converse = createConverse(async (_url, options) => {
+    sent.push(options!.body!);
     const body = JSON.parse(options!.body!);
-    bodies.push(body);
     return body.reasoning_effort === 'none'
       ? response({ choices: [{ finish_reason: 'stop', message: { content: 'Done' } }], usage })
       : response(
@@ -377,10 +380,14 @@ test('after one reasoning refusal the model is sent with reasoning off directly'
           400,
         );
   });
-  await assert.rejects(converse({ ...openai, model }, request()), { needsReasoningOff: true });
-  assert.equal((await converse({ ...openai, model }, request())).content, 'Done');
+  await assert.rejects(converse(target, input), { needsReasoningOff: true });
+  const estimated = requestBody(target, effectiveRequest(target, input));
+  assert.equal((await converse(target, input)).content, 'Done');
+  assert.equal(sent[1], estimated);
+  assert.equal(input.reasoning_off, undefined);
+  assert.equal(effectiveRequest({ ...config, model }, input).reasoning_off, undefined);
   assert.deepEqual(
-    bodies.map((body) => body.reasoning_effort),
+    sent.map((body) => JSON.parse(body).reasoning_effort),
     [undefined, 'none'],
   );
 });
