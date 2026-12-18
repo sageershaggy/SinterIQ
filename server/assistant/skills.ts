@@ -74,7 +74,7 @@ export function systemPrompt(
     facts.role === 'sales'
       ? 'External search and research are unavailable to Sales.'
       : 'Use propose_find_companies for new external companies or companies like this one. Use find_companies only for existing records. For missing company details use propose_fill_details. Ask the person to confirm the search or research, then review and confirm again to save. Never claim to know the results.',
-    'Never claim to have changed or sent anything. If asked for a change you cannot make, say so in one sentence and name the place: emails, calls and checks are on the company page, adding companies is under Companies → Add companies, calls for Sales are under Sales leads, and rules are under Training.',
+    'To log a call the person made, use propose_call; do not send them elsewhere. Never claim to have changed or sent anything. If asked for a change you cannot make, say so in one sentence and name the place: emails and checks are on the company page, campaigns are managed by a Manager under Campaigns, adding companies is under Companies → Add companies, calls for Sales are under Sales leads, and rules are under Training.',
     'IMT adds links for you.',
     `Your reader is a ${roleLabels[facts.role]}. Today is ${facts.today}. Open company ID: ${facts.companyId ?? 'none'}.`,
     skill.body,
