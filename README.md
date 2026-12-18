@@ -133,6 +133,12 @@ Restore into a copy, verify the copy, and only then point the app at it.
 2. Rehearse the upgrade on an isolated copy in sandbox. For each approved upgrade, set `IMT_STAGE_MIGRATION=apply` in the environment of that one Compose deployment (production or sandbox). The default is empty and startup refuses unmigrated leads.
 3. Verify health, compare the migration log with the reviewed counts and check the snapshots. Remove the variable and recreate the app container. Confirm a healthy restart. If the upgrade fails after migration begins, restore the verified backup before starting the previous release.
 
+## Operations
+
+After deployment, set `SMOKE_ORIGIN` to the site origin and supply a Manager’s `SMOKE_USERNAME` and `SMOKE_PASSWORD` through the environment. Run `npm run smoke`.
+The check signs in once and uses GET requests for the site, settings and first active project. It exits with 1 if a check fails or no active project exists.
+Assistant lock reasons and mailbox configuration counts are informational. The check never contacts providers or sends mail.
+
 ## Security and deployment
 
 All business APIs require an authenticated server session. Passwords use salted scrypt hashes. Sessions expire after 12 hours and are revoked on logout, password changes or account deactivation. Writes require CSRF and request-verification headers. Administrator privileges are explicit roles, not inferred from names.
