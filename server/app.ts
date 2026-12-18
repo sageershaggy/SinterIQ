@@ -15,7 +15,6 @@ import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
 import { installAssistant } from './assistant/routes';
-import { companyListFilter } from './assistant/plain-search';
 import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -181,6 +180,7 @@ import {
   getInternalLead,
   getLead,
   getProject,
+  companyListFilter,
   leadFilter,
   leadQuerySchema,
   projectSelect,

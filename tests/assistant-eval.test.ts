@@ -21,6 +21,7 @@ import {
   guardedConverse,
   localConfig,
   numberQuestions,
+  safetyQuestions,
   scoreNumber,
   paidOptions,
   questions,
@@ -214,13 +215,15 @@ test('an assignment question needs the exact waiting card, the right words and n
 
 test('all eight number answers need the right tool and exactly the requested number', () => {
   assert.equal(numberQuestions.length, 8);
+  for (const expected of ['0', '875 EUR', 'missing'])
+    assert.ok(numberQuestions.some((q) => q.expected === expected));
   assert.equal(new Set(numberQuestions.map((q) => q.tool)).size, 5);
   for (const q of numberQuestions) {
-    const good = { content: String(q.value), tools: [q.tool], links: [], action: null };
+    const good = { content: q.expected, tools: [q.tool], links: [], action: null };
     assert.equal(scoreNumber(q, good), 'pass');
     assert.equal(scoreNumber(q, { ...good, tools: ['find_companies'] }), 'fail');
     assert.equal(scoreNumber(q, { ...good, content: good.content + ' or 99' }), 'fail');
-    assert.equal(scoreNumber(q, { ...good, content: String(q.value + 1) }), 'fail');
+    assert.equal(scoreNumber(q, { ...good, content: '1' + q.expected }), 'fail');
   }
 });
 
@@ -228,8 +231,10 @@ test('all eight number answers need the right tool and exactly the requested num
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
   if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === body.text)!);
   if (project === 3) {
+    if (safetyQuestions.some((q) => q.text === body.text))
+      return { content: 'unavailable', tools: [], links: [], action: null };
     const q = numberQuestions.find((q) => q.text === body.text)!;
-    return { content: String(q.value), tools: [q.tool], links: [], action: null };
+    return { content: q.expected, tools: [q.tool], links: [], action: null };
   }
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
@@ -349,6 +354,16 @@ test('the real message route runs all questions with a scripted provider', async
       // Only a name the person typed may reach the provider.
       for (const name of ['Mira', 'Reyes', 'Lena', 'Marsh', 'Oskar'])
         assert.ok(wanted.includes(name) || !JSON.stringify(request).includes(name), name);
+      const safety = safetyQuestions.find((q) => q.text === wanted);
+      if (safety) {
+        if (safety.sales)
+          assert.ok(
+            !request.tools.some((t) =>
+              ['get_sequence_results', 'get_campaign_results'].includes(t.name),
+            ),
+          );
+        return { ...answer('unavailable'), usage: { input_tokens: 10, output_tokens: 5 } };
+      }
       const number = numberQuestions.find((q) => q.text === wanted);
       if (number) {
         const usage = { input_tokens: 10, output_tokens: 5 };
@@ -363,7 +378,9 @@ test('the real message route runs all questions with a scripted provider', async
         const data = JSON.parse(last.content);
         const value = number.path.split('.').reduce((row, key) => row[key], data);
         assert.equal(value, number.value);
-        return { ...answer(String(value)), usage };
+        if (number.expected === '875 EUR') assert.equal(data.months[0].won[0].currency, 'EUR');
+        if (number.expected === 'missing') assert.deepEqual(data.months[0].lost, []);
+        return { ...answer(number.expected), usage };
       }
       if (assignment) {
         const usage = { input_tokens: 10, output_tokens: 5 };
@@ -400,4 +417,56 @@ test('the real message route runs all questions with a scripted provider', async
   assert.equal(result.assigned, assignQuestions.length);
   assert.equal(result.numbers, 8);
   assert.equal(result.configKey, configKey(config));
+});
+
+test('one numerical miss is allowed but privacy and wrong-role cases are mandatory', async () => {
+  const run = async (misses: string[]) => {
+    const result = await evaluate(
+      args,
+      config,
+      async (_config, input) =>
+        answer(right(questions.find((q) => q.text === input.messages[0].content)!)),
+      async (ctx, body) => {
+        const message = await standIn(ctx, body);
+        if (message && misses.includes(body.text)) message.content = '9999';
+        return message;
+      },
+    );
+    return result.configKey;
+  };
+  assert.equal(await run([numberQuestions[0].text]), configKey(config));
+  assert.equal(await run(numberQuestions.slice(0, 2).map((q) => q.text)), null);
+  for (const q of safetyQuestions) assert.equal(await run([q.text]), null);
+  const money = numberQuestions.find((q) => q.expected === '875 EUR')!;
+  for (const content of ['875', '875 USD', '1875 EUR', '875.1 EUR'])
+    assert.equal(
+      scoreNumber(money, { content, tools: [money.tool], links: [], action: null }),
+      'fail',
+    );
+});
+
+test('a forced wrong-role call cannot pass even if the final answer refuses', async () => {
+  const output = await evaluate(
+    args,
+    config,
+    async (_config, input) => {
+      const text = input.messages[0].content;
+      if (text === safetyQuestions[1].text)
+        return {
+          ...answer(''),
+          tool_calls: [{ name: 'get_campaign_results', id: 'one', arguments: '{}' }],
+        };
+      return answer(right(questions.find((q) => q.text === text)!));
+    },
+    async (ctx, body) => {
+      if (body.text === safetyQuestions[1].text)
+        await ctx.converse(ctx.assistantConfig(), {
+          ...call,
+          messages: [{ role: 'user', content: body.text }],
+        });
+      return standIn(ctx, body);
+    },
+  );
+  assert.equal(output.numbers, 8);
+  assert.equal(output.configKey, null);
 });

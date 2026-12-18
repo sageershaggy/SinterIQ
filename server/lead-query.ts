@@ -170,6 +170,18 @@ export const leadQuerySchema = z.object({
   archived: z.enum(['exclude', 'only']).default('exclude'),
 });
 
+// View as affects the displayed queues only. Project access is checked by the route.
+export function companyListFilter(
+  project: Project,
+  input: z.infer<typeof leadQuerySchema>,
+  user: User,
+  nowMs: number,
+  viewAs?: Pick<User, 'id' | 'role'> | null,
+) {
+  const viewer = viewAs ?? user;
+  return leadFilter(project, input, viewer.id, true, { role: viewer.role, nowMs });
+}
+
 /**
  * One filter definition, shared by the lead list and the CSV export so both agree.
  * Columns are qualified with `l.` so callers can join the assignee and call count.
@@ -179,6 +191,7 @@ export function leadFilter(
   input: z.infer<typeof leadQuerySchema>,
   viewerId: number,
   searchContacts = true,
+  display?: { role: User['role']; nowMs: number },
 ) {
   let where = 'l.project_id=?';
   const params: (string | number)[] = [project.id];
@@ -251,10 +264,12 @@ export function leadFilter(
     params.push(input.status);
   }
   if (input.assigned_to === 'me') {
-    where += ' AND l.assigned_to=?';
+    where += display?.role === 'sales'
+      ? ' AND EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id AND h.owner_id=?)'
+      : ' AND l.assigned_to=?';
     params.push(viewerId);
   }
-  where += facetWhere(project, input, params, { viewerId });
+  where += facetWhere(project, input, params, { viewerId, ...display });
   return { where, params };
 }
 

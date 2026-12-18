@@ -8,13 +8,7 @@ import {
 import { stageLabels } from './stages';
 import type { Role } from './roles';
 
-// These exact search expressions travel in the ordinary Companies search box, including export.
-export const plainSearches = [
-  'calls:overdue',
-  'calls:mine-overdue',
-  'source:LinkedIn',
-  'source:Upwork',
-] as const;
+import { DEFAULT_IMT_CHANNELS } from './campaigns';
 type Rule = [key: string, value: string, label: string];
 const rules = new Map<string, Rule>();
 function add(phrases: string, key: string, value: string, label: string) {
@@ -30,11 +24,18 @@ add('no owner|unassigned|not assigned', 'assignee', 'none', 'Owner: none');
 add('added by me|created by me', 'creator', 'me', 'Added by: me');
 add('campaign forms|campaign form', 'creator', 'campaign', 'Added by: campaign');
 add(
-  'no email|no emails|without email|without an email|not contacted|not emailed',
-  'email_status',
-  'NOT_CONTACTED',
-  'Email: none sent',
+  'no email|no emails|without email|without an email|no email address|missing email address|missing email|email address missing|email missing|without an email address',
+  'contact_email',
+  'missing',
+  'Email: none',
 );
+add(
+  'with email|with an email|has email|email address present|email present|with email address|with an email address',
+  'contact_email',
+  'present',
+  'Email: present',
+);
+add('not contacted|not emailed', 'email_status', 'NOT_CONTACTED', 'Email: none sent');
 add('interested', 'email_status', 'INTERESTED', 'Email: interested');
 add('unsubscribed', 'email_status', 'UNSUBSCRIBED', 'Email: unsubscribed');
 add('not researched|unresearched', 'research', 'NOT_RESEARCHED', 'Research: not started');
@@ -44,13 +45,13 @@ add('no website|without a website|without website', 'research', 'NO_WEBSITE', 'W
 add('needs review|need review', 'qualification', 'NEEDS_REVIEW', 'Check: needs review');
 add('no calls yet|no calls|no call yet', 'call', 'NONE', 'Calls: none');
 add(
-  'overdue calls|overdue call|calls overdue|late calls',
-  'search',
-  'calls:overdue',
+  'overdue callbacks|overdue calls|overdue call|calls overdue|late calls',
+  'overdue',
+  'calls',
   'Calls: overdue',
 );
-for (const source of ['LinkedIn', 'Upwork'])
-  add('from ' + source + '|' + source, 'search', 'source:' + source, 'Source: ' + source);
+for (const source of ['LinkedIn', ...DEFAULT_IMT_CHANNELS])
+  add('from ' + source + '|' + source, 'channel', source, 'Channel: ' + source);
 for (const phrase of [
   'today',
   'yesterday',
@@ -94,26 +95,37 @@ export function parsePlainFilters(
   const chips = new Set<string>();
   const unknown: string[] = [];
   const params = new URLSearchParams();
-  const search = new Set<string>();
+  let period = '';
   function dates(value: string) {
     const date = (offset: number) => calendarDayInTimeZone(now, tz, offset);
     const today = date(0);
     const monday = -((new Date(today).getUTCDay() + 6) % 7);
-    if (value === 'today') params.set('added', 'TODAY');
-    else if (value === 'last 7 days' || value === 'last 30 days')
-      params.set('added', value === 'last 7 days' ? '7D' : '30D');
-    else {
-      params.set('added', 'CUSTOM');
-      const first =
-        value === 'this month'
-          ? today.slice(0, 7) + '-01'
-          : date(value === 'yesterday' ? -1 : value === 'last week' ? monday - 7 : monday);
-      params.set('added_from', first);
-      params.set(
-        'added_to',
-        date(value === 'yesterday' ? -1 : value === 'last week' ? monday - 1 : 0),
-      );
+    const entered =
+      params.getAll('lead_status').some((stage) => stage !== 'NEW') && !/\badded\b/i.test(input);
+    if (!entered && ['today', 'last 7 days', 'last 30 days'].includes(value)) {
+      params.set('added', value === 'today' ? 'TODAY' : value === 'last 7 days' ? '7D' : '30D');
+      return;
     }
+    const offsets: Record<string, number> = {
+      yesterday: -1,
+      'last week': monday - 7,
+      'this week': monday,
+      'last 7 days': -6,
+      'last 30 days': -29,
+    };
+    const prefix = entered ? 'entered' : 'added';
+    if (entered) {
+      chips.delete('Added: ' + value);
+      chips.add('Entered stage: ' + value);
+    } else params.set('added', 'CUSTOM');
+    params.set(
+      prefix + '_from',
+      value === 'this month' ? today.slice(0, 7) + '-01' : date(offsets[value] ?? 0),
+    );
+    params.set(
+      prefix + '_to',
+      date(value === 'yesterday' ? -1 : value === 'last week' ? monday - 1 : 0),
+    );
   }
   for (let i = 0; i < words.length;) {
     let match: Rule | undefined;
@@ -134,27 +146,19 @@ export function parsePlainFilters(
     }
     const [key, value, label] = match;
     if (!chips.has(label)) {
-      if (key === 'added' && params.has('added')) unknown.push(...words.slice(i, i + size));
+      if (key === 'added' && period) unknown.push(...words.slice(i, i + size));
       else {
         chips.add(label);
-        if (key === 'added') dates(value);
-        else if (key === 'search') search.add(value);
+        if (key === 'added') period = value;
         else params.append(key, value);
       }
     }
     i += size;
   }
-  if (search.has('calls:overdue') && role === 'sales' && params.get('assignee') === 'me') {
-    params.delete('assignee', 'me');
-    search.delete('calls:overdue');
-    search.add('calls:mine-overdue');
-    chips.delete('Owner: me');
-    chips.add('Caller: me');
-  }
-  if (params.has('added') || [...search].some((v) => v.startsWith('calls:')))
-    params.set('tz', tz.raw);
+  if (role === 'sales' && chips.delete('Owner: me')) chips.add('Sales owner: me');
+  if (period) dates(period);
+  if (period || params.has('overdue')) params.set('tz', tz.raw);
   const facets = parseFacetParams(params.toString());
   const query = new URLSearchParams(facetParams(facets));
-  if (search.size) query.set('search', [...search].join(' '));
   return { facets, query: query.toString(), chips: [...chips], unknown };
 }

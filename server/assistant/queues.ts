@@ -5,7 +5,9 @@ import { leadOrder, staleSql } from '../lead-filters';
 import { listSalesLeads, readWorkingHours } from '../sales';
 import { calendarDayInWorkingHours, zonedWallClockToUtcMs } from '../../shared/sales';
 import { stageSql } from '../stages';
-import { scorecard, stalledOffers } from './metrics';
+import { computeScorecard } from '../scorecard';
+import { dayStartIsoInTimeZone, parseTimeZone } from '../../shared/lead-filters';
+import { stalledOffers } from './metrics';
 import {
   assignedSql,
   checkOrder,
@@ -103,17 +105,37 @@ function inquiryCutoff(db: DB, now: number) {
 }
 
 function replyDrop(db: DB, project: number, now: number) {
-  const [current, ...prior] = scorecard(db, project, now).weeks.map((w) => w.total);
-  if (current.emails < 20 || current.reply_rate === null) return;
-  // Compare before rounding. A week with no companies emailed has no rate.
-  const rates = prior.flatMap((w) => (w.emailed ? [w.replied / w.emailed] : []));
-  if (!rates.length) return;
-  const average = rates.reduce((a, b) => a + b, 0) / rates.length;
-  if (current.replied * 10 < average * 7 * current.emailed)
+  const { weeks, tz } = computeScorecard(db, project, { weeks: '5' }, () => now);
+  const current = weeks[0].total;
+  if (current.emailed < 20 || current.reply_rate === null) return;
+  // A company reached in several weeks only contributes once to the sample size.
+  const midnight = (date: string) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return dayStartIsoInTimeZone(y, m, d, parseTimeZone(tz)!);
+  };
+  const sample = db
+    .prepare(
+      `SELECT count(DISTINCT m.lead_id) FROM email_messages m
+    JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
+    WHERE m.project_id=? AND m.status='SENT' AND m.created_at>=? AND m.created_at<?`,
+    )
+    .pluck()
+    .get(project, midnight(weeks[4].start), midnight(weeks[0].start)) as number;
+  if (sample < 20) return;
+  // Average weekly rates, excluding undefined weeks. Compare exact fractions
+  // before rounding, so a drop of exactly 30% never triggers a warning.
+  const prior = weeks
+    .slice(1)
+    .map((w) => w.total)
+    .filter((w) => w.emailed);
+  const product = prior.reduce((p, w) => p * BigInt(w.emailed), 1n);
+  const sum = prior.reduce((n, w) => n + BigInt(w.replied) * (product / BigInt(w.emailed)), 0n);
+  const denominator = product * BigInt(prior.length);
+  if (BigInt(current.replied) * 10n * denominator < sum * 7n * BigInt(current.emailed))
     return {
       current: current.reply_rate,
-      average: Math.round(average * 1000) / 10,
-      sent: current.emails,
+      average: Math.round((Number(sum) * 1000) / Number(denominator)) / 10,
+      sent: current.emailed,
     };
 }
 

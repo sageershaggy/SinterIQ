@@ -119,7 +119,7 @@ export function rankDay(
         'reply_drop',
         sent,
         'The reply rate has fallen by more than 30%',
-        `This week it is ${current}% after ${sent} emails. The four-week average was ${average}%.`,
+        `This week it is ${current}% after emailing ${sent} companies. The four-week average was ${average}%.`,
         '/pipeline',
       );
     }
@@ -228,12 +228,22 @@ export function rankDay(
   };
 }
 
+// Inject listDueTasks here when the tasks stream lands. Only the count goes
+// into the brief, never task text or personal notes.
+export type ListDueTasks = (
+  db: DB,
+  projectId: number,
+  accountId: number,
+  now: number,
+) => readonly unknown[];
+
 export function readBrief(
   db: DB,
   project: Project,
   viewer: User,
   options: { person?: string; tz?: string },
   clock: () => number = Date.now,
+  listDueTasks?: ListDueTasks,
 ): DayBrief {
   const now = clock();
   const day = readToday(db, project, viewer, options, () => now);
@@ -245,5 +255,19 @@ export function readBrief(
     dayStart: dayStartIsoInTimeZone(year, month, date, tz),
     dayEnd: dayStartIsoInTimeZone(year, month, date, tz, 1),
   });
-  return rankDay(queues, day.person, day.today, project.id, tz);
+  const brief = rankDay(queues, day.person, day.today, project.id, tz);
+  const count = listDueTasks?.(db, project.id, day.person.id, now).length ?? 0;
+  if (count) {
+    const items = brief.top.length < 3 ? brief.top : brief.more;
+    items.push({
+      id: 'due_tasks',
+      count,
+      title: count === 1 ? '1 task is due' : count + ' tasks are due',
+      reason: 'These tasks are assigned to you.',
+      href: '#projects/' + project.id + '/tasks',
+      action: 'Show',
+    });
+    brief.empty = null;
+  }
+  return brief;
 }

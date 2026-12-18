@@ -7,22 +7,22 @@ const now = Date.parse('2026-12-17T11:00:00Z');
 for (const [phrase, expected] of [
   [
     'qualified companies in UAE with no email',
-    { lead_status: 'QUALIFIED', country: 'United Arab Emirates', email_status: 'NOT_CONTACTED' },
+    { lead_status: 'QUALIFIED', country: 'United Arab Emirates', contact_email: 'missing' },
   ],
-  ['my overdue calls', { assignee: 'me', search: 'calls:overdue' }],
+  ['my overdue calls', { assignee: 'me', overdue: 'calls' }],
   [
     'not a fit this week',
-    { lead_status: 'NOT_A_FIT', added: 'CUSTOM', added_from: '2026-12-14', added_to: '2026-12-17' },
+    { lead_status: 'NOT_A_FIT', entered_from: '2026-12-14', entered_to: '2026-12-17' },
   ],
-  ['new companies from LinkedIn', { lead_status: 'NEW', search: 'source:LinkedIn' }],
+  ['new companies from LinkedIn', { lead_status: 'NEW', channel: 'LinkedIn' }],
   ['unassigned in Germany', { assignee: 'none', country: 'Germany' }],
   ['assigned to me', { assignee: 'me' }],
   ['companies in the United Kingdom', { country: 'United Kingdom' }],
   ['replied in USA', { lead_status: 'REPLIED', country: 'United States' }],
   ['my proposals', { assignee: 'me', lead_status: 'PROPOSAL' }],
-  ['WON this month', { lead_status: 'WON', added_from: '2026-12-01' }],
-  ['lost last week', { lead_status: 'LOST', added_from: '2026-12-07', added_to: '2026-12-13' }],
-  ['qualified today', { added: 'TODAY' }],
+  ['WON this month', { lead_status: 'WON', entered_from: '2026-12-01' }],
+  ['lost last week', { lead_status: 'LOST', entered_from: '2026-12-07', entered_to: '2026-12-13' }],
+  ['qualified today', { entered_from: '2026-12-17' }],
   ['companies added yesterday', { added_from: '2026-12-16', added_to: '2026-12-16' }],
   ['call booked', { lead_status: 'CALL_BOOKED' }],
   ['audit sent', { lead_status: 'AUDIT_SENT' }],
@@ -39,7 +39,7 @@ for (const [phrase, expected] of [
   ['added by me', { creator: 'me' }],
   ['not contacted', { email_status: 'NOT_CONTACTED' }],
   ['my later companies', { lead_status: 'LATER', assignee: 'me' }],
-  ['new from Upwork', { lead_status: 'NEW', search: 'source:Upwork' }],
+  ['new from Upwork', { lead_status: 'NEW', channel: 'Upwork' }],
 ] as const)
   test(phrase, () => {
     const result = parsePlainFilters(phrase, now, 'UTC');

@@ -577,3 +577,51 @@ test('when the proposal cannot be saved, neither is the answer', async (t) => {
   await send().expect(500);
   empty();
 });
+
+test('owner aliases stay stable for a turn and previous names cannot authorize a lookup', async (t) => {
+  const { db, script, send, inputs } = fixture(t);
+  db.exec(`
+    UPDATE accounts SET name='Ann' WHERE id=2;
+    UPDATE leads SET assigned_to=2 WHERE project_id=1;
+    INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at)
+      VALUES(5,'other','Bea','researcher','unused',1,'${at}');
+    INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,5,'Manager','${at}');
+    INSERT INTO leads(project_id,name,name_key,assigned_to,created_at,updated_at)
+      VALUES(1,'Other Ltd','other ltd',5,'${at}','${at}');
+  `);
+  script.reply = async () =>
+    inputs.length === 1
+      ? ask(call('get_pipeline', { group_by: 'owner' }))
+      : inputs.length === 2
+        ? ask(call('get_pipeline', { group_by: 'owner', person: 'Bea' }))
+        : { ...answer, content: 'Person 2 owns one.' };
+  const first = await send({ text: 'For Bea' }).expect(200);
+  assert.equal(first.body.message.content, 'Person 2 owns one.');
+  for (const row of results(inputs[2])) {
+    assert.match(row.content, /Person 2/);
+    assert.doesNotMatch(row.content, /Ann|Bea/);
+  }
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare("SELECT * FROM assistant_messages WHERE author='assistant'").all()),
+    /Person [12]/,
+  );
+  script.reply = async () =>
+    inputs.length === 4 ? ask(call('get_pipeline', { person: 'Bea' })) : answer;
+  await send({ thread_id: first.body.thread_id, text: 'And now?' }).expect(200);
+  assert.ok(JSON.parse(results(inputs[4])[0].content).error);
+});
+for (const change of [
+  'DELETE FROM project_members WHERE account_id=2 AND project_id=1',
+  "UPDATE accounts SET role='sales' WHERE id=2",
+])
+  test('access changes between number tools stop the turn: ' + change, async (t) => {
+    const { db, script, send, inputs, empty } = fixture(t);
+    script.reply = async () => {
+      if (inputs.length === 1) return ask(call('get_pipeline'));
+      db.exec(change);
+      return ask(call('get_campaign_results'));
+    };
+    await send({}, 2).expect(409);
+    assert.equal(inputs.length, 2);
+    empty();
+  });

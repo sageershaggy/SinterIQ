@@ -156,6 +156,9 @@ export const leadStatuses = stages;
 export type LeadStatusValue = Stage;
 export const leadStatusLabels = stageLabels;
 
+/** Stored contact information is independent of outreach status. */
+export const emailPresence = ['present', 'missing'] as const;
+export const overdueFilters = ['calls'] as const;
 /** Email status: the outreach status the mail and funnel code maintains. */
 export const emailStatuses = [
   'NOT_CONTACTED',
@@ -249,6 +252,11 @@ export interface LeadFacets {
   /** Account ids as strings, 'me' or 'none' (before tracking). */
   creator: string[];
   lead_status: LeadStatusValue[];
+  contact_email: (typeof emailPresence)[number][];
+  channel: string[];
+  overdue: (typeof overdueFilters)[number][];
+  entered_from: string;
+  entered_to: string;
   email_status: EmailStatusValue[];
   research: ResearchStatus[];
   /**
@@ -277,6 +285,11 @@ export const emptyFacets: LeadFacets = {
   assignee: [],
   creator: [],
   lead_status: [],
+  contact_email: [],
+  channel: [],
+  overdue: [],
+  entered_from: '',
+  entered_to: '',
   email_status: [],
   research: [],
   service_fit: [],
@@ -298,6 +311,9 @@ export const listFacets = [
   'assignee',
   'creator',
   'lead_status',
+  'contact_email',
+  'channel',
+  'overdue',
   'email_status',
   'research',
   'service_fit',
@@ -315,7 +331,11 @@ export const quickFilterLabels: Record<QuickFilter, string> = {
 
 /** How many filters are active, the sort order not counted. */
 export function activeFacetCount(facets: LeadFacets) {
-  return listFacets.reduce((total, key) => total + facets[key].length, 0) + (facets.added ? 1 : 0);
+  return (
+    listFacets.reduce((total, key) => total + facets[key].length, 0) +
+    (facets.added ? 1 : 0) +
+    (facets.entered_from || facets.entered_to ? 1 : 0)
+  );
 }
 
 export type ParsedTimeZone =
@@ -452,6 +472,8 @@ export function facetParams(
 ): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
   for (const key of listFacets) for (const value of facets[key]) pairs.push([key, value]);
+  if (facets.entered_from) pairs.push(['entered_from', facets.entered_from]);
+  if (facets.entered_to) pairs.push(['entered_to', facets.entered_to]);
   // A custom range with no date picked yet does not filter anything yet.
   const pending = facets.added === 'CUSTOM' && !facets.added_from && !facets.added_to;
   if (facets.added && !pending) {
@@ -460,6 +482,8 @@ export function facetParams(
       if (facets.added_from) pairs.push(['added_from', facets.added_from]);
       if (facets.added_to) pairs.push(['added_to', facets.added_to]);
     }
+    pairs.push(['tz', String(tz)]);
+  } else if (facets.entered_from || facets.entered_to || facets.overdue.length) {
     pairs.push(['tz', String(tz)]);
   } else if (facets.tz) {
     pairs.push(['tz', facets.tz]);
@@ -530,6 +554,11 @@ export function parseFacetParams(query: string): LeadFacets {
       }
       return out;
     })(),
+    contact_email: pickKnown(params, 'contact_email', emailPresence),
+    channel: pickUnique(params, 'channel'),
+    overdue: pickKnown(params, 'overdue', overdueFilters),
+    entered_from: pickMatching(params, 'entered_from', isoDay)[0] ?? '',
+    entered_to: pickMatching(params, 'entered_to', isoDay)[0] ?? '',
     email_status: pickKnown(params, 'email_status', emailStatuses),
     research: pickKnown(params, 'research', researchStatuses),
     service_fit: pickUnique(params, 'service_fit'),
@@ -558,6 +587,7 @@ export interface LeadSummary {
  * too, counting leads whose current result rates the category GOOD or POSSIBLE.
  */
 export interface LeadFacetOptions {
+  channel?: Array<{ value: string; count: number }>;
   industry: Array<{ value: string; count: number }>;
   country: Array<{ value: string; count: number }>;
   city: Array<{ value: string; count: number }>;

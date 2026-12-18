@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import type { DB } from './database';
 import { HttpError, positiveId, requiredText, text } from './validation';
+import { latestCallSql } from './calls';
 import { stageSql } from './stages';
 import { normalizeStageParam, stages, type Stage } from '../shared/stages';
 import {
@@ -19,6 +20,9 @@ import {
   callStatuses,
   dateAddedPresets,
   dayStartIsoInTimeZone,
+  calendarDayInTimeZone,
+  emailPresence,
+  overdueFilters,
   emailStatuses,
   fitScoreBands,
   fitScoreValues,
@@ -90,6 +94,11 @@ export const leadFacetShape = {
   assignee: many(z.string().regex(/^(none|me|any|[1-9]\d{0,9})$/, 'Unknown assignee.')),
   creator: many(z.string().regex(/^(none|me|campaign|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(stageFilterSchema),
+  contact_email: many(z.enum(emailPresence)),
+  channel: many(requiredText(120)),
+  overdue: many(z.enum(overdueFilters)),
+  entered_from: day.optional(),
+  entered_to: day.optional(),
   email_status: many(z.enum(emailStatuses)),
   research: many(z.enum(researchStatuses)),
   service_fit: many(requiredText(80)),
@@ -279,6 +288,15 @@ export function addedRange(input: LeadFacetInput, nowMs = Date.now()) {
   return { from, to };
 }
 
+// Signals accepted into a new lead record a generic channel. A signal linked
+// later to an imported or manually entered company is not its acquisition source.
+const acquisitionChannel = `coalesce(
+  CASE WHEN l.created_via IN ('discovery','extension') AND coalesce(l.channel,'') IN ('','Online search')
+    THEN (SELECT CASE s.source WHEN 'linkedin' THEN 'LinkedIn' WHEN 'upwork' THEN 'Upwork' END
+      FROM signals s WHERE s.project_id=l.project_id AND s.lead_id=l.id AND s.status='ACCEPTED'
+      ORDER BY s.captured_at,s.id LIMIT 1) END,
+  nullif(trim(l.channel),''),trim(l.intake_channel)) COLLATE NOCASE`;
+
 /**
  * The facet conditions, appended to leadFilter's WHERE. Pushes its parameters onto `params` in
  * placeholder order. Facets AND together; the values inside one facet OR. `viewerId` is the
@@ -288,7 +306,7 @@ export function facetWhere(
   project: Project,
   input: LeadFacetInput,
   params: Param[],
-  context: { viewerId: number; nowMs?: number },
+  context: { viewerId: number; nowMs?: number; role?: User['role'] },
 ) {
   const nowMs = context.nowMs ?? Date.now();
   let where = '';
@@ -331,14 +349,45 @@ export function facetWhere(
   for (const column of ['industry', 'country', 'city'] as const)
     if (input[column].length)
       where += oneOf('trim(l.' + column + ') COLLATE NOCASE', input[column]);
+  const sales = context.role === 'sales';
+  if (input.overdue.length) {
+    if (sales) {
+      where += ` AND EXISTS (SELECT 1 FROM sales_calls sc
+        WHERE sc.project_id=l.project_id AND sc.lead_id=l.id AND sc.status='SCHEDULED'
+          AND julianday(sc.scheduled_at)<julianday(?))`;
+      params.push(new Date(nowMs).toISOString());
+    } else {
+      where += ` AND EXISTS (SELECT 1 FROM call_logs c
+        WHERE c.project_id=l.project_id AND c.lead_id=l.id AND c.id=${latestCallSql}
+          AND c.next_action_at<>'' AND c.next_action_at<?)`;
+      params.push(calendarDayInTimeZone(nowMs, input.tz));
+    }
+  }
+  if (input.channel.length) {
+    const channels = [...input.channel];
+    if (channels.some((value) => value.toLowerCase() === 'linkedin')) channels.push('LinkedIn ad');
+    where += oneOf(acquisitionChannel, channels);
+  }
+  if (input.contact_email.length)
+    where += oneOf(
+      "CASE WHEN trim(coalesce(l.contact_email,''))='' THEN 'missing' ELSE 'present' END",
+      input.contact_email,
+    );
   if (input.assignee.length) {
     const words = [UNASSIGNED, ASSIGNED_TO_ME, ASSIGNED_TO_ANYONE];
     const ids = input.assignee.filter((value) => !words.includes(value)).map(Number);
-    if (input.assignee.includes(ASSIGNED_TO_ME)) {
+    const parts: string[] = [];
+    // View as can also send the displayed account id in place of "me".
+    if (sales && (input.assignee.includes(ASSIGNED_TO_ME) || ids.includes(context.viewerId))) {
+      parts.push(
+        'EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id AND h.owner_id=?)',
+      );
+      params.push(context.viewerId);
+      if (ids.includes(context.viewerId)) ids.splice(ids.indexOf(context.viewerId), 1);
+    } else if (input.assignee.includes(ASSIGNED_TO_ME)) {
       if (!Number.isSafeInteger(context.viewerId)) throw new Error('No viewer for "me".');
       ids.push(context.viewerId);
     }
-    const parts: string[] = [];
     if (ids.length) {
       parts.push('l.assigned_to IN (' + ids.map(() => '?').join(',') + ')');
       params.push(...ids);
@@ -360,14 +409,37 @@ export function facetWhere(
       params.push(...ids);
     }
     if (input.creator.includes(UNASSIGNED)) {
-      parts.push("(l.created_by IS NULL AND (l.created_via IS NULL OR l.created_via <> 'campaign'))");
+      parts.push(
+        "(l.created_by IS NULL AND (l.created_via IS NULL OR l.created_via <> 'campaign'))",
+      );
     }
     if (input.creator.includes(CREATED_BY_CAMPAIGN)) {
       parts.push("l.created_via = 'campaign'");
     }
     where += anyOf(parts);
   }
-  if (input.lead_status.length) where += oneOf(leadStatusSql, input.lead_status);
+  if (input.entered_from || input.entered_to) {
+    const range = addedRange(
+      { ...input, added: 'CUSTOM', added_from: input.entered_from, added_to: input.entered_to },
+      nowMs,
+    );
+    // Count real moves even if the company later progressed. For deals the latest
+    // outcome must still stand, matching revenueBetween's close date.
+    where += ` AND EXISTS (SELECT 1 FROM lead_status_events e
+      WHERE e.project_id=l.project_id AND e.lead_id=l.id AND e.cause<>'migration'
+      AND (e.to_status NOT IN ('WON','LOST') OR e.id=(
+        SELECT max(s.id) FROM lead_status_events s WHERE s.project_id=l.project_id AND s.lead_id=l.id))`;
+    if (input.lead_status.length) where += oneOf('e.to_status', input.lead_status);
+    if (range.from) {
+      where += ' AND julianday(e.created_at)>=julianday(?)';
+      params.push(range.from);
+    }
+    if (range.to) {
+      where += ' AND julianday(e.created_at)<julianday(?)';
+      params.push(range.to);
+    }
+    where += ')';
+  } else if (input.lead_status.length) where += oneOf(leadStatusSql, input.lead_status);
   if (input.email_status.length) where += oneOf(emailStatusSql, input.email_status);
   if (input.research.length)
     where += anyOf(
@@ -532,6 +604,9 @@ export function installLeadFilters(
       )
       .all(...params) as Array<{ value: string; count: number }>;
     const body: LeadFacetOptions = {
+      channel: db.prepare(`SELECT ${acquisitionChannel} AS value, count(*) AS count
+        FROM leads l WHERE ${where} GROUP BY value HAVING value<>'' ORDER BY value LIMIT 500`)
+        .all(...params) as LeadFacetOptions['channel'],
       industry: values('industry'),
       country: values('country'),
       city: values('city'),

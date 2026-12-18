@@ -16,7 +16,7 @@ import { HttpError } from '../validation';
 import { proposeAssign, type AssignPlan } from './actions';
 import { rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
-import { pipeline, results, revenue, scorecard, typed } from './metrics';
+import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './metrics';
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
@@ -165,14 +165,12 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
   const input = leadQuerySchema.parse({
     search: args.words,
     lead_status: args.stage,
-    assigned_to: args.mine && !sales ? 'me' : 'any',
+    assignee: args.mine ? 'me' : undefined,
   });
-  let { where, params } = leadFilter(project, input, user.id, false);
-  if (sales && args.mine) {
-    where += ` AND EXISTS (SELECT 1 FROM sales_handoffs h
-      WHERE h.project_id=l.project_id AND h.lead_id=l.id AND h.owner_id=?)`;
-    params.push(user.id);
-  }
+  let { where, params } = leadFilter(project, input, user.id, false, {
+    role: user.role,
+    nowMs: ctx.clock(),
+  });
   if (args.calls_due) {
     const window = dayWindow(ctx);
     if (sales) {
@@ -265,10 +263,16 @@ function report(sequence: boolean) {
 }
 
 const grouping = z.strictObject({
+  person: z.string().trim().min(1).max(200).optional(),
   group_by: z.enum(['owner', 'brand', 'lane', 'channel', 'industry']).optional(),
 });
-function getPipeline(ctx: ToolContext, { group_by }: z.infer<typeof grouping>) {
-  const { counts, groups, stalled } = pipeline(ctx, group_by);
+function getPipeline(ctx: ToolContext, { group_by, person }: z.infer<typeof grouping>) {
+  if (person && !typed(ctx.text, person))
+    return refuse('Use a name only when the person typed it in this message.');
+  const ownerId = person ? pipelineOwner(ctx, person) : undefined;
+  if (person && !ownerId) return refuse('Choose a name that matches one owner.');
+  const dimension = group_by ?? (person ? 'owner' : undefined);
+  const { counts, groups, stalled } = pipeline(ctx, dimension, ownerId);
   const stalled_count = stalled[0]?.count ?? 0;
   const companies = stalled.map((row) => {
     const lead = getLead(ctx.db, ctx.project, row.lead_id);
@@ -281,8 +285,8 @@ function getPipeline(ctx: ToolContext, { group_by }: z.infer<typeof grouping>) {
     [...companies, ...groups.slice(0, 50)],
     (kept) => ({
       stages: counts,
-      group_by,
-      groups: group_by ? kept.filter((r) => 'label' in r) : undefined,
+      group_by: dimension,
+      groups: dimension ? kept.filter((r) => 'label' in r) : undefined,
       stalled_count,
       stalled: kept.flatMap((r) => ('company' in r ? [r.company] : [])),
       shortened: groups.length > 50 || stalled_count > companies.length || undefined,
@@ -336,7 +340,7 @@ function tool<T extends z.ZodType>(
 
 const tools = {
   get_pipeline: tool(
-    'Active company counts by stage and optional group (omitted stages within a group are zero). Stalled offers have had no activity for seven days.',
+    'Active company counts by stage and optional group (omitted stages within a group are zero). Sales sees only hand-offs. Filter by person only for a name typed in this message. Use only the returned aliases. Stalled offers have had no activity for seven days.',
     grouping,
     getPipeline,
   ),
@@ -353,12 +357,13 @@ const tools = {
     },
   ),
   get_campaign_results: tool(
-    'Campaign results by company. Positive replies are interested or converted. Inclusive dates, up to 90 days, default last 30. Optional campaign id.',
+    'Campaign results by company. Positive replies count hand-offs. Inclusive dates, up to 90 days, default last 30. Optional campaign id.',
     range,
     report(false),
+    ['admin', 'researcher'],
   ),
   get_sequence_results: tool(
-    'Sequence results by enrollment with A/B counts. Positive replies are interested or converted. Inclusive dates, up to 90 days, default last 30. Optional sequence id.',
+    'Sequence results by enrollment with A/B counts. Positive replies count hand-offs. Inclusive dates, up to 90 days, default last 30. Optional sequence id.',
     range,
     report(true),
     ['admin', 'researcher'],

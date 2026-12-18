@@ -439,6 +439,28 @@ export function recordOutcome(
   })();
 }
 
+// Shared by the sequence screen and dated reports. Each predicate contributes
+// at most one count per enrollment, even with several messages or replies.
+export function enrollmentFlags(dated = false) {
+  const during = (column: string) => (dated ? ` AND ${column}>=@lo AND ${column}<@hi` : '');
+  return {
+    sent: `(e.schedule_json<>''${during('e.created_at')}) OR EXISTS (
+      SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
+        AND d.project_id=e.project_id AND d.lead_id=e.lead_id
+        AND d.delivery_key LIKE 'funnel:'||e.id||':%'
+        ${dated ? 'AND d.started_at>=@loMs AND d.started_at<@hiMs' : ''})`,
+    replied: `(e.status IN ('REPLIED','INTERESTED','CONVERTED')${during('e.updated_at')})
+      OR EXISTS (SELECT 1 FROM incoming_messages i
+        WHERE i.project_id=e.project_id AND i.lead_id=e.lead_id
+          AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at
+          AND i.reply_category<>'OUT_OF_OFFICE'${during('i.received_at')})`,
+    bounced: `(e.stop_cause='BOUNCED'${during('e.updated_at')})
+      OR EXISTS (SELECT 1 FROM email_bounces b
+        WHERE b.recipient=e.recipient AND b.project_id=e.project_id AND b.lead_id=e.lead_id
+          AND b.created_at>=e.created_at${during('b.created_at')})`,
+  };
+}
+
 export function createFunnels(options: {
   db: DB;
   secrets: Secrets;
@@ -512,23 +534,18 @@ export function createFunnels(options: {
    * response recorded before anything went out cannot push a rate past 100%.
    */
   function counts(projectId: number) {
+    const flags = enrollmentFlags();
     const rows = db
       .prepare(
         `SELECT e.funnel_id, e.variant,
-          e.schedule_json<>'' OR EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
-            AND d.delivery_key LIKE 'funnel:'||e.id||':%') sent,
+          (${flags.sent}) sent,
+          (${flags.replied}) replied,
+          (${flags.bounced}) bounced,
           EXISTS (SELECT 1 FROM email_deliveries d WHERE d.status='SENT'
             AND d.delivery_key LIKE 'funnel:'||e.id||':%'
             AND d.delivery_key<>'funnel:'||e.id||':0') followed_up,
           EXISTS (SELECT 1 FROM funnel_message_opens o
-            WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened,
-          e.status IN ('REPLIED','INTERESTED','CONVERTED') OR EXISTS (SELECT 1 FROM incoming_messages i
-            WHERE i.project_id=e.project_id AND i.lead_id=e.lead_id
-              AND lower(trim(i.from_email))=e.recipient AND i.received_at>=e.created_at
-              AND i.reply_category<>'OUT_OF_OFFICE') replied,
-          e.stop_cause='BOUNCED' OR EXISTS (SELECT 1 FROM email_bounces b
-            WHERE b.recipient=e.recipient AND b.project_id=e.project_id AND b.lead_id=e.lead_id
-              AND b.created_at>=e.created_at) bounced
+            WHERE o.project_id=e.project_id AND o.enrollment_id=e.id AND o.open_count>0) opened
         FROM funnel_enrollments e WHERE e.project_id=?`,
       )
       .all(projectId) as Array<{
