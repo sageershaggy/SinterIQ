@@ -16,12 +16,60 @@ export interface ThemeOption {
 }
 
 export const themeOptions: readonly ThemeOption[] = [
-  { id: 'teal', name: 'Innovista Teal', note: 'The original colours, with a deep sidebar', rail: '#17211E', action: '#0F6E6A', signal: '#E0A526', ground: '#EEF1EE' },
-  { id: 'indigo', name: 'Midnight Indigo', note: 'Calm and corporate', rail: '#1E1B4B', action: '#4338CA', signal: '#F59E0B', ground: '#F1F2F8' },
-  { id: 'saffron', name: 'Saffron Sunrise', note: 'Warm and energetic', rail: '#5A1E0B', action: '#B93D0C', signal: '#0E7490', ground: '#FBF6EE' },
-  { id: 'berry', name: 'Berry', note: 'Bold, for marketing teams', rail: '#3F0D2C', action: '#A61E58', signal: '#E8B10C', ground: '#F8F1F5' },
-  { id: 'harbour', name: 'Harbour Blue', note: 'Clean and familiar', rail: '#0B2545', action: '#1D5FBF', signal: '#F08A24', ground: '#EEF3F8' },
-  { id: 'forest', name: 'Forest', note: 'Earthy and quiet', rail: '#1C3318', action: '#3B7520', signal: '#D99A1E', ground: '#F0F4EC' },
+  {
+    id: 'teal',
+    name: 'Innovista Teal',
+    note: 'The original colours, with a deep sidebar',
+    rail: '#17211E',
+    action: '#0F6E6A',
+    signal: '#E0A526',
+    ground: '#EEF1EE',
+  },
+  {
+    id: 'indigo',
+    name: 'Midnight Indigo',
+    note: 'Calm and corporate',
+    rail: '#1E1B4B',
+    action: '#4338CA',
+    signal: '#F59E0B',
+    ground: '#F1F2F8',
+  },
+  {
+    id: 'saffron',
+    name: 'Saffron Sunrise',
+    note: 'Warm and energetic',
+    rail: '#5A1E0B',
+    action: '#B93D0C',
+    signal: '#0E7490',
+    ground: '#FBF6EE',
+  },
+  {
+    id: 'berry',
+    name: 'Berry',
+    note: 'Bold, for marketing teams',
+    rail: '#3F0D2C',
+    action: '#A61E58',
+    signal: '#E8B10C',
+    ground: '#F8F1F5',
+  },
+  {
+    id: 'harbour',
+    name: 'Harbour Blue',
+    note: 'Clean and familiar',
+    rail: '#0B2545',
+    action: '#1D5FBF',
+    signal: '#F08A24',
+    ground: '#EEF3F8',
+  },
+  {
+    id: 'forest',
+    name: 'Forest',
+    note: 'Earthy and quiet',
+    rail: '#1C3318',
+    action: '#3B7520',
+    signal: '#D99A1E',
+    ground: '#F0F4EC',
+  },
 ];
 
 export function parseThemeId(raw: unknown): ThemeId {
@@ -58,7 +106,9 @@ function channel(value: number): number {
 
 export function relativeLuminance(hex: string): number {
   const n = Number.parseInt(hex.slice(1), 16);
-  return 0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255);
+  return (
+    0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255)
+  );
 }
 
 export function contrastRatio(a: string, b: string): number {
@@ -79,7 +129,12 @@ export function suggestReadableColour(hex: string): string {
   let g = (n >> 8) & 255;
   let b = n & 255;
   for (let step = 0; step < 40; step += 1) {
-    const candidate = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const candidate =
+      '#' +
+      [r, g, b]
+        .map((v) => v.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
     if (readableOnWhite(candidate)) return candidate;
     r = Math.floor(r * 0.92);
     g = Math.floor(g * 0.92);

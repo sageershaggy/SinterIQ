@@ -71,8 +71,13 @@ export function setDensityPreference(pref: DensityPreference) {
   for (const listener of densityListeners) listener(pref);
 }
 
-export function useDensityPreference(): readonly [DensityPreference, (next: DensityPreference) => void] {
-  const [pref, setPref] = useState<DensityPreference>(() => parseDensity(read(DENSITY_STORAGE_KEY)));
+export function useDensityPreference(): readonly [
+  DensityPreference,
+  (next: DensityPreference) => void,
+] {
+  const [pref, setPref] = useState<DensityPreference>(() =>
+    parseDensity(read(DENSITY_STORAGE_KEY)),
+  );
   useEffect(() => {
     densityListeners.add(setPref);
     return () => {
