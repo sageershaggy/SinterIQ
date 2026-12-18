@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkProjectColour } from '../src/project-colour';
+
+test('default badges use theme colours and only the stripe uses the active project colour', () => {
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const css = readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.css'))
+    .map((file) => readFileSync(join(src, file), 'utf8'))
+    .join('\n');
+  const badges = css.match(/^\.project-badge\s*\{[^}]*\}/gm) ?? [];
+  assert.equal(badges.length, 1);
+  assert.match(badges[0], /background:\s*var\(--action\)/);
+  assert.match(badges[0], /color:\s*var\(--action-ink\)/);
+  assert.match(css, /\.project-stripe\s*\{[^}]*var\(--project-colour/);
+  assert.equal(css.match(/var\(--project-colour\b/g)?.length, 1);
+});
 
 test('only an empty project colour restores the company theme', () => {
   const empty = checkProjectColour('  ');

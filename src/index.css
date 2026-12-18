@@ -38,7 +38,6 @@
   --action-hover: #0B5855;
   --action-soft: rgba(15, 110, 106, 0.10);
   --action-ink: #FFFFFF;
-  --project-colour: var(--action);
   --signal: #E0A526;
   --signal-ink: #17211E;
   --deep: #17211E;
@@ -48,6 +47,8 @@
   --deep-line: rgba(255, 255, 255, 0.14);
   --warn-bg: #F7E3D6;
   --warn-ink: #8A3B12;
+  --later-bg: #E0A526;
+  --later-ink: #17211E;
   --ok-ink: #1E7A4C;
   --ok-bg: #E3F3EA;
   --bad-ink: #B42318;
@@ -152,6 +153,7 @@
   --action-hover: #0B5855;
   --action-soft: rgba(15, 110, 106, 0.10);
   --signal: #E0A526;
+  --signal-ink: #17211E;
 }
 
 [data-palette="indigo"] {
@@ -163,6 +165,7 @@
   --action-hover: #3730A3;
   --action-soft: rgba(67, 56, 202, 0.10);
   --signal: #F59E0B;
+  --signal-ink: #17211E;
 }
 
 [data-palette="saffron"] {
@@ -174,6 +177,7 @@
   --action-hover: #9A330A;
   --action-soft: rgba(185, 61, 12, 0.10);
   --signal: #0E7490;
+  --signal-ink: #FFFFFF;
 }
 
 [data-palette="berry"] {
@@ -185,6 +189,7 @@
   --action-hover: #8A1849;
   --action-soft: rgba(166, 30, 88, 0.10);
   --signal: #E8B10C;
+  --signal-ink: #17211E;
 }
 
 [data-palette="harbour"] {
@@ -196,6 +201,7 @@
   --action-hover: #174E9E;
   --action-soft: rgba(29, 95, 191, 0.10);
   --signal: #F08A24;
+  --signal-ink: #17211E;
 }
 
 [data-palette="forest"] {
@@ -207,6 +213,7 @@
   --action-hover: #2F5F19;
   --action-soft: rgba(59, 117, 32, 0.10);
   --signal: #D99A1E;
+  --signal-ink: #17211E;
 }
 
 [data-theme="dark"] {

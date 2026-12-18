@@ -429,7 +429,7 @@ export function installUpworkSettings(
       });
       audit(db, null, req.user.name, 'settings.updated', 'Upwork OAuth 2.0 account connected.');
     })();
-    res.redirect(302, '/#settings');
+    res.redirect(302, '/#settings?section=upwork');
   });
 
   app.post('/api/settings/upwork/test', adminOnly, limit, async (req, res) => {

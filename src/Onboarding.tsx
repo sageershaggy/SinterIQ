@@ -296,7 +296,7 @@ function ProjectStep({
           {!active.website && <p>Add a website in project settings first.</p>}
           {!hasKey && (
             <p>
-              To draft rules, add an AI key in <a href="#settings">Settings</a>.
+              To draft rules, add an AI key in <a href="#settings?section=ai-provider">Settings</a>.
             </p>
           )}
         </>

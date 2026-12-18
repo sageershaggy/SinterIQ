@@ -880,7 +880,7 @@ export default function Leads({
               initialOpen={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
               refresh={refresh}
               onEditTargets={() => {
-                window.location.hash = '#settings';
+                window.location.hash = '#settings?section=targets';
               }}
             />
             {counts}

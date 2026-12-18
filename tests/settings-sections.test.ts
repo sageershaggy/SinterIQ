@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Role } from '../shared/roles';
@@ -24,11 +27,34 @@ test('every settings destination has one unique id', () => {
 
 test('existing links select their cards, including Today activity and calendar returns', () => {
   const groups = visibleSettingsGroups('admin');
-  for (const id of ['audit', 'assistant-quality', 'mailboxes', 'workspace', 'appearance']) {
+  for (const id of [
+    'audit',
+    'assistant-quality',
+    'mailboxes',
+    'workspace',
+    'appearance',
+    'targets',
+    'ai-provider',
+    'upwork',
+    'website-status',
+  ]) {
     assert.equal(resolveSettingsSection(groups, 'section=' + id), id);
   }
   assert.equal(resolveSettingsSection(groups, 'activity=today&person=2&project=4'), 'team');
   assert.equal(resolveSettingsSection(groups, 'section=calendar&code=a&state=b'), 'calendar');
+});
+
+test('Settings shortcuts specify a destination instead of linking to bare #settings', () => {
+  const offenders: string[] = [];
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  for (const dir of ['src', 'server', 'shared', 'extension']) {
+    for (const file of readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })) {
+      if (!/\.(?:[jt]sx?|html)$/.test(file)) continue;
+      const path = join(dir, file);
+      if (/#settings['"`]/.test(readFileSync(join(root, path), 'utf8'))) offenders.push(path);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
 
 test('search matches names and keywords without changing the selected section', () => {

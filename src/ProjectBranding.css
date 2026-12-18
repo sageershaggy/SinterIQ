@@ -1,5 +1,7 @@
 .project-stripe {
-  height: 3px;
+  width: 100%;
+  height: 4px;
+  flex-shrink: 0;
   background: var(--project-colour, var(--action));
 }
 
@@ -12,14 +14,15 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
   vertical-align: middle;
   border-radius: var(--r-tag);
   background: var(--action);
   color: var(--action-ink);
-  font: 600 var(--fs-12) var(--font-display);
-  letter-spacing: normal;
+  font: 700 11px/1 var(--font-display);
+  letter-spacing: 0.02em;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
 }
 
@@ -47,16 +50,19 @@ img.project-badge {
 }
 
 .project-chip {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 100%;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-inline-start: 3px solid var(--chip-colour);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--chip-colour) 12%, var(--panel));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chip-colour, var(--action)) 14%, transparent);
   color: var(--ink);
   font-size: var(--fs-12);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
+  white-space: nowrap;
   overflow-wrap: anywhere;
 }
 
