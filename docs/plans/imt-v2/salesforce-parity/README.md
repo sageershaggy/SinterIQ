@@ -32,6 +32,12 @@ Still needs the user: paid AI tests, push, sandbox and production (asked once, t
    written into its brief and AGENTS.md before it is built. Email bodies and call notes go to the AI only when the person asks for
    a draft or summary of that one item, never in background tools.
 
+10. **Must-have rules (roadmap decision 2):** in this build they are a flag shown to people and do not change the score.
+11. **Wave 4 split** into W4-A1 (several deals, after W2-A), W4-A2 (calendar, Slack, extension; independent), W4-B (A5, after W3-B),
+    W4-C (A6, after W3-B) and W4-D (A7 quality; independent), so no coder waits. Coders are reassigned the moment one finishes.
+12. **Final QA (user, 18 Dec 2026):** after everything is merged into sandbox, Claude, Codex and agy each run an independent code
+    check and hands-on test pass, report bugs to Claude, and Claude orchestrates the fixes.
+
 ## Look and feel standard ("IMT Lightning")
 Salesforce Lightning is the reference for layout and density, not for colours or branding. No Salesforce names,
 logos or icons. Keep IMT's fonts and the "Mineral & saffron" colours.
@@ -71,10 +77,13 @@ additive edits only, and Claude merges them.
 | 2 | W2-A C1/C2 screens | Codex | `-a` | Saved list views, days in stage and inactivity filters, deal fields on record and Kanban, My tasks, What moved, Monday email |
 | 2 | W2-B C3 lead flow | agy | `-b` | Assignment rules with preview, duplicate review and merge, inbound escalation, website form endpoint with UTM, "Do our checks find good customers" report |
 | 2 | W2-C A2 prepare me | Codex | `-c` | Call prep and "why now" briefs with sources |
-| 3 | W3-A C4 campaigns and email | agy | `-a` | Template library, brand voice kit, send later, per-company pause, if-no-reply steps, campaign cost and payback, multi-campaign, results by revision and step, send-time insights |
-| 3 | W3-B A3 + A4 actions and email help | Codex | `-c` | New Confirm cards, proposals list, email drafting in chat, reply triage |
-| 4 | W4-A Later CRM | agy | `-b` | Several deals per customer, calendar sync, Slack app, extension status lookup |
-| 4 | W4-B A5 + A6 + A7 | Codex | `-c` | Find and fill companies, coach and training, approved answers, quality screen |
+| 3 | W3-A C4 campaigns and email | agy | `-g` | Template library, brand voice kit, send later, per-company pause, if-no-reply steps, campaign cost and payback, multi-campaign, results by revision and step, send-time insights |
+| 3 | W3-B A3 + A4 actions and email help | Codex | `-c` (branch `-w3b`) | New Confirm cards, proposals list, email drafting in chat, reply triage |
+| 4 | [W4-A1 Several deals](w4-a1-several-deals.md) | next free | new | Per-deal rows, migration, forecast per deal, Deals related list (after W2-A) |
+| 4 | [W4-A2 Calendar, Slack, extension](w4-a2-calendar-slack-extension.md) | Codex | `-h` | One-way calendar sync, Slack alerts and `/imt`, extension status card |
+| 4 | [W4-B A5 Find and fill](w4-b-find-fill-companies.md) | next free | new | Find companies like this with cost, fill missing details (after W3-B) |
+| 4 | [W4-C A6 Coach](w4-c-coach-training.md) | next free | new | Training coach, draft rules, build training, practice call, approved answers (after W3-B) |
+| 4 | [W4-D A7 Quality](w4-d-assistant-quality.md) | agy | `-i` | Feedback buttons and Manager quality screen |
 | 5 | Finish | Claude + Codex + agy | all | UX pass over every remaining page, Codex and Claude full reviews, Chrome check of every role and size, guide book |
 
 ## Definition of done for the programme
