@@ -6,7 +6,9 @@ The core IMT rule has not changed: **no email or call goes out before a person c
 
 ## Latest changes
 
-- Open **How this page works** on any screen or subpage. It starts collapsed and includes role notes where relevant. Hover over, focus or tap an info icon for an action tip.
+- **Page help and action info icons:** Open **How this page works** under any page, sub-tab, or Settings section heading. It starts collapsed by default, collapses again whenever you switch pages or tabs, and shows **What it does**, **How to use it**, a role note matching your active (or **View as**) role, and a **Team Guide Book** link. Hover over or `Tab` to sidebar items, tabs, or Settings jump links for one-line hints, and hover, `Tab`-focus, or tap any `i` info icon beside an action or menu item (including disabled actions) to read what it does without running it.
+- **Models by task (`Settings → Models by task`, Manager only):** Keep all AI work on **Workspace default**, or choose a separate model on the same workspace provider and key for each of five task groups: **Sorting and screening**, **Research and qualification**, **Writing and replies**, **Company DNA and training**, and **Assistant chat**. Each row shows **Estimated cost** per 100 typical units (or **Not priced** until prices are saved under **AI cost**) and **Spent this month**, plus a **Test** button for connectivity and **Use defaults for all** to reset. Switching the AI provider (or custom base URL) automatically clears saved task overrides back to **Workspace default**. **Assistant chat** uses its own task model and stays locked until that exact provider, endpoint, and model passes the Assistant AI test; changing a tested chat model displays a warning and asks you to confirm **Lock Assistant chat?** (**Save and lock chat**).
+- **Assistant AI test reports every scenario:** Running the Assistant evaluation script (`scripts/assistant-eval.ts`) now evaluates the exact **Assistant chat** model saved under **Models by task** and continues through every scenario group instead of stopping on the first failed turn, recording each non-OK HTTP response with its status code and reason (while still stopping immediately if the spending limit is reached and refusing to issue an unlock key if any scenario fails).
 - The Companies screen and back links now say **companies** consistently. Validation messages explain what to correct, including when a check is out of date.
 - A reply cannot unlock an unchecked company. Archived companies block outreach changes, and unsubscribe requests still take effect.
 - Sales can book calls only at **Replied**, **Audit sent**, **Call booked** or **Later**, subject to the usual ownership and working hours checks.
@@ -39,7 +41,7 @@ The core IMT rule has not changed: **no email or call goes out before a person c
 - **Lead flow controls:** Set up **More → Assignment rules** and click **Apply rules to unassigned** then **Confirm (N)**. Merge duplicate records safely in **More → Duplicates → Same company — merge**. Watch overdue inquiries (over 4 working hours) in **More → Inquiries**, and create **More → Website forms** with **UTM tags** and **Rotate link**.
 - **Team task management:** In **Project → My tasks**, filter by teammate (including **Owner removed**), assign tasks to active project members, and complete, reopen, or delete tasks.
 - **Safer outreach and alerts:** Review unclear opt-out mentions in **Inbox**. If an automatic reply block was triggered by mistake, only a Manager can click **Remove this block**. Choose **Bell** and **Webhook** delivery per project in **Settings → Real-time alert webhooks** (15-minute call reminders and BDA callbacks stay **Bell only**).
-- **Oversight, quality, and integrations:** Read ranked warnings in **Assistant → Start my day**. Review sign-ins and actions in **Settings → Audit history** (with **Download CSV**). Check adoption and feedback in **Settings → Assistant quality**, and connect workspace apps in **Settings → Calendar** and **Settings → Slack**.
+- **Oversight, models by task, quality, and integrations:** Read ranked warnings in **Assistant → Start my day**. Review sign-ins and actions in **Settings → Audit history** (with **Download CSV**). Choose separate models per task group and review monthly spend and estimates in **Settings → Models by task**. Check adoption and feedback in **Settings → Assistant quality**, and connect workspace apps in **Settings → Calendar** and **Settings → Slack**.
 - **Training coach and Approved answers:** Expand **Training coach** in **Training** to review saved rules or draft new ones from a description or uploaded document. Publish **Approved** Q&A entries in **More → Approved answers** so **Ask IMT** can quote them.
 
 ---
@@ -93,7 +95,7 @@ Open **Assistant** from the bottom-right utility bar on any active project page.
 
 ### When Ask IMT chat unlocks
 
-**Start my day** works right away on every active project. **Ask IMT** chat stays locked until chat is unlocked on the server, an OpenAI-compatible AI provider and key are saved in **Settings**, that model passes the AI chat test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
+**Start my day** works right away on every active project. **Ask IMT** uses the **Assistant chat** model chosen in **Settings → Models by task** (or **Workspace default** if not overridden). Chat stays locked until chat is unlocked on the server, an OpenAI-compatible AI provider and key are saved in **Settings**, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
 ---
 
