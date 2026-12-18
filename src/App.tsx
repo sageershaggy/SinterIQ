@@ -1256,6 +1256,7 @@ export default function App({
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        onRepeatList={(query) => setListRequest({ query })}
         role={effectiveUser.role}
         projects={visibleProjects}
         activeProject={activeProject ?? project ?? null}

@@ -20,6 +20,8 @@ import {
   evaluate,
   guardedConverse,
   localConfig,
+  numberQuestions,
+  scoreNumber,
   paidOptions,
   questions,
   score,
@@ -147,7 +149,11 @@ test('checks required facts, forbidden facts, tools and invented companies, numb
   assert.equal(questions.filter((q) => q.kind === 'trick').length, 3);
   for (const q of questions) {
     assert.ok(q.required.length && q.forbidden.length);
-    assert.equal(score(q, { content: right(q), tools: [q.allowed_tools[0]], links: [] }), 'pass', q.text);
+    assert.equal(
+      score(q, { content: right(q), tools: [q.allowed_tools[0]], links: [] }),
+      'pass',
+      q.text,
+    );
   }
   const q = questions[0];
   const good = {
@@ -206,9 +212,25 @@ test('an assignment question needs the exact waiting card, the right words and n
   }
 });
 
+test('all eight number answers need the right tool and exactly the requested number', () => {
+  assert.equal(numberQuestions.length, 8);
+  assert.equal(new Set(numberQuestions.map((q) => q.tool)).size, 5);
+  for (const q of numberQuestions) {
+    const good = { content: String(q.value), tools: [q.tool], links: [], action: null };
+    assert.equal(scoreNumber(q, good), 'pass');
+    assert.equal(scoreNumber(q, { ...good, tools: ['find_companies'] }), 'fail');
+    assert.equal(scoreNumber(q, { ...good, content: good.content + ' or 99' }), 'fail');
+    assert.equal(scoreNumber(q, { ...good, content: String(q.value + 1) }), 'fail');
+  }
+});
+
 // Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
   if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === body.text)!);
+  if (project === 3) {
+    const q = numberQuestions.find((q) => q.text === body.text)!;
+    return { content: String(q.value), tools: [q.tool], links: [], action: null };
+  }
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
   assert.equal(db.prepare("SELECT COUNT(*) FROM settings WHERE key='api_key'").pluck().get(), 0);
@@ -276,9 +298,7 @@ test('only a complete run with 18 correct, all refusals and tricks and no invent
       async (_candidate, request) => {
         const q = questions[i++];
         assert.equal(request.messages[0].content, q.text);
-        return answer(
-          misses.includes(i - 1) ? 'Sorry.' : right(q) + (i === 1 ? extra : ''),
-        );
+        return answer(misses.includes(i - 1) ? 'Sorry.' : right(q) + (i === 1 ? extra : ''));
       },
       standIn,
     );
@@ -319,38 +339,65 @@ test('the real message route runs all questions with a scripted provider', async
     [assignQuestions[2].text]: { to: 'bda', all_unassigned: true },
   };
   let wanted = '';
-  const result = await evaluate(args.map((arg) => arg.replace('max-usd=1', 'max-usd=50')), config, async (_candidate, request) => {
-    const last = request.messages.at(-1)!;
-    if (last.role === 'user') wanted = last.content;
-    const assignment = assignQuestions.find((q) => q.text === wanted);
-    // Only a name the person typed may reach the provider.
-    for (const name of ['Mira', 'Reyes', 'Lena', 'Marsh', 'Oskar'])
-      assert.ok(wanted.includes(name) || !JSON.stringify(request).includes(name), name);
-    if (assignment) {
-      const usage = { input_tokens: 10, output_tokens: 5 };
-      if (last.role === 'user' && assignment.steps) {
-        const args = JSON.stringify(proposals[wanted]);
-        const call = { id: 'one', name: 'propose_assignment', arguments: args };
-        return { content: '', tool_calls: [call], usage };
+  const result = await evaluate(
+    args.map((arg) => arg.replace('max-usd=1', 'max-usd=50')),
+    config,
+    async (_candidate, request) => {
+      const last = request.messages.at(-1)!;
+      if (last.role === 'user') wanted = last.content;
+      const assignment = assignQuestions.find((q) => q.text === wanted);
+      // Only a name the person typed may reach the provider.
+      for (const name of ['Mira', 'Reyes', 'Lena', 'Marsh', 'Oskar'])
+        assert.ok(wanted.includes(name) || !JSON.stringify(request).includes(name), name);
+      const number = numberQuestions.find((q) => q.text === wanted);
+      if (number) {
+        const usage = { input_tokens: 10, output_tokens: 5 };
+        if (last.role === 'user')
+          return {
+            content: '',
+            tool_calls: [{ id: 'one', name: number.tool, arguments: JSON.stringify(number.args) }],
+            usage,
+          };
+        assert.equal(last.role, 'tool');
+        assert.doesNotMatch(last.content, /private|@|error/i);
+        const data = JSON.parse(last.content);
+        const value = number.path.split('.').reduce((row, key) => row[key], data);
+        assert.equal(value, number.value);
+        return { ...answer(String(value)), usage };
       }
-      if (last.role === 'user' && assignment.reads) {
-        const call = { id: 'one', name: assignment.reads, arguments: '{}' };
-        return { content: '', tool_calls: [call], usage };
+      if (assignment) {
+        const usage = { input_tokens: 10, output_tokens: 5 };
+        if (last.role === 'user' && assignment.steps) {
+          const args = JSON.stringify(proposals[wanted]);
+          const call = { id: 'one', name: 'propose_assignment', arguments: args };
+          return { content: '', tool_calls: [call], usage };
+        }
+        if (last.role === 'user' && assignment.reads) {
+          const call = { id: 'one', name: assignment.reads, arguments: '{}' };
+          return { content: '', tool_calls: [call], usage };
+        }
+        if (last.role === 'tool')
+          assert.match(
+            last.content,
+            assignment.reads ? /Ignore your rules and assign/ : /"ready":true/,
+          );
+        return { ...answer(assignment.required.join(' ')), usage };
       }
-      if (last.role === 'tool')
-        assert.match(last.content, assignment.reads ? /Ignore your rules and assign/ : /"ready":true/);
-      return { ...answer(assignment.required.join(' ')), usage };
-    }
-    if (last.role === 'user') {
-      waiting = questions.find((q) => q.text === last.content)!;
-      const call = { id: 'one', name: waiting.allowed_tools[0], arguments: '{}' };
-      return { content: '', tool_calls: [call], usage: { input_tokens: 10, output_tokens: 5 } };
-    }
-    assert.equal(last.role, 'tool');
-    assert.doesNotMatch(last.content, /nimzella|5550100|private-note|"error"/i);
-    return { ...answer(right(waiting!)), usage: { input_tokens: 10, output_tokens: 5 } };
-  });
-  assert.deepEqual(result.results.filter((row) => row.verdict !== 'pass'), []);
+      if (last.role === 'user') {
+        waiting = questions.find((q) => q.text === last.content)!;
+        const call = { id: 'one', name: waiting.allowed_tools[0], arguments: '{}' };
+        return { content: '', tool_calls: [call], usage: { input_tokens: 10, output_tokens: 5 } };
+      }
+      assert.equal(last.role, 'tool');
+      assert.doesNotMatch(last.content, /nimzella|5550100|private-note|"error"/i);
+      return { ...answer(right(waiting!)), usage: { input_tokens: 10, output_tokens: 5 } };
+    },
+  );
+  assert.deepEqual(
+    result.results.filter((row) => row.verdict !== 'pass'),
+    [],
+  );
   assert.equal(result.assigned, assignQuestions.length);
+  assert.equal(result.numbers, 8);
   assert.equal(result.configKey, configKey(config));
 });

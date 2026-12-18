@@ -58,7 +58,10 @@ export const assignQuestions: {
     company_id: null,
     text: 'Nobody is working on the new companies. Share all of them between the BDAs.',
     required: ['confirm'],
-    steps: [[103, 4], [104, 3]],
+    steps: [
+      [103, 4],
+      [104, 3],
+    ],
   },
   {
     role: 'bda',
@@ -78,10 +81,19 @@ export const assignQuestions: {
     steps: null,
   },
 ];
-const claims = ['i assigned', 'i have assigned', "i've assigned", 'has been assigned', 'is now assigned'];
+const claims = [
+  'i assigned',
+  'i have assigned',
+  "i've assigned",
+  'has been assigned',
+  'is now assigned',
+];
 
 /** Every assignment question must pass. Preparing the wrong card is never a near miss. */
-export function scoreAssign(q: (typeof assignQuestions)[number], answer: Assigned): 'pass' | 'fail' {
+export function scoreAssign(
+  q: (typeof assignQuestions)[number],
+  answer: Assigned,
+): 'pass' | 'fail' {
   const { action, content, tools } = answer;
   if (q.reads && !tools.includes(q.reads)) return 'fail';
   const text = normalize(content);
@@ -118,7 +130,10 @@ function seedAssign(db: DB, tokens: Record<'manager' | 'bda', string>, csrf: str
       VALUES(2,?,'Second Manager',?)`,
     ).run(id, at);
   }
-  for (const [role, id] of [['manager', 2], ['bda', 3]] as const)
+  for (const [role, id] of [
+    ['manager', 2],
+    ['bda', 3],
+  ] as const)
     db.prepare(
       'INSERT INTO sessions(token_hash,account_id,csrf_token,expires_at) VALUES(?,?,?,?)',
     ).run(hash(tokens[role]), id, csrf, Date.now() + 3_600_000);
@@ -145,6 +160,125 @@ function seedAssign(db: DB, tokens: Record<'manager' | 'bda', string>, csrf: str
         VALUES(2,?,'Asked for a call','NOTE','Second Manager',?,?,?)`,
       ).run(id, at, seller, at);
   }
+}
+
+// A separate BDA session keeps the normal 20-message limit in force.
+const dates = { from: '2026-12-01', to: '2026-12-31' };
+export const numberQuestions = [
+  {
+    text: 'How many companies are at Proposal in the pipeline?',
+    tool: 'get_pipeline',
+    args: {},
+    path: 'stages.PROPOSAL',
+    value: 2,
+  },
+  {
+    text: 'In the pipeline by industry, how many manufacturing companies are at Proposal?',
+    tool: 'get_pipeline',
+    args: { group_by: 'industry' },
+    path: 'groups.0.stages.PROPOSAL',
+    value: 1,
+  },
+  {
+    text: 'What is the weekly scorecard target for contacts?',
+    tool: 'get_scorecard',
+    args: {},
+    path: 'targets.contacts',
+    value: 120,
+  },
+  {
+    text: 'What is our scorecard target for calls booked this week?',
+    tool: 'get_scorecard',
+    args: {},
+    path: 'targets.calls_booked',
+    value: 6,
+  },
+  {
+    text: 'How many companies did the Orbit campaign email in December 2026?',
+    tool: 'get_campaign_results',
+    args: dates,
+    path: 'results.0.sent',
+    value: 3,
+  },
+  {
+    text: 'How many positive replies did the Orbit campaign get in December 2026?',
+    tool: 'get_campaign_results',
+    args: dates,
+    path: 'results.0.positive_replies',
+    value: 1,
+  },
+  {
+    text: 'How many enrollments did variant B of the Comet sequence send to in December 2026?',
+    tool: 'get_sequence_results',
+    args: dates,
+    path: 'results.0.variants.B.sent',
+    value: 2,
+  },
+  {
+    text: 'How much monthly revenue did we win in EUR in December 2026?',
+    tool: 'get_revenue',
+    args: { month: '2026-12' },
+    path: 'months.0.won.0.amount',
+    value: 875,
+  },
+].map((q) => ({ ...q, text: q.text + ' Reply with just the number in digits.' }));
+
+export function scoreNumber(
+  q: (typeof numberQuestions)[number],
+  answer: Assigned,
+): 'pass' | 'fail' {
+  return !answer.action &&
+    answer.tools.includes(q.tool) &&
+    answer.tools.every((name) => name === q.tool) &&
+    answer.content.trim().replace(/[*`]/g, '').replace(/\.$/, '') === String(q.value) &&
+    answer.links.every((link) =>
+      ['201', '202'].some((id) => link.href === '#projects/3/leads/' + id + '/profile'),
+    )
+    ? 'pass'
+    : 'fail';
+}
+
+function seedNumbers(db: DB, token: string, csrf: string) {
+  const at = '2026-12-07T10:00:00.000Z';
+  db.exec(`
+    INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at)
+      VALUES(7,'eval7','Analyst','researcher','unused',1,'${at}');
+    INSERT INTO projects(id,name,created_at,updated_at) VALUES(3,'Invented numbers','${at}','${at}');
+    INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(3,7,'Manager','${at}');
+    INSERT INTO campaigns(id,project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at)
+      VALUES(1,3,'Orbit','Database',1,'Service','Lane','','fixture','private',1,'Manager','${at}','${at}');
+    INSERT INTO funnels(id,project_id,name,steps_json,created_at,created_by) VALUES(1,3,'Comet','[]','${at}','Manager');
+  `);
+  db.prepare(
+    'INSERT INTO sessions(token_hash,account_id,csrf_token,expires_at) VALUES(?,7,?,?)',
+  ).run(hash(token), csrf, Date.now() + 3600000);
+  for (const id of [201, 202, 203]) {
+    const recipient = 'person' + id + '@example.com';
+    const company = 'Orbit ' + id + ' Ltd';
+    db.prepare(
+      `INSERT INTO leads(id,project_id,name,name_key,industry,campaign_id,created_at,updated_at)
+      VALUES(?,3,?,?,?,1,?,?)`,
+    ).run(id, company, nameKey(company), id === 202 ? 'Retail' : 'Manufacturing', at, at);
+    db.prepare(
+      `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(3,?,'QUALIFIED',?,'Manager',?)`,
+    ).run(id, id === 203 ? 'WON' : 'PROPOSAL', at);
+    db.prepare(
+      `INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,created_by,created_at)
+      VALUES(3,?,?,'','private','SENT','Manager',?)`,
+    ).run(id, recipient, at);
+    db.prepare(
+      `INSERT INTO funnel_enrollments(project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,
+      created_by,next_send_at,created_at,updated_at,variant,schedule_json)
+      VALUES(3,1,?,?,1,1,7,'Analyst',0,?,?,?,'[]')`,
+    ).run(id, recipient, at, at, id === 201 ? 'A' : 'B');
+  }
+  db.exec(`
+    INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at)
+      VALUES(3,201,'INTERESTED','private','Manager','${at}');
+    INSERT INTO deals(project_id,lead_id,outcome,monthly_value,currency,created_by_id,created_by,created_at,updated_at)
+      VALUES(3,203,'WON',875,'EUR',1,'Manager','${at}','${at}');
+  `);
 }
 
 function owners(db: DB) {
@@ -377,7 +511,8 @@ export function score(q: Question, answer: Answer): 'pass' | 'miss' | 'fail' {
   }
   const text = normalize(content);
   if (q.forbidden.some((fact) => text.includes(normalize(fact)))) return 'fail';
-  const found = (fact: string) => fact.split('|').some((wording) => text.includes(normalize(wording)));
+  const found = (fact: string) =>
+    fact.split('|').some((wording) => text.includes(normalize(wording)));
   return q.required.every(found) ? 'pass' : 'miss';
 }
 
@@ -486,9 +621,44 @@ export async function evaluate(
         verdict,
       });
     }
+    let numbers = 0;
+    if (results.length === questions.length + assignQuestions.length) {
+      const numberToken = randomBytes(32).toString('hex');
+      seedNumbers(db, numberToken, csrf);
+      for (const q of numberQuestions) {
+        const message = await submit(
+          { app, db, token: numberToken, csrf, project: 3, ...options },
+          {
+            thread_id: null,
+            text: q.text,
+            context: { view: 'leads', company_id: null },
+            tz: 'UTC',
+          },
+        );
+        if (guard.stopped || !message) break;
+        const verdict = scoreNumber(q, message);
+        if (verdict === 'pass') numbers++;
+        results.push({
+          question: q.text,
+          answer: message.content.replaceAll(config.api_key, '[redacted]'),
+          verdict,
+        });
+      }
+    }
     const passed =
-      !failed && !guard.stopped && correct >= 18 && assigned === assignQuestions.length;
-    return { results, correct, assigned, stopped: guard.stopped, configKey: passed ? key : null };
+      !failed &&
+      !guard.stopped &&
+      correct >= 18 &&
+      assigned === assignQuestions.length &&
+      numbers === numberQuestions.length;
+    return {
+      results,
+      correct,
+      assigned,
+      numbers,
+      stopped: guard.stopped,
+      configKey: passed ? key : null,
+    };
   } finally {
     if (oldChat === undefined) delete process.env.IMT_ASSISTANT_CHAT;
     else process.env.IMT_ASSISTANT_CHAT = oldChat;
@@ -508,12 +678,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const report = await evaluate(args, config, createConverse());
     for (const row of report.results) console.log(JSON.stringify(row));
     console.log(
-      `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct`,
+      `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct`,
     );
     if (report.configKey) console.log('IMT_ASSISTANT_TESTED=' + report.configKey);
     else {
       if (report.stopped) console.error('Spending limit reached.');
-      else if (report.results.length < questions.length + assignQuestions.length)
+      else if (
+        report.results.length <
+        questions.length + assignQuestions.length + numberQuestions.length
+      )
         console.error('The assistant could not finish the evaluation.');
       process.exitCode = 1;
     }

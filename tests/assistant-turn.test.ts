@@ -238,7 +238,8 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
   assert.match(inputs[0].system, /Open company ID: none/);
   assert.deepEqual(
     inputs[0].tools.map((tool) => tool.name),
-    ['get_my_day', 'find_companies', 'propose_assignment'],
+    ['get_my_day', 'find_companies', 'propose_assignment', 'get_pipeline', 'get_scorecard',
+      'get_campaign_results', 'get_sequence_results', 'get_revenue'],
   );
   assert.equal(JSON.parse(results(inputs[1])[0].content).error, 'Tool not allowed.');
 });
@@ -560,7 +561,8 @@ test('a BDA is never offered the tool, and a forced call makes no card', async (
     inputs.length === 1 ? ask(call('propose_assignment', { to: 'bda', company_ids: [1] })) : answer;
   const { message } = (await send({}, 2).expect(200)).body;
   assert.equal(message.action, null);
-  assert.deepEqual(inputs[0].tools.map((tool) => tool.name), ['get_my_day', 'find_companies']);
+  assert.deepEqual(inputs[0].tools.map((tool) => tool.name), ['get_my_day', 'find_companies',
+    'get_pipeline', 'get_scorecard', 'get_campaign_results', 'get_sequence_results', 'get_revenue']);
   assert.match(results(inputs[1])[0].content, /Tool not allowed/);
   assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
 });

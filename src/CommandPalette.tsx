@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Building2, CornerDownLeft, FolderOpen, Search, X } from 'lucide-react';
-import {
-  filterNavItems,
-  filterProjects,
-  type View,
-} from '../shared/project-nav';
+import { filterNavItems, filterProjects, type View } from '../shared/project-nav';
 import type { Role } from '../shared/roles';
 import { stageLabels } from '../shared/stages';
 import type { Lead, Project } from '../shared/types';
 import { api } from './api';
+import { parsePlainFilters } from '../shared/plain-filters';
 import './CommandPalette.css';
 
 interface PaletteEntry {
@@ -18,6 +15,7 @@ interface PaletteEntry {
   label: string;
   sub?: string;
   badge?: string;
+  chips?: string[];
   run: () => void;
 }
 
@@ -34,6 +32,7 @@ export function CommandPalette({
   onNavigate,
   onSwitchProject,
   onOpenLead,
+  onRepeatList,
 }: {
   open: boolean;
   onClose: () => void;
@@ -43,6 +42,7 @@ export function CommandPalette({
   onNavigate: (view: View) => void;
   onSwitchProject: (project: Project) => void;
   onOpenLead: (projectId: number, leadId: number) => void;
+  onRepeatList?: (query: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [companies, setCompanies] = useState<Lead[]>([]);
@@ -107,6 +107,23 @@ export function CommandPalette({
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const out: PaletteEntry[] = [];
+    if (activeProject && query.trim()) {
+      const parsed = parsePlainFilters(query, Date.now(), undefined, role);
+      if (parsed.chips.length) {
+        out.push({
+          key: 'filters',
+          group: 'Companies',
+          label: 'Show filtered companies',
+          chips: parsed.chips,
+          sub: parsed.unknown.length ? 'Not understood: ' + parsed.unknown.join(' ') : undefined,
+          run: () => {
+            const hash = '#projects/' + activeProject.id + '/leads?' + parsed.query;
+            if (window.location.hash === hash) onRepeatList?.(parsed.query);
+            else window.location.hash = hash;
+          },
+        });
+      }
+    }
     if (activeProject && companies.length > 0) {
       for (const lead of companies) {
         const sub = [lead.industry, lead.city || lead.country].filter(Boolean).join(' · ');
@@ -122,7 +139,11 @@ export function CommandPalette({
     }
 
     const navMatches = filterNavItems(role, query).filter(
-      (item) => activeProject !== null || item.id === 'projects' || item.id === 'settings' || item.id === 'today',
+      (item) =>
+        activeProject !== null ||
+        item.id === 'projects' ||
+        item.id === 'settings' ||
+        item.id === 'today',
     );
     for (const item of navMatches) {
       out.push({
@@ -153,7 +174,17 @@ export function CommandPalette({
     }
 
     return out;
-  }, [activeProject, companies, onNavigate, onOpenLead, onSwitchProject, projects, query, role]);
+  }, [
+    activeProject,
+    companies,
+    onNavigate,
+    onOpenLead,
+    onSwitchProject,
+    onRepeatList,
+    projects,
+    query,
+    role,
+  ]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -186,7 +217,10 @@ export function CommandPalette({
 
   if (!open) return null;
 
-  const groups: Array<{ label: PaletteEntry['group']; items: Array<{ entry: PaletteEntry; index: number }> }> = [];
+  const groups: Array<{
+    label: PaletteEntry['group'];
+    items: Array<{ entry: PaletteEntry; index: number }>;
+  }> = [];
   entries.forEach((entry, index) => {
     let bucket = groups.find((g) => g.label === entry.group);
     if (!bucket) {
@@ -219,7 +253,7 @@ export function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={
               activeProject
-                ? `Search companies in ${activeProject.name}, pages or projects…`
+                ? `Search or filter companies in ${activeProject.name}, pages or projects…`
                 : 'Search pages or projects…'
             }
             aria-label="Search companies, pages or projects"
@@ -277,6 +311,13 @@ export function CommandPalette({
                       </span>
                       <span className="palette-item-text">
                         <strong>{entry.label}</strong>
+                        {entry.chips && (
+                          <span className="palette-filters">
+                            {entry.chips.map((chip) => (
+                              <span key={chip}>{chip}</span>
+                            ))}
+                          </span>
+                        )}
                         {entry.sub && <small>{entry.sub}</small>}
                       </span>
                       {entry.badge && <span className="palette-item-badge">{entry.badge}</span>}

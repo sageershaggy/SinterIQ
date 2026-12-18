@@ -15,6 +15,7 @@ import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
 import { installAssistant } from './assistant/routes';
+import { companyListFilter } from './assistant/plain-search';
 import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
 import { salesGuard } from './roles';
@@ -1580,7 +1581,7 @@ export function createApp(options: {
         page_size: z.coerce.number().int().min(1).max(100).default(50),
       })
       .parse(req.query);
-    const { where, params } = leadFilter(project, input, req.user.id);
+    const { where, params } = companyListFilter(project, input, req.user, clock(), req.viewAs);
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(...params) as { count: number };
@@ -1951,7 +1952,7 @@ export function createApp(options: {
     // and an archived lead must still export from its own page rather than come back empty.
     const filter =
       single === null
-        ? leadFilter(project, input, req.user.id)
+        ? companyListFilter(project, input, req.user, clock(), req.viewAs)
         : {
             where: 'l.project_id=? AND l.id=?',
             params: [project.id, getLead(db, project, single).id],

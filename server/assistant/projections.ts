@@ -115,6 +115,18 @@ function privacy(db: DB, lead: Lead) {
   const names = contactNames(db, lead);
   const person = namesPerson(lead, names);
   if (person) names.push(lead.name);
+  const { clean, hideFull } = textMask(db, names);
+  const cleanHost = (value: string) => hideFull(value.replace(/^www\./i, ''));
+  return {
+    person,
+    clean,
+    cleanHost,
+    name: person ? "Person's record #" + lead.id : hideFull(lead.name),
+  };
+}
+
+// Group labels and campaign names are free text too.
+export function textMask(db: DB, names: string[] = []) {
   names.push(...(db.prepare('SELECT name FROM accounts').pluck().all() as string[]));
 
   // A full name of several words is matched even in slugs, joined words and decomposed Unicode.
@@ -157,8 +169,7 @@ function privacy(db: DB, lead: Lead) {
   const allNames = [...fullNames, any(parts, 'gu')];
   const clean = (value: string) => hide(value, allNames);
   // Many companies carry their owner's family name: "Weber GmbH" stays readable.
-  const cleanHost = (value: string) => hide(value.replace(/^www\./i, ''), fullNames);
-  return { person, clean, cleanHost, name: person ? "Person's record #" + lead.id : hide(lead.name, fullNames) };
+  return { clean, hideFull: (value: string) => hide(value, fullNames) };
 }
 
 export function modelName(db: DB, lead: Lead): string {
@@ -225,7 +236,9 @@ function readCheck(db: DB, lead: Lead, clean: Clean, cleanHost: Clean): SafeComp
   function capturedPage(id: string) {
     const matches = sources.filter((source) => source.id === id);
     const source = matches[0];
-    return matches.length === 1 && source.kind === 'website' && source.title !== researchSummaryTitle
+    return matches.length === 1 &&
+      source.kind === 'website' &&
+      source.title !== researchSummaryTitle
       ? source
       : null;
   }
@@ -296,10 +309,15 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
     ? (db.prepare('SELECT name FROM brands WHERE id=?').pluck().get(lead.brand_id) as string)
     : null;
   const check = readCheck(db, lead, clean, cleanHost);
-  const ready = stage === 'QUALIFIED' && check?.current && db
-    .prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
-      AND ${firstEmailReadySql(project)}`)
-    .get(project.id, lead.id, project.id);
+  const ready =
+    stage === 'QUALIFIED' &&
+    check?.current &&
+    db
+      .prepare(
+        `SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
+      AND ${firstEmailReadySql(project)}`,
+      )
+      .get(project.id, lead.id, project.id);
   const guide = flowGuide(
     {
       stage,

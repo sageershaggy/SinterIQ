@@ -27,7 +27,7 @@ export function readAssistantSettings(db: DB): AssistantSettings {
 }
 
 /** Raise this when the chat can do something new, so a model must pass the questions again. */
-const testVersion = 2;
+const testVersion = 3;
 
 export function configKey(config: AiConfig): string {
   return createHash('sha256')

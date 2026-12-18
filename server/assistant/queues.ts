@@ -2,7 +2,10 @@ import type { DB } from '../database';
 import { priorEmailLeadsSql } from '../first-email-guards';
 import { countInboxWaiting } from '../inbox';
 import { leadOrder, staleSql } from '../lead-filters';
-import { listSalesLeads } from '../sales';
+import { listSalesLeads, readWorkingHours } from '../sales';
+import { calendarDayInWorkingHours, zonedWallClockToUtcMs } from '../../shared/sales';
+import { stageSql } from '../stages';
+import { scorecard, stalledOffers } from './metrics';
 import {
   assignedSql,
   checkOrder,
@@ -43,6 +46,11 @@ export interface DayQueues {
   };
   manager?: {
     waiting_for_sales: QueueHead;
+    stalled?: QueueHead;
+    inquiries?: QueueHead;
+    overdue_checks?: boolean;
+    paused?: number;
+    drop?: { current: number; average: number; sent: number };
     no_person: QueueHead;
     slowest_bda: { account_id: number; name: string; count: number; oldest: string } | null;
   };
@@ -72,6 +80,43 @@ export function firstEmailReadySql(project: Project) {
     AND l.id NOT IN (${priorEmailLeadsSql})`;
 }
 
+// Walk back once per project, not once per inquiry. Exactly four hours is still on time.
+function inquiryCutoff(db: DB, now: number) {
+  const hours = readWorkingHours(db);
+  let remaining = 4 * 3600000;
+  // A valid schedule has at least one minute on at least one day per week.
+  const maxDays = 7 * (remaining / 60000 + 1);
+  for (let offset = 0; offset >= -maxDays; offset--) {
+    const date = calendarDayInWorkingHours(now, hours, offset);
+    if (!hours.days.includes(new Date(date).getUTCDay() || 7)) continue;
+    const [y, m, d] = date.split('-').map(Number);
+    const time = (value: string) => {
+      const [h, min] = value.split(':').map(Number);
+      return zonedWallClockToUtcMs(y, m, d, h, min, hours.time_zone);
+    };
+    const end = Math.min(now, time(hours.end));
+    const available = Math.max(0, end - time(hours.start));
+    if (available > remaining) return new Date(end - remaining).toISOString();
+    remaining -= available;
+  }
+  return '';
+}
+
+function replyDrop(db: DB, project: number, now: number) {
+  const [current, ...prior] = scorecard(db, project, now).weeks.map((w) => w.total);
+  if (current.emails < 20 || current.reply_rate === null) return;
+  // Compare before rounding. A week with no companies emailed has no rate.
+  const rates = prior.flatMap((w) => (w.emailed ? [w.replied / w.emailed] : []));
+  if (!rates.length) return;
+  const average = rates.reduce((a, b) => a + b, 0) / rates.length;
+  if (current.replied * 10 < average * 7 * current.emailed)
+    return {
+      current: current.reply_rate,
+      average: Math.round(average * 1000) / 10,
+      sent: current.emails,
+    };
+}
+
 export function readDayQueues(
   db: DB,
   project: Project,
@@ -87,7 +132,7 @@ export function readDayQueues(
   const base = { companies, inbox_waiting };
 
   // Count the full queue before taking its first company.
-  function head(condition: string, order: string, ...params: number[]): QueueHead {
+  function head(condition: string, order: string, ...params: (number | string)[]): QueueHead {
     const row = db
       .prepare(
         `SELECT COUNT(*) OVER () AS count, l.id AS lead_id, l.name
@@ -132,9 +177,36 @@ export function readDayQueues(
          ORDER BY julianday(oldest), a.id, l.id LIMIT 1`,
       )
       .get(project.id) as NonNullable<DayQueues['manager']>['slowest_bda'] | undefined;
+    const stalled = stalledOffers(db, project.id, window.now, 1)[0];
+    const paused = db
+      .prepare(
+        'SELECT count(*) FROM mailboxes WHERE project_id=? AND active=1 AND paused_at IS NOT NULL',
+      )
+      .pluck()
+      .get(project.id) as number;
+    const drop = replyDrop(db, project.id, window.now);
+    const inquiries = head(
+      `l.came_to_us_at IS NOT NULL AND julianday(l.came_to_us_at)<julianday(?)
+        AND ${stageSql} IN ('NEW','ASSIGNED','QUALIFIED')
+        AND NOT EXISTS(SELECT 1 FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id AND c.created_at>=l.came_to_us_at)
+        AND NOT EXISTS(SELECT 1 FROM email_messages m WHERE m.project_id=l.project_id AND m.lead_id=l.id AND m.status='SENT' AND m.created_at>=l.came_to_us_at)`,
+      'l.came_to_us_at,l.id',
+      inquiryCutoff(db, window.now),
+    );
     return {
       ...base,
       manager: {
+        ...(stalled && {
+          stalled: {
+            count: stalled.count,
+            first: { lead_id: stalled.lead_id, name: stalled.name },
+          },
+        }),
+        ...(inquiries.count && { inquiries }),
+        ...(paused && { paused }),
+        ...(drop && { drop }),
+        ...(slowest &&
+          window.now - Date.parse(slowest.oldest) >= 3 * 86400000 && { overdue_checks: true }),
         waiting_for_sales: salesHead(rows.filter((row) => row.step === 'new')),
         no_person: head(noPersonSql, leadOrder('queue')),
         slowest_bda: slowest ?? null,

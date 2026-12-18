@@ -125,6 +125,7 @@ export function createTurns(deps: AssistantDeps) {
 
       const cache = new Map<string, ReturnType<typeof runTool>>();
       const names: string[] = [];
+      const ownerLabels = new Map<number,string>();
       const links = new Map<number, LinkTarget>();
       let plan: AssignPlan | undefined;
       let remaining = 60_000;
@@ -159,7 +160,7 @@ export function createTurns(deps: AssistantDeps) {
             let output = cache.get(cacheKey);
             if (!output && cache.size < 12) {
               output = runTool(
-                { db, ...current, companyId, text, tz, clock },
+                { db, ...current, companyId, text, tz, clock, ownerLabels },
                 skill,
                 call.name,
                 call.arguments,

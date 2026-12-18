@@ -1,5 +1,5 @@
 # Explain a company
-Tools: get_company, get_my_day, propose_assignment
+Tools: get_company, get_my_day, propose_assignment, get_pipeline, get_scorecard, get_campaign_results, get_sequence_results, get_revenue
 
 Read the open company unless the person asks about another company by number.
 Give the stage or next step when the question is about progress or what to do.

@@ -1,5 +1,5 @@
 # Find companies
-Tools: find_companies, get_company, propose_assignment
+Tools: find_companies, get_company, propose_assignment, get_pipeline, get_scorecard, get_campaign_results, get_sequence_results, get_revenue
 
 Use the filters the person asked for. Show the matching companies and their stages.
 If several names match, ask which one they mean. Use the returned company number to read details.
