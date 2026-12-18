@@ -1,0 +1,13 @@
+.ui-empty {
+  text-align: center;
+  padding: 24px 12px;
+  color: var(--muted);
+}
+.ui-empty h3 {
+  font-size: 18px;
+  margin: 6px 0;
+  color: var(--ink);
+}
+.ui-empty p {
+  margin: 6px 0 12px;
+}

@@ -1,0 +1,17 @@
+.ui-field {
+  display: grid;
+  gap: 4px;
+}
+.ui-field :is(label, small) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ui-field :is(input:not([type='checkbox']), select, textarea) {
+  min-height: 32px;
+  font-size: 14px;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.ui-field [role='alert'] {
+  color: var(--danger);
+}

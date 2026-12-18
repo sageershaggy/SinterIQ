@@ -414,3 +414,125 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.company-workspace .company-back {
+  margin-bottom: 8px;
+}
+.ui-record .lead-header-meta {
+  gap: 2px 10px;
+  margin-top: 3px;
+}
+.ui-record .lead-header-locked {
+  margin: 0;
+}
+.ui-record .contact-locked-info {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ui-record .lead-status-control {
+  min-height: 32px;
+  padding-left: 6px;
+  gap: 4px;
+  max-width: 100%;
+  border-radius: 5px;
+}
+.ui-record .lead-status-control label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.ui-record .lead-status-control select {
+  min-height: 30px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+.ui-record .lead-status-history-button {
+  width: 28px;
+  flex: none;
+}
+.ui-record .lead-status-popover {
+  left: 0;
+  right: auto;
+  width: min(320px, 100vw - 58px);
+}
+.ui-record :is(.assign-chip, .lane-channel-chip) {
+  max-width: 100%;
+  white-space: normal;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ui-record .lane-channel-popover {
+  left: auto;
+  right: 0;
+}
+.ui-record .service-fit-cell {
+  min-width: 0;
+}
+.company-fit-details summary {
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--action);
+  padding-block: 4px;
+}
+.company-fit-details .lead-fit {
+  padding: 8px;
+  border: 0;
+  border-radius: 5px;
+}
+.company-fit-details .lead-fit-label {
+  display: none;
+}
+.company-fit-details .lead-fit-value strong {
+  font-size: 18px;
+}
+.company-fit-details :is(.lead-fit-help, .badge) {
+  white-space: normal;
+}
+.company-guidance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.company-guidance .flow-line {
+  flex: 1 1 340px;
+  margin: 0;
+  padding: 6px 10px;
+  box-shadow: none;
+  border-radius: 4px;
+}
+.company-guidance .button {
+  border-radius: 5px;
+  min-height: 32px;
+  font-size: 13px;
+  padding: 4px 9px;
+}
+@container record (max-width:900px) {
+  .ui-record .lane-channel-popover {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+@container record (max-width:540px) {
+  .ui-record .lane-channel-popover {
+    left: 0;
+    transform: none;
+    min-width: min(260px, 100vw - 62px);
+  }
+}
+
+.company-guidance .company-workflow {
+  flex-basis: 100%;
+  min-width: 0;
+  order: 1;
+}
+.company-fit-details .lead-fit {
+  display: flex;
+  flex-direction: column;
+}

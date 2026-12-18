@@ -1,0 +1,147 @@
+import type { ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
+import { moveFocus } from './keyboard';
+
+/** Supply buttons or links. Keep them mounted after selection so a child can own a dialog. */
+export function Menu({
+  label,
+  trigger,
+  children,
+  disabled,
+  title,
+  primary = false,
+}: {
+  label: string;
+  trigger?: ReactNode;
+  children: ReactNode;
+  disabled?: boolean;
+  title?: string;
+  primary?: boolean;
+}) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const last = useRef(false);
+  function show(fromEnd = false) {
+    last.current = fromEnd;
+    setContainer(button.current?.closest('dialog') ?? document.body);
+    setOpen(true);
+  }
+  function close() {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+  }
+  function items() {
+    return Array.from(
+      list.current!.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>(
+        ':scope > button,:scope > a[href]',
+      ),
+    );
+  }
+  useLayoutEffect(() => {
+    const menu = list.current,
+      anchor = button.current;
+    if (!open || !menu || !anchor) return;
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const width = document.documentElement.clientWidth;
+      const height = window.innerHeight;
+      menu.style.left =
+        Math.max(8, Math.min(width - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
+      const below = rect.bottom + 4;
+      menu.style.top =
+        Math.max(
+          8,
+          below + menu.offsetHeight <= height - 8 ? below : rect.top - menu.offsetHeight - 4,
+        ) + 'px';
+    };
+    place();
+    const options = items();
+    for (const item of options) {
+      item.setAttribute('role', 'menuitem');
+      item.tabIndex = -1;
+    }
+    options
+      .filter((i) => !i.matches(':disabled'))
+      .at(last.current ? -1 : 0)
+      ?.focus({ preventScroll: true });
+    const away = (e: Event) => {
+      if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('focusin', away);
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('focusin', away);
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        className={'button ui-trigger ' + (primary ? 'primary' : 'secondary')}
+        aria-label={label}
+        title={title ?? label}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        ref={button}
+        onClick={() => {
+          if (open) close();
+          else show();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            show(e.key === 'ArrowUp');
+          }
+          if (e.key === 'Escape') close();
+        }}
+      >
+        {trigger}
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+      {container &&
+        createPortal(
+          <div
+            className="ui-menu"
+            id={id}
+            ref={list}
+            role={open ? 'menu' : undefined}
+            aria-label={open ? label : undefined}
+            onClick={(e) => {
+              if (open && (e.target as Element).closest('[role=menuitem]')) close();
+            }}
+            onKeyDown={(e) => {
+              if (!open) return;
+              if (e.key === ' ' && e.target instanceof HTMLAnchorElement) {
+                e.preventDefault();
+                e.target.click();
+                return;
+              }
+              if (e.key === 'Tab') {
+                close();
+                return;
+              }
+              if (moveFocus(e.key, items(), document.activeElement, close)) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+          >
+            {children}
+          </div>,
+          container,
+        )}
+    </>
+  );
+}

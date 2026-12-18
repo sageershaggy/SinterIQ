@@ -1,0 +1,56 @@
+.ui-path {
+  margin: 10px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+.ui-path ol {
+  display: flex;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.ui-path li {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
+  padding: 0 16px;
+  color: var(--ink-2);
+  background: var(--rail);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
+  margin-left: -6px;
+}
+.ui-path li:first-child {
+  margin-left: 0;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+}
+.ui-path li[data-state='done'] {
+  background: var(--action-soft);
+  color: var(--action);
+}
+.ui-path li[aria-current] {
+  background: var(--action);
+  color: var(--action-ink);
+}
+.ui-path li[data-state='current-bad'] {
+  background: var(--bad-ink);
+  color: white;
+}
+.ui-path li[data-state='current-warn'] {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+.ui-path summary {
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 4px 0;
+}

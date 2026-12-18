@@ -1,0 +1,40 @@
+.ui-board {
+  display: flex;
+  gap: 10px;
+  overflow: auto;
+  scroll-snap-type: x proximity;
+  max-height: 72dvh;
+  padding-bottom: 10px;
+}
+.ui-board > section {
+  flex: 1 0 min(244px, 90%);
+  min-width: 0;
+  background: var(--rail);
+  border-radius: 6px;
+  padding: 0 8px 8px;
+  scroll-snap-align: start;
+}
+.ui-board > section > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--rail);
+  border-top: 3px solid var(--action);
+  border-radius: 4px;
+  padding: 8px 4px;
+}
+.ui-board h3 {
+  font-size: 14px;
+  margin: 0;
+}
+.ui-board header span {
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}

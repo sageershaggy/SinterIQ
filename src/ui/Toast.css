@@ -1,0 +1,12 @@
+.toast.ui-toast {
+  border-radius: 6px;
+  font-size: 13px;
+  bottom: 44px;
+}
+.toast.ui-toast > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+}

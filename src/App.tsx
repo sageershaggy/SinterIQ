@@ -21,7 +21,6 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
-  X,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -77,6 +76,7 @@ import { useOnboarding } from './useOnboarding';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { leadLink, readRoute, type View } from './navigation';
+import { Toast, UtilityBar } from './ui/index';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
 const Today = lazy(() => import('./Today'));
@@ -621,6 +621,7 @@ export default function App({
                 return (
                   <button
                     key={item.id}
+                    title={item.label}
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -635,6 +636,7 @@ export default function App({
               })}
               {setup.state && !setup.state.complete && (
                 <button type="button" className={'nav-item ' + (view === 'welcome' ? 'active' : '')}
+                  title="Finish setup"
                   aria-current={view === 'welcome' ? 'page' : undefined}
                   onClick={() => navigate('welcome')}>
                   <FolderOpen size={17} aria-hidden="true" />
@@ -667,6 +669,7 @@ export default function App({
                 return (
                   <button
                     key={item.id}
+                    title={item.label}
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -690,6 +693,7 @@ export default function App({
                       type="button"
                       data-readonly-allow="1"
                       className={'nav-item nav-more-toggle' + (!isMoreOpen && hasActiveMore ? ' active' : '')}
+                      title={moreGroup.label}
                       aria-expanded={isMoreOpen}
                       aria-controls="nav-group-more"
                       onClick={() => toggleNavGroup('more')}
@@ -717,6 +721,7 @@ export default function App({
                         return (
                           <button
                             key={item.id}
+                            title={item.label}
                             type="button"
                             data-readonly-allow="1"
                             className={'nav-item ' + (isActive ? 'active' : '')}
@@ -757,19 +762,6 @@ export default function App({
         </div>
 
         <div className="sidebar-account">
-          <button
-            type="button"
-            className="sidebar-search-btn"
-            data-readonly-allow="1"
-            onClick={() => {
-              setMenu(false);
-              setPaletteOpen(true);
-            }}
-          >
-            <Search size={15} aria-hidden="true" />
-            <span>Search or jump to…</span>
-            <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
           <AccountMenu
             variant="sidebar"
             user={effectiveUser}
@@ -819,20 +811,21 @@ export default function App({
             )}
             <strong>{headings[view]}</strong>
           </div>
+          <button
+            type="button"
+            className="sidebar-search-btn global-search"
+            aria-label="Search or jump to…"
+            data-readonly-allow="1"
+            onClick={() => {
+              setMenu(false);
+              setPaletteOpen(true);
+            }}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>Search or jump to…</span>
+            <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
           <div className="topbar-right">
-            {assistantContext && (
-              <button
-                type="button"
-                id="assistant-toggle"
-                className="button secondary small"
-                data-readonly-allow="1"
-                aria-expanded={assistant.open}
-                aria-controls={assistant.open ? 'assistant-panel' : undefined}
-                onClick={assistant.toggle}
-              >
-                Assistant
-              </button>
-            )}
             {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <ViewAsSwitcher />
@@ -1232,6 +1225,21 @@ export default function App({
             </Suspense>
           )}
         </main>
+        {assistantContext && (
+          <UtilityBar>
+            <button
+              type="button"
+              id="assistant-toggle"
+              className="button secondary small"
+              data-readonly-allow="1"
+              aria-expanded={assistant.open}
+              aria-controls={assistant.open ? 'assistant-panel' : undefined}
+              onClick={assistant.toggle}
+            >
+              Assistant
+            </button>
+          </UtilityBar>
+        )}
         {assistantProject && !assistantProject.archived_at && (
           <AssistantPanel
             key={`${assistantProject.id}:${user.id}:${user.role}:${viewAs?.id}`}
@@ -1244,15 +1252,7 @@ export default function App({
           />
         )}
       </div>
-      {notice && (
-        <div className="toast" role="status">
-          <Check size={18} />
-          {notice}
-          <button aria-label="Dismiss notification" onClick={() => setNotice('')}>
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {notice && <Toast onDismiss={() => setNotice('')}>{notice}</Toast>}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

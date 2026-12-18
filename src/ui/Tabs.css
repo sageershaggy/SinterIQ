@@ -1,0 +1,24 @@
+.ui-tabs > [role='tablist'] {
+  display: flex;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.ui-tabs [role='tab'] {
+  padding: 6px 12px;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+  outline-offset: -3px;
+}
+.ui-tabs [role='tab'][aria-selected='true'] {
+  border-color: var(--action);
+  color: var(--action);
+  background: var(--action-soft);
+}
+.ui-tabs > [role='tabpanel'] {
+  padding-block: 10px;
+}
