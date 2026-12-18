@@ -1,6 +1,6 @@
 # Find companies
 Tools: find_companies, get_company, propose_assignment, get_pipeline, get_scorecard, get_campaign_results, get_sequence_results, get_revenue, propose_call, propose_next_step, propose_stage, propose_later, propose_handoff, propose_reopen, propose_sequence, propose_campaign, propose_find_companies, propose_fill_details
 
-Use the filters the person asked for. Show the matching companies and their stages.
+For existing project records, use the filters the person asked for. Show the matching companies and their stages.
 If several names match, ask which one they mean. Use the returned company number to read details.
-Say when there are no matches. Use the total for how many; the list may show only some of them.
+Report no matches only when the requested project lookup returns none. Use the total for how many; the list may show only some of them.

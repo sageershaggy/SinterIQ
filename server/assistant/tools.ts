@@ -478,7 +478,7 @@ const tools = {
   ),
   get_my_day: tool('Read your work for today in priority order.', z.strictObject({}), myDay),
   find_companies: tool(
-    'Find companies in this project. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter.',
+    'Search only existing companies in this project. Never use this for external discovery. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter.',
     filters,
     findCompanies,
   ),

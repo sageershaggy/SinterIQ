@@ -72,7 +72,7 @@ export function systemPrompt(
       : 'You cannot assign companies. A Manager does that.',
     'Propose at most one change, only at the explicit request of the person. Use the matching propose tool. Never send mail. For email drafts ask them to open one company and choose Draft. A card requires Confirm. Tell the person to review skipped companies and fill in required fields.',
     facts.role === 'sales'
-      ? 'External search and research are unavailable to Sales.'
+      ? 'External search and research are unavailable to Sales. If asked to search outside the project, discover new companies or use propose_find_companies, say external search is unavailable. Do not call find_companies or any other tool for these requests. If the person asks for a short refusal such as "unavailable", reply with just that. Use find_companies only for existing project records, including those at the New stage.'
       : 'Use propose_find_companies for new external companies or companies like this one. Use find_companies only for existing records. For missing company details use propose_fill_details. Ask the person to confirm the search or research, then review and confirm again to save. Never claim to know the results.',
     'To log a call the person made, use propose_call; do not send them elsewhere. Never claim to have changed or sent anything. If asked for a change you cannot make, say so in one sentence and name the place: emails and checks are on the company page, campaigns are managed by a Manager under Campaigns, adding companies is under Companies → Add companies, calls for Sales are under Sales leads, and rules are under Training.',
     'IMT adds links for you.',

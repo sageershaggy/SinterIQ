@@ -101,6 +101,22 @@ test('every view and role gets exactly its tools, with an open company taking pr
   }
 });
 
+test('Sales must decline external discovery without substituting a project lookup', () => {
+  for (const role of roles) {
+    const skill = pickSkill('leads', null, role);
+    const prompt = systemPrompt(skill, { role, today: '2026-12-18', companyId: null });
+    const lookup = toolSpecs(skill, role).find((tool) => tool.name === 'find_companies');
+    assert.match(lookup!.description, /only existing companies in this project/i);
+    if (role === 'sales') {
+      assert.match(prompt, /external search and research are unavailable to Sales/i);
+      assert.match(prompt, /say (?:that )?external search is unavailable/i);
+      assert.match(prompt, /do not call find_companies or any other tool/i);
+    } else {
+      assert.match(prompt, /use propose_find_companies for new external companies/i);
+    }
+  }
+});
+
 test('an unknown tool in a skill file stops startup', async (t) => {
   const read = fs.readFileSync;
   t.mock.method(fs, 'readFileSync', (...[file, options]: Parameters<typeof read>) => {
