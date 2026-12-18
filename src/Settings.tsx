@@ -27,6 +27,7 @@ import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner, TipLink } from '
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { AiTaskModels } from './AiTaskModels';
+import type { AssistantInheritanceState } from './AiTaskModels';
 import './AiTaskModels.css';
 import { AssistantSettings } from './AssistantSettings';
 import './AssistantSettings.css';
@@ -112,8 +113,13 @@ export default function Settings({
     [error, setError] = useState('');
   const [providerSaves, setProviderSaves] = useState(0);
   const [taskModelSaves, setTaskModelSaves] = useState(0);
+  const [assistantSaves, setAssistantSaves] = useState(0);
   const [priceSaves, setPriceSaves] = useState(0);
   const [hasTaskOverrides, setHasTaskOverrides] = useState(false);
+  const [assistantDefaultState, setAssistantDefaultState] = useState<AssistantInheritanceState>({
+    inheritsDefault: false,
+    status: null,
+  });
   const loadUsers = () =>
     Promise.all([
       api<Account[]>('/users').then(setAccounts),
@@ -697,6 +703,8 @@ export default function Settings({
             <AiProviderSettings
               notify={notify}
               hasTaskOverrides={hasTaskOverrides}
+              assistantInheritsDefault={assistantDefaultState.inheritsDefault}
+              assistantStatus={assistantDefaultState.status}
               onSaved={() => setProviderSaves((count) => count + 1)}
             />
           )}
@@ -704,11 +712,13 @@ export default function Settings({
             <AiTaskModels
               providerSaves={providerSaves}
               priceSaves={priceSaves}
+              assistantSaves={assistantSaves}
               notify={notify}
               readOnly={readOnly}
               readOnlyTip={readOnlyTip}
               onSaved={() => setTaskModelSaves((count) => count + 1)}
               onOverridesChange={setHasTaskOverrides}
+              onAssistantStateChange={setAssistantDefaultState}
             />
           )}
           {user.role === 'admin' && (
@@ -718,6 +728,7 @@ export default function Settings({
               notify={notify}
               readOnly={readOnly}
               readOnlyTip={readOnlyTip}
+              onSaved={() => setAssistantSaves((count) => count + 1)}
             />
           )}
           {user.role === 'admin' && <AssistantQuality />}

@@ -351,12 +351,14 @@ export function AssistantSettings({
   taskModelSaves = 0,
   readOnly = false,
   readOnlyTip = VIEW_AS_READ_ONLY_TIP,
+  onSaved,
 }: {
   notify: (message: string) => void;
   providerSaves: number;
   taskModelSaves?: number;
   readOnly?: boolean;
   readOnlyTip?: string;
+  onSaved?: () => void;
 }) {
   const [data, setData] = useState<AssistantSettingsResponse | null>(null);
   const [draft, setDraft] = useState<AssistantSettingsDraft>({
@@ -430,6 +432,7 @@ export function AssistantSettings({
       setData(updated);
       setDraft({ enabled: updated.enabled, monthly_tokens: String(updated.monthly_tokens) });
       notify('Assistant settings saved.');
+      onSaved?.();
       const fresh = await api<AssistantSettingsResponse>('/settings/assistant').catch(() => null);
       if (fresh && mounted.current && seq === requestSeq.current) {
         setData(fresh);

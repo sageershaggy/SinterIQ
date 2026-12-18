@@ -1,3 +1,5 @@
+import { presetsForKey } from './ai-providers';
+
 /**
  * Models by task: the shared contract between the server and the Settings screen.
  *
@@ -68,5 +70,30 @@ export interface AiTaskEstimatesResponse {
   estimates: AiTaskEstimate[];
 }
 
-/** A model name a person may save: letters, digits and . _ : / - only. */
-export const aiTaskModelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+export const AI_TASK_MODEL_MAX_LENGTH = 120;
+
+/** A model name a person may save: letters, digits and . _ : / - only, up to 120 characters. */
+export const aiTaskModelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
+
+const credentialLikeModelPrefix = /^(AIza|sk-|gsk_|hf_|xai-|csk-|fw_|tgp_|bearer)/i;
+
+/** True when a value looks like a pasted API key or Bearer token rather than a model ID. */
+export function isCredentialLikeTaskModel(id: string): boolean {
+  return credentialLikeModelPrefix.test(id) || presetsForKey(id).length > 0;
+}
+
+/**
+ * Single set of model-ID rules shared between the UI and server:
+ * valid pattern, length <= 120, no URL scheme ('://'), not a Decisions/Jev model
+ * ('typesafe/jev*'), and not credential-like.
+ */
+export function isValidTaskModel(id: string): boolean {
+  if (typeof id !== 'string' || id.length === 0 || id.length > AI_TASK_MODEL_MAX_LENGTH) {
+    return false;
+  }
+  if (!aiTaskModelPattern.test(id)) return false;
+  if (id.includes('://')) return false;
+  if (id.toLowerCase().startsWith('typesafe/jev')) return false;
+  if (isCredentialLikeTaskModel(id)) return false;
+  return true;
+}

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ProviderModel } from '../shared/ai-providers';
 import {
+  AI_TASK_MODEL_MAX_LENGTH,
   aiTaskIds,
   aiTaskInfo,
+  isValidTaskModel,
   type AiTaskEstimate,
   type AiTaskModels,
   type AiTaskSettingsResponse,
@@ -20,6 +23,8 @@ import {
   AiTaskModelsView,
   assistantRowStatus,
   buildAiTaskSavePayload,
+  createTaskBusyTracker,
+  createTaskTestTracker,
   draftHasChanges,
   draftHasOverrides,
   effectiveTaskModel,
@@ -34,11 +39,25 @@ import {
   resetDraftToDefaults,
   saveAiTaskSettings,
   testAiTaskModel,
+  validateTaskModelForTest,
   validateTaskModelsDraft,
   wouldLockAssistantChat,
 } from '../src/AiTaskModels';
 import { ApiError } from '../src/api';
 import type { AssistantSettingsResponse } from '../src/AssistantSettings';
+
+const cssHook = registerHooks({
+  load(url, context, next) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+    return next(url, context);
+  },
+});
+const {
+  AiProviderAssistantLockModal,
+  providerAssistantLockMessage,
+  wouldProviderSaveLockAssistant,
+} = await import('../src/AiProviderSettings');
+cssHook.deregister();
 
 function renderedText(html: string): string {
   return html
@@ -239,6 +258,7 @@ test('2. supports manual model entry, validation, reset to defaults, and XSS esc
   );
   const text = renderedText(html);
   assert.match(html, /<input[^>]*id="ai-task-manual-screening"[^>]*value="custom\/fast-v2"/);
+  assert.match(html, /<input[^>]*id="ai-task-manual-screening"[^>]*maxLength="120"/);
   assert.ok(text.includes('Custom model: custom/fast-v2'));
   assert.ok(text.includes('Responded · custom/fast-v2 · 320 ms'));
   assert.ok(text.includes('Test failed: Model not found'));
@@ -337,10 +357,10 @@ test('3. warns before saving a change that locks Assistant chat, handles 409 con
   assert.equal(wouldLockAssistantChat(data, changedAssistantDraft, untestedAssistant), false);
   assert.equal(
     assistantRowStatus(data, changedAssistantDraft, readyAssistant).text,
-    'Will need AI test after saving',
+    'May need AI test after saving',
   );
 
-  // Renders both inline warning and confirmation modal when confirmingLock=true.
+  // Renders neutral inline warning and confirmation modal when confirmingLock=true (C#7).
   const lockHtml = renderToStaticMarkup(
     React.createElement(AiTaskModelsView, {
       data,
@@ -355,10 +375,38 @@ test('3. warns before saving a change that locks Assistant chat, handles 409 con
     }),
   );
   const lockText = renderedText(lockHtml);
-  assert.ok(lockText.includes('will lock Assistant chat'));
-  assert.ok(lockText.includes('Lock Assistant chat?'));
-  assert.ok(lockText.includes('Save and lock chat'));
+  assert.ok(lockText.includes('Assistant chat may stay locked until this model passes the AI test'));
+  assert.ok(lockText.includes('Change Assistant chat model?'));
+  assert.ok(lockText.includes('Save model change'));
+  assert.ok(!lockText.includes('will lock Assistant chat'));
+  assert.ok(!lockText.includes('Lock Assistant chat?'));
+  assert.ok(!lockText.includes('Save and lock chat'));
   assert.ok(lockText.includes('Save to estimate'));
+
+  // Returning to a previously tested model while enabled=true & reason='untested_model' also uses neutral wording.
+  const returnToTestedHtml = renderToStaticMarkup(
+    React.createElement(AiTaskModelsView, {
+      data: sampleTaskData({
+        tasks: { ...emptyTaskModels(), assistant: 'untested/model-b' },
+      }),
+      draft: { ...emptyTaskModels(), assistant: 'openai/gpt-4.1-mini' },
+      manual: emptyManualMap(),
+      models: sampleModels,
+      estimates: sampleEstimates(),
+      assistantStatus: sampleAssistantStatus({
+        reason: 'untested_model',
+        enabled: true,
+        model: 'untested/model-b',
+      }),
+      confirmingLock: true,
+      onCancelLockConfirm: () => undefined,
+      onConfirmLockSave: () => undefined,
+    }),
+  );
+  const returnText = renderedText(returnToTestedHtml);
+  assert.ok(returnText.includes('Assistant chat may stay locked until this model passes the AI test'));
+  assert.ok(!returnText.includes('Save and lock chat'));
+  assert.ok(!returnText.includes('will lock Assistant chat'));
 
   // 409 conflict displays "Settings changed, reload" and a Reload button.
   assert.equal(isTaskRevisionConflict(new ApiError('Revision mismatch', 409)), true);
@@ -513,4 +561,414 @@ test('5. Settings.tsx mounts AiTaskModels for Managers only, right after AiProvi
     /user\.role === 'admin' && \(\s*<AiTaskModels[\s\S]*?notify=\{notify\}[\s\S]*?readOnly=\{readOnly\}[\s\S]*?readOnlyTip=\{readOnlyTip\}/,
     'AiTaskModels must be admin-only and receive readOnly props',
   );
+});
+
+test('6. shared isValidTaskModel enforces one rule set (A#8) and Test refuses invalid/credential-like values before any request (C#1 / A#4)', async (t) => {
+  assert.equal(AI_TASK_MODEL_MAX_LENGTH, 120);
+  for (const valid of [
+    'openai/gpt-4.1-mini',
+    'google/gemini-2.5-flash',
+    'meta-llama/llama-3.3-70b-instruct',
+    'sort:1',
+    'model-' + 'a'.repeat(114),
+  ]) {
+    assert.equal(isValidTaskModel(valid), true, `expected valid: ${valid}`);
+  }
+
+  // Raw untrimmed whitespace/newlines are rejected directly by isValidTaskModel (server boundary).
+  assert.equal(isValidTaskModel(' openai/gpt-4.1-mini'), false);
+  assert.equal(isValidTaskModel('invalid\n'), false);
+
+  const invalidIds = [
+    '',
+    '   ',
+    'bad model',
+    'bad\nmodel',
+    '-leading-dash',
+    'model-' + 'a'.repeat(115), // 121 chars
+    'https://example.org/v1',
+    'http://127.0.0.1/model',
+    'typesafe/jev',
+    'typesafe/jev-1.13',
+    'TypeSafe/Jev-1.13',
+    'sk-or-v1-secretkey',
+    'sk-proj-secretkey',
+    'sk-ant-api03-secretkey',
+    'AIzaSyFakeKey12345',
+    'gsk_secret123',
+    'hf_secret123',
+    'xai-secret123',
+    'csk-secret123',
+    'fw_secret123',
+    'tgp_secret123',
+    'Bearer',
+    'Bearer_secret123',
+    'Bearer sk-123',
+    '0123456789abcdef'.repeat(4), // 64-hex Together key
+    'AbCdEf1234567890AbCdEf1234567890', // 32-char Mistral key
+  ];
+
+  const data = sampleTaskData();
+  let fetchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    fetchCount++;
+    return new Response(JSON.stringify({ ok: true, model: 'ok' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  for (const bad of invalidIds) {
+    assert.equal(isValidTaskModel(bad), false, `expected invalid: ${JSON.stringify(bad)}`);
+    assert.equal(
+      validateTaskModelForTest('screening', bad).ok,
+      false,
+      `Test validation should reject: ${JSON.stringify(bad)}`,
+    );
+    assert.equal(
+      buildAiTaskSavePayload(
+        data,
+        { ...emptyTaskModels(), assistant: bad },
+        { ...emptyManualMap(), assistant: true },
+      ).ok,
+      false,
+      `Save validation should reject: ${JSON.stringify(bad)}`,
+    );
+    await assert.rejects(
+      testAiTaskModel(bad),
+      /Enter a model ID|Model ID/,
+      `testAiTaskModel must refuse before fetch for: ${JSON.stringify(bad)}`,
+    );
+  }
+  assert.equal(fetchCount, 0, 'invalid model IDs must never reach fetch /api/settings/llm/test');
+
+  // Rendering an invalid credential-like manual input disables Test and does not echo it as a custom model.
+  const credHtml = renderToStaticMarkup(
+    React.createElement(AiTaskModelsView, {
+      data,
+      draft: { ...emptyTaskModels(), screening: 'sk-or-v1-secretkey' },
+      manual: { ...emptyManualMap(), screening: true },
+      models: sampleModels,
+      estimates: sampleEstimates(),
+      assistantStatus: sampleAssistantStatus(),
+    }),
+  );
+  const screeningRow = credHtml.match(
+    /<div class="ai-task-row" data-ai-task="screening">[\s\S]*?(?=<div class="ai-task-row" data-ai-task="qualification">)/,
+  )?.[0];
+  assert.ok(screeningRow, 'expected screening row markup');
+  assert.match(screeningRow, /<button[^>]*disabled=""[^>]*>[\s\S]*?Test<\/button>/);
+  assert.ok(renderedText(screeningRow).includes('not an API key'));
+  assert.ok(!renderedText(screeningRow).includes('Custom model: sk-or-v1-secretkey'));
+});
+
+test('7. empty manual entry shows prompt, disables Test, hides cost row, and avoids default-computed lock warnings (A#5)', () => {
+  const data = sampleTaskData({
+    default_model: 'openai/gpt-4.1-mini',
+    tasks: {
+      screening: null,
+      qualification: null,
+      writing: null,
+      dna: null,
+      assistant: 'anthropic/claude-sonnet',
+    },
+  });
+  const readyAssistant = sampleAssistantStatus({
+    reason: null,
+    enabled: true,
+    model: 'anthropic/claude-sonnet',
+  });
+  const draft: AiTaskModels = {
+    screening: '',
+    qualification: null,
+    writing: null,
+    dna: null,
+    assistant: '',
+  };
+  const manual = {
+    ...emptyManualMap(),
+    screening: true,
+    assistant: true,
+  };
+
+  assert.equal(effectiveTaskModel('', 'openai/gpt-4.1-mini', true), '');
+  assert.equal(effectiveTaskModel('   ', 'openai/gpt-4.1-mini', true), '');
+  assert.equal(wouldLockAssistantChat(data, draft, readyAssistant, manual), false);
+  assert.equal(
+    assistantRowStatus(data, draft, readyAssistant, manual).text,
+    'Chat is on (passed AI test)',
+  );
+
+  const html = renderToStaticMarkup(
+    React.createElement(AiTaskModelsView, {
+      data,
+      draft,
+      manual,
+      models: sampleModels,
+      estimates: sampleEstimates(),
+      assistantStatus: readyAssistant,
+      showAssistantHelp: true,
+    }),
+  );
+  assert.ok(!html.includes('ai-task-lock-warning'), 'empty manual assistant entry must not warn from default');
+
+  const screeningRow = html.match(
+    /<div class="ai-task-row" data-ai-task="screening">[\s\S]*?(?=<div class="ai-task-row" data-ai-task="qualification">)/,
+  )?.[0];
+  assert.ok(screeningRow);
+  const screeningText = renderedText(screeningRow);
+  assert.ok(screeningText.includes('Enter a model ID or choose Workspace default.'));
+  assert.ok(!screeningText.includes('Custom model: openai/gpt-4.1-mini'));
+  assert.match(screeningRow, /<button[^>]*disabled=""[^>]*>[\s\S]*?Test<\/button>/);
+  assert.ok(!screeningRow.includes('ai-task-meta'), 'empty manual row must not render cost row');
+
+  const assistantRow = html.slice(html.indexOf('data-ai-task="assistant"'));
+  const assistantText = renderedText(assistantRow);
+  assert.ok(assistantText.includes('Enter a model ID or choose Workspace default.'));
+  assert.match(assistantRow, /<button[^>]*disabled=""[^>]*>[\s\S]*?Test<\/button>/);
+  assert.ok(!assistantRow.includes('ai-task-meta'), 'empty manual assistant row must not render cost row');
+  assert.ok(assistantText.includes('switched on for this model'));
+});
+
+test('8. provider panel warns when changing workspace default while Assistant inherits it (C#8)', () => {
+  const settings = {
+    preset: 'openrouter' as const,
+    base_url: 'https://openrouter.ai/api/v1',
+    model: 'openai/gpt-4.1-mini',
+  };
+  const ready = sampleAssistantStatus({ reason: null, enabled: true });
+  const testedOff = sampleAssistantStatus({ reason: 'off', enabled: false });
+  const untestedEnabled = sampleAssistantStatus({ reason: 'untested_model', enabled: true });
+  const locked = sampleAssistantStatus({ reason: 'locked', enabled: false });
+
+  // Changing default model while Assistant inherits it warns when ready, tested-off, enabled, or unknown.
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: true,
+      assistantStatus: ready,
+    }),
+    true,
+  );
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: true,
+      assistantStatus: testedOff,
+    }),
+    true,
+  );
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: true,
+      assistantStatus: untestedEnabled,
+    }),
+    true,
+  );
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: true,
+      assistantStatus: null,
+    }),
+    true,
+  );
+
+  // Unchanged default model, locked chat, or custom Assistant override without provider switch do not warn.
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'openai/gpt-4.1-mini',
+      assistantInheritsDefault: true,
+      assistantStatus: ready,
+    }),
+    false,
+  );
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: true,
+      assistantStatus: locked,
+    }),
+    false,
+  );
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openrouter',
+      baseUrl: settings.base_url,
+      model: 'google/gemini-2.5-flash',
+      assistantInheritsDefault: false,
+      assistantStatus: ready,
+    }),
+    false,
+  );
+
+  // Switching provider clears overrides, so it warns even when Assistant had a custom model.
+  assert.equal(
+    wouldProviderSaveLockAssistant({
+      settings,
+      preset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      assistantInheritsDefault: false,
+      assistantStatus: ready,
+    }),
+    true,
+  );
+
+  assert.ok(providerAssistantLockMessage(false).includes('may lock Assistant chat'));
+  assert.ok(
+    providerAssistantLockMessage(true).includes(
+      'Assistant chat may stay locked until this model passes the AI test',
+    ),
+  );
+
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(AiProviderAssistantLockModal, {
+      switchingProvider: false,
+      providerLabel: 'OpenRouter',
+      currentModel: 'openai/gpt-4.1-mini',
+      nextModel: 'google/gemini-2.5-flash',
+      onCancel: () => undefined,
+      onConfirm: () => undefined,
+    }),
+  );
+  const modalText = renderedText(modalHtml);
+  assert.ok(modalText.includes('Change workspace default model?'));
+  assert.ok(modalText.includes('which Assistant chat inherits'));
+  assert.ok(modalText.includes('Assistant chat may stay locked until this model passes the AI test'));
+  assert.ok(!modalText.includes('Save and lock chat'));
+
+  // Settings wires Assistant inheritance/status from AiTaskModels into AiProviderSettings.
+  const settingsSource = fs.readFileSync(path.resolve(process.cwd(), 'src/Settings.tsx'), 'utf8');
+  assert.match(settingsSource, /onAssistantStateChange=\{setAssistantDefaultState\}/);
+  assert.match(settingsSource, /assistantInheritsDefault=\{assistantDefaultState\.inheritsDefault\}/);
+  assert.match(settingsSource, /assistantStatus=\{assistantDefaultState\.status\}/);
+});
+
+test('9. AssistantSettings saves refresh Assistant status in AiTaskModels independently of draft edits (C#9 / A#6)', () => {
+  const settingsSource = fs.readFileSync(path.resolve(process.cwd(), 'src/Settings.tsx'), 'utf8');
+  const taskSource = fs.readFileSync(path.resolve(process.cwd(), 'src/AiTaskModels.tsx'), 'utf8');
+  const assistantSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/AssistantSettings.tsx'),
+    'utf8',
+  );
+
+  assert.match(assistantSource, /onSaved\?: \(\) => void;/);
+  assert.match(assistantSource, /onSaved\?\.\(\);/);
+  assert.match(
+    settingsSource,
+    /<AssistantSettings[\s\S]*?onSaved=\{\(\) => setAssistantSaves\(\(count\) => count \+ 1\)\}/,
+  );
+  assert.match(settingsSource, /<AiTaskModels[\s\S]*?assistantSaves=\{assistantSaves\}/);
+  assert.match(
+    taskSource,
+    /if \(assistantSaves === lastAssistantSave\.current\) return;[\s\S]*?api<AssistantSettingsResponse>\('\/settings\/assistant'\)[\s\S]*?setAssistantStatus\(res\)/,
+  );
+});
+
+test('10. load and save busy tracking are independent so overlapping saves/reloads never leave the form disabled (C#10)', () => {
+  const tracker = createTaskBusyTracker();
+
+  // Save starts, then provider-triggered load overlaps and finishes before save finishes.
+  const initialLoad = tracker.startLoad();
+  initialLoad.finish();
+  assert.deepEqual(tracker.state(), { loading: false, saving: false });
+
+  const saveOp = tracker.startSave();
+  assert.deepEqual(tracker.state(), { loading: false, saving: true });
+  assert.equal(saveOp.isFresh(), true);
+
+  const providerReload = tracker.startLoad();
+  assert.deepEqual(tracker.state(), { loading: true, saving: true });
+  assert.equal(saveOp.isFresh(), false, 'reload must mark older save stale for state application');
+
+  providerReload.finish();
+  assert.deepEqual(tracker.state(), { loading: false, saving: true });
+  assert.equal(providerReload.isCurrent(), true);
+
+  saveOp.finish();
+  assert.deepEqual(tracker.state(), { loading: false, saving: false });
+
+  // Overlapping saves stay busy until all saves settle, regardless of completion order.
+  const saveA = tracker.startSave();
+  const saveB = tracker.startSave();
+  assert.equal(tracker.isSaving(), true);
+  assert.equal(saveA.isCurrent(), false);
+  assert.equal(saveB.isCurrent(), true);
+  saveB.finish();
+  assert.equal(tracker.isSaving(), true);
+  saveA.finish();
+  assert.equal(tracker.isSaving(), false);
+  // Idempotent finish never goes negative.
+  saveA.finish();
+  assert.equal(tracker.isSaving(), false);
+
+  // Out-of-order loads clear loading as soon as the latest load completes.
+  const loadA = tracker.startLoad();
+  const loadB = tracker.startLoad();
+  assert.equal(tracker.isLoading(), true);
+  assert.equal(loadA.isCurrent(), false);
+  assert.equal(loadB.isCurrent(), true);
+  loadB.finish();
+  assert.equal(tracker.isLoading(), false);
+  loadA.finish();
+  assert.equal(tracker.isLoading(), false);
+});
+
+test('11. in-flight Test results are ignored if the row model changes or the panel reloads (A#7)', () => {
+  const tracker = createTaskTestTracker();
+
+  // Changing screening invalidates only screening's in-flight test.
+  const screeningToken = tracker.start('screening', 'model-a');
+  const writingToken = tracker.start('writing', 'model-w');
+  assert.equal(screeningToken.isCurrent(), true);
+  assert.equal(writingToken.isCurrent(), true);
+
+  tracker.invalidateTask('screening');
+  assert.equal(screeningToken.isCurrent(), false);
+  assert.equal(writingToken.isCurrent(), true);
+
+  // Starting a new test on the same row invalidates the previous test even for the same model.
+  const writingToken2 = tracker.start('writing', 'model-w');
+  assert.equal(writingToken.isCurrent(), false);
+  assert.equal(writingToken2.isCurrent(), true);
+
+  // Reloading the panel invalidates every row's in-flight test.
+  const dnaToken = tracker.start('dna', 'model-d');
+  tracker.invalidateAll();
+  assert.equal(writingToken2.isCurrent(), false);
+  assert.equal(dnaToken.isCurrent(), false);
+
+  // Verify AiTaskModels.tsx checks token.isCurrent() on both resolve and reject and invalidates on edits/reloads.
+  const taskSource = fs.readFileSync(path.resolve(process.cwd(), 'src/AiTaskModels.tsx'), 'utf8');
+  const currentChecks = taskSource.match(/if \(!mounted\.current \|\| !token\.isCurrent\(\)\) return;/g) ?? [];
+  assert.equal(currentChecks.length, 2, 'handleTestTask must guard both success and error branches');
+  assert.match(taskSource, /function handleSelectChange[\s\S]*?testTracker\.current\.invalidateTask\(task\)/);
+  assert.match(taskSource, /function handleManualChange[\s\S]*?testTracker\.current\.invalidateTask\(task\)/);
+  assert.match(taskSource, /function handleResetAll[\s\S]*?testTracker\.current\.invalidateAll\(\)/);
+  assert.match(taskSource, /const loadAll = useCallback[\s\S]*?testTracker\.current\.invalidateAll\(\)/);
 });

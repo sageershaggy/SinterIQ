@@ -337,7 +337,18 @@ test('5. Settings.tsx hides AssistantSettings from BDA and Sales (admin-only mou
   );
   assert.match(
     settingsSource,
-    /user\.role === 'admin' && \(\s*<AssistantSettings[\s\S]*?notify=\{notify\}[\s\S]*?readOnly=\{readOnly\}[\s\S]*?readOnlyTip=\{readOnlyTip\}/,
-    'AssistantSettings must be gated to admin only and receive readOnly props',
+    /user\.role === 'admin' && \(\s*<AssistantSettings[\s\S]*?notify=\{notify\}[\s\S]*?readOnly=\{readOnly\}[\s\S]*?readOnlyTip=\{readOnlyTip\}[\s\S]*?onSaved=\{\(\) => setAssistantSaves\(\(count\) => count \+ 1\)\}/,
+    'AssistantSettings must be gated to admin only, receive readOnly props, and notify Settings on save',
   );
+  assert.match(
+    settingsSource,
+    /<AiTaskModels[\s\S]*?assistantSaves=\{assistantSaves\}/,
+    'Settings must pass assistantSaves to AiTaskModels so chat status refreshes after Assistant saves',
+  );
+  const assistantSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/AssistantSettings.tsx'),
+    'utf8',
+  );
+  assert.match(assistantSource, /onSaved\?: \(\) => void;/);
+  assert.match(assistantSource, /notify\('Assistant settings saved\.'\);\s*onSaved\?\.\(\);/);
 });
