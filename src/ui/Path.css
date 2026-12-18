@@ -45,8 +45,8 @@
   color: white;
 }
 .ui-path > ol > li[data-state='current-warn'] {
-  background: var(--signal);
-  color: var(--signal-ink);
+  background: var(--later-bg);
+  color: var(--later-ink);
 }
 .ui-path summary {
   font-weight: 600;

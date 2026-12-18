@@ -297,7 +297,7 @@ export function SignalSources({
       {source === 'upwork' && !upworkConnected && (
         <p className="muted">
           Upwork is not connected yet. Ask a Manager to connect Upwork in{' '}
-          <a href="#settings">Settings</a> so these queries can pull jobs automatically.
+          <a href="#settings?section=upwork">Settings</a> so these queries can pull jobs automatically.
         </p>
       )}
       {notice && <p role="status">{notice}</p>}

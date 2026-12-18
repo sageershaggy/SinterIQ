@@ -383,6 +383,7 @@ export default function App({
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        if (document.querySelector('dialog:modal')) return;
         setPaletteOpen((prev) => !prev);
       }
     };
@@ -1656,7 +1657,7 @@ function Stat({
   );
 }
 function ProjectForm({
-  project,
+  project: liveProject,
   canEditWebsiteOpportunity,
   onBrandingSaved,
   onClose,
@@ -1674,6 +1675,9 @@ function ProjectForm({
   /** Administrators only: opens the deletion dialog (src/DeleteProject.tsx). */
   onDelete?: () => void;
 }) {
+  // This form is keyed by project ID. Keep the initial fields and revision together
+  // while branding saves and window focus refresh the live project.
+  const [project] = useState(liveProject);
   const [busy, setBusy] = useState(false),
     [brandingBusy, setBrandingBusy] = useState(false),
     [archiving, setArchiving] = useState(false),
@@ -1778,9 +1782,9 @@ function ProjectForm({
           </ActionWithTip>
         </div>
       </form>
-      {project && onBrandingSaved && (
+      {liveProject && onBrandingSaved && (
         <ProjectBranding
-          project={project}
+          project={liveProject}
           busy={brandingBusy}
           setBusy={setBrandingBusy}
           disabled={busy || archiving}

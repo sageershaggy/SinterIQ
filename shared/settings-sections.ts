@@ -33,7 +33,7 @@ export const settingsGroups = [
         'Company profile',
         'logo branding identity name footer plan data setup guide',
       ),
-      item('company-theme', 'Appearance', 'company theme palette colours colors', 'manager-self'),
+      item('company-theme', 'Company theme', 'appearance company theme palette colours colors', 'manager-self'),
       item('projects', 'Projects', 'workspace administration create archived restore'),
       item('team', 'Team', 'members invite roles users access activity assignments'),
       item('guide-book', 'Team guide book', 'guides manual help documentation'),

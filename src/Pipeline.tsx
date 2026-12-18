@@ -428,7 +428,7 @@ export default function Pipeline({
         initialOpen={scorecardInitialOpen}
         refresh={refresh}
         onEditTargets={() => {
-          window.location.hash = '#settings';
+          window.location.hash = '#settings?section=targets';
         }}
       />
 

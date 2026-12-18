@@ -338,8 +338,8 @@ a.today-day-sub:focus-visible {
 
 .today-chip.is-interested {
   border-color: transparent;
-  background: var(--signal);
-  color: var(--signal-ink);
+  background: var(--later-bg);
+  color: var(--later-ink);
   font-weight: 600;
 }
 

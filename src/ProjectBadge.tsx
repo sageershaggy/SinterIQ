@@ -1,14 +1,17 @@
-import { createContext, useContext, type CSSProperties } from 'react';
+import { createContext, useContext, useState, type CSSProperties } from 'react';
 import { projectInitials } from '../shared/appearance';
 import type { Project } from '../shared/types';
 
 export function ProjectBadge({ project }: { project: Project }) {
-  if (project.has_logo) {
+  const [failedLogo, setFailedLogo] = useState<string>();
+  const logo = '/api/projects/' + project.id + '/logo?v=' + encodeURIComponent(project.logo_version);
+  if (project.has_logo && logo !== failedLogo) {
     return (
       <img
         className="project-badge"
         alt=""
-        src={'/api/projects/' + project.id + '/logo?v=' + encodeURIComponent(project.logo_version)}
+        src={logo}
+        onError={() => setFailedLogo(logo)}
       />
     );
   }

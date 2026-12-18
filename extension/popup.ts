@@ -19,7 +19,7 @@ async function showStatus() {
   };
   if (response.pair) {
     const link = document.createElement('a');
-    link.href = appOrigin + '/#settings';
+    link.href = appOrigin + '/#settings?section=website-status';
     link.target = '_blank';
     link.rel = 'noreferrer';
     link.textContent = 'Connect in Settings to see company status';

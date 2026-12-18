@@ -28,15 +28,18 @@
 
 .settings-search svg {
   position: absolute;
+  top: 50%;
   left: 10px;
+  transform: translateY(-50%);
   color: var(--ink-secondary);
   pointer-events: none;
 }
 
-.settings-search input {
+.settings-search input,
+.settings-nav .settings-search input[type='search'] {
   width: 100%;
   min-width: 0;
-  padding-left: 33px;
+  padding-left: 34px;
 }
 
 .settings-links {

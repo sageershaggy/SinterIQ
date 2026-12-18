@@ -271,7 +271,7 @@ test('Upwork OAuth 2.0 encrypts credentials, connects, tests, syncs services, po
     .get('/api/integrations/upwork/callback')
     .query({ code: 'auth-code-123', state });
   assert.equal(cb.status, 302);
-  assert.equal(cb.headers.location, '/#settings');
+  assert.equal(cb.headers.location, '/#settings?section=upwork');
 
   // Replaying state fails
   const replay = await f.agent
