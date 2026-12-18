@@ -11,7 +11,7 @@ import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
 import { formatDnaDate } from './CompanyDna';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 
 const HOUR_MS = 3_600_000;
 export const MAX_PROFILE_CHANGE_NOTES = 4;
@@ -270,25 +270,27 @@ export function CompanyWhatChangedView({
       <header className="company-profile-dna-head what-changed-head">
         <h3>What changed</h3>
         {showRefresh && (
-          <button
-            type="button"
-            className="button secondary small what-changed-refresh-btn"
-            disabled={Boolean(refreshReason) || refreshing}
-            title={refreshReason ?? undefined}
-            onClick={() => {
-              if (readOnly || refreshReason || refreshing) return;
-              onRefresh?.();
-            }}
-          >
-            {refreshing ? (
-              <Spinner text="Starting…" />
-            ) : (
-              <>
-                <RefreshCw size={13} aria-hidden="true" />
-                Refresh now
-              </>
-            )}
-          </button>
+          <ActionWithTip id="company.refresh_now">
+            <button
+              type="button"
+              className="button secondary small what-changed-refresh-btn"
+              disabled={Boolean(refreshReason) || refreshing}
+              title={refreshReason ?? undefined}
+              onClick={() => {
+                if (readOnly || refreshReason || refreshing) return;
+                onRefresh?.();
+              }}
+            >
+              {refreshing ? (
+                <Spinner text="Starting…" />
+              ) : (
+                <>
+                  <RefreshCw size={13} aria-hidden="true" />
+                  Refresh now
+                </>
+              )}
+            </button>
+          </ActionWithTip>
         )}
       </header>
 
@@ -307,18 +309,20 @@ export function CompanyWhatChangedView({
                 : 'Their website changed meaningfully. Your current qualification stays as-is until you choose to requalify.'}
             </span>
           </div>
-          <button
-            type="button"
-            className="button primary small"
-            disabled={readOnly || qualifying || !ready || !onRequalify}
-            title={requalifyDisabledReason}
-            onClick={() => {
-              if (readOnly || qualifying || !ready) return;
-              onRequalify?.();
-            }}
-          >
-            {qualifying ? <Spinner text="Requalifying…" /> : 'Requalify'}
-          </button>
+          <ActionWithTip id="company.requalify_change">
+            <button
+              type="button"
+              className="button primary small"
+              disabled={readOnly || qualifying || !ready || !onRequalify}
+              title={requalifyDisabledReason}
+              onClick={() => {
+                if (readOnly || qualifying || !ready) return;
+                onRequalify?.();
+              }}
+            >
+              {qualifying ? <Spinner text="Requalifying…" /> : 'Requalify'}
+            </button>
+          </ActionWithTip>
         </div>
       )}
 

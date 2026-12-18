@@ -8,7 +8,7 @@ import {
 } from '../shared/calls';
 import { api, json } from './api';
 import { GateLock, isGateMessage } from './GateLock';
-import { Alert, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, FormField, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CallStatus.css';
 import './WorkspaceLists.css';
@@ -157,13 +157,15 @@ export function CallStatusForm({
           <Alert>{error}</Alert>
         ))}
       <div className="call-status-actions">
-        <button
-          className="button primary"
-          disabled={readOnly || busy}
-          title={readOnly ? readOnlyTip : undefined}
-        >
-          {busy ? <Spinner text="Saving…" /> : 'Save call status'}
-        </button>
+        <ActionWithTip id="calls.save_log">
+          <button
+            className="button primary"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
+          >
+            {busy ? <Spinner text="Saving…" /> : 'Save call status'}
+          </button>
+        </ActionWithTip>
         {onCancel && (
           <button type="button" className="button secondary" onClick={onCancel}>
             Cancel

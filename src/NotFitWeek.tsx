@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { NotAFitItem } from '../shared/qualify';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import './CheckCompany.css';
 
 /**
@@ -92,14 +92,16 @@ export function NotFitWeek({
                     .join(' · ')}
                 </span>
               </div>
-              <button
-                type="button"
-                className="button small secondary"
-                disabled={readOnly || busyId !== null} title={readOnly ? readOnlyTip : undefined}
-                onClick={() => void reopen(item)}
-              >
-                {busyId === item.lead_id ? <Spinner text="" /> : 'Reopen'}
-              </button>
+              <ActionWithTip id="today.reopen">
+                <button
+                  type="button"
+                  className="button small secondary"
+                  disabled={readOnly || busyId !== null} title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void reopen(item)}
+                >
+                  {busyId === item.lead_id ? <Spinner text="" /> : 'Reopen'}
+                </button>
+              </ActionWithTip>
             </li>
           ))}
         </ul>

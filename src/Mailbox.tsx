@@ -22,8 +22,21 @@ import type {
   ProjectMailSettings,
 } from '../shared/mailbox';
 import type { Lead, Project } from '../shared/types';
+import { pageHelp } from '../shared/page-help';
 import { api, json, label } from './api';
-import { Alert, Badge, DataTable, Empty, Menu, PageHeader, Spinner } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  DataTable,
+  Empty,
+  Menu,
+  MenuItem,
+  PageHeader,
+  PageHelp,
+  Spinner,
+  TipButton,
+} from './ui';
 import { leadLink } from './navigation';
 import { ReplyForm } from './IncomingReplies';
 import { MailboxSettings } from './MailboxSettings';
@@ -259,6 +272,8 @@ export default function Mailbox({
       <PageHeader
         icon={<Inbox size={20} />}
         object={project.name}
+        helpId="mailbox"
+        helpRole="admin"
         title={
           <>
             Mailboxes <Badge>{mailboxes.length}</Badge>
@@ -273,46 +288,52 @@ export default function Mailbox({
               </button>
             ) : (
               <>
-                <button
-                  className="button secondary"
-                  aria-pressed={showDefaults}
-                  {...writeProps} onClick={() => setShowDefaults((current) => !current)}
-                >
-                  <Settings size={15} />
-                  Project defaults
-                </button>
-                <button className="button primary" {...writeProps} onClick={() => setEditorMode('add')}>
-                  <Plus size={15} />
-                  Add mailbox
-                </button>
+                <ActionWithTip id="mailbox.defaults">
+                  <button
+                    className="button secondary"
+                    aria-pressed={showDefaults}
+                    {...writeProps} onClick={() => setShowDefaults((current) => !current)}
+                  >
+                    <Settings size={15} />
+                    Project defaults
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="mailbox.add">
+                  <button className="button primary" {...writeProps} onClick={() => setEditorMode('add')}>
+                    <Plus size={15} />
+                    Add mailbox
+                  </button>
+                </ActionWithTip>
               </>
             )}
-            <button
-              className="button secondary"
-              title={writeProps.title} disabled={readOnly || busy || syncTargets.length === 0}
-              onClick={async () => {
-                setBusy(true);
-                setError('');
-                try {
-                  let totalReceived = 0;
-                  for (const target of syncTargets) {
-                    const result = await api<{ received: number }>(
-                      `/projects/${project.id}/mailboxes/${target.id}/sync`,
-                      { method: 'POST' },
-                    );
-                    totalReceived += result.received;
+            <ActionWithTip id="mailbox.sync">
+              <button
+                className="button secondary"
+                title={writeProps.title} disabled={readOnly || busy || syncTargets.length === 0}
+                onClick={async () => {
+                  setBusy(true);
+                  setError('');
+                  try {
+                    let totalReceived = 0;
+                    for (const target of syncTargets) {
+                      const result = await api<{ received: number }>(
+                        `/projects/${project.id}/mailboxes/${target.id}/sync`,
+                        { method: 'POST' },
+                      );
+                      totalReceived += result.received;
+                    }
+                    notify(`Inbox synced · ${totalReceived} new messages`);
+                    setRefresh((n) => n + 1);
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setBusy(false);
                   }
-                  notify(`Inbox synced · ${totalReceived} new messages`);
-                  setRefresh((n) => n + 1);
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <RefreshCw size={15} /> {busy ? 'Syncing…' : 'Sync inbox'}
-            </button>
+                }}
+              >
+                <RefreshCw size={15} /> {busy ? 'Syncing…' : 'Sync inbox'}
+              </button>
+            </ActionWithTip>
           </>
         }
       />
@@ -369,9 +390,11 @@ export default function Mailbox({
               >
                 Close
               </button>
-              <button className="button primary" disabled={savingDefaults}>
-                {savingDefaults ? <Spinner text="Saving…" /> : 'Save defaults'}
-              </button>
+              <ActionWithTip id="mailbox.save_defaults">
+                <button className="button primary" disabled={savingDefaults}>
+                  {savingDefaults ? <Spinner text="Saving…" /> : 'Save defaults'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </section>
@@ -402,14 +425,16 @@ export default function Mailbox({
                 Mailboxes
                 <Badge value="ready">{mailboxes.length}</Badge>
               </h2>
-              <button
-                type="button"
-                className="button secondary small"
-                {...writeProps} onClick={() => setEditorMode('add')}
-              >
-                <Plus size={14} />
-                Add mailbox
-              </button>
+              <ActionWithTip id="mailbox.add">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  {...writeProps} onClick={() => setEditorMode('add')}
+                >
+                  <Plus size={14} />
+                  Add mailbox
+                </button>
+              </ActionWithTip>
             </div>
             {mailboxesLoading && mailboxes.length === 0 ? (
               <Spinner text="Loading mailboxes…" />
@@ -492,34 +517,40 @@ export default function Mailbox({
                       </td>
                       <td data-label="Actions">
                         <Menu {...writeProps} label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}>
-                          <button
-                            type="button"
-                            className="text-button"
-                            {...writeProps} onClick={() => setEditorMode(mb.id)}
-                          >
-                            <Pencil size={14} />
-                            Edit
-                          </button>
+                          <MenuItem tip="mailbox.edit">
+                            <button
+                              type="button"
+                              className="text-button"
+                              {...writeProps} onClick={() => setEditorMode(mb.id)}
+                            >
+                              <Pencil size={14} />
+                              Edit
+                            </button>
+                          </MenuItem>
                           {!mb.paused && (
+                            <MenuItem tip="mailbox.pause">
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={readOnly || togglingId === mb.id}
+                                onClick={() => void pauseMailbox(mb)}
+                              >
+                                <Pause size={14} />
+                                Pause
+                              </button>
+                            </MenuItem>
+                          )}
+                          <MenuItem tip="mailbox.toggle_active">
                             <button
                               type="button"
                               className="text-button"
                               disabled={readOnly || togglingId === mb.id}
-                              onClick={() => void pauseMailbox(mb)}
+                              onClick={() => void toggleMailbox(mb)}
                             >
-                              <Pause size={14} />
-                              Pause
+                              <Power size={14} />
+                              {mb.active ? 'Switch off' : 'Switch on'}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={readOnly || togglingId === mb.id}
-                            onClick={() => void toggleMailbox(mb)}
-                          >
-                            <Power size={14} />
-                            {mb.active ? 'Switch off' : 'Switch on'}
-                          </button>
+                          </MenuItem>
                         </Menu>
                       </td>
                     </tr>
@@ -532,8 +563,11 @@ export default function Mailbox({
           <section className="mail-center">
             <nav className="mail-folders" aria-label="Mailbox folders">
               {folders.map((item) => (
-                <button
+                <TipButton
                   key={item.id}
+                  type="button"
+                  tip={pageHelp[`mailbox:${item.id}`].short}
+                  tipPlacement="right"
                   aria-pressed={folder === item.id}
                   className={folder === item.id ? 'active' : ''}
                   onClick={() => {
@@ -546,10 +580,13 @@ export default function Mailbox({
                   <item.icon size={17} />
                   {item.title}
                   <span>{data?.counts[item.id] ?? '–'}</span>
-                </button>
+                </TipButton>
               ))}
             </nav>
             <div className="mail-content">
+              <div style={{ padding: '10px 18px 0' }}>
+                <PageHelp id={`mailbox:${folder}`} role="admin" compact />
+              </div>
               <div className="mail-list-toolbar">
                 <label className="visually-hidden" htmlFor="mail-search">
                   Search mailbox
@@ -847,9 +884,11 @@ function LinkMessage({
       <small className="muted">
         Showing up to 50 matches. Refine the search to find another company.
       </small>
-      <button className="button primary" disabled={!leadId || busy}>
-        {busy ? 'Linking…' : 'Link to company'}
-      </button>
+      <ActionWithTip id="mailbox.link_company">
+        <button className="button primary" disabled={!leadId || busy}>
+          {busy ? 'Linking…' : 'Link to company'}
+        </button>
+      </ActionWithTip>
     </form>
   );
 }

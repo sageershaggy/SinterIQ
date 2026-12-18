@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useId, useLayoutEffect, useRef } from 'react';
+import { TipButton } from './InfoTip';
 import { moveFocus } from './keyboard';
 export function Tabs({
   label,
@@ -8,7 +9,7 @@ export function Tabs({
   onChange,
 }: {
   label: string;
-  tabs: { id: string; label: string; content: ReactNode }[];
+  tabs: { id: string; label: string; hint?: string; content: ReactNode }[];
   value: string;
   onChange: (id: string) => void;
 }) {
@@ -36,9 +37,10 @@ export function Tabs({
         }}
       >
         {tabs.map((t) => (
-          <button
+          <TipButton
             type="button"
             role="tab"
+            tip={t.hint}
             ref={value === t.id ? active : undefined}
             key={t.id}
             aria-selected={value === t.id}
@@ -48,7 +50,7 @@ export function Tabs({
             onClick={() => onChange(t.id)}
           >
             {t.label}
-          </button>
+          </TipButton>
         ))}
       </div>
       {tabs.map((t) => (

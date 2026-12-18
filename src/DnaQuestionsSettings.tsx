@@ -8,7 +8,7 @@ import {
 } from '../shared/dna';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './DnaQuestionsSettings.css';
 
@@ -241,6 +241,7 @@ export function DnaQuestionsSettings({
         Questions the DNA check answers for every company. Answers always quote where they came
         from.
       </p>
+      <PageHelp id="settings:dna" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {loading ? (
         <Spinner text="Loading DNA questions…" />
@@ -387,15 +388,17 @@ export function DnaQuestionsSettings({
 
                   <div className="dna-q-footer">
                     <div className="dna-q-footer-left">
-                      <button
-                        type="button"
-                        className="button secondary small"
-                        disabled={readOnly || !!busy || !dirty}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => void saveQuestion(q)}
-                      >
-                        {busy === 'save-' + q.id ? <Spinner text="Saving…" /> : 'Save'}
-                      </button>
+                      <ActionWithTip id="settings.dna_question_save">
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={readOnly || !!busy || !dirty}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => void saveQuestion(q)}
+                        >
+                          {busy === 'save-' + q.id ? <Spinner text="Saving…" /> : 'Save'}
+                        </button>
+                      </ActionWithTip>
                       <button
                         type="button"
                         className="text-button"
@@ -465,15 +468,17 @@ export function DnaQuestionsSettings({
                 </label>
               </div>
               <div className="form-actions">
-                <button
-                  type="submit"
-                  className="button primary small"
-                  disabled={readOnly || !!busy || !newQuestion.trim()}
-                  title={readOnly ? readOnlyTip : undefined}
-                >
-                  <Plus size={14} />
-                  Add question
-                </button>
+                <ActionWithTip id="settings.dna_question_add">
+                  <button
+                    type="submit"
+                    className="button primary small"
+                    disabled={readOnly || !!busy || !newQuestion.trim()}
+                    title={readOnly ? readOnlyTip : undefined}
+                  >
+                    <Plus size={14} />
+                    Add question
+                  </button>
+                </ActionWithTip>
                 <button
                   type="button"
                   className="button secondary small"
@@ -491,16 +496,18 @@ export function DnaQuestionsSettings({
             </form>
           ) : (
             <div className="form-actions" style={{ marginTop: 14 }}>
-              <button
-                type="button"
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setAdding(true)}
-              >
-                <Plus size={15} />
-                Add a question
-              </button>
+              <ActionWithTip id="settings.dna_question_add">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setAdding(true)}
+                >
+                  <Plus size={15} />
+                  Add a question
+                </button>
+              </ActionWithTip>
             </div>
           )}
         </>

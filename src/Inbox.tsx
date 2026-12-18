@@ -3,11 +3,12 @@ import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import type { Lead, Project, User } from '../shared/types';
+import { pageHelp } from '../shared/page-help';
 import { api, json } from './api';
 import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
-import { Alert, Badge, PageHeader, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { useViewAs } from './ViewAs';
 import './EmailTab.css';
 import './Inbox.css';
@@ -262,6 +263,8 @@ export default function Inbox({
       <PageHeader
         icon={<Mail size={20} />}
         object={project.name}
+        helpId="inbox"
+        helpRole={user.role}
         title={
           <>
             Inbox{' '}
@@ -270,14 +273,16 @@ export default function Inbox({
         }
         meta={targetLine(targetMinutes)}
         actions={
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={loading}
-            onClick={() => setRefresh((n) => n + 1)}
-          >
-            <RefreshCw size={14} /> Refresh
-          </button>
+          <ActionWithTip id="inbox.refresh">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={loading}
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </ActionWithTip>
         }
       />
 
@@ -294,9 +299,12 @@ export default function Inbox({
         tabs={TABS.map(([id, label]) => ({
           id,
           label: label + ' (' + counts[id] + ')',
+          hint: pageHelp[`inbox:${id}`].short,
           content:
             id === filter ? (
-              <div className="inbox-layout">
+              <>
+                <PageHelp id={`inbox:${id}`} role={user.role} compact />
+                <div className="inbox-layout">
                 <section className="inbox-list-panel" aria-label="Replies list">
                   {isManager && items.length > 0 && (
                     <div className="inbox-list-head">
@@ -480,109 +488,124 @@ export default function Inbox({
                               </a>
                             </div>
                           ) : (
+                            <ActionWithTip id="inbox.triage_interested">
+                              <button
+                                type="button"
+                                className={
+                                  'inbox-triage-btn is-interested' +
+                                  (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
+                                }
+                                title={writeTip}
+                                disabled={readOnly || triageBusy}
+                                onClick={() => void classify(selected, 'INTERESTED')}
+                              >
+                                <span>Interested</span>
+                                {selected.reply_category === 'INTERESTED' && <Check size={14} />}
+                              </button>
+                            </ActionWithTip>
+                          )}
+
+                          <ActionWithTip id="inbox.triage_question">
                             <button
                               type="button"
                               className={
-                                'inbox-triage-btn is-interested' +
-                                (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
+                                'inbox-triage-btn' +
+                                (selected.reply_category === 'QUESTION' ? ' is-active' : '')
                               }
                               title={writeTip}
                               disabled={readOnly || triageBusy}
-                              onClick={() => void classify(selected, 'INTERESTED')}
+                              onClick={() => void classify(selected, 'QUESTION')}
                             >
-                              <span>Interested</span>
-                              {selected.reply_category === 'INTERESTED' && <Check size={14} />}
+                              <span>Question</span>
+                              {selected.reply_category === 'QUESTION' && <Check size={14} />}
                             </button>
-                          )}
+                          </ActionWithTip>
 
-                          <button
-                            type="button"
-                            className={
-                              'inbox-triage-btn' +
-                              (selected.reply_category === 'QUESTION' ? ' is-active' : '')
-                            }
-                            title={writeTip}
-                            disabled={readOnly || triageBusy}
-                            onClick={() => void classify(selected, 'QUESTION')}
-                          >
-                            <span>Question</span>
-                            {selected.reply_category === 'QUESTION' && <Check size={14} />}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={
-                              'inbox-triage-btn' +
-                              (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
-                            }
-                            title={writeTip}
-                            disabled={readOnly || triageBusy}
-                            onClick={() => void classify(selected, 'NOT_NOW')}
-                          >
-                            <span>Not now</span>
-                            {selected.reply_category === 'NOT_NOW' && <Check size={14} />}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={
-                              'inbox-triage-btn' +
-                              (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
-                            }
-                            title={writeTip}
-                            disabled={readOnly || triageBusy}
-                            onClick={() => void classify(selected, 'NOT_INTERESTED')}
-                          >
-                            <span>Not interested</span>
-                            {selected.reply_category === 'NOT_INTERESTED' && <Check size={14} />}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={
-                              'inbox-triage-btn is-danger' +
-                              (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
-                            }
-                            title={writeTip}
-                            disabled={readOnly || triageBusy}
-                            onClick={() => void classify(selected, 'UNSUBSCRIBE')}
-                          >
-                            <span>Unsubscribe</span>
-                            {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
-                          </button>
-
-                          {isManager && selected.auto_suppressed && (
+                          <ActionWithTip id="inbox.triage_not_now">
                             <button
                               type="button"
-                              className="inbox-triage-btn"
+                              className={
+                                'inbox-triage-btn' +
+                                (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
+                              }
                               title={writeTip}
                               disabled={readOnly || triageBusy}
-                              onClick={() => void removeAutoBlock(selected)}
+                              onClick={() => void classify(selected, 'NOT_NOW')}
                             >
-                              <span>Remove this block</span>
+                              <span>Not now</span>
+                              {selected.reply_category === 'NOT_NOW' && <Check size={14} />}
                             </button>
+                          </ActionWithTip>
+
+                          <ActionWithTip id="inbox.triage_not_interested">
+                            <button
+                              type="button"
+                              className={
+                                'inbox-triage-btn' +
+                                (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
+                              }
+                              title={writeTip}
+                              disabled={readOnly || triageBusy}
+                              onClick={() => void classify(selected, 'NOT_INTERESTED')}
+                            >
+                              <span>Not interested</span>
+                              {selected.reply_category === 'NOT_INTERESTED' && <Check size={14} />}
+                            </button>
+                          </ActionWithTip>
+
+                          <ActionWithTip id="inbox.triage_unsubscribe">
+                            <button
+                              type="button"
+                              className={
+                                'inbox-triage-btn is-danger' +
+                                (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
+                              }
+                              title={writeTip}
+                              disabled={readOnly || triageBusy}
+                              onClick={() => void classify(selected, 'UNSUBSCRIBE')}
+                            >
+                              <span>Unsubscribe</span>
+                              {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
+                            </button>
+                          </ActionWithTip>
+
+                          {isManager && selected.auto_suppressed && (
+                            <ActionWithTip id="inbox.remove_auto_block">
+                              <button
+                                type="button"
+                                className="inbox-triage-btn"
+                                title={writeTip}
+                                disabled={readOnly || triageBusy}
+                                onClick={() => void removeAutoBlock(selected)}
+                              >
+                                <span>Remove this block</span>
+                              </button>
+                            </ActionWithTip>
                           )}
 
                           <div className="inbox-triage-divider" />
 
-                          <button
-                            type="button"
-                            className="inbox-triage-btn"
-                            title={writeTip}
-                            disabled={readOnly || triageBusy || selected.handled_at !== null}
-                            onClick={() => void markHandled(selected)}
-                          >
-                            <span>
-                              {selected.handled_at !== null ? 'Handled' : 'Mark as handled'}
-                            </span>
-                            {selected.handled_at !== null && <Check size={14} />}
-                          </button>
+                          <ActionWithTip id="inbox.mark_handled">
+                            <button
+                              type="button"
+                              className="inbox-triage-btn"
+                              title={writeTip}
+                              disabled={readOnly || triageBusy || selected.handled_at !== null}
+                              onClick={() => void markHandled(selected)}
+                            >
+                              <span>
+                                {selected.handled_at !== null ? 'Handled' : 'Mark as handled'}
+                              </span>
+                              {selected.handled_at !== null && <Check size={14} />}
+                            </button>
+                          </ActionWithTip>
                         </div>
                       )}
                     </>
                   )}
                 </aside>
               </div>
+              </>
             ) : null,
         }))}
       />

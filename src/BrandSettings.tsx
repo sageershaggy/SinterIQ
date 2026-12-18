@@ -10,7 +10,7 @@ import {
 } from '../shared/brand-voice';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import './BrandPanel.css';
 import './BrandSettings.css';
 
@@ -243,6 +243,7 @@ export function BrandSettings({
       <p className="muted">
         One company can be contacted by either brand. The check compares both and suggests one.
       </p>
+      <PageHelp id="settings:brands" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {loading ? (
         <Spinner text="Loading brands…" />
@@ -300,14 +301,16 @@ export function BrandSettings({
                         }
                       />
                     </label>
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      disabled={!!busy}
-                      onClick={() => void saveName(brand)}
-                    >
-                      Save name
-                    </button>
+                    <ActionWithTip id="settings.brand_save">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={!!busy}
+                        onClick={() => void saveName(brand)}
+                      >
+                        Save name
+                      </button>
+                    </ActionWithTip>
                   </div>
 
                   <div className="brand-field-group">
@@ -598,14 +601,16 @@ export function BrandSettings({
                           </div>
 
                           <div className="form-actions">
-                            <button
-                              type="button"
-                              className="button primary small"
-                              disabled={!!busy}
-                              onClick={() => void saveVoiceKit(brand)}
-                            >
-                              {busy === 'voice-' + brand.id ? 'Saving…' : 'Save voice kit'}
-                            </button>
+                            <ActionWithTip id="settings.brand_save">
+                              <button
+                                type="button"
+                                className="button primary small"
+                                disabled={!!busy}
+                                onClick={() => void saveVoiceKit(brand)}
+                              >
+                                {busy === 'voice-' + brand.id ? 'Saving…' : 'Save voice kit'}
+                              </button>
+                            </ActionWithTip>
                           </div>
                         </div>
                       </details>
@@ -623,18 +628,20 @@ export function BrandSettings({
                       />
                       <span className="brand-colour-code">{brand.colour}</span>
                     </label>
-                    <button
-                      type="button"
-                      className="text-button danger"
-                      disabled={!!busy || activeBrands.length <= 1}
-                      title={
-                        activeBrands.length <= 1 ? 'Keep at least one brand.' : 'Archive brand'
-                      }
-                      onClick={() => void archiveBrand(brand)}
-                    >
-                      <Archive size={14} />
-                      Archive brand
-                    </button>
+                    <ActionWithTip id="settings.brand_archive">
+                      <button
+                        type="button"
+                        className="text-button danger"
+                        disabled={!!busy || activeBrands.length <= 1}
+                        title={
+                          activeBrands.length <= 1 ? 'Keep at least one brand.' : 'Archive brand'
+                        }
+                        onClick={() => void archiveBrand(brand)}
+                      >
+                        <Archive size={14} />
+                        Archive brand
+                      </button>
+                    </ActionWithTip>
                   </div>
                 </div>
               );
@@ -665,10 +672,12 @@ export function BrandSettings({
                 </label>
               </div>
               <div className="form-actions">
-                <button type="submit" className="button primary small" disabled={!!busy}>
-                  <Plus size={14} />
-                  Add a brand
-                </button>
+                <ActionWithTip id="settings.brand_add">
+                  <button type="submit" className="button primary small" disabled={!!busy}>
+                    <Plus size={14} />
+                    Add a brand
+                  </button>
+                </ActionWithTip>
                 <button
                   type="button"
                   className="button secondary small"
@@ -684,15 +693,17 @@ export function BrandSettings({
             </form>
           ) : (
             <div className="form-actions" style={{ marginTop: 14 }}>
-              <button
-                type="button"
-                className="button secondary"
-                disabled={!!busy}
-                onClick={() => setAdding(true)}
-              >
-                <Plus size={15} />
-                Add a brand
-              </button>
+              <ActionWithTip id="settings.brand_add">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!!busy}
+                  onClick={() => setAdding(true)}
+                >
+                  <Plus size={15} />
+                  Add a brand
+                </button>
+              </ActionWithTip>
             </div>
           )}
 

@@ -2,7 +2,25 @@ import type { ReactNode } from 'react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
+import type { ActionHelpId } from '../../shared/action-help';
+import { InfoTip } from './InfoTip';
 import { moveFocus } from './keyboard';
+
+/** Wraps a menu button or link with a sibling InfoTip so the info icon stays outside the button. */
+export function MenuItem({
+  tip,
+  children,
+}: {
+  tip: ActionHelpId;
+  children: ReactNode;
+}) {
+  return (
+    <div className="ui-menu-item">
+      {children}
+      <InfoTip id={tip} />
+    </div>
+  );
+}
 
 /** Supply buttons or links. Keep them mounted after selection so a child can own a dialog. */
 export function Menu({
@@ -38,7 +56,7 @@ export function Menu({
   function items() {
     return Array.from(
       list.current!.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>(
-        ':scope > button,:scope > a[href]',
+        ':scope > button, :scope > a[href], :scope > .ui-menu-item > button:not(.ui-info-tip-btn), :scope > .ui-menu-item > a[href]',
       ),
     );
   }

@@ -3,7 +3,7 @@ import { Bell, CheckCircle2, Save, Send, Trash2, XCircle } from 'lucide-react';
 import type { ProjectAlertSettings } from '../shared/alerts';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, DataTable, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, PageHelp, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './AlertSettings.css';
 import './WorkspaceLists.css';
@@ -253,6 +253,7 @@ export function AlertSettings({
         and callback reminders. Payloads include company or signal summaries and app links only —
         never personal contact emails or phone numbers.
       </p>
+      <PageHelp id="settings:alerts" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {!projects.length ? (
         <p className="muted">Create a project first to configure alert webhooks.</p>
@@ -461,47 +462,53 @@ export function AlertSettings({
               )}
 
               <div className="form-actions">
-                <button
-                  className="button primary"
-                  disabled={!!busy || readOnly}
-                  title={readOnly ? readOnlyTip : undefined}
-                >
-                  {busy === 'save' ? (
-                    <Spinner text="Saving…" />
-                  ) : (
-                    <>
-                      <Save size={15} />
-                      Save alert settings
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!!busy || readOnly || !settings.has_webhook_url}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => void sendTest()}
-                >
-                  {busy === 'test' ? (
-                    <Spinner text="Sending…" />
-                  ) : (
-                    <>
-                      <Send size={15} />
-                      Send test
-                    </>
-                  )}
-                </button>
-                {settings.has_webhook_url && (
+                <ActionWithTip id="settings.alerts_save">
+                  <button
+                    className="button primary"
+                    disabled={!!busy || readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
+                  >
+                    {busy === 'save' ? (
+                      <Spinner text="Saving…" />
+                    ) : (
+                      <>
+                        <Save size={15} />
+                        Save alert settings
+                      </>
+                    )}
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="settings.alerts_test">
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={!!busy || readOnly}
+                    disabled={!!busy || readOnly || !settings.has_webhook_url}
                     title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => void clearWebhook()}
+                    onClick={() => void sendTest()}
                   >
-                    <Trash2 size={15} />
-                    Remove webhook
+                    {busy === 'test' ? (
+                      <Spinner text="Sending…" />
+                    ) : (
+                      <>
+                        <Send size={15} />
+                        Send test
+                      </>
+                    )}
                   </button>
+                </ActionWithTip>
+                {settings.has_webhook_url && (
+                  <ActionWithTip id="settings.alerts_save">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!!busy || readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void clearWebhook()}
+                    >
+                      <Trash2 size={15} />
+                      Remove webhook
+                    </button>
+                  </ActionWithTip>
                 )}
               </div>
             </>

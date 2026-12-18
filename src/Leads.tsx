@@ -33,6 +33,7 @@ import type {
 } from '../shared/types';
 import { api, json, label } from './api';
 import {
+  ActionWithTip,
   Alert,
   CameToUsRowMeta,
   ContactedAgainBadge,
@@ -41,8 +42,10 @@ import {
   ExternalLink,
   ListViewPicker,
   Menu,
+  MenuItem,
   Modal,
   PageHeader,
+  PageHelp,
   Spinner,
 } from './ui';
 import type { WorkingHours } from '../shared/sales';
@@ -637,6 +640,8 @@ export default function Leads({
         <PageHeader
           icon={<Building2 size={21} />}
           object={queue ? 'For reviewing only' : 'Companies'}
+          helpId={queue ? 'review' : 'leads'}
+          helpRole={user.role}
           title={
             queue ? (
               'Review queue.'
@@ -701,50 +706,58 @@ export default function Leads({
                 title={readOnly ? readOnlyTip : undefined}
               >
                 {!isSales && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setImporting(true);
-                    }}
-                  >
-                    <strong>Upload a database</strong>
-                    <small>A list with email and phone</small>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setInquiring(true);
-                  }}
-                >
-                  <strong>Add an inquiry</strong>
-                  <small>Phone call, email or by hand</small>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setCreate(true);
-                  }}
-                >
-                  <strong>Add one company</strong>
-                  <small>Enter a single company record</small>
-                </button>
-                {!queue && !isSales && (
-                  <>
-                    <div className="export-divider" />
+                  <MenuItem tip="companies.add_upload">
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        setDiscovering(true);
+                        setImporting(true);
                       }}
                     >
-                      <strong>Find online</strong>
-                      <small>Find buyers by service and location</small>
+                      <strong>Upload a database</strong>
+                      <small>A list with email and phone</small>
                     </button>
+                  </MenuItem>
+                )}
+                <MenuItem tip="companies.add_inquiry">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setInquiring(true);
+                    }}
+                  >
+                    <strong>Add an inquiry</strong>
+                    <small>Phone call, email or by hand</small>
+                  </button>
+                </MenuItem>
+                <MenuItem tip="companies.add_one">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCreate(true);
+                    }}
+                  >
+                    <strong>Add one company</strong>
+                    <small>Enter a single company record</small>
+                  </button>
+                </MenuItem>
+                {!queue && !isSales && (
+                  <>
+                    <div className="export-divider" />
+                    <MenuItem tip="companies.add_discover">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDiscovering(true);
+                        }}
+                      >
+                        <strong>Find online</strong>
+                        <small>Find buyers by service and location</small>
+                      </button>
+                    </MenuItem>
                   </>
                 )}
               </Menu>
@@ -761,69 +774,76 @@ export default function Leads({
                     </>
                   }
                 >
-                  <a
-                    role="menuitem"
-                    href={
-                      '/api' +
-                      base +
-                      '/leads/export?' +
-                      new URLSearchParams([
-                        ['status', status],
-                        ['search', query],
-                        ...facetParams(serverFacets),
-                      ])
-                    }
-                  >
-                    <strong>Current filter</strong>
-                    <small>
-                      {statusFilters(queue).find((o) => o.value === status)?.label}
-                      {query ? ' · matching “' + query + '”' : ''}
-                      {activeFacetCount(facets)
-                        ? ' · ' +
-                          activeFacetCount(facets) +
-                          ' filter' +
-                          (activeFacetCount(facets) === 1 ? '' : 's')
-                        : ''}{' '}
-                      · {total} {total === 1 ? 'company' : 'companies'}
-                    </small>
-                  </a>
+                  <MenuItem tip="companies.export_csv">
+                    <a
+                      role="menuitem"
+                      href={
+                        '/api' +
+                        base +
+                        '/leads/export?' +
+                        new URLSearchParams([
+                          ['status', status],
+                          ['search', query],
+                          ...facetParams(serverFacets),
+                        ])
+                      }
+                    >
+                      <strong>Current filter</strong>
+                      <small>
+                        {statusFilters(queue).find((o) => o.value === status)?.label}
+                        {query ? ' · matching “' + query + '”' : ''}
+                        {activeFacetCount(facets)
+                          ? ' · ' +
+                            activeFacetCount(facets) +
+                            ' filter' +
+                            (activeFacetCount(facets) === 1 ? '' : 's')
+                          : ''}{' '}
+                        · {total} {total === 1 ? 'company' : 'companies'}
+                      </small>
+                    </a>
+                  </MenuItem>
                   <div className="export-divider" />
-                  <a
-                    role="menuitem"
-                    href={
-                      '/api' +
-                      base +
-                      '/leads/export?' +
-                      new URLSearchParams([
-                        ['mode', 'contacts'],
-                        ['status', status],
-                        ['search', query],
-                        ...facetParams(serverFacets),
-                      ])
-                    }
-                  >
-                    <strong>Decision-makers (1 row per contact)</strong>
-                    <small>
-                      Current filter · Company + Name, Designation, Email, Phone, LinkedIn
-                    </small>
-                  </a>
-                  <a
-                    role="menuitem"
-                    href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
-                  >
-                    <strong>Qualified decision-makers (1 row per contact)</strong>
-                    <small>All qualified companies expanded by contact for outreach sheets</small>
-                  </a>
+                  <MenuItem tip="companies.export_csv">
+                    <a
+                      role="menuitem"
+                      href={
+                        '/api' +
+                        base +
+                        '/leads/export?' +
+                        new URLSearchParams([
+                          ['mode', 'contacts'],
+                          ['status', status],
+                          ['search', query],
+                          ...facetParams(serverFacets),
+                        ])
+                      }
+                    >
+                      <strong>Decision-makers (1 row per contact)</strong>
+                      <small>
+                        Current filter · Company + Name, Designation, Email, Phone, LinkedIn
+                      </small>
+                    </a>
+                  </MenuItem>
+                  <MenuItem tip="companies.export_csv">
+                    <a
+                      role="menuitem"
+                      href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
+                    >
+                      <strong>Qualified decision-makers (1 row per contact)</strong>
+                      <small>All qualified companies expanded by contact for outreach sheets</small>
+                    </a>
+                  </MenuItem>
                   <div className="export-divider" />
                   {exportLists.map((item) => (
-                    <a
-                      key={item.value}
-                      role="menuitem"
-                      href={'/api' + base + '/leads/export?status=' + item.value}
-                    >
-                      <strong>{item.label}</strong>
-                      <small>{item.hint}</small>
-                    </a>
+                    <MenuItem key={item.value} tip="companies.export_csv">
+                      <a
+                        role="menuitem"
+                        href={'/api' + base + '/leads/export?status=' + item.value}
+                      >
+                        <strong>{item.label}</strong>
+                        <small>{item.hint}</small>
+                      </a>
+                    </MenuItem>
                   ))}
                 </Menu>
               )}
@@ -972,54 +992,60 @@ export default function Leads({
                 {selected.length} selected
                 <small className="table-subtext"> · up to 20 per batch</small>
               </span>
-              <button
-                className="button danger"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => askToDelete(selected)}
-              >
-                <Trash2 size={15} />
-                Delete selected
-              </button>
+              <ActionWithTip id="companies.delete">
+                <button
+                  className="button danger"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => askToDelete(selected)}
+                >
+                  <Trash2 size={15} />
+                  Delete selected
+                </button>
+              </ActionWithTip>
               <button className="text-button" disabled={!!busy} onClick={() => setSelected([])}>
                 Clear selection
               </button>
-              <button
-                className="button primary"
-                disabled={readOnly || !!busy || (Boolean(ready) && batchRunning)}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : !busy && ready && batchRunning
-                      ? 'A batch is still running in this project: see Analysis running at the top'
-                      : undefined
-                }
-                onClick={ready ? bulkQualify : onTraining}
-              >
-                {busy ? (
-                  <Spinner text={busy} />
-                ) : (
-                  <>
-                    <Sparkles size={15} />
-                    {ready ? 'Run AI qualification' : 'Set up qualification'}
-                  </>
-                )}
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || !ready}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : ready
-                      ? 'Jev judges each selected company against every rule in about a second; it does not change the qualification'
-                      : 'Publish the project training first'
-                }
-                onClick={() => void bulkQuickDecide()}
-              >
-                <Zap size={15} />
-                Fast decision (Jev)
-              </button>
+              <ActionWithTip id="companies.bulk_qualify">
+                <button
+                  className="button primary"
+                  disabled={readOnly || !!busy || (Boolean(ready) && batchRunning)}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : !busy && ready && batchRunning
+                        ? 'A batch is still running in this project: see Analysis running at the top'
+                        : undefined
+                  }
+                  onClick={ready ? bulkQualify : onTraining}
+                >
+                  {busy ? (
+                    <Spinner text={busy} />
+                  ) : (
+                    <>
+                      <Sparkles size={15} />
+                      {ready ? 'Run AI qualification' : 'Set up qualification'}
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="companies.quick_screen">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || !ready}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : ready
+                        ? 'Jev judges each selected company against every rule in about a second; it does not change the qualification'
+                        : 'Publish the project training first'
+                  }
+                  onClick={() => void bulkQuickDecide()}
+                >
+                  <Zap size={15} />
+                  Fast decision (Jev)
+                </button>
+              </ActionWithTip>
               {busy.startsWith('Qualifying') && (
                 <button
                   className="button danger"
@@ -1032,146 +1058,162 @@ export default function Leads({
                 </button>
               )}
               {isAdmin ? (
-                <button
-                  className="button secondary"
-                  disabled={readOnly || !!busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => setAssigning(selected)}
-                >
-                  <UserPlus size={15} />
-                  Assign
-                </button>
+                <ActionWithTip id="companies.bulk_assign">
+                  <button
+                    className="button secondary"
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => setAssigning(selected)}
+                  >
+                    <UserPlus size={15} />
+                    Assign
+                  </button>
+                </ActionWithTip>
               ) : (
+                <ActionWithTip id="companies.take_ownership">
+                  <button
+                    className="button secondary"
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => void takeLeads(selected)}
+                  >
+                    <UserPlus size={15} />
+                    Take selected
+                  </button>
+                </ActionWithTip>
+              )}
+              <ActionWithTip id="companies.match_contacts">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || matchingApollo}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : 'Cross-match selected companies against your workspace Local Apollo Contact Database ($0 API cost)'
+                  }
+                  onClick={async () => {
+                    setMatchingApollo(true);
+                    setError('');
+                    try {
+                      const res = await api<{
+                        leads_checked: number;
+                        leads_enriched: number;
+                        contacts_added: number;
+                      }>(base + '/leads/match-apollo', {
+                        method: 'POST',
+                        body: json({ lead_ids: selected }),
+                      });
+                      reload();
+                      notify(
+                        res.contacts_added > 0
+                          ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} ${res.leads_enriched === 1 ? 'company' : 'companies'} from Local Apollo DB.`
+                          : `Checked ${res.leads_checked} ${res.leads_checked === 1 ? 'company' : 'companies'} against Local Apollo DB — no new contacts found.`,
+                      );
+                    } catch (err) {
+                      setError((err as Error).message);
+                    } finally {
+                      setMatchingApollo(false);
+                    }
+                  }}
+                >
+                  {matchingApollo ? 'Matching Apollo…' : 'Match Apollo DB'}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="companies.bulk_draft_email">
                 <button
                   className="button secondary"
                   disabled={readOnly || !!busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => void takeLeads(selected)}
-                >
-                  <UserPlus size={15} />
-                  Take selected
-                </button>
-              )}
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || matchingApollo}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : 'Cross-match selected companies against your workspace Local Apollo Contact Database ($0 API cost)'
-                }
-                onClick={async () => {
-                  setMatchingApollo(true);
-                  setError('');
-                  try {
-                    const res = await api<{
-                      leads_checked: number;
-                      leads_enriched: number;
-                      contacts_added: number;
-                    }>(base + '/leads/match-apollo', {
-                      method: 'POST',
-                      body: json({ lead_ids: selected }),
-                    });
-                    reload();
-                    notify(
-                      res.contacts_added > 0
-                        ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} ${res.leads_enriched === 1 ? 'company' : 'companies'} from Local Apollo DB.`
-                        : `Checked ${res.leads_checked} ${res.leads_checked === 1 ? 'company' : 'companies'} against Local Apollo DB — no new contacts found.`,
-                    );
-                  } catch (err) {
-                    setError((err as Error).message);
-                  } finally {
-                    setMatchingApollo(false);
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : 'Generate AI-personalized email drafts for the selected companies and review/send them in one queue'
                   }
-                }}
-              >
-                {matchingApollo ? 'Matching Apollo…' : 'Match Apollo DB'}
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : 'Generate AI-personalized email drafts for the selected companies and review/send them in one queue'
-                }
-                onClick={() => setBatchDrafting(true)}
-              >
-                <Sparkles size={15} />
-                Draft emails with AI
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || !ready}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setEnrolling(true)}
-              >
-                <Mail size={15} />
-                Add to funnel
-              </button>
+                  onClick={() => setBatchDrafting(true)}
+                >
+                  <Sparkles size={15} />
+                  Draft emails with AI
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="company.sequence_add">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || !ready}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setEnrolling(true)}
+                >
+                  <Mail size={15} />
+                  Add to funnel
+                </button>
+              </ActionWithTip>
               {/*
                 The way out of the review queue. A decision a person makes about the leads in
                 front of them: it moves the status and nothing else, so no score changes and
                 nothing is re-qualified. Disqualified is their own rejection, kept apart from
                 the analysis's Not a target.
               */}
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || moving !== ''}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : 'Qualify selected assigned companies that passed the check at or above the qualifying score.'
-                }
-                onClick={() => void qualifyMany()}
-              >
-                {moving === 'QUALIFY_MANY' ? (
-                  <Spinner text="Qualifying…" />
-                ) : (
-                  <>
-                    <CircleCheck size={15} />
-                    Qualify
-                  </>
-                )}
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || moving !== ''}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : 'Mark the selected companies Qualified. Their scores and analyses stay as they are.'
-                }
-                onClick={() => void move('QUALIFIED')}
-              >
-                {moving === 'QUALIFIED' ? (
-                  <Spinner text="Moving…" />
-                ) : (
-                  <>
-                    <CircleCheck size={15} />
-                    Move to Qualified
-                  </>
-                )}
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy || moving !== ''}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : "Mark selected companies as not a fit. Review AI disagreements individually."
-                }
-                onClick={() => void move('DISQUALIFIED')}
-              >
-                {moving === 'DISQUALIFIED' ? (
-                  <Spinner text="Moving…" />
-                ) : (
-                  <>
-                    <CircleSlash size={15} />
-                    Mark as not a fit
-                  </>
-                )}
-              </button>
+              <ActionWithTip id="companies.bulk_qualify_decision">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || moving !== ''}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : 'Qualify selected assigned companies that passed the check at or above the qualifying score.'
+                  }
+                  onClick={() => void qualifyMany()}
+                >
+                  {moving === 'QUALIFY_MANY' ? (
+                    <Spinner text="Qualifying…" />
+                  ) : (
+                    <>
+                      <CircleCheck size={15} />
+                      Qualify
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="companies.bulk_qualify_decision">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || moving !== ''}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : 'Mark the selected companies Qualified. Their scores and analyses stay as they are.'
+                  }
+                  onClick={() => void move('QUALIFIED')}
+                >
+                  {moving === 'QUALIFIED' ? (
+                    <Spinner text="Moving…" />
+                  ) : (
+                    <>
+                      <CircleCheck size={15} />
+                      Move to Qualified
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="companies.bulk_qualify_decision">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy || moving !== ''}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : "Mark selected companies as not a fit. Review AI disagreements individually."
+                  }
+                  onClick={() => void move('DISQUALIFIED')}
+                >
+                  {moving === 'DISQUALIFIED' ? (
+                    <Spinner text="Moving…" />
+                  ) : (
+                    <>
+                      <CircleSlash size={15} />
+                      Mark as not a fit
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           )}
           {loading ? (
@@ -1183,15 +1225,17 @@ export default function Leads({
               icon={<ScanLine size={30} />}
               title={filtered ? 'No companies match this view' : 'Your next discovery starts here'}
               action={
-                <button
-                  className="button secondary"
-                  disabled={readOnly}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => setCreate(true)}
-                >
-                  <Plus size={16} />
-                  Add a company
-                </button>
+                <ActionWithTip id="companies.add_one">
+                  <button
+                    className="button secondary"
+                    disabled={readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => setCreate(true)}
+                  >
+                    <Plus size={16} />
+                    Add a company
+                  </button>
+                </ActionWithTip>
               }
             >
               {filtered
@@ -1364,91 +1408,105 @@ export default function Leads({
 
                   <td className="company-quick-actions">
                     <Menu label={'Actions for ' + lead.name}>
-                      <button
-                        type="button"
-                        onClick={() => setDetail(lead.id)}
-                        aria-label={'Open company page for ' + lead.name}
-                        title="Open company page"
-                      >
-                        Open
-                      </button>
+                      <MenuItem tip="companies.row_open">
+                        <button
+                          type="button"
+                          onClick={() => setDetail(lead.id)}
+                          aria-label={'Open company page for ' + lead.name}
+                          title="Open company page"
+                        >
+                          Open
+                        </button>
+                      </MenuItem>
                       {!isSales && (
                         <>
                           {isAdmin && (
+                            <MenuItem tip="company.assign">
+                              <button
+                                type="button"
+                                disabled={readOnly || !!busy}
+                                title={
+                                  readOnly
+                                    ? readOnlyTip
+                                    : lead.assigned_to_name
+                                      ? 'Assigned to ' + lead.assigned_to_name + '. Change the person'
+                                      : 'Assign'
+                                }
+                                onClick={() => setAssigning([lead.id])}
+                              >
+                                <UserPlus size={15} />
+                                Assign
+                              </button>
+                            </MenuItem>
+                          )}
+                          <MenuItem tip="company.qualify">
                             <button
-                              type="button"
+                              className="button small primary"
                               disabled={readOnly || !!busy}
                               title={
                                 readOnly
                                   ? readOnlyTip
-                                  : lead.assigned_to_name
-                                    ? 'Assigned to ' + lead.assigned_to_name + '. Change the person'
-                                    : 'Assign'
+                                  : ready
+                                    ? 'Research this company with AI against training v' +
+                                      project.active_version
+                                    : 'Publish your training before qualifying companies'
                               }
-                              onClick={() => setAssigning([lead.id])}
+                              onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
                             >
-                              <UserPlus size={15} />
-                              Assign
+                              {busy === 'lead-' + lead.id ? (
+                                <Spinner text="" />
+                              ) : (
+                                <>
+                                  <Sparkles size={14} />
+                                  {!ready
+                                    ? 'Set up'
+                                    : lead.latest_run_id
+                                      ? 'Re-analyze'
+                                      : 'Analyze with AI'}
+                                </>
+                              )}
                             </button>
-                          )}
-                          <button
-                            className="button small primary"
-                            disabled={readOnly || !!busy}
-                            title={
-                              readOnly
-                                ? readOnlyTip
-                                : ready
-                                  ? 'Research this company with AI against training v' +
-                                    project.active_version
-                                  : 'Publish your training before qualifying companies'
-                            }
-                            onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
-                          >
-                            {busy === 'lead-' + lead.id ? (
-                              <Spinner text="" />
-                            ) : (
-                              <>
-                                <Sparkles size={14} />
-                                {!ready
-                                  ? 'Set up'
-                                  : lead.latest_run_id
-                                    ? 'Re-analyze'
-                                    : 'Analyze with AI'}
-                              </>
-                            )}
-                          </button>
-                          <button
-                            className="button small secondary"
-                            onClick={() => setDetail(lead.id, 'outreach', 'email')}
-                            aria-label={'Create email for ' + lead.name}
-                          >
-                            <Mail size={14} />
-                            Email
-                          </button>
-                          {lead.stage === 'REPLIED' && canGiveToSales(lead, user) && (
+                          </MenuItem>
+                          <MenuItem tip="company.email">
                             <button
-                              type="button"
-                              className="button small primary"
-                              disabled={readOnly || !!busy}
-                              title={readOnly ? readOnlyTip : undefined}
-                              onClick={() => setGivingLead(lead)}
-                            >
-                              <ArrowRight size={14} />
-                              Give to Sales
-                            </button>
-                          )}
-                          {!lead.archived_at && <BriefButton id={lead.id} stage={lead.stage ?? 'NEW'} />}
-                          {!isAdmin && lead.assigned_to === null && (
-                            <button
-                              type="button"
                               className="button small secondary"
-                              disabled={readOnly || !!busy}
-                              title={readOnly ? readOnlyTip : undefined}
-                              onClick={() => void takeLeads([lead.id], lead.name)}
-                              aria-label={'Take ' + lead.name}
+                              onClick={() => setDetail(lead.id, 'outreach', 'email')}
+                              aria-label={'Create email for ' + lead.name}
                             >
-                              Take it
+                              <Mail size={14} />
+                              Email
                             </button>
+                          </MenuItem>
+                          {lead.stage === 'REPLIED' && canGiveToSales(lead, user) && (
+                            <MenuItem tip="company.give_to_sales">
+                              <button
+                                type="button"
+                                className="button small primary"
+                                disabled={readOnly || !!busy}
+                                title={readOnly ? readOnlyTip : undefined}
+                                onClick={() => setGivingLead(lead)}
+                              >
+                                <ArrowRight size={14} />
+                                Give to Sales
+                              </button>
+                            </MenuItem>
+                          )}
+                          {!lead.archived_at && (
+                            <BriefButton id={lead.id} stage={lead.stage ?? 'NEW'} inMenu />
+                          )}
+                          {!isAdmin && lead.assigned_to === null && (
+                            <MenuItem tip="companies.take_ownership">
+                              <button
+                                type="button"
+                                className="button small secondary"
+                                disabled={readOnly || !!busy}
+                                title={readOnly ? readOnlyTip : undefined}
+                                onClick={() => void takeLeads([lead.id], lead.name)}
+                                aria-label={'Take ' + lead.name}
+                              >
+                                Take it
+                              </button>
+                            </MenuItem>
                           )}
 
                           <LeadArchiveButton
@@ -1460,17 +1518,19 @@ export default function Leads({
                               reload();
                             }}
                           />
-                          <button
-                            type="button"
-                            className="danger"
-                            aria-label={'Delete ' + lead.name}
-                            disabled={readOnly || !!busy}
-                            onClick={() => askToDelete([lead.id], lead.name)}
-                            title={readOnly ? readOnlyTip : 'Delete company'}
-                          >
-                            <Trash2 size={15} />
-                            Delete
-                          </button>
+                          <MenuItem tip="companies.delete">
+                            <button
+                              type="button"
+                              className="danger"
+                              aria-label={'Delete ' + lead.name}
+                              disabled={readOnly || !!busy}
+                              onClick={() => askToDelete([lead.id], lead.name)}
+                              title={readOnly ? readOnlyTip : 'Delete company'}
+                            >
+                              <Trash2 size={15} />
+                              Delete
+                            </button>
+                          </MenuItem>
                         </>
                       )}
                     </Menu>
@@ -1638,11 +1698,13 @@ export default function Leads({
               <button className="button secondary" disabled={!!busy} onClick={() => setConfirmDelete(null)}>
                 Cancel
               </button>
-              <button className="button danger" disabled={!!busy} onClick={() => void deleteLeads(confirmDelete.ids)}>
-                {busy ? <Spinner text="Deleting" /> : (
-                  <><Trash2 size={15} />{confirmDelete.ids.length === 1 ? 'Delete company' : 'Delete companies'}</>
-                )}
-              </button>
+              <ActionWithTip id="companies.delete">
+                <button className="button danger" disabled={!!busy} onClick={() => void deleteLeads(confirmDelete.ids)}>
+                  {busy ? <Spinner text="Deleting" /> : (
+                    <><Trash2 size={15} />{confirmDelete.ids.length === 1 ? 'Delete company' : 'Delete companies'}</>
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -1802,9 +1864,11 @@ function LeadForm({
           <button className="button secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? <Spinner /> : lead ? 'Save changes' : 'Add company'}
-          </button>
+          <ActionWithTip id="companies.save_company">
+            <button className="button primary" disabled={busy}>
+              {busy ? <Spinner /> : lead ? 'Save changes' : 'Add company'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>
@@ -2195,17 +2259,20 @@ function LeadDetail({
           />
         )}
         {lead && !isSales && (
-          <button
-            type="button"
-            className="button small danger"
-            disabled={readOnly || busy || researching || nextBusy}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={() => onDelete(lead)}
-          >
-            <Trash2 size={15} /> Delete company
-          </button>
+          <MenuItem tip="company.delete">
+            <button
+              type="button"
+              className="button small danger"
+              disabled={readOnly || busy || researching || nextBusy}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => onDelete(lead)}
+            >
+              <Trash2 size={15} /> Delete company
+            </button>
+          </MenuItem>
         )}
       </LeadHeader>
+      <PageHelp id="company" role={user.role} />
       {lead && !lead.archived_at && <CompanyAudit key={'audit:' + base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
@@ -2290,6 +2357,7 @@ function LeadDetail({
                 id={'company-tabpanel-' + activeTab}
                 aria-labelledby={'company-tab-' + activeTab}
               >
+                <PageHelp id={`company:${activeTab}`} role={user.role} compact />
                 {activeTab === 'profile' && (
                   <>
                     <DealCard

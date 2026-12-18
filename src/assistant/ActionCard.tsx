@@ -4,6 +4,7 @@ import { FindCompaniesCard } from './FindCompaniesCard';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
+import { ActionWithTip } from '../ui';
 
 interface Person {
   account_id: number;
@@ -194,22 +195,26 @@ export function ActionView({
       )}
       {waiting && (
         <div className="assistant-row">
-          <button
-            type="button"
-            className="button primary small"
-            disabled={saving || blocked}
-            onClick={() => save('confirm')}
-          >
-            Confirm
-          </button>
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={saving}
-            onClick={() => save('cancel')}
-          >
-            Cancel
-          </button>
+          <ActionWithTip id="assistant.confirm">
+            <button
+              type="button"
+              className="button primary small"
+              disabled={saving || blocked}
+              onClick={() => save('confirm')}
+            >
+              Confirm
+            </button>
+          </ActionWithTip>
+          <ActionWithTip id="assistant.cancel_card">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={saving}
+              onClick={() => save('cancel')}
+            >
+              Cancel
+            </button>
+          </ActionWithTip>
         </div>
       )}
       {(error || !waiting) && (

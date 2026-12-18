@@ -7,7 +7,7 @@ import {
   type ContactRhythmChannel,
 } from '../shared/contact-rhythm';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import './ContactRhythmSettings.css';
 
 export function ContactRhythmSettings({ notify }: { notify: (message: string) => void }) {
@@ -164,9 +164,11 @@ export function ContactRhythmSettings({ notify }: { notify: (message: string) =>
                 Add step
               </button>
             )}
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? <Spinner text="Saving…" /> : 'Save contact rhythm'}
-            </button>
+            <ActionWithTip id="settings.rhythm_save">
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? <Spinner text="Saving…" /> : 'Save contact rhythm'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

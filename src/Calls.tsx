@@ -15,7 +15,17 @@ import type { SequenceTask } from '../shared/contact-rhythm';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
 import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } from './GateLock';
-import { Alert, Badge, DataTable, Empty, Modal, PageHeader, Spinner } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  DataTable,
+  Empty,
+  Modal,
+  PageHeader,
+  Spinner,
+  TipButton,
+} from './ui';
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
 import { useViewAs } from './ViewAs';
 import { BriefButton } from './assistant/CompanyBrief';
@@ -31,6 +41,14 @@ const focusLabels: Record<Focus, string> = {
   PENDING: 'No answer yet',
   FOLLOW_UP_REQUIRED: 'Follow-up required',
   COMPLETED: 'Completed',
+};
+const focusHints: Record<Focus, string> = {
+  ALL: 'Every company currently assigned in this call queue.',
+  NO_CALL_YET: 'Assigned companies that have not been called yet.',
+  DUE: 'Callbacks due today or past their follow-up date.',
+  PENDING: 'Companies called before with no answer yet.',
+  FOLLOW_UP_REQUIRED: 'Companies waiting for a follow-up call.',
+  COMPLETED: 'Companies whose calling outcome is finished.',
 };
 /** The order the tiles and the Status filter both offer; the tiles and the filter are one choice. */
 const focusOrder = [
@@ -228,6 +246,8 @@ export default function Calls({
             Calls <Badge>{visible.length}</Badge>
           </>
         }
+        helpId="calls"
+        helpRole={user.role}
         meta="Call status updates go into the company’s call history and leave qualification unchanged."
         actions={
           <label className="calls-person">
@@ -248,9 +268,10 @@ export default function Calls({
       />
       <div className="calls-summary" role="group" aria-label="Show calls">
         {focusOrder.map((value) => (
-          <button
+          <TipButton
             key={value}
             type="button"
+            tip={focusHints[value]}
             className={
               'calls-summary-item' +
               (focus === value ? ' is-active' : '') +
@@ -261,7 +282,7 @@ export default function Calls({
           >
             <strong>{rows.filter((row) => matches(row, value)).length}</strong>
             <span>{focusLabels[value]}</span>
-          </button>
+          </TipButton>
         ))}
       </div>
       {dueTasks.length > 0 && (
@@ -342,41 +363,45 @@ export default function Calls({
                         )}
                       />
                     ) : (
+                      <ActionWithTip id="calls.log_status">
+                        <button
+                          type="button"
+                          className="button primary small"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() =>
+                            setUpdating({
+                              lead_id: task.lead_id,
+                              name: task.company,
+                              contact_name: task.contact_name,
+                              contact_phone: task.contact_phone,
+                              call_status: queueRow?.call_status ?? null,
+                            })
+                          }
+                        >
+                          <Phone size={13} />
+                          Log the call
+                        </button>
+                      </ActionWithTip>
+                    )}
+                    <ActionWithTip id="calls.skip_task">
                       <button
                         type="button"
-                        className="button primary small"
-                        disabled={readOnly}
+                        className="button secondary small"
+                        disabled={readOnly || skippingId === task.id}
                         title={readOnly ? readOnlyTip : undefined}
-                        onClick={() =>
-                          setUpdating({
-                            lead_id: task.lead_id,
-                            name: task.company,
-                            contact_name: task.contact_name,
-                            contact_phone: task.contact_phone,
-                            call_status: queueRow?.call_status ?? null,
-                          })
-                        }
+                        onClick={() => void skipTask(task)}
                       >
-                        <Phone size={13} />
-                        Log the call
+                        {skippingId === task.id ? (
+                          <Spinner text="Skipping…" />
+                        ) : (
+                          <>
+                            <SkipForward size={13} />
+                            Skip
+                          </>
+                        )}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      disabled={readOnly || skippingId === task.id}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => void skipTask(task)}
-                    >
-                      {skippingId === task.id ? (
-                        <Spinner text="Skipping…" />
-                      ) : (
-                        <>
-                          <SkipForward size={13} />
-                          Skip
-                        </>
-                      )}
-                    </button>
+                    </ActionWithTip>
                   </div>
                 </li>
               );
@@ -441,22 +466,24 @@ export default function Calls({
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="button secondary warm-lead-assign"
-                    disabled={readOnly || assigningId === lead.lead_id}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => void assignWarmLead(lead)}
-                  >
-                    {assigningId === lead.lead_id ? (
-                      <Spinner text="Assigning…" />
-                    ) : (
-                      <>
-                        <UserPlus size={14} />
-                        Assign to me
-                      </>
-                    )}
-                  </button>
+                  <ActionWithTip id="companies.take_ownership">
+                    <button
+                      type="button"
+                      className="button secondary warm-lead-assign"
+                      disabled={readOnly || assigningId === lead.lead_id}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void assignWarmLead(lead)}
+                    >
+                      {assigningId === lead.lead_id ? (
+                        <Spinner text="Assigning…" />
+                      ) : (
+                        <>
+                          <UserPlus size={14} />
+                          Assign to me
+                        </>
+                      )}
+                    </button>
+                  </ActionWithTip>
                 </li>
               );
             })}
@@ -625,16 +652,18 @@ export default function Calls({
                         )}
                       />
                     ) : (
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={readOnly}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => setUpdating(row)}
-                        aria-label={'Update call status for ' + row.name}
-                      >
-                        Update status
-                      </button>
+                      <ActionWithTip id="calls.log_status">
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => setUpdating(row)}
+                          aria-label={'Update call status for ' + row.name}
+                        >
+                          Update status
+                        </button>
+                      </ActionWithTip>
                     )}
                   </span>
                 </td>

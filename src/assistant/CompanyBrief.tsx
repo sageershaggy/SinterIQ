@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { Copy } from 'lucide-react';
+import { ActionWithTip, MenuItem } from '../ui';
 
 export interface BriefRequest {
   company_id: number | null;
@@ -14,10 +15,12 @@ export function BriefButton({
   id,
   stage,
   booked = false,
+  inMenu = false,
 }: {
   id: number;
   stage?: string;
   booked?: boolean;
+  inMenu?: boolean;
 }) {
   const launcher = useContext(BriefLauncher);
   if (!launcher) return null;
@@ -25,7 +28,8 @@ export function BriefButton({
   if (!call && (!launcher.canAskWhy || !['NEW', 'ASSIGNED', 'QUALIFIED'].includes(stage ?? '')))
     return null;
   const text = call ? 'Prepare for this call' : 'Why contact this company now?';
-  return (
+  const tipId = call ? 'company.brief_call' : 'company.brief_why';
+  const btn = (
     <button
       type="button"
       className="button small"
@@ -40,6 +44,7 @@ export function BriefButton({
       {text}
     </button>
   );
+  return inMenu ? <MenuItem tip={tipId}>{btn}</MenuItem> : <ActionWithTip id={tipId}>{btn}</ActionWithTip>;
 }
 
 export function CompanyBrief({ content }: { content: string }) {
@@ -69,9 +74,11 @@ export function CompanyBrief({ content }: { content: string }) {
   return (
     <article className="assistant-company-brief">
       <div className="assistant-row">
-        <button type="button" className="text-button" onClick={copy}>
-          <Copy size={14} /> Copy brief
-        </button>
+        <ActionWithTip id="assistant.copy_brief">
+          <button type="button" className="text-button" onClick={copy}>
+            <Copy size={14} /> Copy brief
+          </button>
+        </ActionWithTip>
         <span role="status">{status}</span>
       </div>
       {sections.map(({ title, lines }) => (

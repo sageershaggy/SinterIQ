@@ -3,7 +3,7 @@ import { Check, Code2, Copy, Edit3, Globe, Plus, RefreshCw, Trash2 } from 'lucid
 import { campaignStatusLabels, type Campaign, type CampaignStatus } from '../shared/campaigns';
 import type { WebsiteForm, WebsiteFormSnippet } from '../shared/website-forms';
 import { api, date, json } from './api';
-import { Alert, DataTable, Menu, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
 import './WebsiteForms.css';
 import './WorkspaceLists.css';
 
@@ -180,23 +180,27 @@ export function WebsiteForms({
         icon={<Globe size={20} />}
         object="Inbound leads"
         title="Website forms"
+        helpId="website-forms"
+        helpRole="admin"
         meta="Signed forms send inquiries to “They came to us” with the ad source and UTM fields."
         actions={
           !readOnly && (
-            <button
-              type="button"
-              className="wf-btn wf-btn-primary"
-              disabled={campaigns.length === 0}
-              onClick={() =>
-                setDraft({
-                  ...emptyDraft,
-                  campaign_id: campaigns[0] ? String(campaigns[0].id) : '',
-                })
-              }
-            >
-              <Plus size={15} />
-              New website form
-            </button>
+            <ActionWithTip id="website_forms.new">
+              <button
+                type="button"
+                className="wf-btn wf-btn-primary"
+                disabled={campaigns.length === 0}
+                onClick={() =>
+                  setDraft({
+                    ...emptyDraft,
+                    campaign_id: campaigns[0] ? String(campaigns[0].id) : '',
+                  })
+                }
+              >
+                <Plus size={15} />
+                New website form
+              </button>
+            </ActionWithTip>
           )
         }
       />
@@ -288,9 +292,11 @@ export function WebsiteForms({
               </div>
 
               <div className="wf-actions">
-                <button type="submit" className="wf-btn wf-btn-primary" disabled={saving}>
-                  {saving ? 'Saving…' : 'Save website form'}
-                </button>
+                <ActionWithTip id="website_forms.save">
+                  <button type="submit" className="wf-btn wf-btn-primary" disabled={saving}>
+                    {saving ? 'Saving…' : 'Save website form'}
+                  </button>
+                </ActionWithTip>
                 <button type="button" className="wf-btn" onClick={() => setDraft(null)}>
                   Cancel
                 </button>
@@ -345,49 +351,57 @@ export function WebsiteForms({
                     <td data-label="Created">{date(form.created_at)}</td>
                     <td data-label="Actions">
                       <div className="wf-actions">
-                        <button
-                          type="button"
-                          className="wf-btn"
-                          onClick={() => void openSnippet(form.id)}
-                        >
-                          <Code2 size={14} />
-                          HTML snippet
-                        </button>
+                        <ActionWithTip id="website_forms.snippet">
+                          <button
+                            type="button"
+                            className="wf-btn"
+                            onClick={() => void openSnippet(form.id)}
+                          >
+                            <Code2 size={14} />
+                            HTML snippet
+                          </button>
+                        </ActionWithTip>
                         {!readOnly && (
                           <Menu label={'More actions for ' + form.name}>
-                            <button
-                              type="button"
+                            <MenuItem tip="website_forms.save">
+                              <button
+                                type="button"
 
-                              aria-label={`Edit ${form.name}`}
-                              onClick={() =>
-                                setDraft({
-                                  id: form.id,
-                                  campaign_id: String(form.campaign_id),
-                                  name: form.name,
-                                  daily_cap: form.daily_cap,
-                                  allowed_origins_text: form.allowed_origins.join('\n'),
-                                  active: form.active,
-                                })
-                              }
-                            >
-                              <Edit3 size={14} /> Edit
-                            </button>
-                            <button
-                              type="button"
+                                aria-label={`Edit ${form.name}`}
+                                onClick={() =>
+                                  setDraft({
+                                    id: form.id,
+                                    campaign_id: String(form.campaign_id),
+                                    name: form.name,
+                                    daily_cap: form.daily_cap,
+                                    allowed_origins_text: form.allowed_origins.join('\n'),
+                                    active: form.active,
+                                  })
+                                }
+                              >
+                                <Edit3 size={14} /> Edit
+                              </button>
+                            </MenuItem>
+                            <MenuItem tip="website_forms.rotate">
+                              <button
+                                type="button"
 
-                              aria-label={`Rotate link for ${form.name}`}
-                              onClick={() => void rotateLink(form)}
-                            >
-                              <RefreshCw size={14} /> Rotate link
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              aria-label={`Delete ${form.name}`}
-                              onClick={() => void deleteForm(form)}
-                            >
-                              <Trash2 size={14} /> Delete
-                            </button>
+                                aria-label={`Rotate link for ${form.name}`}
+                                onClick={() => void rotateLink(form)}
+                              >
+                                <RefreshCw size={14} /> Rotate link
+                              </button>
+                            </MenuItem>
+                            <MenuItem tip="website_forms.delete">
+                              <button
+                                type="button"
+                                className="danger"
+                                aria-label={`Delete ${form.name}`}
+                                onClick={() => void deleteForm(form)}
+                              >
+                                <Trash2 size={14} /> Delete
+                              </button>
+                            </MenuItem>
                           </Menu>
                         )}
                       </div>
@@ -417,26 +431,30 @@ export function WebsiteForms({
 
               <div className="wf-url-row">
                 <input type="text" readOnly value={snippet.url} aria-label="Signed endpoint URL" />
-                <button
-                  type="button"
-                  className="wf-btn"
-                  onClick={() => void copyText('url', snippet.url)}
-                >
-                  <Copy size={14} />
-                  {copied === 'url' ? 'Copied URL' : 'Copy URL'}
-                </button>
+                <ActionWithTip id="website_forms.copy">
+                  <button
+                    type="button"
+                    className="wf-btn"
+                    onClick={() => void copyText('url', snippet.url)}
+                  >
+                    <Copy size={14} />
+                    {copied === 'url' ? 'Copied URL' : 'Copy URL'}
+                  </button>
+                </ActionWithTip>
               </div>
 
               <pre className="wf-code">{snippet.html_snippet}</pre>
               <div className="wf-actions">
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-primary"
-                  onClick={() => void copyText('html', snippet.html_snippet)}
-                >
-                  <Copy size={14} />
-                  {copied === 'html' ? 'Copied HTML' : 'Copy HTML snippet'}
-                </button>
+                <ActionWithTip id="website_forms.copy">
+                  <button
+                    type="button"
+                    className="wf-btn wf-btn-primary"
+                    onClick={() => void copyText('html', snippet.html_snippet)}
+                  >
+                    <Copy size={14} />
+                    {copied === 'html' ? 'Copied HTML' : 'Copy HTML snippet'}
+                  </button>
+                </ActionWithTip>
               </div>
             </div>
           )}

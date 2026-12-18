@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { WHATSAPP_SWITCH_OFF_NOTICE, type WhatsAppSettingsState } from '../shared/whatsapp';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { Alert, Badge, InfoTip, Spinner } from './ui';
 import './CompanyWhatsApp.css';
 
 export function WhatsAppSettings({ notify }: { notify: (message: string) => void }) {
@@ -59,6 +59,7 @@ export function WhatsAppSettings({ notify }: { notify: (message: string) => void
           <MessageCircle size={19} />
           WhatsApp click-to-chat
         </h2>
+        <InfoTip id="settings.whatsapp_save" />
       </div>
       {error && <Alert>{error}</Alert>}
       {loading ? (

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { api, json } from './api';
-import { Alert, Badge, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, FormField, Spinner } from './ui';
 import { useIntegration } from './CalendarSettings';
 
 const account = '/account/slack',
@@ -92,20 +92,24 @@ export function SlackSettings({
               <input required type="password" name="signing_secret" autoComplete="new-password" />
             </FormField>
             <div className="integration-actions">
-              <button className="button primary" disabled={busy}>
-                {data?.saved ? 'Replace app' : 'Save app'}
-              </button>
-              {data?.saved && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="button secondary"
-                  onClick={() =>
-                    void run(() => api(setup, { method: 'DELETE' }), 'Slack app removed.')
-                  }
-                >
-                  Remove app
+              <ActionWithTip id="settings.slack_save">
+                <button className="button primary" disabled={busy}>
+                  {data?.saved ? 'Replace app' : 'Save app'}
                 </button>
+              </ActionWithTip>
+              {data?.saved && (
+                <ActionWithTip id="settings.slack_save">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="button secondary"
+                    onClick={() =>
+                      void run(() => api(setup, { method: 'DELETE' }), 'Slack app removed.')
+                    }
+                  >
+                    Remove app
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           </form>

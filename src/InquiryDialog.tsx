@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Assignee, Lead, User } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './AssignDialog.css';
 
 type InquiryWay = 'phone' | 'email' | 'hand';
@@ -257,9 +257,11 @@ export function InquiryDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="button primary" disabled={busy}>
-            {busy ? <Spinner text="Saving…" /> : 'Add inquiry'}
-          </button>
+          <ActionWithTip id="companies.inquiry_save">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? <Spinner text="Saving…" /> : 'Add inquiry'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

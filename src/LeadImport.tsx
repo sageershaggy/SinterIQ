@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lucide-react';
 import { api, json, label } from './api';
-import { Alert, DataTable, Modal, NewBadge, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
 import { stageLabels } from '../shared/stages';
 import type { ImtLists } from '../shared/campaigns';
@@ -860,14 +860,16 @@ export function ImportModal({
                     provider failed on is not a verdict, and asking again is what gets it one.
                   */}
                   {groups.unscreened.length > 0 && (
-                    <button
-                      className="text-button"
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void screen(groups.unscreened)}
-                    >
-                      Screen the rest
-                    </button>
+                    <ActionWithTip id="companies.import_screen">
+                      <button
+                        className="text-button"
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => void screen(groups.unscreened)}
+                      >
+                        Screen the rest
+                      </button>
+                    </ActionWithTip>
                   )}
                 </p>
                 <ImportGroup
@@ -1070,14 +1072,16 @@ export function ImportModal({
                     longer and costs more than the quick screen.
                   </small>
                 </span>
-                <button
-                  className="button primary"
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => void qualify(result.created_ids)}
-                >
-                  {busy ? <Spinner text={busy} /> : 'Qualify imported leads'}
-                </button>
+                <ActionWithTip id="companies.qualify_all">
+                  <button
+                    className="button primary"
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void qualify(result.created_ids)}
+                  >
+                    {busy ? <Spinner text={busy} /> : 'Qualify imported leads'}
+                  </button>
+                </ActionWithTip>
               </div>
             )}
           </>
@@ -1090,41 +1094,45 @@ export function ImportModal({
             {result ? 'Done' : 'Cancel'}
           </button>
           {preview && !result && screenState === 'off' && screenOn && (
-            <button
-              className="button primary"
-              type="button"
-              disabled={Boolean(busy) || !toScreen}
-              onClick={() => void screen(groups!.ready)}
-            >
-              Quick-screen {plural(toScreen, 'row')}
-            </button>
+            <ActionWithTip id="companies.import_screen">
+              <button
+                className="button primary"
+                type="button"
+                disabled={Boolean(busy) || !toScreen}
+                onClick={() => void screen(groups!.ready)}
+              >
+                Quick-screen {plural(toScreen, 'row')}
+              </button>
+            </ActionWithTip>
           )}
           {preview &&
             !result &&
             screenState !== 'running' &&
             !(screenState === 'off' && screenOn) && (
-              <button
-                className="button primary"
-                type="button"
-                disabled={
-                  Boolean(busy) ||
-                  !listName.trim() ||
-                  (!chosen.length &&
-                    !(onDuplicate === 'update' && groups!.duplicate.length) &&
-                    !(isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0))
-                }
-                onClick={() => void importChosen()}
-              >
-                {chosen.length
-                  ? 'Add ' + plural(chosen.length, 'company', 'companies')
-                  : onDuplicate === 'update' && groups!.duplicate.length
-                    ? 'Update ' +
-                      plural(groups!.duplicate.length, 'existing company', 'existing companies')
-                    : isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0
-                      ? 'Reassign ' +
-                        plural(ownedByOthers, 'existing company', 'existing companies')
-                      : 'Add ' + plural(chosen.length, 'company', 'companies')}
-              </button>
+              <ActionWithTip id="companies.import_confirm">
+                <button
+                  className="button primary"
+                  type="button"
+                  disabled={
+                    Boolean(busy) ||
+                    !listName.trim() ||
+                    (!chosen.length &&
+                      !(onDuplicate === 'update' && groups!.duplicate.length) &&
+                      !(isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0))
+                  }
+                  onClick={() => void importChosen()}
+                >
+                  {chosen.length
+                    ? 'Add ' + plural(chosen.length, 'company', 'companies')
+                    : onDuplicate === 'update' && groups!.duplicate.length
+                      ? 'Update ' +
+                        plural(groups!.duplicate.length, 'existing company', 'existing companies')
+                      : isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0
+                        ? 'Reassign ' +
+                          plural(ownedByOthers, 'existing company', 'existing companies')
+                        : 'Add ' + plural(chosen.length, 'company', 'companies')}
+                </button>
+              </ActionWithTip>
             )}
         </div>
       </div>

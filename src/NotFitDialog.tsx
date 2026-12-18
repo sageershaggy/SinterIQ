@@ -3,7 +3,7 @@ import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import { defaultStage, type Stage } from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './CheckCompany.css';
 
 /**
@@ -99,9 +99,11 @@ export function NotFitDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="button primary" disabled={busy}>
-            {busy ? <Spinner text="Saving…" /> : 'Save'}
-          </button>
+          <ActionWithTip id="company.decision_not_fit">
+            <button type="submit" className="button primary" disabled={busy}>
+              {busy ? <Spinner text="Saving…" /> : 'Save'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

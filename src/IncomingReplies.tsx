@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
-import { Alert, Badge, EmptyState, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, EmptyState, FormField, Spinner } from './ui';
 import './EmailTab.css';
 import './WorkspaceLists.css';
 
@@ -263,9 +263,11 @@ export function IncomingReplies({
     <section className="incoming-replies">
       <div className="section-title">
         <h3>Incoming replies {!loading && <Badge>{messages.length}</Badge>}</h3>
-        <button className="button secondary small" onClick={() => setRefresh((n) => n + 1)}>
-          <RefreshCw size={14} /> Refresh replies
-        </button>
+        <ActionWithTip id="inbox.refresh">
+          <button className="button secondary small" onClick={() => setRefresh((n) => n + 1)}>
+            <RefreshCw size={14} /> Refresh replies
+          </button>
+        </ActionWithTip>
       </div>
       {error && <Alert>{error}</Alert>}
       {loading ? (
@@ -303,14 +305,16 @@ export function IncomingReplies({
             {!readOnly && (
               <div className="reply-form-triggers">
                 {onGiveToSales && (
-                  <button
-                    type="button"
-                    className="button primary small"
-                    onClick={() => onGiveToSales(message)}
-                  >
-                    <ArrowRight size={13} />
-                    Give to Sales
-                  </button>
+                  <ActionWithTip id="inbox.give_to_sales">
+                    <button
+                      type="button"
+                      className="button primary small"
+                      onClick={() => onGiveToSales(message)}
+                    >
+                      <ArrowRight size={13} />
+                      Give to Sales
+                    </button>
+                  </ActionWithTip>
                 )}
                 <button
                   type="button"

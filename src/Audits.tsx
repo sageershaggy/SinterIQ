@@ -1,4 +1,4 @@
-import { Badge, FormField } from './ui';
+import { ActionWithTip, Badge, FormField } from './ui';
 import { CalendarCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useViewAs } from './ViewAs';
@@ -139,13 +139,15 @@ export function CompanyAudit({
               <FormField label="How was the audit delivered? (optional)">
                 <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
               </FormField>
-              <button
-                className="button primary"
-                disabled={busy || readOnly}
-                title={readOnly ? readOnlyTip : undefined}
-              >
-                Confirm audit delivered
-              </button>
+              <ActionWithTip id="company.audit_record">
+                <button
+                  className="button primary"
+                  disabled={busy || readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
+                  Confirm audit delivered
+                </button>
+              </ActionWithTip>
               <button
                 className="button secondary"
                 type="button"
@@ -156,14 +158,16 @@ export function CompanyAudit({
               </button>
             </form>
           ) : (
-            <button
-              className="text-button"
-              disabled={readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => setForm(true)}
-            >
-              Record audit sent
-            </button>
+            <ActionWithTip id="company.audit_record">
+              <button
+                className="text-button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setForm(true)}
+              >
+                Record audit sent
+              </button>
+            </ActionWithTip>
           )}
         </section>
       )}
@@ -233,13 +237,15 @@ export function AuditSettings() {
             Use the Audit sent stage
           </label>
           <div>
-            <button
-              className="button primary"
-              disabled={busy || readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-            >
-              Save audit settings
-            </button>
+            <ActionWithTip id="settings.audit_cap_save">
+              <button
+                className="button primary"
+                disabled={busy || readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+              >
+                Save audit settings
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

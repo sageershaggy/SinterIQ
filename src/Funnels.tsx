@@ -90,11 +90,12 @@ import {
   countWords,
   firstEmailProblems,
 } from '../shared/first-email-guards';
+import { pageHelp } from '../shared/page-help';
 import { api, json, label, date } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
-import { Alert, Badge, Empty, Modal, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, Empty, Modal, PageHelp, Spinner, Tabs } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
 import { TemplateLibrary } from './TemplateLibrary';
 import { OutboxPanel } from './OutboxPanel';
@@ -338,17 +339,20 @@ export default function Funnels({
           </p>
         </div>
         {tab === 'sequences' && user.role === 'admin' && (
-          <button
-            className="button primary"
-            disabled={readOnly}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={() => setEditing('new')}
-          >
-            <Plus size={16} />
-            New sequence
-          </button>
+          <ActionWithTip id="sequences.new">
+            <button
+              className="button primary"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => setEditing('new')}
+            >
+              <Plus size={16} />
+              New sequence
+            </button>
+          </ActionWithTip>
         )}
       </div>
+      <PageHelp id="funnels" role={user.role} />
       <Tabs
         label="Email tools"
         value={tab}
@@ -357,8 +361,10 @@ export default function Funnels({
           {
             id: 'sequences',
             label: 'Sequences',
+            hint: pageHelp['funnels:sequences'].short,
             content: (
               <>
+                <PageHelp id="funnels:sequences" role={user.role} compact />
       {!ready && (
         <div className="funnel-setup">
           <Mail size={20} />
@@ -370,9 +376,11 @@ export default function Funnels({
             </p>
           </div>
           {user.role === 'admin' && (
-            <button className="button secondary" onClick={onSettings}>
-              Mailbox settings
-            </button>
+            <ActionWithTip id="sequences.mailbox_settings">
+              <button className="button secondary" onClick={onSettings}>
+                Mailbox settings
+              </button>
+            </ActionWithTip>
           )}
         </div>
       )}
@@ -429,14 +437,16 @@ export default function Funnels({
               title="Build your first email sequence"
               action={
                 user.role === 'admin' && (
-                  <button
-                    className="button primary"
-                    disabled={readOnly}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => setEditing('new')}
-                  >
-                    Create sequence
-                  </button>
+                  <ActionWithTip id="sequences.new">
+                    <button
+                      className="button primary"
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => setEditing('new')}
+                    >
+                      Create sequence
+                    </button>
+                  </ActionWithTip>
                 )
               }
             >
@@ -457,33 +467,41 @@ export default function Funnels({
             </div>
             <Badge value={active.status} />
             {funnelCompleted(active) && <Badge value="completed">Completed</Badge>}
-            <button
-              className="button secondary"
-              disabled={readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => setEnrolling(true)}
-            >
-              <Users size={15} />
-              Add qualified leads
-            </button>
+            <ActionWithTip id="sequences.enroll">
+              <button
+                className="button secondary"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setEnrolling(true)}
+              >
+                <Users size={15} />
+                Add qualified leads
+              </button>
+            </ActionWithTip>
             {user.role === 'admin' && (
               <>
                 {active.enrolled_count === 0 && active.status !== 'ACTIVE' && (
-                  <button className="button secondary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing(active)}>
-                    Edit sequence
-                  </button>
+                  <ActionWithTip id="sequences.save">
+                    <button className="button secondary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing(active)}>
+                      Edit sequence
+                    </button>
+                  </ActionWithTip>
                 )}
-                <button
-                  className="button primary"
-                  disabled={readOnly || busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() =>
-                    active.status === 'ACTIVE' ? void changeStatus('PAUSED') : setStarting(true)
-                  }
+                <ActionWithTip
+                  id={active.status === 'ACTIVE' ? 'sequences.pause_sequence' : 'sequences.review_start'}
                 >
-                  {active.status === 'ACTIVE' ? <Pause size={15} /> : <Play size={15} />}
-                  {active.status === 'ACTIVE' ? 'Pause sequence' : 'Review & start'}
-                </button>
+                  <button
+                    className="button primary"
+                    disabled={readOnly || busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() =>
+                      active.status === 'ACTIVE' ? void changeStatus('PAUSED') : setStarting(true)
+                    }
+                  >
+                    {active.status === 'ACTIVE' ? <Pause size={15} /> : <Play size={15} />}
+                    {active.status === 'ACTIVE' ? 'Pause sequence' : 'Review & start'}
+                  </button>
+                </ActionWithTip>
               </>
             )}
           </div>
@@ -650,13 +668,15 @@ export default function Funnels({
               >
                 Keep paused
               </button>
-              <button
-                className="button primary"
-                disabled={busy || !ready}
-                onClick={() => void changeStatus('ACTIVE')}
-              >
-                {busy ? <Spinner /> : 'Start scheduled delivery'}
-              </button>
+              <ActionWithTip id="sequences.review_start">
+                <button
+                  className="button primary"
+                  disabled={busy || !ready}
+                  onClick={() => void changeStatus('ACTIVE')}
+                >
+                  {busy ? <Spinner /> : 'Start scheduled delivery'}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -667,6 +687,7 @@ export default function Funnels({
           {
             id: 'templates',
             label: 'Templates & snippets',
+            hint: pageHelp['funnels:templates'].short,
             content: (
               <TemplateLibrary
                 projectId={project.id}
@@ -680,11 +701,13 @@ export default function Funnels({
           {
             id: 'outbox',
             label: 'Outbox',
+            hint: pageHelp['funnels:outbox'].short,
             content: <OutboxPanel projectId={project.id} notify={notify} />,
           },
           {
             id: 'reports',
             label: 'Email reports',
+            hint: pageHelp['funnels:reports'].short,
             content: <EmailReports projectId={project.id} />,
           },
         ]}
@@ -1532,15 +1555,17 @@ function FunnelEditor({
                 />
                 Include Step 1 A/B test (Variant B)
               </label>
-              <button
-                type="button"
-                className="button primary small"
-                disabled={busy || aiBusy}
-                onClick={() => void generateWithAi()}
-              >
-                {aiBusy ? <Spinner /> : <Sparkles size={14} />}
-                {aiBusy ? 'Drafting sequence…' : 'Generate sequence'}
-              </button>
+              <ActionWithTip id="sequences.generate_ai">
+                <button
+                  type="button"
+                  className="button primary small"
+                  disabled={busy || aiBusy}
+                  onClick={() => void generateWithAi()}
+                >
+                  {aiBusy ? <Spinner /> : <Sparkles size={14} />}
+                  {aiBusy ? 'Drafting sequence…' : 'Generate sequence'}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         )}
@@ -2400,9 +2425,11 @@ function FunnelEditor({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={busy || uploading !== null}>
-            {busy ? <Spinner /> : 'Save draft'}
-          </button>
+          <ActionWithTip id="sequences.save">
+            <button className="button primary" disabled={busy || uploading !== null}>
+              {busy ? <Spinner /> : 'Save draft'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>
@@ -2600,29 +2627,31 @@ export function EnrollmentPicker({
           >
             Preview first email
           </button>
-          <button
-            className="button primary"
-            disabled={busy || !active || !chosen.length}
-            onClick={async () => {
-              setBusy(true);
-              setError('');
-              try {
-                const result = await api<{ enrolled: number; skipped: number }>(
-                  base + '/funnels/' + funnelId + '/enrollments',
-                  { method: 'POST', body: json({ lead_ids: chosen }) },
-                );
-                onSaved(
-                  result.enrolled + ' enrolled; ' + result.skipped + ' already in this sequence.',
-                );
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? <Spinner /> : 'Confirm enrollment'}
-          </button>
+          <ActionWithTip id="sequences.enroll">
+            <button
+              className="button primary"
+              disabled={busy || !active || !chosen.length}
+              onClick={async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  const result = await api<{ enrolled: number; skipped: number }>(
+                    base + '/funnels/' + funnelId + '/enrollments',
+                    { method: 'POST', body: json({ lead_ids: chosen }) },
+                  );
+                  onSaved(
+                    result.enrolled + ' enrolled; ' + result.skipped + ' already in this sequence.',
+                  );
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? <Spinner /> : 'Confirm enrollment'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>
@@ -2792,38 +2821,44 @@ function FunnelQueue({
                     <div className="c4-row-actions">
                       {row.status === 'QUEUED' &&
                         (row.paused ? (
-                          <button
-                            type="button"
-                            className="button secondary small"
-                            disabled={readOnly || pauseBusy}
-                            title={readOnly ? readOnlyTip : 'Resume this company now'}
-                            onClick={() => void resumeEnrollment(row)}
-                          >
-                            <Play size={12} /> Resume early
-                          </button>
+                          <ActionWithTip id="sequences.resume_company">
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              disabled={readOnly || pauseBusy}
+                              title={readOnly ? readOnlyTip : 'Resume this company now'}
+                              onClick={() => void resumeEnrollment(row)}
+                            >
+                              <Play size={12} /> Resume early
+                            </button>
+                          </ActionWithTip>
                         ) : (
-                          <button
-                            type="button"
-                            className="button secondary small"
-                            disabled={readOnly || pauseBusy}
-                            title={readOnly ? readOnlyTip : 'Pause only this company'}
-                            onClick={() => {
-                              setPauseFor(row);
-                              setPauseDate('');
-                              setPauseReason('');
-                            }}
-                          >
-                            <Pause size={12} /> Pause
-                          </button>
+                          <ActionWithTip id="sequences.pause_company">
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              disabled={readOnly || pauseBusy}
+                              title={readOnly ? readOnlyTip : 'Pause only this company'}
+                              onClick={() => {
+                                setPauseFor(row);
+                                setPauseDate('');
+                                setPauseReason('');
+                              }}
+                            >
+                              <Pause size={12} /> Pause
+                            </button>
+                          </ActionWithTip>
                         ))}
-                      <button
-                        className="button secondary small"
-                        disabled={readOnly}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => setOutcomeFor(row)}
-                      >
-                        Record response / stop
-                      </button>
+                      <ActionWithTip id="company.outcome_save">
+                        <button
+                          className="button secondary small"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => setOutcomeFor(row)}
+                        >
+                          Record response / stop
+                        </button>
+                      </ActionWithTip>
                     </div>
                   </td>
                 </tr>
@@ -2889,9 +2924,11 @@ function FunnelQueue({
               >
                 Cancel
               </button>
-              <button type="submit" className="button primary" disabled={pauseBusy}>
-                {pauseBusy ? 'Pausing…' : 'Pause company'}
-              </button>
+              <ActionWithTip id="sequences.pause_company">
+                <button type="submit" className="button primary" disabled={pauseBusy}>
+                  {pauseBusy ? 'Pausing…' : 'Pause company'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>
@@ -2984,13 +3021,15 @@ export function OutreachOutcomeForm({
           />
         </label>
         {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
-        <button
-          className="button primary"
-          disabled={readOnly || busy}
-          title={readOnly ? readOnlyTip : undefined}
-        >
-          {busy ? <Spinner /> : 'Save outcome & stop follow-ups'}
-        </button>
+        <ActionWithTip id="company.outcome_save">
+          <button
+            className="button primary"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
+          >
+            {busy ? <Spinner /> : 'Save outcome & stop follow-ups'}
+          </button>
+        </ActionWithTip>
       </form>
       {lead?.outreach_events?.map((event) => (
         <div key={event.id} className="human-review-history">

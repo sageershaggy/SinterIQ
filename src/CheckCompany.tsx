@@ -7,7 +7,7 @@ import { type Lead, type Run, type User } from '../shared/types';
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
 import { NotFitDialog } from './NotFitDialog';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CheckCompany.css';
 
@@ -125,40 +125,46 @@ export function CheckCompany({
         <div className="check-actions">
           {!hasOwner ? (
             isAdmin ? (
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || checking || taking}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setAssignOpen(true)}
-              >
-                Assign
-              </button>
+              <ActionWithTip id="company.assign">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || checking || taking}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setAssignOpen(true)}
+                >
+                  Assign
+                </button>
+              </ActionWithTip>
             ) : (
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || checking || taking}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => void takeCompany()}
-              >
-                {taking ? <Spinner text="Taking…" /> : 'Take it'}
-              </button>
+              <ActionWithTip id="companies.take_ownership">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || checking || taking}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void takeCompany()}
+                >
+                  {taking ? <Spinner text="Taking…" /> : 'Take it'}
+                </button>
+              </ActionWithTip>
             )
           ) : canDecide ? (
-            <button
-              type="button"
-              className="button primary"
-              disabled={readOnly || checking}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => void runCheck()}
-            >
-              {checking ? (
-                <Spinner text="Checking the website, job posts and news…" />
-              ) : (
-                'Check the company'
-              )}
-            </button>
+            <ActionWithTip id="company.qualify">
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly || checking}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => void runCheck()}
+              >
+                {checking ? (
+                  <Spinner text="Checking the website, job posts and news…" />
+                ) : (
+                  'Check the company'
+                )}
+              </button>
+            </ActionWithTip>
           ) : (
             <p className="check-card-sub">
               Only {lead.assigned_to_name || 'the person who has this company'}, or a Manager, can
@@ -166,15 +172,17 @@ export function CheckCompany({
             </p>
           )}
           {canDecide && (
-            <button
-              type="button"
-              className="button secondary"
-              disabled={readOnly || checking || taking}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => setNotFitOpen(true)}
-            >
-              Not a fit
-            </button>
+            <ActionWithTip id="company.decision_not_fit">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={readOnly || checking || taking}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setNotFitOpen(true)}
+              >
+                Not a fit
+              </button>
+            </ActionWithTip>
           )}
         </div>
       )}

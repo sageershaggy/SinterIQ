@@ -4,7 +4,7 @@ import type { Decision, Lead, Run } from '../shared/types';
 import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import type { Stage } from '../shared/stages';
 import { api, json, label } from './api';
-import { Alert } from './ui';
+import { ActionWithTip, Alert } from './ui';
 import './GuidedDecision.css';
 
 const choices = [
@@ -260,19 +260,29 @@ export function GuidedDecision({
                 {hint} <span className="guide-count">{notes.length}/300</span>
               </small>
               {error && <Alert>{error}</Alert>}
-              <button className="button primary" disabled={!!hint || disabled}>
-                {pending
-                  ? 'Saving…'
-                  : reject
-                    ? 'Mark as not a fit'
+              <ActionWithTip
+                id={
+                  reject
+                    ? 'company.decision_not_fit'
                     : choice === 'NEEDS_REVIEW'
-                      ? 'Save research note'
-                      : choice === 'QUALIFIED'
-                        ? override || r.score < threshold
-                          ? 'Qualify anyway'
-                          : 'Mark as qualified'
-                        : 'Save decision'}
-              </button>
+                      ? 'company.decision_review'
+                      : 'company.decision_qualify'
+                }
+              >
+                <button className="button primary" disabled={!!hint || disabled}>
+                  {pending
+                    ? 'Saving…'
+                    : reject
+                      ? 'Mark as not a fit'
+                      : choice === 'NEEDS_REVIEW'
+                        ? 'Save research note'
+                        : choice === 'QUALIFIED'
+                          ? override || r.score < threshold
+                            ? 'Qualify anyway'
+                            : 'Mark as qualified'
+                          : 'Save decision'}
+                </button>
+              </ActionWithTip>
             </fieldset>
           </form>
         )}

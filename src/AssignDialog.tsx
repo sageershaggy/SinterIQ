@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Assignee } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './AssignDialog.css';
 
 type AssignChoice = 'even' | number | null;
@@ -145,14 +145,16 @@ export function AssignDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || !people}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Assigning…" /> : 'Assign'}
-          </button>
+          <ActionWithTip id="companies.assign_confirm">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy || !people}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Assigning…" /> : 'Assign'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>

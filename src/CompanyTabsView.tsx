@@ -16,8 +16,10 @@ import {
   type LeadSection,
   type LeadTab,
 } from '../shared/lead-tabs';
+import { pageHelp } from '../shared/page-help';
 import { safeHref } from './api';
 import { formatDnaDate } from './CompanyDna';
+import { TipButton } from './ui';
 
 export const COMPANY_TABS: ReadonlyArray<{
   id: LeadTab;
@@ -58,13 +60,14 @@ export function CompanyTabBar({
         const Icon = item.icon;
         const selected = activeTab === item.id;
         return (
-          <button
+          <TipButton
             key={item.id}
             ref={(el) => {
               refs.current[index] = el;
             }}
             type="button"
             role="tab"
+            tip={pageHelp[`company:${item.id}`].short}
             id={'company-tab-' + item.id}
             aria-selected={selected}
             aria-controls={'company-tabpanel-' + item.id}
@@ -76,7 +79,7 @@ export function CompanyTabBar({
           >
             <Icon size={16} aria-hidden="true" />
             {item.title}
-          </button>
+          </TipButton>
         );
       })}
     </div>
@@ -274,16 +277,17 @@ export function CompanyOutreachView({
     <div className="company-outreach">
       <nav className="company-section-menu" aria-label="Outreach sections">
         {menuItems.map((item) => (
-          <button
+          <TipButton
             key={item.id}
             type="button"
+            tip={pageHelp[`company:outreach:${item.id}`].short}
             data-readonly-allow="1"
             className={'company-section-pill' + (activeSection === item.id ? ' is-active' : '')}
             aria-current={activeSection === item.id ? 'true' : undefined}
             onClick={() => onJump(item.id)}
           >
             {item.label}
-          </button>
+          </TipButton>
         ))}
       </nav>
 

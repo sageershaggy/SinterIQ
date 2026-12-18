@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
-import { Alert } from '../ui';
+import { ActionWithTip, Alert } from '../ui';
 import type { Action } from './ActionCard';
 
 export function companyStageRank(action: Action): number {
@@ -338,39 +338,45 @@ export function FindCompaniesCard({
       {(waiting || processing) && (
         <div className="assistant-row">
           {waiting && (
-            <button
-              className="button primary small"
-              type="button"
-              disabled={busy || (!!review && !count)}
-              onClick={() => void settle('confirm')}
-            >
-              {review
-                ? search
-                  ? 'Confirm import (' + count + ')'
-                  : 'Confirm updates (' + count + ' companies, ' + chosen.length + ' changes)'
-                : search
-                  ? 'Confirm search'
-                  : 'Confirm research'}
-            </button>
+            <ActionWithTip id="assistant.confirm">
+              <button
+                className="button primary small"
+                type="button"
+                disabled={busy || (!!review && !count)}
+                onClick={() => void settle('confirm')}
+              >
+                {review
+                  ? search
+                    ? 'Confirm import (' + count + ')'
+                    : 'Confirm updates (' + count + ' companies, ' + chosen.length + ' changes)'
+                  : search
+                    ? 'Confirm search'
+                    : 'Confirm research'}
+              </button>
+            </ActionWithTip>
           )}
           {processing && (
+            <ActionWithTip id="assistant.check_status">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={busy}
+                onClick={() => void checkStatus()}
+              >
+                Check status
+              </button>
+            </ActionWithTip>
+          )}
+          <ActionWithTip id="assistant.cancel_card">
             <button
               type="button"
               className="button secondary small"
               disabled={busy}
-              onClick={() => void checkStatus()}
+              onClick={() => void settle('cancel')}
             >
-              Check status
+              Cancel
             </button>
-          )}
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={busy}
-            onClick={() => void settle('cancel')}
-          >
-            Cancel
-          </button>
+          </ActionWithTip>
         </div>
       )}
       <p role="status">

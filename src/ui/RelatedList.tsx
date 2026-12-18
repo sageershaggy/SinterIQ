@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
+import type { ActionHelpId } from '../../shared/action-help';
 import { DataTable } from './DataTable';
+import { ActionWithTip } from './InfoTip';
 export function RelatedList({
   title,
   rows,
   head,
   onAll,
   onNew,
+  newTip,
   total = rows.length,
 }: {
   title: string;
@@ -13,19 +16,21 @@ export function RelatedList({
   head: ReactNode;
   onAll: () => void;
   onNew?: () => void;
+  newTip?: ActionHelpId;
   total?: number;
 }) {
+  const newBtn = onNew ? (
+    <button type="button" className="button secondary small" onClick={onNew}>
+      New
+    </button>
+  ) : null;
   return (
     <section className="ui-related" aria-label={title}>
       <header>
         <h2>
           {title} ({total})
         </h2>
-        {onNew && (
-          <button type="button" className="button secondary small" onClick={onNew}>
-            New
-          </button>
-        )}
+        {newBtn && (newTip ? <ActionWithTip id={newTip}>{newBtn}</ActionWithTip> : newBtn)}
       </header>
       <DataTable label={title} head={head}>
         {rows.slice(0, 5)}

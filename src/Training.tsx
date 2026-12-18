@@ -37,6 +37,7 @@ import {
   ReadingNow,
 } from './TrainingLibraryStatus';
 import {
+  ActionWithTip,
   Alert,
   Badge,
   DataTable,
@@ -396,6 +397,8 @@ export default function Training({
         icon={<BookOpen size={20} />}
         object={project.name}
         title="Training"
+        helpId="training"
+        helpRole={user.role}
         meta={
           <Badge value={ready ? 'ready' : 'draft'}>
             {ready
@@ -411,22 +414,24 @@ export default function Training({
                   Approve a suggestion to draft version {nextVersion}
                 </span>
               )}
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
-                title={
-                  readOnly
-                    ? readOnlyTip
-                    : dirty
-                      ? 'Save your draft before publishing.'
-                      : blocker || undefined
-                }
-                onClick={() => void openPublishDialog()}
-              >
-                <CheckCircle2 size={16} />
-                Publish version {nextVersion}
-              </button>
+              <ActionWithTip id="training.publish">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
+                  title={
+                    readOnly
+                      ? readOnlyTip
+                      : dirty
+                        ? 'Save your draft before publishing.'
+                        : blocker || undefined
+                  }
+                  onClick={() => void openPublishDialog()}
+                >
+                  <CheckCircle2 size={16} />
+                  Publish version {nextVersion}
+                </button>
+              </ActionWithTip>
             </>
           )
         }
@@ -443,18 +448,20 @@ export default function Training({
             </strong>
           </span>
           <div className="training-requalify-actions">
-            <button
-              type="button"
-              className="button primary"
-              disabled={readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => {
-                setRequalifyScope('stale');
-                setJustPublished(null);
-              }}
-            >
-              Requalify now
-            </button>
+            <ActionWithTip id="training.requalify">
+              <button
+                type="button"
+                className="button primary"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => {
+                  setRequalifyScope('stale');
+                  setJustPublished(null);
+                }}
+              >
+                Requalify now
+              </button>
+            </ActionWithTip>
             <button
               type="button"
               className="button secondary"
@@ -498,42 +505,50 @@ export default function Training({
               <span className="muted">Project knowledge</span>
             </div>
             <div className="source-actions">
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => fileRef.current?.click()}
-              >
-                <Upload size={16} />
-                Upload document
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setMode('website')}
-              >
-                <Globe size={16} />
-                Add website
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setMode('note')}
-              >
-                <Plus size={16} />
-                Write notes
-              </button>
-              <button
-                className="button secondary"
-                disabled={readOnly || !!busy}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setMode('template')}
-              >
-                <ClipboardList size={16} />
-                Add criteria document
-              </button>
+              <ActionWithTip id="training.upload_doc">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Upload size={16} />
+                  Upload document
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="training.add_website">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setMode('website')}
+                >
+                  <Globe size={16} />
+                  Add website
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="training.add_note">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setMode('note')}
+                >
+                  <Plus size={16} />
+                  Write notes
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="training.use_template">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setMode('template')}
+                >
+                  <ClipboardList size={16} />
+                  Add criteria document
+                </button>
+              </ActionWithTip>
               <input
                 ref={fileRef}
                 disabled={readOnly}
@@ -653,15 +668,17 @@ export default function Training({
                       </div>
                     </td>
                     <td data-label="Actions">
-                      <button
-                        className="icon-button"
-                        title={readOnly ? readOnlyTip : 'Remove source'}
-                        aria-label={'Remove ' + source.title}
-                        disabled={readOnly || !!busy}
-                        onClick={() => setRemove(source)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <ActionWithTip id="training.delete_source">
+                        <button
+                          className="icon-button"
+                          title={readOnly ? readOnlyTip : 'Remove source'}
+                          aria-label={'Remove ' + source.title}
+                          disabled={readOnly || !!busy}
+                          onClick={() => setRemove(source)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </ActionWithTip>
                     </td>
                   </tr>
                 ))}
@@ -817,26 +834,28 @@ export default function Training({
               </span>
             </div>
           )}
-          <button
-            className="button analyze-button train-ai-button"
-            disabled={readOnly || !!busy || !sources.length}
-            onClick={analyze}
-            title={
-              readOnly
-                ? readOnlyTip
-                : 'Reads every source and drafts updated rules. Publishing stays your decision.'
-            }
-          >
-            {busy === 'analyze' ? (
-              <Spinner text="Training on your sources…" />
-            ) : (
-              <>
-                <Sparkles size={17} />
-                Train AI
-                <ArrowRight size={16} />
-              </>
-            )}
-          </button>
+          <ActionWithTip id="training.train_ai">
+            <button
+              className="button analyze-button train-ai-button"
+              disabled={readOnly || !!busy || !sources.length}
+              onClick={analyze}
+              title={
+                readOnly
+                  ? readOnlyTip
+                  : 'Reads every source and drafts updated rules. Publishing stays your decision.'
+              }
+            >
+              {busy === 'analyze' ? (
+                <Spinner text="Training on your sources…" />
+              ) : (
+                <>
+                  <Sparkles size={17} />
+                  Train AI
+                  <ArrowRight size={16} />
+                </>
+              )}
+            </button>
+          </ActionWithTip>
           {trained && dirty && <TrainedNotice version={project.active_version} />}
           {published && project.active_version && (
             <TrainingDiff
@@ -930,20 +949,22 @@ export default function Training({
                     : 'Draft saved.'}
               </span>
               {canPublish && (
-                <button
-                  className="button secondary"
-                  disabled={readOnly || !!busy || !dirty}
-                  title={readOnly ? readOnlyTip : undefined}
-                >
-                  {busy === 'save' ? (
-                    <Spinner />
-                  ) : (
-                    <>
-                      <Save size={15} />
-                      Save draft
-                    </>
-                  )}
-                </button>
+                <ActionWithTip id="training.save_draft">
+                  <button
+                    className="button secondary"
+                    disabled={readOnly || !!busy || !dirty}
+                    title={readOnly ? readOnlyTip : undefined}
+                  >
+                    {busy === 'save' ? (
+                      <Spinner />
+                    ) : (
+                      <>
+                        <Save size={15} />
+                        Save draft
+                      </>
+                    )}
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           </form>
@@ -984,40 +1005,44 @@ export default function Training({
                 </p>
               </div>
               {canPublish && !ready && openQuestions > 0 && (
-                <button
-                  className="button secondary"
-                  type="button"
-                  disabled={readOnly || !!busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={resolveQuestions}
-                >
-                  {busy === 'save' ? (
-                    <Spinner />
-                  ) : (
-                    <>
-                      <CheckCircle2 size={15} />
-                      Mark resolved &amp; clear
-                    </>
-                  )}
-                </button>
+                <ActionWithTip id="training.resolve_questions">
+                  <button
+                    className="button secondary"
+                    type="button"
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={resolveQuestions}
+                  >
+                    {busy === 'save' ? (
+                      <Spinner />
+                    ) : (
+                      <>
+                        <CheckCircle2 size={15} />
+                        Mark resolved &amp; clear
+                      </>
+                    )}
+                  </button>
+                </ActionWithTip>
               )}
               {canPublish && (
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => void openPublishDialog()}
-                >
-                  {busy === 'publish' ? (
-                    <Spinner />
-                  ) : (
-                    <>
-                      <CheckCircle2 size={16} />
-                      Publish version {nextVersion}
-                    </>
-                  )}
-                </button>
+                <ActionWithTip id="training.publish">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={readOnly || !!busy || dirty || ready || !checklist.every((c) => c.done)}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => void openPublishDialog()}
+                  >
+                    {busy === 'publish' ? (
+                      <Spinner />
+                    ) : (
+                      <>
+                        <CheckCircle2 size={16} />
+                        Publish version {nextVersion}
+                      </>
+                    )}
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           )}
@@ -1136,23 +1161,25 @@ export default function Training({
               <button className="button secondary" onClick={() => setRemove(null)}>
                 Keep source
               </button>
-              <button
-                className="button danger"
-                disabled={!!busy}
-                onClick={() =>
-                  void perform('remove', async () => {
-                    await api(base + '/sources/' + remove.id, {
-                      method: 'DELETE',
-                      body: json({ revision: project.revision }),
-                    });
-                    setRemove(null);
-                    onChange();
-                    notify('Source removed from the draft library.');
-                  })
-                }
-              >
-                Remove source
-              </button>
+              <ActionWithTip id="training.delete_source">
+                <button
+                  className="button danger"
+                  disabled={!!busy}
+                  onClick={() =>
+                    void perform('remove', async () => {
+                      await api(base + '/sources/' + remove.id, {
+                        method: 'DELETE',
+                        body: json({ revision: project.revision }),
+                      });
+                      setRemove(null);
+                      onChange();
+                      notify('Source removed from the draft library.');
+                    })
+                  }
+                >
+                  Remove source
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -1258,19 +1285,21 @@ export default function Training({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || impactLoading || !!impactError || busy === 'publish'}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => void publish()}
-              >
-                {busy === 'publish' ? (
-                  <Spinner text="Publishing…" />
-                ) : (
-                  <>Publish version {nextVersion}</>
-                )}
-              </button>
+              <ActionWithTip id="training.publish">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || impactLoading || !!impactError || busy === 'publish'}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void publish()}
+                >
+                  {busy === 'publish' ? (
+                    <Spinner text="Publishing…" />
+                  ) : (
+                    <>Publish version {nextVersion}</>
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -1420,15 +1449,17 @@ function SourceForm({
           <button className="button secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? (
-              <Spinner text={mode === 'website' ? 'Reading website…' : 'Saving…'} />
-            ) : mode === 'website' ? (
-              'Capture website'
-            ) : (
-              'Add notes'
-            )}
-          </button>
+          <ActionWithTip id={mode === 'website' ? 'training.add_website' : 'training.add_note'}>
+            <button className="button primary" disabled={busy}>
+              {busy ? (
+                <Spinner text={mode === 'website' ? 'Reading website…' : 'Saving…'} />
+              ) : mode === 'website' ? (
+                'Capture website'
+              ) : (
+                'Add notes'
+              )}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

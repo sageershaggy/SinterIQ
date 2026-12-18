@@ -6,7 +6,7 @@ import type { Lead } from '../shared/types';
 import { api } from './api';
 import { leadLink } from './navigation';
 import { AssignDialog } from './AssignDialog';
-import { Alert, CameToUsRowMeta, Spinner } from './ui';
+import { ActionWithTip, Alert, CameToUsRowMeta, Spinner } from './ui';
 import './AssignDialog.css';
 
 interface NoPersonResponse {
@@ -94,14 +94,16 @@ export function NoPersonYet({
           )}
         </div>
         {leads.length > 0 && (
-          <button
-            type="button"
-            className="button small primary"
-            disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setAssigning({ ids: leads.map((lead) => lead.id) })}
-          >
-            Assign all {leads.length}
-          </button>
+          <ActionWithTip id="today.assign_all">
+            <button
+              type="button"
+              className="button small primary"
+              disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setAssigning({ ids: leads.map((lead) => lead.id) })}
+            >
+              Assign all {leads.length}
+            </button>
+          </ActionWithTip>
         )}
       </div>
       {error && <Alert>{error}</Alert>}
@@ -126,14 +128,16 @@ export function NoPersonYet({
                   <span className="no-person-source">{sourceLine(lead)}</span>
                 )}
               </div>
-              <button
-                type="button"
-                className="button small secondary"
-                disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
-                onClick={() => setAssigning({ ids: [lead.id], leadName: lead.name })}
-              >
-                Assign
-              </button>
+              <ActionWithTip id="today.assign_one">
+                <button
+                  type="button"
+                  className="button small secondary"
+                  disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setAssigning({ ids: [lead.id], leadName: lead.name })}
+                >
+                  Assign
+                </button>
+              </ActionWithTip>
             </li>
           ))}
         </ul>

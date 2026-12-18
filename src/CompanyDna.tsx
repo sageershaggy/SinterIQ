@@ -13,7 +13,7 @@ import {
 import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
-import { Alert, Drawer, Spinner } from './ui';
+import { ActionWithTip, Alert, Drawer, Spinner } from './ui';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -301,19 +301,21 @@ export function CompanyDnaView({
           {error && <Alert>{error}</Alert>}
           {canRun && (
             <div className="dna-gate-actions">
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || running}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={onRun}
-              >
-                {running ? (
-                  <Spinner text="Reading the website and saved pages…" />
-                ) : (
-                  'Run the DNA check'
-                )}
-              </button>
+              <ActionWithTip id="company.dna_run">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || running}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={onRun}
+                >
+                  {running ? (
+                    <Spinner text="Reading the website and saved pages…" />
+                  ) : (
+                    'Run the DNA check'
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           )}
         </section>
@@ -343,27 +345,31 @@ export function CompanyDnaView({
                   .join(' · ')
               : formatSourcesStrip(source_counts, run.created_at)}
           </span>
-          <button type="button" className="text-button dna-see-sources" onClick={onOpenSources}>
-            See sources
-          </button>
+          <ActionWithTip id="company.dna_sources">
+            <button type="button" className="text-button dna-see-sources" onClick={onOpenSources}>
+              See sources
+            </button>
+          </ActionWithTip>
         </div>
         {canRun && (
-          <button
-            type="button"
-            className="button secondary small dna-run-again"
-            disabled={readOnly || running}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={onRun}
-          >
-            {running ? (
-              <Spinner text="Reading the website and saved pages…" />
-            ) : (
-              <>
-                <RefreshCw size={14} aria-hidden="true" />
-                Run again
-              </>
-            )}
-          </button>
+          <ActionWithTip id="company.dna_run">
+            <button
+              type="button"
+              className="button secondary small dna-run-again"
+              disabled={readOnly || running}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={onRun}
+            >
+              {running ? (
+                <Spinner text="Reading the website and saved pages…" />
+              ) : (
+                <>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Run again
+                </>
+              )}
+            </button>
+          </ActionWithTip>
         )}
       </div>
 

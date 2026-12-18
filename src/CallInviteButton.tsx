@@ -1,4 +1,5 @@
 import type { User } from '../shared/types';
+import { ActionWithTip } from './ui';
 
 /**
  * Matches server/ics.ts: Manager, Sales, or the call/lead/hand-off owner may download
@@ -55,12 +56,14 @@ export function CallInviteButton({
     return null;
   }
   return (
-    <a
-      className="button secondary small"
-      href={`/api/projects/${projectId}/sales/calls/${callId}/invite.ics`}
-      download={`call-${callId}.ics`}
-    >
-      Add to calendar
-    </a>
+    <ActionWithTip id="calls.invite">
+      <a
+        className="button secondary small"
+        href={`/api/projects/${projectId}/sales/calls/${callId}/invite.ics`}
+        download={`call-${callId}.ics`}
+      >
+        Add to calendar
+      </a>
+    </ActionWithTip>
   );
 }

@@ -13,6 +13,7 @@ import { api, date, json, label, safeHref } from './api';
 import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
 import {
+  ActionWithTip,
   Alert,
   Badge,
   DataTable,
@@ -266,6 +267,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         object={project.name}
         title="Signals"
         meta={signals && `${signals.length} posts shown`}
+        helpId="signals"
+        helpRole={admin ? 'admin' : 'researcher'}
       />
       {!readOnly && <section className="panel">
         <div className="section-title">
@@ -284,13 +287,15 @@ export default function Signals({ project, admin }: { project: Project; admin: b
             <textarea name="text" rows={5} required maxLength={20000} />
           </FormField>
           <div>
-            <button
-              className="button primary"
-              disabled={readOnly || busy}
-              title={readOnly ? readOnlyTip : undefined}
-            >
-              Save post
-            </button>
+            <ActionWithTip id="signals.save_post">
+              <button
+                className="button primary"
+                disabled={readOnly || busy}
+                title={readOnly ? readOnlyTip : undefined}
+              >
+                Save post
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       </section>}
@@ -361,33 +366,39 @@ export default function Signals({ project, admin }: { project: Project; admin: b
             </label>
             {selectedIds.size > 0 && (
               <div className="signals-actions">
-                <button
-                  type="button"
-                  className="button"
-                  disabled={readOnly || busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => runBulk('accept')}
-                >
-                  Accept selected
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={readOnly || busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => runBulk('accept_and_qualify')}
-                >
-                  Accept &amp; qualify selected
-                </button>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={readOnly || busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => runBulk('dismiss')}
-                >
-                  Dismiss selected
-                </button>
+                <ActionWithTip id="signals.bulk_accept">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={readOnly || busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => runBulk('accept')}
+                  >
+                    Accept selected
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="signals.bulk_accept">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={readOnly || busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => runBulk('accept_and_qualify')}
+                  >
+                    Accept &amp; qualify selected
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="signals.bulk_dismiss">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={readOnly || busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => runBulk('dismiss')}
+                  >
+                    Dismiss selected
+                  </button>
+                </ActionWithTip>
               </div>
             )}
           </div>
@@ -679,38 +690,44 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                       )}
                       {signal.status === 'NEW' && (!isUpwork || signal.company_name) && (
                         <>
+                          <ActionWithTip id="signals.accept">
+                            <button
+                              className="button"
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                              onClick={() => accept(signal, false)}
+                            >
+                              Accept
+                            </button>
+                          </ActionWithTip>
+                          <ActionWithTip id="signals.accept">
+                            <button
+                              className="button primary"
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                              onClick={() => accept(signal, true)}
+                            >
+                              Accept and qualify
+                            </button>
+                          </ActionWithTip>
+                        </>
+                      )}
+                      {signal.status === 'NEW' && !isUpwork && (
+                        <ActionWithTip id="signals.dismiss">
                           <button
                             className="button"
                             disabled={readOnly || busy}
                             title={readOnly ? readOnlyTip : undefined}
-                            onClick={() => accept(signal, false)}
+                            onClick={() =>
+                              void act(async () => {
+                                await api(`${base}/${signal.id}/dismiss`, { method: 'POST' });
+                                setNotice('Signal dismissed.');
+                              })
+                            }
                           >
-                            Accept
+                            Dismiss
                           </button>
-                          <button
-                            className="button primary"
-                            disabled={readOnly || busy}
-                            title={readOnly ? readOnlyTip : undefined}
-                            onClick={() => accept(signal, true)}
-                          >
-                            Accept and qualify
-                          </button>
-                        </>
-                      )}
-                      {signal.status === 'NEW' && !isUpwork && (
-                        <button
-                          className="button"
-                          disabled={readOnly || busy}
-                          title={readOnly ? readOnlyTip : undefined}
-                          onClick={() =>
-                            void act(async () => {
-                              await api(`${base}/${signal.id}/dismiss`, { method: 'POST' });
-                              setNotice('Signal dismissed.');
-                            })
-                          }
-                        >
-                          Dismiss
-                        </button>
+                        </ActionWithTip>
                       )}
                       {signal.lead_id && (
                         <a href={leadLink(project.id, signal.lead_id)}>Open lead</a>

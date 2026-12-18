@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, Info, LockKeyhole, MessageSquare, RefreshCw } from 'lucide-react';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
 
 export type AssistantReason =
   | 'locked'
@@ -203,6 +203,7 @@ export function AssistantSettingsView({
       <p className="muted">
         Control assistant chat for your team and set the monthly token limit.
       </p>
+      <PageHelp id="settings:assistant" role="admin" compact />
 
       {error && (
         <div className="assistant-settings-error">
@@ -321,14 +322,16 @@ export function AssistantSettingsView({
             </label>
 
             <div className="form-actions">
-              <button
-                type="submit"
-                className="button primary"
-                disabled={formDisabled}
-                title={readOnly ? readOnlyTip : undefined}
-              >
-                {saving ? <Spinner text="Saving…" /> : 'Save assistant settings'}
-              </button>
+              <ActionWithTip id="settings.assistant_save">
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={formDisabled}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
+                  {saving ? <Spinner text="Saving…" /> : 'Save assistant settings'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         )

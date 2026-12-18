@@ -17,12 +17,14 @@ import {
   UNASSIGNED,
   type LeadFacetOptions,
 } from '../shared/lead-filters';
+import { pageHelp } from '../shared/page-help';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
 import { api, json } from './api';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import {
+  ActionWithTip,
   Alert,
   daysInStage,
   Avatar,
@@ -32,6 +34,7 @@ import {
   Kanban,
   Menu,
   PageHeader,
+  PageHelp,
   Spinner,
   Tabs,
 } from './ui';
@@ -280,6 +283,8 @@ export default function Pipeline({
       <PageHeader
         icon={<Columns3 size={20} />}
         object={project.name}
+        helpId="pipeline"
+        helpRole={user.role}
         title={
           <>
             Pipeline <Badge>{activeTotal ?? '…'}</Badge>
@@ -376,10 +381,12 @@ export default function Pipeline({
                 </option>
               ))}
             </select>
-            <a className="button secondary" href={drilldownHref}>
-              Open in Companies
-              <ArrowRight size={15} aria-hidden="true" />
-            </a>
+            <ActionWithTip id="pipeline.open_companies">
+              <a className="button secondary" href={drilldownHref}>
+                Open in Companies
+                <ArrowRight size={15} aria-hidden="true" />
+              </a>
+            </ActionWithTip>
           </div>
         }
       />
@@ -447,12 +454,14 @@ export default function Pipeline({
                 onChange={(e) => setReason(e.target.value)}
               />
             </label>
-            <button
-              className="button primary"
-              disabled={pending.to === 'NOT_A_FIT' && !reason.trim()}
-            >
-              Move company
-            </button>
+            <ActionWithTip id="pipeline.move_confirm">
+              <button
+                className="button primary"
+                disabled={pending.to === 'NOT_A_FIT' && !reason.trim()}
+              >
+                Move company
+              </button>
+            </ActionWithTip>
           </form>
         </Modal>
       )}
@@ -469,10 +478,14 @@ export default function Pipeline({
           {
             id: 'kanban',
             label: 'Kanban',
-            content: boardError ? null : !columns ? (
-              <Spinner text="Loading stages…" />
-            ) : (
-              <Kanban
+            hint: pageHelp['pipeline:kanban'].short,
+            content: (
+              <>
+                <PageHelp id="pipeline:kanban" role={user.role} compact />
+                {boardError ? null : !columns ? (
+                  <Spinner text="Loading stages…" />
+                ) : (
+                  <Kanban
                 columns={visibleStages.map((stage) => {
                   const column = columns.find((c) => c.stage === stage)!;
                   return {
@@ -529,30 +542,38 @@ export default function Pipeline({
                   };
                 })}
               />
+                )}
+              </>
             ),
           },
           {
             id: 'table',
             label: 'Table',
-            content: boardError ? null : !columns ? (
-              <Spinner text="Loading stages…" />
-            ) : (
+            hint: pageHelp['pipeline:table'].short,
+            content: (
               <>
+                <PageHelp id="pipeline:table" role={user.role} compact />
+                {boardError ? null : !columns ? (
+                  <Spinner text="Loading stages…" />
+                ) : (
+                  <>
                 <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
                   <div className="pipeline-stages-head">
                     <h2>Stages</h2>
                     {selectedStage && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        data-readonly-allow="1"
-                        onClick={() => {
-                          setPage(1);
-                          setSelectedStage(null);
-                        }}
-                      >
-                        Show all stages
-                      </button>
+                      <ActionWithTip id="pipeline.show_all_stages">
+                        <button
+                          type="button"
+                          className="text-button"
+                          data-readonly-allow="1"
+                          onClick={() => {
+                            setPage(1);
+                            setSelectedStage(null);
+                          }}
+                        >
+                          Show all stages
+                        </button>
+                      </ActionWithTip>
                     )}
                   </div>
                   <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
@@ -679,6 +700,8 @@ export default function Pipeline({
                     </>
                   )}
                 </section>
+                  </>
+                )}
               </>
             ),
           },
@@ -741,28 +764,30 @@ function ColumnCards({
       ))}
       {error && <Alert>{error}</Alert>}
       {count > cards.length && (
-        <button
-          type="button"
-          className="button secondary small"
-          aria-label={'Load more in ' + stageLabels[stage]}
-          aria-disabled={loading}
-          onClick={async (e) => {
-            if (loading) return;
-            const trigger = e.currentTarget;
-            setLoading(true);
-            setError('');
-            try {
-              await loadMore(column);
-              if (document.activeElement === trigger) setFocusIndex(cards.length);
-            } catch (err) {
-              if ((err as Error).name !== 'AbortError') setError((err as Error).message);
-            } finally {
-              setLoading(false);
-            }
-          }}
-        >
-          {loading ? 'Loading…' : 'Load more'} ({cards.length} of {count})
-        </button>
+        <ActionWithTip id="pipeline.load_more">
+          <button
+            type="button"
+            className="button secondary small"
+            aria-label={'Load more in ' + stageLabels[stage]}
+            aria-disabled={loading}
+            onClick={async (e) => {
+              if (loading) return;
+              const trigger = e.currentTarget;
+              setLoading(true);
+              setError('');
+              try {
+                await loadMore(column);
+                if (document.activeElement === trigger) setFocusIndex(cards.length);
+              } catch (err) {
+                if ((err as Error).name !== 'AbortError') setError((err as Error).message);
+              } finally {
+                setLoading(false);
+              }
+            }}
+          >
+            {loading ? 'Loading…' : 'Load more'} ({cards.length} of {count})
+          </button>
+        </ActionWithTip>
       )}
     </>
   );

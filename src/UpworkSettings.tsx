@@ -16,7 +16,7 @@ import {
   type UpworkSettings as Settings,
 } from '../shared/upwork';
 import { api, json } from './api';
-import { Alert, Badge, NewBadge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, NewBadge, Spinner } from './ui';
 import './AiProviderSettings.css';
 
 const notACredential = {
@@ -302,55 +302,65 @@ export function UpworkSettings({ notify }: { notify: (message: string) => void }
             )}
 
             <div className="form-actions">
-              <button className="button primary" disabled={Boolean(busy)}>
-                <Save size={15} />
-                {busy === 'save' ? 'Saving…' : 'Save settings'}
-              </button>
-              <button
-                type="button"
-                className="button"
-                disabled={Boolean(busy) || !settings.has_credentials}
-                onClick={startOauth}
-              >
-                <ExternalLink size={15} />
-                {busy === 'oauth'
-                  ? 'Redirecting…'
-                  : settings.connected
-                    ? 'Reconnect Upwork (OAuth)'
-                    : 'Connect with Upwork (OAuth)'}
-              </button>
-              <button
-                type="button"
-                className="button"
-                disabled={Boolean(busy) || !settings.connected}
-                onClick={testConnection}
-              >
-                <RefreshCw size={15} />
-                {busy === 'test' ? 'Testing…' : 'Test connection'}
-              </button>
-              {settings.connected && (
+              <ActionWithTip id="settings.discovery_save">
+                <button className="button primary" disabled={Boolean(busy)}>
+                  <Save size={15} />
+                  {busy === 'save' ? 'Saving…' : 'Save settings'}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="settings.discovery_save">
                 <button
                   type="button"
                   className="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => void disconnect(false)}
+                  disabled={Boolean(busy) || !settings.has_credentials}
+                  onClick={startOauth}
                 >
-                  <Unplug size={15} />
-                  Disconnect
+                  <ExternalLink size={15} />
+                  {busy === 'oauth'
+                    ? 'Redirecting…'
+                    : settings.connected
+                      ? 'Reconnect Upwork (OAuth)'
+                      : 'Connect with Upwork (OAuth)'}
                 </button>
+              </ActionWithTip>
+              <ActionWithTip id="settings.discovery_save">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={Boolean(busy) || !settings.connected}
+                  onClick={testConnection}
+                >
+                  <RefreshCw size={15} />
+                  {busy === 'test' ? 'Testing…' : 'Test connection'}
+                </button>
+              </ActionWithTip>
+              {settings.connected && (
+                <ActionWithTip id="settings.discovery_save">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void disconnect(false)}
+                  >
+                    <Unplug size={15} />
+                    Disconnect
+                  </button>
+                </ActionWithTip>
               )}
               {(settings.has_credentials || settings.connected) && (
-                <button
-                  type="button"
-                  className="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => {
-                    if (window.confirm('Remove saved Upwork API credentials and OAuth tokens?'))
-                      void disconnect(true);
-                  }}
-                >
-                  Remove credentials
-                </button>
+                <ActionWithTip id="settings.discovery_save">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      if (window.confirm('Remove saved Upwork API credentials and OAuth tokens?'))
+                        void disconnect(true);
+                    }}
+                  >
+                    Remove credentials
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           </form>

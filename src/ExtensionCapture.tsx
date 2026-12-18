@@ -14,7 +14,7 @@ import { isPersonProfileUrl, profileSiteInfo } from '../shared/dna';
 import { sourceFromUrl } from '../shared/signals';
 import { api, json, type Session } from './api';
 import type { User } from '../shared/types';
-import { Alert, Brand, Spinner } from './ui';
+import { Alert, Brand, PageHelp, Spinner } from './ui';
 import './ExtensionSettings.css';
 
 const LAST_PROJECT_KEY = 'innovista_capture_project';
@@ -133,10 +133,18 @@ export function ExtensionCapture({
         <a href="#projects">Return to projects</a>
       </main>
     );
-  return <CaptureReview claim={claim} sales={user.role === 'sales'} />;
+  return <CaptureReview claim={claim} sales={user.role === 'sales'} role={user.role} />;
 }
 
-function CaptureReview({ claim, sales }: { claim: () => Promise<CapturedPost | null>; sales: boolean }) {
+function CaptureReview({
+  claim,
+  sales,
+  role,
+}: {
+  claim: () => Promise<CapturedPost | null>;
+  sales: boolean;
+  role: User['role'];
+}) {
   const [post, setPost] = useState<CapturedPost | null>(null);
   const [projects, setProjects] = useState<CaptureProject[]>([]);
   const [projectId, setProjectId] = useState<string>('');
@@ -477,6 +485,7 @@ function CaptureReview({ claim, sales }: { claim: () => Promise<CapturedPost | n
                 ? 'Save decision-maker contact'
                 : 'Review captured post'}
         </h1>
+        <PageHelp id="extension-capture" role={role} />
         {error && <Alert>{error}</Alert>}
         {loading ? (
           <Spinner text="Opening capture" />

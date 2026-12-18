@@ -11,7 +11,7 @@ import type {
 import { discoveryPlan, discoveryQueryLimit } from '../shared/discovery';
 import type { Project } from '../shared/types';
 import { api, json, label, safeHref } from './api';
-import { Alert, Badge, DataTable, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Modal, Spinner, TipButton } from './ui';
 import './LeadDiscovery.css';
 import './WorkspaceLists.css';
 
@@ -309,9 +309,10 @@ export function LeadDiscovery({
     <Modal title="Discover companies" onClose={onClose}>
       <div className="discovery-modal">
         <div className="discovery-modes" role="tablist" aria-label="Discovery mode">
-          <button
+          <TipButton
             type="button"
             role="tab"
+            tip="Search the web for active companies with websites matching your project services."
             disabled={!!busy}
             aria-selected={mode === 'web_services'}
             className={'discovery-mode-btn' + (mode === 'web_services' ? ' is-active' : '')}
@@ -331,10 +332,11 @@ export function LeadDiscovery({
                 {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} web searches this month
               </span>
             )}
-          </button>
-          <button
+          </TipButton>
+          <TipButton
             type="button"
             role="tab"
+            tip="Find local businesses that have no website listed yet."
             disabled={!!busy}
             aria-selected={mode === 'website_design'}
             className={'discovery-mode-btn' + (mode === 'website_design' ? ' is-active' : '')}
@@ -357,7 +359,7 @@ export function LeadDiscovery({
                 lookups this month
               </span>
             )}
-          </button>
+          </TipButton>
         </div>
 
         {caps && caps.apollo_index_contacts > 0 && (
@@ -726,24 +728,26 @@ export function LeadDiscovery({
                 Cancel
               </button>
             )}
-            <button type="submit" className="button primary" disabled={!!busy || !canSearch}>
-              {busy === 'plan' ? (
-                <Spinner text="Planning searches..." />
-              ) : generating ? (
-                caps?.templates_ready ? (
-                  'Preview searches'
+            <ActionWithTip id="companies.discover_search">
+              <button type="submit" className="button primary" disabled={!!busy || !canSearch}>
+                {busy === 'plan' ? (
+                  <Spinner text="Planning searches..." />
+                ) : generating ? (
+                  caps?.templates_ready ? (
+                    'Preview searches'
+                  ) : (
+                    'Create templates & preview'
+                  )
+                ) : busy === 'search' ? (
+                  <Spinner text="Searching…" />
                 ) : (
-                  'Create templates & preview'
-                )
-              ) : busy === 'search' ? (
-                <Spinner text="Searching…" />
-              ) : (
-                <>
-                  <Search size={15} />
-                  Search companies
-                </>
-              )}
-            </button>
+                  <>
+                    <Search size={15} />
+                    Search companies
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
 
@@ -980,22 +984,26 @@ export function LeadDiscovery({
                 {selectedCount} {selectedCount === 1 ? 'company' : 'companies'} selected for import
               </span>
               <div className="discovery-footer-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!!busy || selectedCount === 0}
-                  onClick={() => void importSelected(false)}
-                >
-                  {busy === 'import' ? 'Importing…' : `Import selected (${selectedCount})`}
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={!!busy || selectedCount === 0}
-                  onClick={() => void importSelected(true)}
-                >
-                  Import &amp; qualify ({selectedCount})
-                </button>
+                <ActionWithTip id="companies.discover_import">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={!!busy || selectedCount === 0}
+                    onClick={() => void importSelected(false)}
+                  >
+                    {busy === 'import' ? 'Importing…' : `Import selected (${selectedCount})`}
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="companies.discover_import">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={!!busy || selectedCount === 0}
+                    onClick={() => void importSelected(true)}
+                  >
+                    Import &amp; qualify ({selectedCount})
+                  </button>
+                </ActionWithTip>
               </div>
             </div>
           </div>

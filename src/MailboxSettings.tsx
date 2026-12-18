@@ -12,7 +12,7 @@ import {
 } from '../shared/sending-policy';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Spinner } from './ui';
 import { IncomingSettings } from './IncomingSettings';
 import './MailboxesSettings.css';
 
@@ -676,65 +676,73 @@ export function MailboxSettings({
               )}
               {isEditing && activeMailboxId !== null && (
                 <>
-                  <button
-                    type="button"
-                    className="button secondary"
-                    disabled={!!busy}
-                    onClick={() => void toggleActive()}
-                  >
-                    <Power size={15} />
-                    {stored?.active ? 'Switch off' : 'Switch on'}
-                  </button>
-                  <button
-                    type="button"
-                    className="button secondary"
-                    disabled={!!busy}
-                    onClick={() => void removeMailbox()}
-                  >
-                    <Trash2 size={15} />
-                    Delete
-                  </button>
-                  <button
-                    type="button"
-                    className="button secondary"
-                    disabled={!!busy || !stored?.configured}
-                    onClick={async () => {
-                      setBusy('mailtest');
-                      setError('');
-                      setTest('');
-                      try {
-                        const result = await api<{ sent_to: string }>(
-                          `/projects/${project.id}/mailboxes/${activeMailboxId}/test`,
-                          { method: 'POST', body: json({}) },
-                        );
-                        setTest('Test message sent to ' + result.sent_to + '.');
-                      } catch (err) {
-                        setError((err as Error).message);
-                      } finally {
-                        setBusy('');
-                      }
-                    }}
-                  >
-                    {busy === 'mailtest' ? (
-                      <Spinner text="Sending…" />
-                    ) : (
-                      <>
-                        <Send size={15} />
-                        Send a test
-                      </>
-                    )}
-                  </button>
+                  <ActionWithTip id="mailbox.toggle_active">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!!busy}
+                      onClick={() => void toggleActive()}
+                    >
+                      <Power size={15} />
+                      {stored?.active ? 'Switch off' : 'Switch on'}
+                    </button>
+                  </ActionWithTip>
+                  <ActionWithTip id="mailbox.delete">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!!busy}
+                      onClick={() => void removeMailbox()}
+                    >
+                      <Trash2 size={15} />
+                      Delete
+                    </button>
+                  </ActionWithTip>
+                  <ActionWithTip id="mailbox.test">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!!busy || !stored?.configured}
+                      onClick={async () => {
+                        setBusy('mailtest');
+                        setError('');
+                        setTest('');
+                        try {
+                          const result = await api<{ sent_to: string }>(
+                            `/projects/${project.id}/mailboxes/${activeMailboxId}/test`,
+                            { method: 'POST', body: json({}) },
+                          );
+                          setTest('Test message sent to ' + result.sent_to + '.');
+                        } catch (err) {
+                          setError((err as Error).message);
+                        } finally {
+                          setBusy('');
+                        }
+                      }}
+                    >
+                      {busy === 'mailtest' ? (
+                        <Spinner text="Sending…" />
+                      ) : (
+                        <>
+                          <Send size={15} />
+                          Send a test
+                        </>
+                      )}
+                    </button>
+                  </ActionWithTip>
                 </>
               )}
-              <button className="button primary" disabled={busy === 'mailbox'}>
-                {busy === 'mailbox' ? (
-                  <Spinner text="Saving…" />
-                ) : isEditing ? (
-                  'Save mailbox'
-                ) : (
-                  'Add mailbox'
-                )}
-              </button>
+              <ActionWithTip id="mailbox.save">
+                <button className="button primary" disabled={busy === 'mailbox'}>
+                  {busy === 'mailbox' ? (
+                    <Spinner text="Saving…" />
+                  ) : isEditing ? (
+                    'Save mailbox'
+                  ) : (
+                    'Add mailbox'
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         )}

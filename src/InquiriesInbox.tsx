@@ -1,6 +1,7 @@
-import { Alert, Badge, DataTable, EmptyState, PageHeader, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, AlertTriangle, Inbox, RotateCcw } from 'lucide-react';
+import { pageHelp } from '../shared/page-help';
 import { api } from './api';
 import {
   inquiryGroupKeys,
@@ -82,24 +83,30 @@ export function InquiriesInbox({
         icon={<Inbox size={20} />}
         object="They came to us"
         title="Inquiries inbox"
+        helpId="inquiries"
+        helpRole={user.role}
         meta="Managers are notified once when a company waits over 4 working hours."
         actions={
           <>
             {isManager && !readOnly && (
-              <button
-                type="button"
-                className="button primary"
-                disabled={escalating}
-                onClick={runEscalationCheck}
-              >
-                <AlertTriangle size={14} />
-                {escalating ? 'Checking...' : 'Check overdue now'}
-              </button>
+              <ActionWithTip id="inquiries.check_overdue">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={escalating}
+                  onClick={runEscalationCheck}
+                >
+                  <AlertTriangle size={14} />
+                  {escalating ? 'Checking...' : 'Check overdue now'}
+                </button>
+              </ActionWithTip>
             )}
-            <button type="button" className="button secondary" disabled={loading} onClick={load}>
-              <RefreshCw size={14} />
-              Refresh
-            </button>
+            <ActionWithTip id="inquiries.refresh">
+              <button type="button" className="button secondary" disabled={loading} onClick={load}>
+                <RefreshCw size={14} />
+                Refresh
+              </button>
+            </ActionWithTip>
           </>
         }
       />
@@ -118,84 +125,90 @@ export function InquiriesInbox({
         tabs={inquiryGroupKeys.map((key) => ({
           id: key,
           label: inquiryGroupLabels[key] + ' (' + (data?.counts[key] ?? 0) + ')',
+          hint: pageHelp[`inquiries:${key}`].short,
           content:
-            key !== activeGroup ? null : loading && !data ? (
-              <Spinner text="Loading inquiries..." />
-            ) : items.length === 0 ? (
-              <EmptyState
-                icon={<Inbox size={20} />}
-                title={`No companies in ${inquiryGroupLabels[activeGroup]} right now.`}
-              />
-            ) : (
-              <DataTable
-                label="Inquiries"
-                className="workspace-list ii-table-wrap ii-table"
-                head={
-                  <>
-                    <th>Company</th>
-                    <th>Owner</th>
-                    <th>Stage</th>
-                    <th>Waiting</th>
-                    <th>Latest message</th>
-                  </>
-                }
-              >
-                {items.map((item) => (
-                  <tr key={item.lead_id}>
-                    <td data-label="Company">
-                      <div className="ii-company-cell">
-                        {onOpenLead ? (
-                          <button
-                            type="button"
-                            className="ii-link"
-                            onClick={() => onOpenLead(item.lead_id)}
-                          >
-                            {item.name}
-                          </button>
-                        ) : (
-                          <strong>{item.name}</strong>
-                        )}
-                        {item.contacted_again && (
-                          <Badge tone="warning">
-                            <RotateCcw size={11} />
-                            Contacted us again
-                            {item.contacted_again_count > 1
-                              ? ` (${item.contacted_again_count})`
-                              : ''}
-                          </Badge>
-                        )}
-                        {item.overdue && (
-                          <Badge tone="negative">
-                            Overdue{item.escalated_at ? ' · Managers notified' : ''}
-                          </Badge>
-                        )}
-                      </div>
-                      {item.country && <div className="ii-meta">{item.country}</div>}
-                    </td>
-                    <td data-label="Owner">
-                      {item.assigned_to_name || <span className="ii-muted">Unassigned</span>}
-                    </td>
-                    <td data-label="Stage">{stageLabels[item.stage] ?? item.stage}</td>
-                    <td data-label="Waiting">
-                      {item.wait_label || <span className="ii-muted">—</span>}
-                    </td>
-                    <td data-label="Latest message">
-                      {item.latest_intake ? (
-                        <div className="ii-detail">
-                          {item.latest_intake.campaign_name && (
-                            <span className="ii-campaign">
-                              {item.latest_intake.campaign_name}:{' '}
-                            </span>
+            key !== activeGroup ? null : (
+              <>
+                <PageHelp id={`inquiries:${key}`} role={user.role} compact />
+                {loading && !data ? (
+                  <Spinner text="Loading inquiries..." />
+                ) : items.length === 0 ? (
+                  <EmptyState
+                    icon={<Inbox size={20} />}
+                    title={`No companies in ${inquiryGroupLabels[activeGroup]} right now.`}
+                  />
+                ) : (
+                  <DataTable
+                    label="Inquiries"
+                    className="workspace-list ii-table-wrap ii-table"
+                    head={
+                      <>
+                        <th>Company</th>
+                        <th>Owner</th>
+                        <th>Stage</th>
+                        <th>Waiting</th>
+                        <th>Latest message</th>
+                      </>
+                    }
+                  >
+                    {items.map((item) => (
+                      <tr key={item.lead_id}>
+                        <td data-label="Company">
+                          <div className="ii-company-cell">
+                            {onOpenLead ? (
+                              <button
+                                type="button"
+                                className="ii-link"
+                                onClick={() => onOpenLead(item.lead_id)}
+                              >
+                                {item.name}
+                              </button>
+                            ) : (
+                              <strong>{item.name}</strong>
+                            )}
+                            {item.contacted_again && (
+                              <Badge tone="warning">
+                                <RotateCcw size={11} />
+                                Contacted us again
+                                {item.contacted_again_count > 1
+                                  ? ` (${item.contacted_again_count})`
+                                  : ''}
+                              </Badge>
+                            )}
+                            {item.overdue && (
+                              <Badge tone="negative">
+                                Overdue{item.escalated_at ? ' · Managers notified' : ''}
+                              </Badge>
+                            )}
+                          </div>
+                          {item.country && <div className="ii-meta">{item.country}</div>}
+                        </td>
+                        <td data-label="Owner">
+                          {item.assigned_to_name || <span className="ii-muted">Unassigned</span>}
+                        </td>
+                        <td data-label="Stage">{stageLabels[item.stage] ?? item.stage}</td>
+                        <td data-label="Waiting">
+                          {item.wait_label || <span className="ii-muted">—</span>}
+                        </td>
+                        <td data-label="Latest message">
+                          {item.latest_intake ? (
+                            <div className="ii-detail">
+                              {item.latest_intake.campaign_name && (
+                                <span className="ii-campaign">
+                                  {item.latest_intake.campaign_name}:{' '}
+                                </span>
+                              )}
+                              {item.latest_intake.detail || 'No message written'}
+                            </div>
+                          ) : (
+                            <span className="ii-muted">—</span>
                           )}
-                          {item.latest_intake.detail || 'No message written'}
-                        </div>
-                      ) : (
-                        <span className="ii-muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </DataTable>
+                        </td>
+                      </tr>
+                    ))}
+                  </DataTable>
+                )}
+              </>
             ),
         }))}
       />

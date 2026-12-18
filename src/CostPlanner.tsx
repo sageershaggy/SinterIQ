@@ -19,6 +19,7 @@ import {
   type PlannerState,
   type PlannerResult,
 } from '../shared/cost-planner';
+import { ActionWithTip } from './ui';
 import './CostPlanner.css';
 
 const shortNames = ['Flash-Lite', 'GPT-4.1 mini', 'Haiku 4.5'];
@@ -292,10 +293,12 @@ export function CostPlanner() {
           <div className="cp-actions">
             {action('Reset defaults', reset, <RotateCcw size={14} />)}
             {action('Print', () => window.print(), <Printer size={14} />)}
-            <button type="button" className="button primary small" onClick={() => download(state)}>
-              <Download size={14} />
-              Download CSV
-            </button>
+            <ActionWithTip id="settings.cost_planner_csv">
+              <button type="button" className="button primary small" onClick={() => download(state)}>
+                <Download size={14} />
+                Download CSV
+              </button>
+            </ActionWithTip>
           </div>
           <div className="cp-sticky" ref={sticky}>
             <div className="cp-work">

@@ -127,6 +127,13 @@ Click **Assistant** in the bottom-right corner on any active project page.
 - **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
 - **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that model passes the chat test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
+### Page help and action info
+
+Every page, tab, and Settings section includes built-in guidance in plain English:
+- **Navigation hints:** Hover over or tab to any sidebar item, sub-page tab, or Settings jump button to see a one-line description of what it is for.
+- **How this page works:** Directly under each page or sub-page heading, click **How this page works** to expand a short explanation, step-by-step guide, role-specific notes for your role (**Manager**, **BDA**, or **Sales**), and a link to the matching chapter of this Team Guide. It starts closed whenever you open a page so it stays out of your way.
+- **Action info icons (`i`):** Look for the small info button beside action buttons and menu items (including disabled actions) to see what an action does before you click it. Hover, focus with the keyboard, or tap on a phone or tablet to read the tip, and press `Escape` or tap outside to close it.
+
 ---
 
 ## 3. Manager chapter

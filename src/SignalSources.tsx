@@ -14,7 +14,7 @@ import {
   type UpworkPullIntervalMinutes,
 } from '../shared/upwork';
 import { api, date, json, label } from './api';
-import { Alert, Badge, DataTable, Menu, NewBadge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Menu, MenuItem, NewBadge, Spinner } from './ui';
 
 const connectors = ['hn', 'greenhouse', 'lever', 'ashby', 'rss', 'web', 'upwork'] as const;
 const needsBoard = (source: string) =>
@@ -265,27 +265,31 @@ export function SignalSources({
           Sources <NewBadge feature="signal-sources" />
         </h2>
         <div className="signals-actions">
-          <button
-            type="button"
-            className="button"
-            disabled={readOnly || busy}
-            onClick={() => void discoverBoards()}
-            title={readOnly ? readOnlyTip : "Scan your project companies' websites for public job boards"}
-          >
-            <Search size={15} />
-            Discover hiring boards from companies
-          </button>
-          {categories.length > 0 && (
+          <ActionWithTip id="signals.run_source">
             <button
               type="button"
               className="button"
               disabled={readOnly || busy}
-              onClick={() => void syncFromServices()}
-              title={readOnly ? readOnlyTip : "Create an Upwork job search query for every published Service category in this project"}
+              onClick={() => void discoverBoards()}
+              title={readOnly ? readOnlyTip : "Scan your project companies' websites for public job boards"}
             >
-              <Sparkles size={15} />
-              Sync Upwork queries from services ({categories.length})
+              <Search size={15} />
+              Discover hiring boards from companies
             </button>
+          </ActionWithTip>
+          {categories.length > 0 && (
+            <ActionWithTip id="signals.save_source">
+              <button
+                type="button"
+                className="button"
+                disabled={readOnly || busy}
+                onClick={() => void syncFromServices()}
+                title={readOnly ? readOnlyTip : "Create an Upwork job search query for every published Service category in this project"}
+              >
+                <Sparkles size={15} />
+                Sync Upwork queries from services ({categories.length})
+              </button>
+            </ActionWithTip>
           )}
         </div>
       </div>
@@ -527,9 +531,11 @@ export function SignalSources({
           </div>
         )}
         <div className="signals-actions">
-          <button className="button primary" disabled={readOnly || busy}>
-            {editing ? 'Save source' : 'Add source'}
-          </button>
+          <ActionWithTip id="signals.save_source">
+            <button className="button primary" disabled={readOnly || busy}>
+              {editing ? 'Save source' : 'Add source'}
+            </button>
+          </ActionWithTip>
           {editing && (
             <button
               className="button"
@@ -592,15 +598,17 @@ export function SignalSources({
               </td>
               <td data-label="Actions">
                 <div className="signals-actions">
-                  <button
-                    className="button"
-                    disabled={readOnly || busy}
-                    onClick={() => void runNow(query)}
-                    title={readOnly ? readOnlyTip : 'Pull matching posts right now'}
-                  >
-                    <Play size={14} />
-                    Pull now
-                  </button>
+                  <ActionWithTip id="signals.run_source">
+                    <button
+                      className="button"
+                      disabled={readOnly || busy}
+                      onClick={() => void runNow(query)}
+                      title={readOnly ? readOnlyTip : 'Pull matching posts right now'}
+                    >
+                      <Play size={14} />
+                      Pull now
+                    </button>
+                  </ActionWithTip>
                   <Menu
                     label={
                       'More actions for ' +
@@ -608,53 +616,59 @@ export function SignalSources({
                     }
                     disabled={readOnly || busy}
                   >
-                    <button
-                      className="button"
-                      disabled={readOnly || busy}
-                      onClick={() => {
-                        setEditing(query);
-                        setSource(query.source);
-                        setQueryText(query.query);
-                        setFeedUrl(query.feed_url ?? '');
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="button"
-                      disabled={readOnly || busy}
-                      onClick={() =>
-                        void write(`${base}/${query.id}`, {
-                          method: 'PATCH',
-                          body: json({ enabled: !query.enabled }),
-                        })
-                      }
-                    >
-                      {query.enabled ? 'Pause' : 'Enable'}
-                    </button>
-                    <button
-                      className="button"
-                      disabled={readOnly || busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Remove the ${label(query.source)} source for “${query.query || query.board_token || query.feed_url}”?`,
+                    <MenuItem tip="signals.save_source">
+                      <button
+                        className="button"
+                        disabled={readOnly || busy}
+                        onClick={() => {
+                          setEditing(query);
+                          setSource(query.source);
+                          setQueryText(query.query);
+                          setFeedUrl(query.feed_url ?? '');
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </MenuItem>
+                    <MenuItem tip="signals.save_source">
+                      <button
+                        className="button"
+                        disabled={readOnly || busy}
+                        onClick={() =>
+                          void write(`${base}/${query.id}`, {
+                            method: 'PATCH',
+                            body: json({ enabled: !query.enabled }),
+                          })
+                        }
+                      >
+                        {query.enabled ? 'Pause' : 'Enable'}
+                      </button>
+                    </MenuItem>
+                    <MenuItem tip="signals.delete_source">
+                      <button
+                        className="button"
+                        disabled={readOnly || busy}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Remove the ${label(query.source)} source for “${query.query || query.board_token || query.feed_url}”?`,
+                            )
                           )
-                        )
-                          void write(`${base}/${query.id}`, { method: 'DELETE' }).then(
-                            (removed) => {
-                              if (removed && editing?.id === query.id) {
-                                setEditing(undefined);
-                                setSource('upwork');
-                                setQueryText('');
-                                setFeedUrl('');
-                              }
-                            },
-                          );
-                      }}
-                    >
-                      Remove
-                    </button>
+                            void write(`${base}/${query.id}`, { method: 'DELETE' }).then(
+                              (removed) => {
+                                if (removed && editing?.id === query.id) {
+                                  setEditing(undefined);
+                                  setSource('upwork');
+                                  setQueryText('');
+                                  setFeedUrl('');
+                                }
+                              },
+                            );
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </MenuItem>
                   </Menu>
                 </div>
               </td>

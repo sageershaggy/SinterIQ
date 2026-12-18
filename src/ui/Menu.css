@@ -25,7 +25,8 @@
   max-height: calc(100dvh - 16px);
   overflow: auto;
 }
-.ui-menu[role] > :is(a, button) {
+.ui-menu[role] > :is(a, button),
+.ui-menu[role] > .ui-menu-item > :is(a, button:not(.ui-info-tip-btn)) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -43,16 +44,30 @@
   white-space: normal;
   border-radius: 4px;
 }
-.ui-menu[role] > :has(small) {
+.ui-menu[role] > .ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  border-radius: 4px;
+}
+.ui-menu[role] > .ui-menu-item > :is(a, button:not(.ui-info-tip-btn)) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ui-menu[role] > :has(small),
+.ui-menu[role] > .ui-menu-item > :is(a, button:not(.ui-info-tip-btn)):has(small) {
   flex-direction: column;
   align-items: start;
   gap: 2px;
 }
-.ui-menu[role] > :is(a, button):is(:hover, :focus-visible) {
+.ui-menu[role] > :is(a, button):is(:hover, :focus-visible),
+.ui-menu[role] > .ui-menu-item > :is(a, button:not(.ui-info-tip-btn)):is(:hover, :focus-visible) {
   background: var(--action-soft);
   outline-offset: -2px;
 }
-.ui-menu[role] > .danger {
+.ui-menu[role] > .danger,
+.ui-menu[role] > .ui-menu-item > .danger {
   color: var(--danger);
 }
 .ui-menu small {

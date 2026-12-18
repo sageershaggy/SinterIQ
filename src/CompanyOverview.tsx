@@ -11,7 +11,7 @@ import type { LeadContact, ResearchProfile } from '../shared/research';
 import { CameInFact, CompanyFact } from './CompanyFacts';
 import { fieldProvenance } from '../shared/field-history';
 import { api, date, json } from './api';
-import { Alert, Badge, ExternalLink, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, ExternalLink, Spinner } from './ui';
 import { RunFindings } from './LeadInsight';
 import { ResearchTrail } from './ResearchTrail';
 
@@ -175,15 +175,17 @@ function ConflictNote({
         <blockquote>“{conflict.quote}”</blockquote>
       </details>
       {canApply && (
-        <button
-          type="button"
-          className="button small secondary"
-          disabled={readOnly || busy}
-          title={readOnly ? readOnlyTip : undefined}
-          onClick={onApply}
-        >
-          Use website value
-        </button>
+        <ActionWithTip id="company.use_website_value">
+          <button
+            type="button"
+            className="button small secondary"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={onApply}
+          >
+            Use website value
+          </button>
+        </ActionWithTip>
       )}
     </div>
   );
@@ -236,21 +238,23 @@ export function ResearchSection({
                 lead. Research now to see what the website proves first.
               </p>
             </div>
-            <button
-              className="button secondary"
-              disabled={readOnly || running || busy}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={research.onRun}
-            >
-              {running ? (
-                <Spinner text="Reading pages…" />
-              ) : (
-                <>
-                  <Search size={16} />
-                  Research now
-                </>
-              )}
-            </button>
+            <ActionWithTip id="company.research_run">
+              <button
+                className="button secondary"
+                disabled={readOnly || running || busy}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={research.onRun}
+              >
+                {running ? (
+                  <Spinner text="Reading pages…" />
+                ) : (
+                  <>
+                    <Search size={16} />
+                    Research now
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
           </div>
           <ul className="missing-chips" aria-label="Blank fields">
             {missing.map((field) => (
@@ -341,14 +345,16 @@ export function ResearchSection({
                 <strong>The record changed, so the earlier qualification is out of date.</strong>{' '}
                 Check these values, then analyze this company again when you are happy with them.
               </span>
-              <button
-                className="button secondary"
-                disabled={readOnly || busy || running}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={research.onQualify}
-              >
-                {ready ? 'Run AI qualification' : 'Open training'}
-              </button>
+              <ActionWithTip id="company.qualify">
+                <button
+                  className="button secondary"
+                  disabled={readOnly || busy || running}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={research.onQualify}
+                >
+                  {ready ? 'Run AI qualification' : 'Open training'}
+                </button>
+              </ActionWithTip>
             </div>
           )}
           {!!refused.length && (

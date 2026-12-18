@@ -40,7 +40,7 @@ import {
 } from '../shared/sending-policy';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner } from './ui';
 import { MailboxSettings } from './MailboxSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
@@ -169,14 +169,16 @@ export function MailboxPausedNotice({
         <AlertTriangle size={12} />
         {chipText}
       </span>
-      <button
-        type="button"
-        className="text-button mailbox-resume-link"
-        disabled={busy}
-        onClick={onResume}
-      >
-        Resume
-      </button>
+      <ActionWithTip id="mailbox.resume">
+        <button
+          type="button"
+          className="text-button mailbox-resume-link"
+          disabled={busy}
+          onClick={onResume}
+        >
+          Resume
+        </button>
+      </ActionWithTip>
     </div>
   );
 }
@@ -524,9 +526,11 @@ function SendingRulesCard({
             </label>
           </div>
           <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? <Spinner text="Saving…" /> : 'Save sending rules'}
-            </button>
+            <ActionWithTip id="mailbox.save">
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? <Spinner text="Saving…" /> : 'Save sending rules'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}
@@ -681,20 +685,23 @@ export function MailboxesSettings({
             Mailboxes
             <Badge value="ready">{items.length}</Badge>
           </h2>
-          <button
-            type="button"
-            className="button primary"
-            disabled={projects.length === 0}
-            onClick={() => setAddingProjectId(projects[0]?.id ?? null)}
-          >
-            <Plus size={15} />
-            Add mailbox
-          </button>
+          <ActionWithTip id="mailbox.add">
+            <button
+              type="button"
+              className="button primary"
+              disabled={projects.length === 0}
+              onClick={() => setAddingProjectId(projects[0]?.id ?? null)}
+            >
+              <Plus size={15} />
+              Add mailbox
+            </button>
+          </ActionWithTip>
         </div>
         <p className="muted">
           Each mailbox belongs to one project and one brand. Outbound sends pick the sending BDA’s
           own healthy mailbox with the most room left today, then a shared mailbox for that brand.
         </p>
+        <PageHelp id="settings:mailboxes" role="admin" compact />
         {error && <Alert>{error}</Alert>}
         {loading ? (
           <Spinner text="Loading mailboxes…" />
@@ -776,35 +783,41 @@ export function MailboxesSettings({
                       </td>
                       <td>
                         <div className="mailboxes-actions">
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={locked}
-                            onClick={() => setEditing(mb)}
-                          >
-                            <Pencil size={14} />
-                            Edit
-                          </button>
+                          <ActionWithTip id="mailbox.edit">
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={locked}
+                              onClick={() => setEditing(mb)}
+                            >
+                              <Pencil size={14} />
+                              Edit
+                            </button>
+                          </ActionWithTip>
                           {!mb.paused && (
+                            <ActionWithTip id="mailbox.pause">
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={locked || busyId === mb.id}
+                                onClick={() => void pauseMailbox(mb)}
+                              >
+                                <Pause size={14} />
+                                Pause
+                              </button>
+                            </ActionWithTip>
+                          )}
+                          <ActionWithTip id="mailbox.toggle_active">
                             <button
                               type="button"
                               className="text-button"
                               disabled={locked || busyId === mb.id}
-                              onClick={() => void pauseMailbox(mb)}
+                              onClick={() => void toggleMailbox(mb)}
                             >
-                              <Pause size={14} />
-                              Pause
+                              <Power size={14} />
+                              {mb.active ? 'Switch off' : 'Switch on'}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={locked || busyId === mb.id}
-                            onClick={() => void toggleMailbox(mb)}
-                          >
-                            <Power size={14} />
-                            {mb.active ? 'Switch off' : 'Switch on'}
-                          </button>
+                          </ActionWithTip>
                         </div>
                       </td>
                     </tr>
