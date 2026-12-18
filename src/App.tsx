@@ -907,8 +907,8 @@ export default function App({
             <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
           <div className="topbar-right">
-            {effectiveUser.role !== 'sales' && <AnalysisIndicator key={effectiveUser.id} />}
-            <Notifications key={effectiveUser.id} refresh={refresh} />
+            {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
+            <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
             <ViewAsSwitcher />
             <AccountMenu
               user={effectiveUser}
