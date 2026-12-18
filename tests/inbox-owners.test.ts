@@ -1267,3 +1267,108 @@ test('13. Project-scope probe: a message id from another project answers 404 on 
     f.dispose();
   }
 });
+
+test('14. Archived company: inbox classify (non-UNSUBSCRIBE), handled and remove-block refuse 409 while UNSUBSCRIBE is honoured', async () => {
+  const f = await createFixture();
+  try {
+    const bdaA = await f.createUser('BDA ArchA', 'bda-arch-a', 'researcher', [f.projectA.id]);
+    const bdaB = await f.createUser('BDA ArchB', 'bda-arch-b', 'researcher', [f.projectA.id]);
+    const lead = await f.addLead(f.projectA.id, 'Archived Reply Co', {
+      assignedTo: bdaA.id,
+      stage: 'REPLIED',
+      contactEmail: 'archived-buyer@example.com',
+    });
+    const msgId = f.insertIncoming({
+      mailboxProjectId: f.projectA.id,
+      projectId: f.projectA.id,
+      leadId: lead.id,
+      fromEmail: 'archived-buyer@example.com',
+      body: 'Thanks for sending the brochure.',
+    });
+    const autoBlockMsgId = f.insertIncoming({
+      mailboxProjectId: f.projectA.id,
+      projectId: f.projectA.id,
+      leadId: lead.id,
+      fromEmail: 'archived-buyer@example.com',
+      body: 'Please unsubscribe me.',
+      replyCategory: 'UNSUBSCRIBE',
+    });
+    f.db
+      .prepare(
+        `INSERT INTO email_suppressions (recipient, reason, created_at, source, incoming_message_id)
+         VALUES (?, ?, ?, 'auto_reply', ?)`,
+      )
+      .run('archived-buyer@example.com', 'Auto-suppressed.', new Date(f.getNowMs()).toISOString(), autoBlockMsgId);
+    f.db
+      .prepare("UPDATE leads SET outreach_status='UNSUBSCRIBED', archived_at=? WHERE project_id=? AND id=?")
+      .run(new Date(f.getNowMs()).toISOString(), f.projectA.id, lead.id);
+
+    // Non-unsubscribe classifications refuse 409 for Manager and owning BDA; non-owner BDA still gets 403.
+    for (const category of ['INTERESTED', 'QUESTION', 'REFERRAL', 'NOT_NOW', 'NOT_INTERESTED', 'OUT_OF_OFFICE']) {
+      for (const caller of [f.admin, bdaA.call]) {
+        const res = await caller(
+          'patch',
+          `/projects/${f.projectA.id}/leads/${lead.id}/incoming/${msgId}`,
+          { reply_category: category },
+        );
+        assert.equal(res.status, 409, `${category}: ${res.text}`);
+        assert.equal(res.body.error, 'This company is archived.');
+      }
+    }
+    const otherClassify = await bdaB.call(
+      'patch',
+      `/projects/${f.projectA.id}/leads/${lead.id}/incoming/${msgId}`,
+      { reply_category: 'INTERESTED' },
+    );
+    assert.equal(otherClassify.status, 403, otherClassify.text);
+
+    // Handled refuses 409 for Manager and owning BDA; non-owner BDA still gets 403.
+    for (const caller of [f.admin, bdaA.call]) {
+      const res = await caller('post', `/projects/${f.projectA.id}/inbox/${msgId}/handled`, {});
+      assert.equal(res.status, 409, res.text);
+      assert.equal(res.body.error, 'This company is archived.');
+    }
+    const otherHandled = await bdaB.call('post', `/projects/${f.projectA.id}/inbox/${msgId}/handled`, {});
+    assert.equal(otherHandled.status, 403, otherHandled.text);
+
+    const msgState = f.db
+      .prepare('SELECT reply_category, handled_at FROM incoming_messages WHERE id=?')
+      .get(msgId) as { reply_category: string; handled_at: string | null };
+    assert.equal(msgState.reply_category, '');
+    assert.equal(msgState.handled_at, null);
+
+    // Remove-block refuses 409 and keeps suppression + UNSUBSCRIBED outreach_status intact.
+    const removeBlock = await f.admin(
+      'post',
+      `/projects/${f.projectA.id}/leads/${lead.id}/incoming/${autoBlockMsgId}/remove-block`,
+      {},
+    );
+    assert.equal(removeBlock.status, 409, removeBlock.text);
+    assert.equal(removeBlock.body.error, 'This company is archived.');
+    assert.ok(
+      f.db
+        .prepare("SELECT 1 FROM email_suppressions WHERE recipient='archived-buyer@example.com'")
+        .get(),
+    );
+    assert.equal(
+      (
+        f.db
+          .prepare('SELECT outreach_status FROM leads WHERE project_id=? AND id=?')
+          .get(f.projectA.id, lead.id) as { outreach_status: string }
+      ).outreach_status,
+      'UNSUBSCRIBED',
+    );
+
+    // Opt-out classification is still honoured on an archived company.
+    const unsub = await bdaA.call(
+      'patch',
+      `/projects/${f.projectA.id}/leads/${lead.id}/incoming/${msgId}`,
+      { reply_category: 'UNSUBSCRIBE' },
+    );
+    assert.equal(unsub.status, 200, unsub.text);
+    assert.equal(unsub.body.reply_category, 'UNSUBSCRIBE');
+    assert.ok(unsub.body.handled_at);
+  } finally {
+    f.dispose();
+  }
+});

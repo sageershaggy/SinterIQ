@@ -100,11 +100,89 @@ test('decode names in URL hosts and query fields, keeping surname-only company h
 });
 
 test('fold sharp s in either direction and recognize names without honorifics', () => {
-  const clean = providerScreen({ ...privacy, names: ['Hans Groß', 'Dr. Hannah Weber'] });
+  const clean = providerScreen({
+    ...privacy,
+    names: ['Hans Groß', 'Dr. Hannah Weber'],
+  });
   assert.equal(clean('Contact HANS GROSS at https://acme.example/team/hansgross'),
     'Contact ' + mask + ' at https://acme.example/team/' + mask);
   assert.equal(clean('https://acme.example/team/hannahweber'), 'https://acme.example/team/' + mask);
   assert.equal(providerScreen({ ...privacy, names: ['Hans Gross'] })('Hans Groß'), mask);
+
+  const stacked = providerScreen({
+    ...privacy,
+    names: ['Prof. Dr. Hannah Weber', 'Herr Dr. Hans Groß', 'Frau Prof. Dr. Clara Klein'],
+  });
+  for (const [input, expected] of [
+    ['https://acme.example/team/hannahweber', 'https://acme.example/team/' + mask],
+    ['https://acme.example/team/hansgross', 'https://acme.example/team/' + mask],
+    ['https://hannahweber.de/about', 'https://' + mask + '.de/about'],
+    ['https://hannah-weber.de/about', 'https://' + mask + '.de/about'],
+    ['Contact hannahweber directly', 'Contact ' + mask + ' directly'],
+    ['https://claraklein.de/team/claraklein', 'https://' + mask + '.de/team/' + mask],
+  ] as const) {
+    assert.equal(stacked(input), expected, input);
+  }
+});
+
+test('email redaction never crosses newlines or swallows prose and redacts spaced multi-label domains', async () => {
+  for (const [input, expected] of [
+    ['We are interested.\n\nsales@acme.example', 'We are interested.\n\n' + mask],
+    ['We are interested.\nsales@acme.example', 'We are interested.\n' + mask],
+    ['Please send details. alice@acme.example', 'Please send details. ' + mask],
+    ['Interested. sales@acme.example', 'Interested. ' + mask],
+    ['Email first.last@sub.acme. co. uk for help', 'Email ' + mask + ' for help'],
+    ['Email first.last@sub. acme. co. uk for help', 'Email ' + mask + ' for help'],
+    ['Reach desk@acme. Support is open.', 'Reach ' + mask + '. Support is open.'],
+    ['Reach desk@acme.\nSupport is open.', 'Reach ' + mask + '.\nSupport is open.'],
+    ['Reach first.\nlast@acme.example', 'Reach first.\n' + mask],
+    ['Reach desk@acme.example. http://acme.example', 'Reach ' + mask + '. http://acme.example'],
+    ['Contact: first. last@acme.example', 'Contact: ' + mask],
+    ['J. Doe@acme.example', mask],
+    ['Contact us at first . last @ sub . acme . co . uk today', 'Contact us at ' + mask + ' today'],
+    ['Hello, thanks. alice@acme.example', 'Hello, thanks. ' + mask],
+    ['Reach desk@acme\n.example', 'Reach ' + mask + '\n.example'],
+    ['Director: Jane Doe. jane@acme.example', 'Director: ' + mask + '. ' + mask],
+  ] as const) {
+    assert.equal(screen(input), expected, input);
+  }
+
+  let sentPages: Array<{ text: string }> = [];
+  const res = await researchMissing({
+    config,
+    findContacts: true,
+    lead: { name: 'Acme Pumps Ltd', website: 'https://acme.example' } as Lead,
+    fetchPage: async (url) => ({
+      url,
+      truncated: false,
+      content: 'Acme Pumps Ltd manufactures industrial pumps in Munich. Director: Jane Doe. jane@acme.example',
+    }),
+    generate: async (_, _system, input) => {
+      sentPages = (input as { pages: Array<{ text: string }> }).pages;
+      return {
+        fields: [],
+        contacts: [
+          {
+            name: '[C1]',
+            role: 'Director',
+            email: '[C2]',
+            phone: '',
+            profile_url: '',
+            evidence: 'Director: [C1].',
+            page_url: 'https://acme.example/',
+          },
+        ],
+        facts: [],
+        notes: [],
+      };
+    },
+  });
+  assert.equal(
+    sentPages[0]?.text,
+    'Acme Pumps Ltd manufactures industrial pumps in Munich. Director: [C1]. [C2]',
+  );
+  assert.equal(res.contacts?.length, 1);
+  assert.equal(res.contacts?.[0]?.name, 'Jane Doe');
 });
 
 test('match known short numbers across digit scripts and separators', () => {
@@ -206,11 +284,24 @@ for (const footer of [
   'Sent from my phone',
   'Regards,\nAlex Miller\nVP Sales\n12 Main St.\nPlease consider the environment before printing.',
   'Regards,\nAlex Miller\nVP Sales\nThis message is confidential. Please delete it if received in error.',
+  'Thanks,\nJane Doe\nAcme, Inc.\nSan Francisco, CA 94105',
+  'Thanks,\nJane Doe\nAcme Pumps GmbH\nMunich, Germany\njane@acme.de',
+  'Thanks,\nJane Doe\nVP Sales & Marketing\nAcme GmbH',
+  'Thanks,\nAlex Miller\nHauptstraße 12\n70173 Stuttgart',
+  'Thanks,\nAlex Miller\nDirect: +49 30 1234567',
+  'Thanks,\nAlex Miller\nCell: +44 7700 900123\nSales / Marketing Director\nAcme GmbH & Co. KG',
 ]) {
   test('remove signature ' + JSON.stringify(footer), () => {
     assert.equal(replyBodyForAi('Please send a quote.\n\n' + footer), 'Please send a quote.');
   });
 }
+
+test('remove HTML-encoded accented signature after Thanks', () => {
+  assert.equal(
+    replyBodyForAi('<p>Please send a quote.</p><p>Thanks,<br>Jos&eacute; &Aacute;vila</p>'),
+    'Please send a quote.',
+  );
+});
 
 test('thanks followed by a name or title and a real answer stays in the reply', () => {
   const answer = 'Thanks,\nDirector declined the quote';
@@ -220,6 +311,14 @@ test('thanks followed by a name or title and a real answer stays in the reply', 
     assert.equal(replyBodyForAi(reply), reply);
     const budget = 'Thanks,\n' + line + '\nOur budget is 500 dollars.';
     assert.equal(replyBodyForAi(budget), budget);
+  }
+  for (const kept of [
+    'Thanks,\nJane\nInterested.',
+    'Thanks,\nJane\nNo.',
+    'Thanks,\nJane\nSend to jane@acme.de',
+    'We got your note.\n\nThanks,\nJane\nNot interested right now, we already signed a 3-year contract.',
+  ]) {
+    assert.equal(replyBodyForAi(kept), kept, kept);
   }
 });
 

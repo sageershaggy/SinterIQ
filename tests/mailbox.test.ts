@@ -1683,3 +1683,104 @@ test('saving a mailbox signature without a postal address returns a warning, and
     f.dispose();
   }
 });
+
+test('automatic IMAP sync records nothing but opt-outs for archived companies', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  await f.connect();
+  await f.send(f, 'Intro for archived company');
+  const sentId = f.messages[0].messageId;
+  assert.ok(sentId);
+
+  f.db
+    .prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?')
+    .run('2026-12-18T00:00:00.000Z', f.project.id, f.lead.id);
+
+  const count = (sql: string, ...params: unknown[]) =>
+    Number(f.db.prepare(sql).pluck().get(...params));
+  const eventsBefore = count(
+    'SELECT count(*) FROM outreach_events WHERE project_id=? AND lead_id=?',
+    f.project.id,
+    f.lead.id,
+  );
+  const stagesBefore = count(
+    'SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?',
+    f.project.id,
+    f.lead.id,
+  );
+  const notifsBefore = count(
+    'SELECT count(*) FROM notifications WHERE project_id=? AND lead_id=?',
+    f.project.id,
+    f.lead.id,
+  );
+
+  f.setBatch({
+    uid_validity: '1',
+    last_uid: 3,
+    messages: [
+      response(1, sentId, {
+        message_id: '<arch-normal@pumps.example>',
+        body: 'Thanks, send pricing.',
+      }),
+      response(2, sentId, {
+        message_id: '<arch-ooo@pumps.example>',
+        subject: 'Automatic reply: Out of office',
+        body: 'I am out of the office until 2026-12-30.',
+      }),
+      response(3, sentId, {
+        message_id: '<arch-unclear@pumps.example>',
+        body: 'Should I unsubscribe or forward this to our engineering lead?',
+      }),
+    ],
+  });
+  assert.equal((await f.sync()).status, 200);
+
+  assert.equal(
+    count('SELECT count(*) FROM outreach_events WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),
+    eventsBefore,
+  );
+  assert.equal(
+    count('SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),
+    stagesBefore,
+  );
+  assert.equal(
+    count('SELECT count(*) FROM notifications WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),
+    notifsBefore,
+  );
+  assert.equal((await f.req('get', f.base)).body.outreach_status, 'CONTACTED');
+  assert.equal((await f.req('get', f.base + '/incoming')).body.length, 0);
+
+  // Clear opt-out is still honoured even while the company is archived.
+  f.setBatch({
+    uid_validity: '1',
+    last_uid: 4,
+    messages: [
+      response(4, sentId, {
+        message_id: '<arch-optout@pumps.example>',
+        body: 'Please unsubscribe me from future emails.',
+      }),
+    ],
+  });
+  assert.equal((await f.sync()).status, 200);
+
+  const supp = f.db
+    .prepare('SELECT source FROM email_suppressions WHERE recipient=?')
+    .get(f.lead.contact_email.toLowerCase()) as { source: string } | undefined;
+  assert.equal(supp?.source, 'auto_reply');
+  assert.equal((await f.req('get', f.base)).body.outreach_status, 'UNSUBSCRIBED');
+  assert.equal(
+    count(
+      "SELECT count(*) FROM outreach_events WHERE project_id=? AND lead_id=? AND outcome='UNSUBSCRIBED'",
+      f.project.id,
+      f.lead.id,
+    ),
+    1,
+  );
+  assert.equal(
+    count('SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),
+    stagesBefore,
+  );
+  const waiting = await f.req('get', `/projects/${f.project.id}/inbox?filter=waiting`);
+  assert.equal(waiting.status, 200);
+  assert.equal(waiting.body.counts.waiting, 0);
+});

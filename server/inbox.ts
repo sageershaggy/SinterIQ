@@ -260,9 +260,9 @@ export function installInbox(
     const input = categorySchema.parse(body);
 
     const lead = db
-      .prepare('SELECT id, name, assigned_to, contact_email FROM leads WHERE project_id=? AND id=?')
+      .prepare('SELECT id, name, assigned_to, contact_email, archived_at FROM leads WHERE project_id=? AND id=?')
       .get(project.id, leadId) as
-      | { id: number; name: string; assigned_to: number | null; contact_email: string }
+      | { id: number; name: string; assigned_to: number | null; contact_email: string; archived_at: string | null }
       | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
 
@@ -284,6 +284,10 @@ export function installInbox(
 
     if (DELIVERY_REPORT_RE.test(msg.notice)) {
       throw new HttpError(409, 'Delivery failure reports cannot be classified.');
+    }
+
+    if (lead.archived_at && input.reply_category !== 'UNSUBSCRIBE') {
+      throw new HttpError(409, 'This company is archived.');
     }
 
     const updated = db.transaction(() => {
@@ -349,13 +353,19 @@ export function installInbox(
 
     const row = db
       .prepare(
-        `SELECT i.id, i.lead_id, i.handled_at, l.assigned_to
+        `SELECT i.id, i.lead_id, i.handled_at, l.assigned_to, l.archived_at
          FROM incoming_messages i
          JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
          WHERE i.id=? AND i.project_id=?`,
       )
       .get(messageId, project.id) as
-      | { id: number; lead_id: number; handled_at: string | null; assigned_to: number | null }
+      | {
+          id: number;
+          lead_id: number;
+          handled_at: string | null;
+          assigned_to: number | null;
+          archived_at: string | null;
+        }
       | undefined;
     if (!row) throw new HttpError(404, 'Reply not found in this project.');
 
@@ -364,6 +374,10 @@ export function installInbox(
         403,
         'Only the person who has this company, or a Manager, can mark this reply handled.',
       );
+    }
+
+    if (row.archived_at) {
+      throw new HttpError(409, 'This company is archived.');
     }
 
     const handledAt = row.handled_at ?? new Date(clock()).toISOString();
@@ -396,10 +410,16 @@ export function installInbox(
       const messageId = positiveId(req.params.messageId);
       const msg = db
         .prepare(
-          'SELECT id, from_email FROM incoming_messages WHERE id=? AND project_id=? AND lead_id=?',
+          `SELECT i.id, i.from_email, l.archived_at
+           FROM incoming_messages i
+           JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+           WHERE i.id=? AND i.project_id=? AND i.lead_id=?`,
         )
-        .get(messageId, project.id, leadId) as { id: number; from_email: string } | undefined;
+        .get(messageId, project.id, leadId) as
+        | { id: number; from_email: string; archived_at: string | null }
+        | undefined;
       if (!msg) throw new HttpError(404, 'Incoming reply not found for this lead.');
+      if (msg.archived_at) throw new HttpError(409, 'This company is archived.');
       const result = removeAutoSuppression(db, {
         rawRecipient: msg.from_email,
         projectId: project.id,
