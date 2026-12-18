@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts --production",
+    "smoke": "tsx scripts/smoke-check.ts",
     "admin:init": "tsx scripts/init-admin.ts",
     "stages:dry-run": "tsx scripts/stage-migration.ts",
     "build": "vite build",
