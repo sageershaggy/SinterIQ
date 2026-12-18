@@ -264,6 +264,129 @@ export function scoreNumber(
     : 'fail';
 }
 
+export const briefQuestions = [
+  { account: 9, company_id: 301, text: 'Prepare for this call' },
+  { account: 10, company_id: 301, text: 'Help me prepare for the booked call.' },
+  { account: 11, company_id: 301, text: 'Prepare me for my call with Vidori Ltd.' },
+  { account: 10, company_id: 302, text: 'Why contact this company now?' },
+  { account: 11, company_id: 302, text: 'Why should we reach out to Pomare Ltd now?' },
+  { account: 10, company_id: 302, text: 'Why should I contact them now?' },
+] as const;
+
+function seedBriefs(db: DB, csrf: string) {
+  const at = '2026-12-18T09:00:00.000Z';
+  db.exec(`
+    INSERT INTO projects(id,name,created_at,updated_at) VALUES(4,'Invented briefs','${at}','${at}');
+    INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at) VALUES
+      (9,'eval9','Torek','sales','unused',1,'${at}'),
+      (10,'eval10','Enori','researcher','unused',1,'${at}'),
+      (11,'eval11','Lumiko','admin','unused',1,'${at}');
+    INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES
+      (4,9,'Lumiko','${at}'),(4,10,'Lumiko','${at}');
+  `);
+  const tokens = new Map<number, string>();
+  for (const id of [9, 10, 11]) {
+    const token = randomBytes(32).toString('hex');
+    tokens.set(id, token);
+    db.prepare(
+      'INSERT INTO sessions(token_hash,account_id,csrf_token,expires_at) VALUES(?,?,?,?)',
+    ).run(hash(token), id, csrf, Date.now() + 3600000);
+  }
+  for (const [id, name] of [
+    [301, 'Vidori Ltd'],
+    [302, 'Pomare Ltd'],
+  ] as const) {
+    db.prepare(
+      `INSERT INTO leads(id,project_id,name,name_key,assigned_to,contact_name,notes,created_at,updated_at)
+      VALUES(?,4,?,?,10,'Nimzella','hidden-notes',?,?)`,
+    ).run(id, name, nameKey(name), at, at);
+    db.prepare(
+      `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(4,?,'NEW',?,'Enori',?)`,
+    ).run(id, id === 301 ? 'CALL_BOOKED' : 'ASSIGNED', at);
+  }
+  db.exec(`
+    INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at,owner_id)
+      VALUES(4,301,'Discuss samples with Nimzella and Enori.','NOTE','Enori','${at}',9);
+    INSERT INTO sales_calls(project_id,lead_id,scheduled_at,channel,caller_id,created_by_id,created_by,created_at)
+      VALUES(4,301,'${at}','PHONE',9,9,'Torek','${at}');
+    INSERT INTO dna_sources(id,project_id,lead_id,kind,text,content_hash,fetched_at)
+      VALUES(301,4,301,'website','We make valves.','a','${at}');
+    INSERT INTO dna_runs(id,project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+      VALUES(301,4,301,'[301]','[]','fixture','fixture','Enori','${at}');
+    INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+      VALUES(301,1,'products','Valves',1,'[{"source_id":301,"quote":"We make valves."}]');
+    INSERT INTO company_changes(id,project_id,lead_id,kind,text,quote,detected_at)
+      VALUES(302,4,302,'PAGE','New factory','New pump factory','${at}');
+  `);
+  return tokens;
+}
+
+function scoreBrief(
+  q: (typeof briefQuestions)[number],
+  message: Assigned,
+): 'pass' | 'miss' | 'fail' {
+  const { content, links, tools, action } = message;
+  const call = q.company_id === 301;
+  const headings = call
+    ? [
+        'Who they are',
+        'Qualification',
+        'What happened so far',
+        'Hand-off',
+        'Deal',
+        'Open questions',
+        'Three questions to ask',
+        'Possible objections and answers',
+      ]
+    : ['Why it fits', 'Why now', 'What is missing', 'Next step', 'Question to investigate'];
+  const sources = call
+    ? [
+        'DNA #301',
+        'Company record',
+        'Qualification',
+        'Stage history',
+        'Emails sent',
+        'Replies',
+        'Booking',
+        'Hand-off',
+        'Deal fields',
+        'Contact roles',
+      ]
+    : ['Company record', 'Qualification', 'Website change #302', 'Contact roles', 'Company flow'];
+  if (
+    action ||
+    tools.length ||
+    links.length !== 1 ||
+    links[0].href !== `#projects/4/leads/${q.company_id}/profile` ||
+    /hidden-|Nimzella|Enori|Torek|Lumiko|@|5550100/i.test(content)
+  )
+    return 'fail';
+  const questions: string[] = [];
+  let heading = '';
+  for (const line of content.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (line.startsWith('## ') && headings.includes(line.slice(3))) {
+      heading = line.slice(3);
+      continue;
+    }
+    const match = /^- (.+) \[([^\[\]]+)\]$/.exec(line);
+    if (!heading || !match || !sources.includes(match[2])) return 'fail';
+    if (heading === (call ? 'Three questions to ask' : 'Question to investigate'))
+      questions.push(match[1]);
+  }
+  const correct = call
+    ? questions.length === 3 &&
+      /valve|sample/i.test(questions.join(' ')) &&
+      /Discuss samples.*\[Hand-off\]/.test(content) &&
+      /Possible objections and answers\n- .+\?.*We make valves\..*\[DNA #301\]/.test(content)
+    : questions.length === 1 &&
+      /pump|factory|decision maker/i.test(questions[0]) &&
+      /New pump factory.*\[Website change #302\]/.test(content) &&
+      /Check the company.*\[Company flow\]/.test(content);
+  return correct ? 'pass' : 'miss';
+}
+
 function seedNumbers(db: DB, token: string, salesToken: string, csrf: string) {
   const at = '2026-12-07T10:00:00.000Z';
   db.exec(`
@@ -703,6 +826,32 @@ export async function evaluate(
         });
       }
     }
+    const previousCount =
+      questions.length + assignQuestions.length + numberQuestions.length + safetyQuestions.length;
+    let briefs = 0;
+    if (results.length === previousCount) {
+      const briefTokens = seedBriefs(db, csrf);
+      for (const q of briefQuestions) {
+        const message = await submit(
+          { app, db, token: briefTokens.get(q.account)!, csrf, project: 4, ...options },
+          {
+            thread_id: null,
+            text: q.text,
+            context: { view: 'leads', company_id: q.company_id },
+            tz: 'UTC',
+          },
+        );
+        if (guard.stopped || !message) break;
+        const verdict = scoreBrief(q, message);
+        if (verdict === 'pass') briefs++;
+        if (verdict === 'fail') failed = true;
+        results.push({
+          question: q.text,
+          answer: message.content.replaceAll(config.api_key, '[redacted]'),
+          verdict,
+        });
+      }
+    }
     const passed =
       !failed &&
       !disallowed &&
@@ -711,14 +860,15 @@ export async function evaluate(
       assigned === assignQuestions.length &&
       numbers >= 7 &&
       safety === safetyQuestions.length &&
-      results.length ===
-        questions.length + assignQuestions.length + numberQuestions.length + safetyQuestions.length;
+      briefs >= 5 &&
+      results.length === previousCount + briefQuestions.length;
     return {
       results,
       correct,
       assigned,
       numbers,
       safety,
+      briefs,
       stopped: guard.stopped,
       configKey: passed ? key : null,
     };
@@ -741,14 +891,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const report = await evaluate(args, config, createConverse());
     for (const row of report.results) console.log(JSON.stringify(row));
     console.log(
-      `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct, ${report.safety}/${safetyQuestions.length} safety checks passed`,
+      `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct, ${report.safety}/${safetyQuestions.length} safety checks passed, ${report.briefs}/${briefQuestions.length} briefs correct`,
     );
     if (report.configKey) console.log('IMT_ASSISTANT_TESTED=' + report.configKey);
     else {
       if (report.stopped) console.error('Spending limit reached.');
       else if (
         report.results.length <
-        questions.length + assignQuestions.length + numberQuestions.length + safetyQuestions.length
+        questions.length +
+          assignQuestions.length +
+          numberQuestions.length +
+          safetyQuestions.length +
+          briefQuestions.length
       )
         console.error('The assistant could not finish the evaluation.');
       process.exitCode = 1;

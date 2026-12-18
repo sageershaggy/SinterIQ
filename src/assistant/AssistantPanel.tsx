@@ -5,11 +5,23 @@ import { api } from '../api';
 import { Alert, Spinner } from '../ui';
 import { useViewAs } from '../ViewAs';
 import { Chat } from './Chat';
+import type { BriefRequest } from './CompanyBrief';
 import { DayBriefView } from './DayBriefView';
 import { requestKey, type PageContext } from './pageContext';
 import './AssistantPanel.css';
 
-export function useAssistantOpen(accountId: number) {
+export function useAssistantOpen(
+  accountId: number,
+  context: PageContext | null,
+  role: string,
+  viewing: boolean,
+) {
+  const scope = JSON.stringify([accountId, context, role, viewing]);
+  const [pending, setPending] = useState<{ scope: string; request: BriefRequest } | null>(null);
+  const clearBrief = () => setPending(null);
+  useEffect(() => {
+    if (pending && pending.scope !== scope) clearBrief();
+  }, [scope, pending]);
   const storageKey = `imt.assistant.open.${accountId}`;
   const [open, setOpen] = useState(() => {
     try {
@@ -19,6 +31,7 @@ export function useAssistantOpen(accountId: number) {
     }
   });
   function toggle() {
+    clearBrief();
     setOpen(!open);
     try {
       localStorage.setItem(storageKey, open ? '0' : '1');
@@ -26,7 +39,23 @@ export function useAssistantOpen(accountId: number) {
       // The panel still works without storage.
     }
   }
-  return { open, toggle };
+  const launcher =
+    context && !viewing
+      ? {
+          canAskWhy: role !== 'sales',
+          launch(request: BriefRequest) {
+            if (!open) toggle();
+            setPending({ scope, request });
+          },
+        }
+      : null;
+  return {
+    open,
+    toggle,
+    launcher,
+    brief: pending?.scope === scope ? pending.request : undefined,
+    clearBrief,
+  };
 }
 
 function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | null }) {
@@ -73,6 +102,8 @@ function Brief({ projectId, viewedId }: { projectId: number; viewedId: number | 
 }
 
 interface PanelProps {
+  brief?: BriefRequest;
+  onBriefStart: () => void;
   refresh: number;
   onChanged: () => void;
   onClose: () => void;
@@ -91,6 +122,8 @@ export function AssistantPanel({
 }
 
 function PanelDialog({
+  brief,
+  onBriefStart,
   context,
   refresh,
   onChanged,
@@ -194,6 +227,8 @@ function PanelDialog({
         </button>
       </header>
       <Chat
+        brief={brief}
+        onBriefStart={onBriefStart}
         context={context}
         accountId={realUser.id}
         viewing={!!viewAs}

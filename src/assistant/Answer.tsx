@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CompanyBrief } from './CompanyBrief';
 
 function bold(text: string) {
   return text
@@ -8,9 +9,11 @@ function bold(text: string) {
 
 // Only format text. Links come separately from the server, never from the answer.
 export function Answer({
+  skill,
   content,
   links,
 }: {
+  skill?: string;
   content: string;
   links: { label: string; href: string }[];
 }) {
@@ -39,7 +42,11 @@ export function Answer({
   flush();
   return (
     <div className="assistant-answer">
-      {blocks}
+      {skill === 'prepare-call' || skill === 'why-now' ? (
+        <CompanyBrief content={content} />
+      ) : (
+        blocks
+      )}
       {links.map(({ href, label }, i) => (
         <a key={i} href={href}>
           {label}

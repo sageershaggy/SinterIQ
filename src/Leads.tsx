@@ -75,6 +75,7 @@ import { CompanyOutreach } from './CompanyOutreach';
 import { CompanyQualification } from './CompanyQualification';
 import { CompanyActivity } from './CompanyActivity';
 import { useViewAs } from './ViewAs';
+import { BriefButton } from './assistant/CompanyBrief';
 import {
   FitQualification,
   LeadCounts,
@@ -1378,6 +1379,7 @@ export default function Leads({
                                   Give to Sales
                                 </button>
                               )}
+                              {!lead.archived_at && <BriefButton id={lead.id} stage={lead.stage ?? 'NEW'} />}
                               {!isAdmin && lead.assigned_to === null && (
                                 <button
                                   type="button"
@@ -2143,6 +2145,9 @@ function LeadDetail({
           >
             <Trash2 size={15} /> Delete company
           </button>
+        )}
+        {lead && !lead.archived_at && (
+          <BriefButton id={lead.id} stage={lead.stage ?? 'NEW'} booked={!!lead.sales?.next_call_at} />
         )}
       </LeadHeader>
       {guide && !(activeTab === 'qualification' && guide.action?.id === 'qualify_or_not') && (

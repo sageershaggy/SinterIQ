@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import type { View } from '../../shared/project-nav';
 import { roleLabels, roles, type Role } from '../../shared/roles';
+import { briefPrompt } from './company-brief';
+import type { BriefKind } from './company-sources';
 import { isTool } from './tools';
 
 export interface Skill {
@@ -31,7 +33,21 @@ const start = loadSkill('start-my-day');
 const explain = loadSkill('explain-company');
 const find = loadSkill('find-companies');
 
-export function pickSkill(view: View, companyId: number | null, role: Role): Skill {
+// These two skills receive one server-selected projection and no model-selected tools.
+export function pickSkill(
+  view: View,
+  companyId: number | null,
+  role: Role,
+  brief?: BriefKind,
+): Skill {
+  if (brief)
+    return {
+      id: brief,
+      title: brief === 'prepare-call' ? 'Prepare for this call' : 'Why contact this company now?',
+      roles: brief === 'prepare-call' ? roles : ['admin', 'researcher'],
+      tools: [],
+      body: briefPrompt(brief),
+    };
   if (companyId !== null && explain.roles.includes(role)) return explain;
   if (['leads', 'pipeline', 'review'].includes(view) && find.roles.includes(role)) return find;
   return start;
@@ -41,6 +57,7 @@ export function systemPrompt(
   skill: Skill,
   facts: { role: Role; today: string; companyId: number | null },
 ): string {
+  if (skill.id === 'prepare-call' || skill.id === 'why-now') return skill.body;
   return [
     'You are the IMT assistant. You read IMT and change nothing yourself. Answer in the person’s language.',
     'Answer only what was asked, in one to three short sentences or a short list. Do not add other facts about the company.',
