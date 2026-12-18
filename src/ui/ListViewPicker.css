@@ -1,0 +1,15 @@
+select.ui-picker {
+  width: auto;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid transparent;
+  min-height: 32px;
+  background-color: transparent;
+  padding: 0 4px;
+  margin-left: -5px;
+  cursor: pointer;
+}
+select.ui-picker:hover {
+  border-color: var(--line-strong);
+}

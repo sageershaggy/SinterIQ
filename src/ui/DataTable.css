@@ -1,0 +1,80 @@
+.ui-table {
+  overflow: auto;
+  max-height: 70dvh;
+}
+.ui-table table {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ui-table table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  color: var(--ink-2);
+  background: var(--panel-2);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.ui-table table td {
+  height: var(--ui-row);
+  padding: 3px 9px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line-soft);
+}
+@media (max-width: 650px) {
+  .ui-table {
+    max-height: none;
+    overflow: visible;
+  }
+  .ui-table :is(table, tbody, thead) {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .ui-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    border-bottom: 1px solid var(--line);
+    padding: 8px;
+  }
+  .ui-table thead tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 4px;
+  }
+  .ui-table table th {
+    position: static;
+    border: 0;
+    padding: 4px;
+  }
+  .ui-table table th:not(:has(input, button)) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .ui-table table td {
+    display: grid;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    height: auto;
+    border: 0;
+    padding: 4px;
+  }
+  .ui-table table td[data-label] {
+    grid-template-columns: 32% minmax(0, 1fr);
+  }
+  .ui-table td[data-label]::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--muted);
+  }
+}

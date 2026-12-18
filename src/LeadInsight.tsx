@@ -1,8 +1,6 @@
-import { useEffect, useRef, useId, useState, type ReactNode } from 'react';
+import { type ComponentProps, useId, useState, type ReactNode } from 'react';
 import {
   Building2,
-  Check,
-  ChevronDown,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
@@ -24,7 +22,7 @@ import {
   type FlowGuide,
 } from '../shared/flow';
 import { defaultQualifyThreshold } from '../shared/qualify';
-import { stageLabel, defaultStage, type Stage } from '../shared/stages';
+import { stageLabel, defaultStage } from '../shared/stages';
 import {
   qualifiedFloor,
   type CriterionResult,
@@ -44,9 +42,11 @@ import {
 import { label, safeHref } from './api';
 import { ContactLockedInfo } from './CompanyFacts';
 import { isLeadLocked, lockMessageFor } from './GateLock';
-import { Badge, ExternalLink, Spinner } from './ui';
+import { Badge, CameToUsChip, ExternalLink, Spinner, Menu, RecordHeader } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
-import { stageProgressItems } from './theme';
+import { FlowLine } from './FlowLine';
+import { LeadStatus } from './LeadStatus';
+import { ServiceFitCell } from './LeadFilters';
 import './LeadInsight.css';
 
 /** One sentence for a title attribute wherever a fit score appears without room for more. */
@@ -261,8 +261,7 @@ export function ServiceFitList({ run }: { run: Run }) {
 
 /**
  * The lead page header: who the company is, the one next action for the viewer's role (or a
- * status chip naming who has it), secondary tools, and the fit score. The status control and
- * anything else another screen adds goes in `children`.
+ * status chip naming who has it), secondary tools, and the fit score. Archive and delete actions go in the overflow menu.
  */
 export function LeadHeader({
   project,
@@ -282,6 +281,10 @@ export function LeadHeader({
   onGiveToSales,
   compact = false,
   canExport = true,
+  status,
+  owner,
+  brand,
+  lane,
   children,
 }: {
   project: Project;
@@ -305,282 +308,273 @@ export function LeadHeader({
   onGiveToSales?: () => void;
   compact?: boolean;
   canExport?: boolean;
+  status: Pick<
+    ComponentProps<typeof LeadStatus>,
+    'base' | 'projectBase' | 'userRole' | 'onSaved' | 'onDecided'
+  >;
+  owner: ReactNode;
+  brand: ReactNode;
+  lane: ReactNode;
   children?: ReactNode;
 }) {
-  const path = useRef<HTMLOListElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const showSummary = compact && !!lead && (!next?.action || next.action.id === 'qualify_or_not');
-  const step = next?.step;
-  useEffect(() => {
-    const bar = path.current;
-    const current = bar?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (!bar || !current) return;
-    const center = () => {
-      bar.scrollLeft = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
-    };
-    center();
-    const observer = new ResizeObserver(center);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, [lead?.id, lead?.stage, step, compact]);
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
   const emailLocked = isLeadLocked(lead);
   const nextHref = lead && next?.action ? flowActionHref(next.action.id, project.id) : null;
-  const showSecondaryGiveToSales = Boolean(
-    onGiveToSales && next?.action?.id !== 'give_to_sales',
-  );
-  const showActions = Boolean(
-    next?.action ||
-      next?.chip ||
-      onEmail ||
-      showSecondaryGiveToSales ||
-      onQualify ||
-      onResearch ||
-      onEdit ||
-      (lead && canExport),
-  );
+  const showSecondaryGiveToSales = onGiveToSales && next?.action?.id !== 'give_to_sales';
+  const stage = lead?.stage || lead?.pipeline_status || defaultStage;
+  const showReview = !compact || next?.action?.id !== 'qualify_or_not';
   return (
-    // The header is the container its layout answers to, so the score panel sits beside the
-    // company at any width that leaves room for it, whatever the sidebar is doing.
-    <header className={'lead-header' + (showSummary ? ' lead-review' : '')}>
-      {showSummary && (
-        <div className="review-record">
-          <Building2 className="review-symbol" size={40} aria-hidden="true" />
-          <div>
-            <h1>{lead.name}</h1>
-            <div className="review-facts">
-              <strong>{stageLabel(lead.stage || defaultStage)}</strong>
-              {lead.assigned_to_name && <span>{lead.assigned_to_name}</span>}
-              {location && <span>{location}</span>}
-              {lead.industry && <span>{lead.industry}</span>}
-            </div>
-          </div>
-          <button type="button" className="button secondary small" aria-expanded={expanded}
-            data-readonly-allow="1" aria-controls="review-tools" onClick={() => setExpanded(!expanded)}>
-            Company details &amp; actions <ChevronDown size={15} />
-          </button>
-        </div>
-      )}
-      <div id="review-tools" className={'lead-header-inner' + (lead ? '' : ' is-loading')} hidden={showSummary && !expanded}>
-        <div className="lead-header-main">
-          <span className="eyebrow">COMPANY · {project.name.toUpperCase()}</span>
-          {!showSummary && <h1>{lead?.name || 'Loading company…'}</h1>}
-          {lead && (
-            <div className="lead-header-meta">
-              <span className="lead-header-fact">
-                <Globe size={13} aria-hidden="true" />
-                <ExternalLink url={lead.website} />
-              </span>
-              <span className="lead-header-fact">
-                <MapPin size={13} aria-hidden="true" />
-                {location || 'Location unknown'}
-              </span>
-              <span className="lead-header-fact">
-                <Factory size={13} aria-hidden="true" />
-                {lead.industry || 'Industry unknown'}
-              </span>
-              {lead.employee_count && (
+    <>
+      <RecordHeader
+        icon={<Building2 size={21} />}
+        object={'Company · ' + project.name}
+        title={lead?.name || 'Loading company…'}
+        meta={
+          <>
+            {lead && (
+              <div className="lead-header-meta">
                 <span className="lead-header-fact">
-                  <Users size={13} aria-hidden="true" />
-                  {lead.employee_count} employees
+                  <Globe size={13} aria-hidden="true" />
+                  <ExternalLink url={lead.website} />
                 </span>
-              )}
-            </div>
-          )}
-          {lead?.contact_locked && (
-            <div className="lead-header-locked">
-              {lead.contact_name && (
-                <strong className="lead-header-contact-name">
-                  {lead.contact_name}
-                  {lead.contact_role ? ' · ' + lead.contact_role : ''}
-                </strong>
-              )}
-              <ContactLockedInfo
-                hasEmail={lead.has_contact_email}
-                hasPhone={lead.has_contact_phone}
-              />
-            </div>
-          )}
-          {lead && children && (
-            // The lead status, the calling assignment (its chip names who calls) and archiving:
-            // one row of controls that share a height, so their text sits on one line.
-            <div className="lead-header-controls">{children}</div>
-          )}
-          {showActions && (
-            <div className="lead-header-actions">
-              {next?.action && !showSummary ? (
-                nextHref && !readOnly ? (
-                  <a className="button primary" href={nextHref}>
-                    {next.action.label}
-                  </a>
+                <span className="lead-header-fact">
+                  <MapPin size={13} aria-hidden="true" />
+                  {location || 'Location unknown'}
+                </span>
+                <span className="lead-header-fact">
+                  <Factory size={13} aria-hidden="true" />
+                  {lead.industry || 'Industry unknown'}
+                </span>
+                {lead.employee_count && (
+                  <span className="lead-header-fact">
+                    <Users size={13} aria-hidden="true" />
+                    {lead.employee_count} employees
+                  </span>
+                )}
+              </div>
+            )}
+            {lead?.contact_locked && (
+              <div className="lead-header-locked">
+                {lead.contact_name && (
+                  <strong className="lead-header-contact-name">
+                    {lead.contact_name}
+                    {lead.contact_role ? ' · ' + lead.contact_role : ''}
+                  </strong>
+                )}
+                <ContactLockedInfo
+                  hasEmail={lead.has_contact_email}
+                  hasPhone={lead.has_contact_phone}
+                />
+              </div>
+            )}
+          </>
+        }
+        fields={
+          lead
+            ? [
+                {
+                  label: 'Stage',
+                  value: (
+                    <>
+                      <Badge>{stageLabel(stage)}</Badge> <CameToUsChip lead={lead} />
+                    </>
+                  ),
+                },
+                { label: 'Owner', value: owner || lead.assigned_to_name || 'Unassigned' },
+                { label: 'Brand', value: brand },
+                {
+                  label: 'Fit score',
+                  value: (
+                    <details className="company-fit-details">
+                      <summary>
+                        {lead.score ?? '—'}
+                        {lead.score !== null && ' / 100'}
+                        {lead.stale && ' · Out of date'}
+                      </summary>
+                      <FitScore lead={lead} />
+                    </details>
+                  ),
+                },
+                { label: 'Lane', value: lane },
+                { label: 'Service', value: <ServiceFitCell lead={lead} /> },
+              ]
+            : []
+        }
+        actions={
+          <>
+            {next?.action?.id === 'schedule_call' &&
+              (!readOnly && !emailLocked && nextHref ? (
+                <a className="button primary" href={nextHref}>
+                  <Phone size={15} /> Schedule call
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled
+                  title={
+                    readOnly
+                      ? FLOW_READ_ONLY_TIP
+                      : emailLocked
+                        ? lockMessageFor(lead)
+                        : 'Available at the scheduling step in Sales.'
+                  }
+                >
+                  Schedule call
+                </button>
+              ))}
+            {onEmail && (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={onEmail}
+                disabled={!lead || emailLocked || readOnly}
+                title={
+                  emailLocked ? lockMessageFor(lead) : readOnly ? FLOW_READ_ONLY_TIP : undefined
+                }
+                aria-label={'Create email for ' + (lead?.name || 'company')}
+              >
+                <Mail size={16} />
+                Create email
+              </button>
+            )}
+            {onQualify && (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!lead || readOnly || busy || researching}
+                onClick={onQualify}
+                title={
+                  readOnly
+                    ? FLOW_READ_ONLY_TIP
+                    : ready
+                      ? 'Researches any blank details first, then checks every approved rule.'
+                      : 'Publish the project training before qualifying.'
+                }
+              >
+                {busy ? (
+                  <Spinner text="Qualifying…" />
                 ) : (
+                  <>
+                    <Sparkles size={16} />
+                    {!ready
+                      ? 'Open training'
+                      : lead?.latest_run_id
+                        ? 'Run AI qualification again'
+                        : 'Run AI qualification'}
+                  </>
+                )}
+              </button>
+            )}
+
+            {lead &&
+              status.userRole !== 'sales' &&
+              (canExport || onResearch || onEdit || children) && (
+                <Menu
+                  label="More company actions"
+                  title={compact ? 'Company details & actions' : 'More company actions'}
+                >
+                  {onResearch && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!canResearch || readOnly || busy || researching}
+                      onClick={onResearch}
+                      title={
+                        readOnly
+                          ? FLOW_READ_ONLY_TIP
+                          : 'Reads the company’s own website and fills only what a page proves.'
+                      }
+                    >
+                      {researching ? (
+                        <Spinner text="Reading pages…" />
+                      ) : (
+                        <>
+                          <Search size={16} />
+                          Research missing details
+                          {missing > 0 && <span className="lead-header-count">{missing}</span>}
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {onEdit && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!lead || readOnly || busy || researching}
+                      title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                      onClick={onEdit}
+                    >
+                      <Pencil size={15} />
+                      Edit
+                    </button>
+                  )}
+                  {canExport && (
+                    <a
+                      className="button secondary"
+                      href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
+                      title="Download this lead's details, analysis and researched contacts as a CSV."
+                    >
+                      <ArrowDownToLine size={15} />
+                      Export
+                    </a>
+                  )}
+                  {children}
+                </Menu>
+              )}
+          </>
+        }
+      />
+      {lead && (
+        <LeadStatus
+          key={stage}
+          {...status}
+          canDecide={status.userRole !== 'sales'}
+          lead={lead}
+          readOnly={readOnly}
+          guidance={
+            next && (
+              <FlowLine guide={next} compact={compact}>
+                {showReview && next?.action && next.action.id !== 'schedule_call' ? (
+                  nextHref && !readOnly ? (
+                    <a className="button primary" href={nextHref}>
+                      {next.action.label}
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={!lead || readOnly || nextBusy || busy || researching}
+                      title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                      onClick={() => onNext?.(next.action!.id)}
+                    >
+                      {nextBusy ? <Spinner text="Working…" /> : next.action.label}
+                    </button>
+                  )
+                ) : next?.chip ? (
+                  <span className="flow-status-chip" role="status">
+                    {next.chip}
+                  </span>
+                ) : null}
+                {showSecondaryGiveToSales && onGiveToSales && (
                   <button
                     type="button"
-                    className="button primary"
-                    disabled={!lead || readOnly || nextBusy || busy || researching}
+                    className="button secondary"
+                    onClick={onGiveToSales}
+                    disabled={!lead || readOnly || busy || researching}
                     title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
-                    onClick={() => onNext?.(next.action!.id)}
                   >
-                    {nextBusy ? <Spinner text="Working…" /> : next.action.label}
+                    <ArrowRight size={16} />
+                    Give to Sales
                   </button>
-                )
-              ) : next?.chip ? (
-                <span className="flow-status-chip" role="status">
-                  {next.chip}
-                </span>
-              ) : null}
-              {showSecondaryGiveToSales && onGiveToSales && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={onGiveToSales}
-                  disabled={!lead || readOnly || busy || researching}
-                  title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
-                >
-                  <ArrowRight size={16} />
-                  Give to Sales
-                </button>
-              )}
-              {onEmail && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={onEmail}
-                  disabled={!lead || emailLocked || readOnly}
-                  title={
-                    emailLocked
-                      ? lockMessageFor(lead)
-                      : readOnly
-                        ? FLOW_READ_ONLY_TIP
-                        : undefined
-                  }
-                  aria-label={'Create email for ' + (lead?.name || 'company')}
-                >
-                  <Mail size={16} />
-                  Create email
-                </button>
-              )}
-              {onQualify && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!lead || readOnly || busy || researching}
-                  onClick={onQualify}
-                  title={
-                    readOnly
-                      ? FLOW_READ_ONLY_TIP
-                      : ready
-                        ? 'Researches any blank details first, then checks every approved rule.'
-                        : 'Publish the project training before qualifying.'
-                  }
-                >
-                  {busy ? (
-                    <Spinner text="Qualifying…" />
-                  ) : (
-                    <>
-                      <Sparkles size={16} />
-                      {!ready
-                        ? 'Open training'
-                        : lead?.latest_run_id
-                          ? 'Run AI qualification again'
-                          : 'Run AI qualification'}
-                    </>
-                  )}
-                </button>
-              )}
-              {onResearch && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!canResearch || readOnly || busy || researching}
-                  onClick={onResearch}
-                  title={
-                    readOnly
-                      ? FLOW_READ_ONLY_TIP
-                      : 'Reads the company’s own website and fills only what a page proves.'
-                  }
-                >
-                  {researching ? (
-                    <Spinner text="Reading pages…" />
-                  ) : (
-                    <>
-                      <Search size={16} />
-                      Research missing details
-                      {missing > 0 && <span className="lead-header-count">{missing}</span>}
-                    </>
-                  )}
-                </button>
-              )}
-              {onEdit && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!lead || readOnly || busy || researching}
-                  title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
-                  onClick={onEdit}
-                >
-                  <Pencil size={15} />
-                  Edit
-                </button>
-              )}
-              {/*
-                This lead on its own, in the columns the list's export uses — the company, the
-                qualification and its reasoning, and everyone research found, so one lead can be
-                handed on without exporting the list around it.
-              */}
-              {lead && canExport && (
-                <a
-                  className="button secondary"
-                  href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
-                  title="Download this lead's details, analysis and researched contacts as a CSV."
-                >
-                  <ArrowDownToLine size={15} />
-                  Export
-                </a>
-              )}
-            </div>
-          )}
-        </div>
-        {lead && <FitScore lead={lead} />}
-      </div>
-      {lead && (() => {
-        const currentStage: Stage = lead.stage || lead.pipeline_status || defaultStage;
-        const workflow = compact && step != null;
-        const steps = workflow
-          ? ['Find', 'Assign', 'Check', 'Brand', 'Contact', 'Handoff', 'Sales'].map((label, i) => ({
-              stage: label,
-              label,
-              state: i + 1 < step ? 'done' : i + 1 === step ? 'current' : 'upcoming',
-            }))
-          : stageProgressItems(currentStage);
-        return (
-          <ol ref={path} className="lead-stage-bar" aria-label={workflow ? 'Qualification workflow' : 'Company stage'}>
-            {steps.map((item) => (
-              <li
-                key={item.stage}
-                className={
-                  'lead-stage-step' +
-                  (item.state === 'done'
-                    ? ' is-done'
-                    : item.state === 'current'
-                      ? ' is-current'
-                      : item.state === 'current-bad'
-                        ? ' is-current-lost'
-                        : item.state === 'current-warn'
-                          ? ' is-current-later'
-                          : '')
-                }
-                aria-current={item.state !== 'done' && item.state !== 'upcoming' ? 'step' : undefined}
-              >
-                {item.state === 'done' && <Check size={16} strokeWidth={3} aria-label="Completed" />}
-                {item.label}
-              </li>
-            ))}
-          </ol>
-        );
-      })()}
-    </header>
+                )}
+              </FlowLine>
+            )
+          }
+        />
+      )}
+    </>
   );
 }
 

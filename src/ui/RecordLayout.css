@@ -1,0 +1,11 @@
+.ui-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 980px) {
+  .ui-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

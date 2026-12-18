@@ -8,7 +8,7 @@
   background: var(--rail);
   color: var(--ink);
   border-right: 1px solid var(--line);
-  padding: 16px 12px 0;
+  padding: 8px 10px 0;
   overflow: hidden;
 }
 
@@ -124,12 +124,12 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 40px;
-  padding: 8px 10px;
+  min-height: 34px;
+  padding: 5px 9px;
   margin-bottom: 0;
   border-radius: var(--r-control);
   color: var(--ink-2);
-  font-size: var(--fs-14);
+  font-size: var(--fs-13);
   font-weight: 500;
   text-align: left;
   transition:
@@ -220,7 +220,7 @@
 
 /* Bottom-left search button above account card */
 .app-shell .sidebar-account {
-  margin: auto -12px 0;
+  margin: auto -10px 0;
   padding: 10px 12px 12px;
   background: var(--rail);
   border-top: 1px solid var(--line);
@@ -327,18 +327,116 @@
   }
 }
 
-/* Keep the mobile drawer independent of the desktop preference. */
+.app-shell .main-content {
+  max-width: 1600px;
+  padding: 16px 16px 58px;
+}
+.app-shell .topbar {
+  padding-inline: 16px;
+}
+.app-shell .breadcrumb {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.app-shell
+  .breadcrumb
+  > :is(strong, button:not(.mobile-menu, .desktop-nav-toggle), span:not(.crumb-slash)) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.app-shell .breadcrumb .icon-button {
+  flex-shrink: 0;
+}
+.app-shell .global-search {
+  min-height: 32px;
+  flex: 1 1 290px;
+  max-width: 420px;
+  min-width: 32px;
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: 5px;
+  background: var(--panel-2);
+}
+.global-search > svg {
+  flex: none;
+}
+.app-shell .sidebar :is(.nav-item, .sidebar-brand-btn) {
+  border-radius: 5px;
+}
+.app-shell .sidebar .nav-item.active {
+  background: var(--action-soft);
+  color: var(--action);
+  box-shadow: inset 3px 0 var(--action);
+}
+.main-shell:has(> .ui-utilities) > .assistant-panel {
+  padding-bottom: 54px;
+}
 @media (min-width: 901px) {
-  .app-shell.nav-collapsed .sidebar {
+  .app-shell {
+    --rail-w: 224px;
+  }
+  .app-shell .sidebar {
+    width: var(--rail-w);
+  }
+  .app-shell .main-shell {
+    margin-left: var(--rail-w);
+    width: calc(100% - var(--rail-w));
+  }
+  .app-shell.nav-collapsed {
+    --rail-w: 56px;
+  }
+  .nav-collapsed .sidebar {
+    padding-inline: 6px;
+  }
+  .nav-collapsed .sidebar .nav-item,
+  .nav-collapsed .sidebar-brand-btn,
+  .nav-collapsed .project-switcher-trigger.is-sidebar {
+    justify-content: center;
+    padding-inline: 0;
+    gap: 4px;
+  }
+  .nav-collapsed .sidebar .nav-item > span,
+  .nav-collapsed .sidebar-brand-btn .brand > div,
+  .nav-collapsed .project-switcher-name,
+  .nav-collapsed .sidebar-empty-project p {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .nav-collapsed .nav-more-items {
+    padding: 0;
+  }
+  .nav-collapsed .sidebar-account,
+  .nav-collapsed .sidebar-empty-project {
     display: none;
   }
-  .app-shell.nav-collapsed .main-shell {
-    margin-left: 0;
-    width: 100%;
+  .nav-collapsed .sidebar-brand-btn .brand {
+    gap: 0;
   }
 }
 @media (max-width: 900px) {
   .app-shell .desktop-nav-toggle {
     display: none;
+  }
+}
+@media (max-width: 760px) {
+  .app-shell .topbar {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .app-shell .breadcrumb > :not(.mobile-menu) {
+    display: none;
+  }
+  .app-shell .global-search .sidebar-kbd-hint {
+    display: none;
+  }
+  .app-shell .topbar-right {
+    gap: 4px;
+  }
+  .app-shell .global-search {
+    padding-inline: 6px;
   }
 }

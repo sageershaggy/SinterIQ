@@ -1,0 +1,19 @@
+.ui-related {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 10px;
+}
+.ui-related header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.ui-related h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.ui-related > .text-button {
+  margin-top: 8px;
+}

@@ -1,0 +1,61 @@
+.button.ui-trigger {
+  min-height: var(--ui-control);
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.ui-menu:not([role]) {
+  display: contents;
+}
+.ui-menu:not([role]) > :is(button, a, div:not(.alert)) {
+  display: none;
+}
+.ui-menu[role] {
+  position: fixed;
+  z-index: 100;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 4px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+  border-radius: 6px;
+  width: max-content;
+  min-width: 155px;
+  max-width: min(360px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+}
+.ui-menu[role] > :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  border-radius: 4px;
+}
+.ui-menu[role] > :has(small) {
+  flex-direction: column;
+  align-items: start;
+  gap: 2px;
+}
+.ui-menu[role] > :is(a, button):is(:hover, :focus-visible) {
+  background: var(--action-soft);
+  outline-offset: -2px;
+}
+.ui-menu[role] > .danger {
+  color: var(--danger);
+}
+.ui-menu small {
+  color: var(--muted);
+  font-size: 12px;
+}

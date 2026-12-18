@@ -1,0 +1,230 @@
+.companies-summary {
+  margin-block: 10px;
+  padding: 0 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.companies-summary summary {
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.companies-summary :is(.scorecard-wrap, .scorecard-strip-bar, .lead-counts-row) {
+  margin: 0 0 8px;
+}
+.companies-summary :is(.scorecard-strip, .scorecard-strip-bar, .lead-counts) {
+  gap: 6px;
+}
+.companies-summary :is(.sc-cell, .lead-count) {
+  padding: 6px 9px;
+  gap: 3px;
+  border-radius: 5px;
+  box-shadow: none;
+}
+.companies-summary .lead-count-value strong,
+.companies-summary .sc-cell-value {
+  font-size: 16px;
+}
+.companies-summary .lead-count-icon {
+  width: 18px;
+  height: 18px;
+}
+.companies-summary .lead-count-label {
+  font-size: 12px;
+}
+.panel.leads-panel {
+  border-radius: 6px;
+}
+.leads-panel .table-toolbar {
+  padding: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.leads-panel .search-input input:not([type='checkbox']) {
+  font-size: 13px;
+  min-height: 30px;
+  padding: 4px 0;
+}
+.leads-panel .search-input {
+  min-width: min(200px, 100%);
+}
+.leads-panel .table-toolbar .button {
+  min-height: 32px;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.company-grid .lead-company {
+  min-width: 155px;
+  gap: 7px;
+}
+.company-grid .lead-monogram {
+  width: 26px;
+  height: 26px;
+}
+.company-grid .lead-name {
+  margin: 0;
+  color: var(--action);
+  font-size: 13px;
+  line-height: 16px;
+}
+.company-grid
+  :is(.table-subtext, .industry-text, .lead-company .external-link, .lead-company .muted) {
+  font-size: 12px;
+  line-height: 15px;
+  margin: 0;
+}
+.company-grid .lead-company > div {
+  line-height: 14px;
+  overflow-wrap: anywhere;
+}
+.company-grid .fit-cell {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0 5px;
+  width: max-content;
+  max-width: 245px;
+  min-width: 150px;
+}
+.company-grid .fit-cell .badge {
+  width: fit-content;
+  font-size: 11px;
+  padding: 1px 5px;
+  line-height: 15px;
+}
+.company-grid .fit-meta {
+  grid-column: 1/-1;
+  font-size: 11px;
+  line-height: 14px;
+}
+.company-grid .fit-cell-score .score-track {
+  display: none;
+}
+.company-grid .fit-cell-score {
+  height: 17px;
+}
+.company-grid .fit-cell-score > strong {
+  flex-basis: auto;
+}
+.company-grid .service-fit-cell {
+  gap: 2px;
+}
+.company-grid .service-chip {
+  padding: 0 5px;
+  line-height: 14px;
+  font-size: 11px;
+}
+.company-grid .contact-locked-info {
+  gap: 1px;
+}
+.company-grid .contact-on-file-chip {
+  padding: 0 4px;
+  line-height: 14px;
+}
+.company-grid .contact-locked-chips {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.company-grid .ui-trigger {
+  padding: 3px 6px;
+  min-height: 28px;
+}
+.company-grid table th.company-quick-actions {
+  z-index: 3;
+}
+@media (min-width: 651px) {
+  .company-grid .lead-company {
+    max-width: 230px;
+  }
+  .company-grid .lead-name,
+  .company-grid .industry-text,
+  .company-grid .table-subtext {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 170px;
+  }
+  .company-grid .contact-locked-info {
+    min-width: 150px;
+  }
+}
+@media (max-width: 650px) {
+  .ui-actions .archive-menu-list {
+    left: auto;
+    right: 0;
+    min-width: 220px;
+  }
+  .companies-summary .scorecard-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .company-grid tbody tr {
+    position: relative;
+  }
+  .company-grid table td.company-quick-actions {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    box-shadow: none;
+  }
+  .company-grid table td[data-label='Company'] {
+    display: block;
+    padding-right: 36px;
+  }
+  .company-grid td[data-label='Company']::before {
+    display: none;
+  }
+  .company-grid .fit-cell {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .company-grid .fit-cell .badge {
+    white-space: normal;
+  }
+  .company-grid .contact-locked-chips {
+    flex-wrap: wrap;
+  }
+  .company-grid .lead-company {
+    min-width: 0;
+  }
+  .company-grid .lead-name {
+    font-size: 15px;
+  }
+}
+.company-lock summary {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 15px;
+  cursor: pointer;
+}
+.company-grid td[data-label='Contact']:has(.company-lock) .table-subtext {
+  display: inline;
+}
+@media (min-width: 651px) {
+  .company-grid td[data-label='Contact']:has(.company-lock) .industry-text {
+    display: inline;
+  }
+  .company-grid td[data-label='Contact']:has(.company-lock) .industry-text::after {
+    content: ' · ';
+  }
+  .company-grid td[data-label='Contact']:has(.company-lock) > div {
+    min-width: 145px;
+    max-width: 210px;
+  }
+}
+
+.companies-stages {
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.companies-stages strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

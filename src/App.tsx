@@ -1,4 +1,4 @@
-import { useEffect, useState, lazy, Suspense, type FormEvent } from 'react';
+import { useEffect, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -21,7 +21,6 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Users,
-  X,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -58,7 +57,7 @@ import {
   type ViewAsTarget,
 } from '../shared/view-as';
 import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
-import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
+import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner, Toast, UtilityBar } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -241,6 +240,31 @@ export default function App({
   const [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState(''),
     [waitingCount, setWaitingCount] = useState(0);
+
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const trigger = mobileTrigger.current;
+    const desktop = window.matchMedia('(min-width: 901px)');
+    const close = () => setMenu(false);
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !navigation.current?.querySelector('[role="menu"], dialog[open]')
+      )
+        close();
+    };
+    navigation.current?.querySelector('button')?.focus();
+    desktop.addEventListener('change', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      desktop.removeEventListener('change', close);
+      document.removeEventListener('keydown', escape);
+      if (!desktop.matches && !document.querySelector('dialog[open]')) trigger?.focus();
+    };
+  }, [menu]);
 
   const readOnly = Boolean(viewAs);
   const viewedAccount = viewAs ? accounts.find((a) => a.id === viewAs.id) : undefined;
@@ -601,7 +625,7 @@ export default function App({
           onClick={() => setMenu(false)}
         />
       )}
-      <aside id="workspace-navigation" className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
+      <aside ref={navigation} id="workspace-navigation" className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
         <button
           type="button"
           className="sidebar-brand-btn"
@@ -621,6 +645,7 @@ export default function App({
                 return (
                   <button
                     key={item.id}
+                    title={item.label}
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -635,6 +660,7 @@ export default function App({
               })}
               {setup.state && !setup.state.complete && (
                 <button type="button" className={'nav-item ' + (view === 'welcome' ? 'active' : '')}
+                  title="Finish setup"
                   aria-current={view === 'welcome' ? 'page' : undefined}
                   onClick={() => navigate('welcome')}>
                   <FolderOpen size={17} aria-hidden="true" />
@@ -667,6 +693,7 @@ export default function App({
                 return (
                   <button
                     key={item.id}
+                    title={item.label}
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -690,6 +717,7 @@ export default function App({
                       type="button"
                       data-readonly-allow="1"
                       className={'nav-item nav-more-toggle' + (!isMoreOpen && hasActiveMore ? ' active' : '')}
+                      title={moreGroup.label}
                       aria-expanded={isMoreOpen}
                       aria-controls="nav-group-more"
                       onClick={() => toggleNavGroup('more')}
@@ -717,6 +745,7 @@ export default function App({
                         return (
                           <button
                             key={item.id}
+                            title={item.label}
                             type="button"
                             data-readonly-allow="1"
                             className={'nav-item ' + (isActive ? 'active' : '')}
@@ -757,19 +786,6 @@ export default function App({
         </div>
 
         <div className="sidebar-account">
-          <button
-            type="button"
-            className="sidebar-search-btn"
-            data-readonly-allow="1"
-            onClick={() => {
-              setMenu(false);
-              setPaletteOpen(true);
-            }}
-          >
-            <Search size={15} aria-hidden="true" />
-            <span>Search or jump to…</span>
-            <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
           <AccountMenu
             variant="sidebar"
             user={effectiveUser}
@@ -784,7 +800,7 @@ export default function App({
           )}
         </div>
       </aside>
-      <div className="main-shell">
+      <div className="main-shell" inert={menu}>
         <header className="topbar">
           <div className="breadcrumb">
             <button
@@ -802,6 +818,9 @@ export default function App({
             <button
               className="icon-button mobile-menu"
               data-readonly-allow="1"
+              ref={mobileTrigger}
+              aria-controls="workspace-navigation"
+              aria-expanded={menu}
               aria-label="Open navigation"
               onClick={() => setMenu(true)}
             >
@@ -819,20 +838,21 @@ export default function App({
             )}
             <strong>{headings[view]}</strong>
           </div>
+          <button
+            type="button"
+            className="sidebar-search-btn global-search"
+            aria-label="Search or jump to…"
+            data-readonly-allow="1"
+            onClick={() => {
+              setMenu(false);
+              setPaletteOpen(true);
+            }}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>Search or jump to…</span>
+            <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+          </button>
           <div className="topbar-right">
-            {assistantContext && (
-              <button
-                type="button"
-                id="assistant-toggle"
-                className="button secondary small"
-                data-readonly-allow="1"
-                aria-expanded={assistant.open}
-                aria-controls={assistant.open ? 'assistant-panel' : undefined}
-                onClick={assistant.toggle}
-              >
-                Assistant
-              </button>
-            )}
             {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
             <Notifications refresh={refresh} />
             <ViewAsSwitcher />
@@ -1232,6 +1252,21 @@ export default function App({
             </Suspense>
           )}
         </main>
+        {assistantContext && (
+          <UtilityBar>
+            <button
+              type="button"
+              id="assistant-toggle"
+              className="button secondary small"
+              data-readonly-allow="1"
+              aria-expanded={assistant.open}
+              aria-controls={assistant.open ? 'assistant-panel' : undefined}
+              onClick={assistant.toggle}
+            >
+              Assistant
+            </button>
+          </UtilityBar>
+        )}
         {assistantProject && !assistantProject.archived_at && (
           <AssistantPanel
             key={`${assistantProject.id}:${user.id}:${user.role}:${viewAs?.id}`}
@@ -1244,15 +1279,7 @@ export default function App({
           />
         )}
       </div>
-      {notice && (
-        <div className="toast" role="status">
-          <Check size={18} />
-          {notice}
-          <button aria-label="Dismiss notification" onClick={() => setNotice('')}>
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {notice && <Toast onDismiss={() => setNotice('')}>{notice}</Toast>}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

@@ -242,13 +242,7 @@ export function CompanyProfile({
 
         <ContactPlan base={base} lead={lead} refresh={refreshKey} />
 
-        <IntakePanel
-          base={base}
-          lead={lead}
-          user={user}
-          onChanged={onChanged}
-          notify={notify}
-        />
+        <IntakePanel base={base} lead={lead} user={user} onChanged={onChanged} notify={notify} />
 
         <ContactsCard
           lead={lead}

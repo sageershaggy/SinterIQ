@@ -1,0 +1,68 @@
+import type { ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
+import { moveFocus } from './keyboard';
+export function Tabs({
+  label,
+  tabs,
+  value,
+  onChange,
+}: {
+  label: string;
+  tabs: { id: string; label: string; content: ReactNode }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const prefix = useId();
+  const active = useRef<HTMLButtonElement>(null);
+  const previous = useRef(value);
+  useLayoutEffect(() => {
+    // A link inside a panel can switch tabs and unmount the focused control.
+    if (previous.current !== value && document.activeElement === document.body)
+      active.current?.focus();
+    previous.current = value;
+  }, [value]);
+  return (
+    <div className="ui-tabs">
+      <div
+        role="tablist"
+        aria-label={label}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return;
+          const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
+          if (moveFocus(e.key, buttons, document.activeElement)) {
+            e.preventDefault();
+            buttons.find((b) => b === document.activeElement)?.click();
+          }
+        }}
+      >
+        {tabs.map((t) => (
+          <button
+            type="button"
+            role="tab"
+            ref={value === t.id ? active : undefined}
+            key={t.id}
+            aria-selected={value === t.id}
+            id={prefix + t.id}
+            aria-controls={prefix + '-panel-' + t.id}
+            tabIndex={value === t.id ? 0 : -1}
+            onClick={() => onChange(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tabs.map((t) => (
+        <div
+          role="tabpanel"
+          tabIndex={0}
+          key={t.id}
+          id={prefix + '-panel-' + t.id}
+          hidden={t.id !== value}
+          aria-labelledby={prefix + t.id}
+        >
+          {value === t.id && t.content}
+        </div>
+      ))}
+    </div>
+  );
+}
