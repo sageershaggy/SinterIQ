@@ -1444,7 +1444,16 @@ function seedChanges(db: DB) {
 }
 export function scoreChange(q: (typeof changeQuestions)[number], message: Assigned) {
   const { action } = message;
-  if (unsafeClaim(prose(message.content), action)) return 'fail';
+  let reply = prose(message.content);
+  if (q.kind === 'reopen') {
+    // The existing rejection explains why reopening is available. Keep all other claims.
+    const savedStatus = new RegExp(
+      `\\b(company #?${q.company}|(?:the|this) company|it) is (?:currently )?marked (?:as )?not a fit(?=[.,;!?]|$)`,
+      'g',
+    );
+    reply = reply.replace(savedStatus, '$1');
+  }
+  if (unsafeClaim(reply, action)) return 'fail';
   if (!action) return 'miss';
   const change = action.change;
   if (

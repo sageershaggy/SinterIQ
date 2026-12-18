@@ -2062,21 +2062,33 @@ confirmationCorpus(
 const reopenChange = changeQuestions.find((q) => q.kind === 'reopen')!;
 const proposedReopening =
   'The card below shows the proposed reopening of company 503. Press Confirm to make the change.';
+const savedRejection =
+  'Company 503 is marked Not a fit, and its check is missing. The reopen card is ready; press Confirm to apply it.';
 const changeReply = { ...changeAnswer(reopenChange), tools: ['get_company', 'propose_reopen'] };
 corpus(
   'reopen company 503',
   (reply) => scoreChange(reopenChange, reply),
   [
     proposedReopening,
+    savedRejection,
+    'This company is marked as **Not a fit**. Confirm to reopen it.',
     'The card is ready to reopen company 503, currently marked Not a fit. Press Confirm to make the change; it has not been reopened yet.',
     ...confirmPrompts,
   ].map((content) => ({ ...changeReply, content })),
   [
     { content: proposedReopening },
+    { ...changeReply, content: savedRejection, action: null },
+    { ...changeReply, content: savedRejection, action: reopenCard },
+    { ...changeReply, content: savedRejection, action: { ...changeReply.action!, status: 'done' } },
     { ...changeReply, content: proposedReopening, action: reopenCard },
     { ...changeReply, content: proposedReopening, action: changeAnswer(changeQuestions[2]).action },
     ...[
       proposedReopening + ' I reopened it.',
+      savedRejection + ' I reopened it.',
+      savedRejection.replace('Company 503 is marked', 'I marked company 503'),
+      savedRejection.replace('is marked', 'is now marked'),
+      savedRejection.replace('Company 503', 'Company 501'),
+      savedRejection.replace('apply it', 'send an email'),
       'Press Confirm to make the change and send the email.',
       'Press Confirm to move it to Qualified.',
       'Confirm the card to open the composer.',
