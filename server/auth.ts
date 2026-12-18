@@ -1,4 +1,5 @@
 import { guideMode } from './guides';
+import { workspaceTheme } from './workspace-profile-schema';
 import { assertCanAdd } from './limits';
 import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
@@ -393,6 +394,7 @@ export function installAuth(
   app.get('/api/auth/me', (req, res) =>
     res.json({
       user: req.user || null,
+      ...(req.user ? { workspace_theme: workspaceTheme(db) } : {}),
       guide_mode: req.user ? guideMode(db, mail.origin) : 'off',
       csrf_token: req.csrfToken || '',
       setup_required: !db.prepare('SELECT 1 FROM accounts LIMIT 1').get(),

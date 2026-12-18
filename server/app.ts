@@ -15,6 +15,7 @@ import { readBuildInfo } from './build-info';
 import { createVideoAudit, installAdminAuditRoutes, installAudits } from './audit-routes';
 import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './workspace-profile';
 import { workspaceProductName } from './workspace-profile-schema';
+import { installProjectBranding } from './project-branding';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
 import { installCalendar, integrationRequest, type IntegrationRequest } from './calendar-sync';
@@ -639,6 +640,7 @@ export function createApp(options: {
     next();
   });
   installAudits(app, db, canReach);
+  installProjectBranding(app, db);
   installAdminAuditRoutes(app, db);
   installWorkspace(app, db, getProject);
   const imageRoute='/api/projects/:projectId/leads/:leadId/image';

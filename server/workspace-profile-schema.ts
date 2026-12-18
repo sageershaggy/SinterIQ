@@ -3,6 +3,13 @@ import type { DB } from './database';
 import { parseTimeZone } from '../shared/lead-filters';
 import { hasPostalAddress } from '../shared/mailbox-status';
 import { stageLabels } from '../shared/stages';
+import { parseThemeId } from '../shared/appearance';
+
+export function workspaceTheme(db: DB) {
+  return parseThemeId(
+    db.prepare("SELECT value FROM settings WHERE key='workspace_theme'").pluck().get(),
+  );
+}
 
 export const workspaceZoneSchema = z
   .string()

@@ -282,7 +282,7 @@ a.today-day-sub:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0;
+  padding: var(--ui-cell-y) 0;
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
 }

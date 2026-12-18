@@ -1,4 +1,4 @@
-/* The account menu: top right and pinned to the foot of the light sidebar. */
+/* The account menu: top right and pinned to the foot of the deep sidebar. */
 .account-menu {
   position: relative;
 }
@@ -124,6 +124,7 @@
   width: min(280px, calc(100vw - 32px));
   padding: 8px;
   background: var(--panel);
+  color: var(--ink);
   border: 1px solid var(--line);
   border-radius: var(--r-panel);
   box-shadow: var(--shadow-float);
@@ -264,13 +265,13 @@
   margin: auto -14px 0;
   padding: 12px 14px 14px;
   background: var(--rail);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--rail-line);
 }
 
 .build-identity {
   display: block;
   margin-top: 8px;
-  color: var(--muted);
+  color: var(--rail-muted);
   font-size: 11px;
   text-align: center;
 }
@@ -280,29 +281,34 @@
   min-height: 48px;
   gap: 10px;
   padding: 6px 10px 6px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--rail-line);
   border-radius: var(--r-control);
-  background: var(--panel);
-  color: var(--ink);
+  background: var(--rail-hover);
+  color: var(--rail-ink);
   font-size: var(--fs-13);
   text-align: left;
-  box-shadow: var(--shadow-panel);
+  box-shadow: none;
 }
 
 .account-trigger.account-trigger-sidebar:hover,
 .account-trigger.account-trigger-sidebar[aria-expanded='true'],
 .account-trigger.account-trigger-sidebar.is-active {
-  background: var(--panel-2);
-  border-color: var(--line);
-  color: var(--ink);
+  background: var(--rail-active-bg);
+  border-color: var(--rail-line);
+  color: var(--rail-active-ink);
+}
+
+.account-trigger.account-trigger-sidebar:focus-visible {
+  outline: 2px solid var(--rail-active-ink);
+  outline-offset: 2px;
 }
 
 .account-trigger-sidebar .account-avatar {
   width: 32px;
   height: 32px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  color: var(--ink);
+  background: var(--rail-active-bg);
+  border: 1px solid var(--rail-line);
+  color: var(--rail-active-ink);
   font-family: var(--font-display);
   font-size: var(--fs-12);
 }
@@ -321,16 +327,28 @@
   white-space: nowrap;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink, #0f172a);
+  color: var(--rail-ink);
+}
+
+.account-trigger.account-trigger-sidebar:hover .account-identity strong,
+.account-trigger.account-trigger-sidebar[aria-expanded='true'] .account-identity strong,
+.account-trigger.account-trigger-sidebar.is-active .account-identity strong {
+  color: var(--rail-active-ink);
 }
 
 .account-identity small {
   font-size: 11px;
-  color: var(--muted, #64748b);
+  color: var(--rail-muted);
 }
 
 .account-trigger.account-trigger-sidebar > svg {
-  color: var(--muted, #64748b);
+  color: var(--rail-muted);
+}
+
+.account-trigger.account-trigger-sidebar:hover > svg,
+.account-trigger.account-trigger-sidebar[aria-expanded='true'] > svg,
+.account-trigger.account-trigger-sidebar.is-active > svg {
+  color: var(--rail-active-ink);
 }
 
 .account-dropdown.opens-up {

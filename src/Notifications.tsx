@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -207,7 +208,7 @@ export function Notifications({ refresh }: { refresh: number }) {
                     )}
                   </strong>
                   <small>
-                    {item.project_name} · {date(item.created_at)}
+                    <ProjectChip id={item.project_id} name={item.project_name} /> · {date(item.created_at)}
                     {item.count > 1 && item.unread > 0 && item.unread < item.count
                       ? ` · ${item.unread} new`
                       : ''}

@@ -1,0 +1,109 @@
+.project-stripe {
+  height: 3px;
+  background: var(--project-colour, var(--action));
+}
+
+.no-project-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.project-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+  border-radius: var(--r-tag);
+  background: var(--action);
+  color: var(--action-ink);
+  font: 600 var(--fs-12) var(--font-display);
+  letter-spacing: normal;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+
+img.project-badge {
+  object-fit: contain;
+  background: white;
+}
+
+.project-heading .project-badge,
+.plib-project .project-badge,
+.project-logo-actions .project-badge {
+  width: 34px;
+  height: 34px;
+  font-size: var(--fs-14);
+}
+
+.project-heading .project-badge {
+  margin-inline-end: 10px;
+}
+
+@media (min-width: 901px) {
+  .nav-collapsed .project-switcher-trigger.has-project > svg {
+    display: none;
+  }
+}
+
+.project-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-inline-start: 3px solid var(--chip-colour);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--chip-colour) 12%, var(--panel));
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.project-branding fieldset {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 16px 0 0;
+}
+
+.project-branding legend {
+  padding: 0 10px 0 0;
+  color: var(--ink);
+  font: 600 var(--fs-16) var(--font-display);
+}
+
+.project-logo-actions,
+.project-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-swatches > button:not(.button) {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: white;
+}
+
+.project-swatches [aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.project-colour-error {
+  color: var(--bad-ink);
+}
+
+.project-branding .form-actions {
+  align-items: center;
+}

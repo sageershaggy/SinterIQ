@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, HelpCircle, Plus, Trash2 } from 'lucide-react';
@@ -299,8 +300,10 @@ export function DnaQuestionsSettings({
                       <span className="dna-q-pos">{index + 1}.</span>
                       {q.built_in ? (
                         <Badge value="ready">Built-in</Badge>
-                      ) : (
+                      ) : q.project_id === null ? (
                         <Badge value="draft">{projectName}</Badge>
+                      ) : (
+                        <ProjectChip id={q.project_id} name={projectName} />
                       )}
                       {!q.active && <Badge value="blocked">Off</Badge>}
                     </div>

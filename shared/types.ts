@@ -105,6 +105,10 @@ export interface CriteriaTemplate {
   summary: string;
 }
 export interface Project {
+  brand_colour: string | null;
+  has_logo: boolean;
+  logo_version: string;
+  show_stripe: boolean;
   weak_site_opportunity: boolean;
   id: number;
   name: string;

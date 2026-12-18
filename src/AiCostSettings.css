@@ -25,7 +25,7 @@
 .ai-cost-table th,
 .ai-cost-table td {
   text-align: left;
-  padding: 7px 8px;
+  padding: var(--ui-table-th-y) var(--ui-table-x);
   border-bottom: 1px solid var(--line);
 }
 .ai-cost-table td.num,

@@ -13,9 +13,11 @@ import { captureHash, type CapturedPost } from '../shared/extension-capture';
 import { claimCapture } from './extensionBridge';
 import { ExtensionCapture } from './ExtensionCapture';
 import { initTheme } from './theme';
+import { applyPalette, initAppearance } from './palette';
 import './index.css';
 
 initTheme();
+initAppearance();
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -76,6 +78,7 @@ function Root() {
   const claim = useCallback(() => claimed.current ??= claimCapture(), []);
   const loaded = (s: Session) => {
     guideVersion.current += 1;
+    if (s.workspace_theme) applyPalette(s.workspace_theme);
     setSession(s);
     updateSession(s);
   };

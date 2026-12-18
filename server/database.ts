@@ -66,6 +66,7 @@ import { installScorecardSchema } from './scorecard-schema';
 import { installSavedViewsSchema } from './saved-views-schema';
 import { installTasksSchema } from './tasks-schema';
 import { installProjectArchiveSchema } from './project-archive-schema';
+import { installProjectBrandingSchema } from './project-branding-schema';
 import { installAssistantSchema } from './assistant/schema';
 import { installAssistantFeedbackSchema } from './assistant-feedback-schema';
 import { installAnswersSchema } from './answers-schema';
@@ -290,6 +291,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installTasksSchema(db);
     installSavedViewsSchema(db);
     installProjectArchiveSchema(db);
+    installProjectBrandingSchema(db);
     installAssistantSchema(db);
     installAssistantFeedbackSchema(db);
     installAnswersSchema(db);

@@ -1,11 +1,15 @@
 import type { Express } from 'express';
-import multer from 'multer';
 import { z } from 'zod';
+import { themeIds } from '../shared/appearance';
 import { audit, now, type DB } from './database';
 import { adminOnly } from './auth';
-import { detectFileType, imageSize } from './email-files';
+import { readLogo, sendLogo, uploadLogo, type LogoRow } from './logo';
 import { HttpError } from './validation';
-import { readWorkspaceIdentity, workspaceZoneSchema } from './workspace-profile-schema';
+import {
+  readWorkspaceIdentity,
+  workspaceTheme,
+  workspaceZoneSchema,
+} from './workspace-profile-schema';
 import {
   saveSetting,
   workspaceSettings,
@@ -59,7 +63,7 @@ export function installPublicWorkspace(app: Express, db: DB) {
     const row = db
       .prepare('SELECT product_name,logo IS NOT NULL AS has_logo FROM workspace_profile WHERE id=1')
       .get() as { product_name: string; has_logo: number };
-    res.json({ product_name: row.product_name, has_logo: !!row.has_logo });
+    res.json({ product_name: row.product_name, has_logo: !!row.has_logo, theme: workspaceTheme(db) });
   });
 }
 export function installWorkspaceProfile(app: Express, db: DB) {
@@ -107,52 +111,28 @@ export function installWorkspaceProfile(app: Express, db: DB) {
     })();
     res.json(settings(db).find((item) => item.key === def.key));
   });
-  const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { files: 1, fields: 0, fileSize: 200 * 1024 },
-  }).single('logo');
-  app.put(
-    route + '/logo',
-    adminOnly,
-    (req, res, next) =>
-      upload(req, res, (error) => {
-        if (error)
-          return next(
-            new HttpError(
-              error.code === 'LIMIT_FILE_SIZE' ? 413 : 400,
-              'Choose one PNG or JPEG up to 200 KB.',
-            ),
-          );
-        next();
-      }),
-    (req, res) => {
-      if (!req.file) throw new HttpError(400, 'Choose a logo.');
-      const { buffer, originalname } = req.file;
-      const type = detectFileType(originalname, buffer, true).contentType;
-      const size = imageSize(buffer, type);
-      if (!size?.width || !size.height || size.width > 1200)
-        throw new HttpError(400, 'Choose a valid image up to 1,200 pixels wide.');
-      db.transaction(() => {
-        db.prepare(
-          'UPDATE workspace_profile SET logo=?,logo_type=?,updated_by=?,updated_at=? WHERE id=1',
-        ).run(buffer, type, req.user.name, now());
-        audit(db, null, req.user.name, 'workspace.profile_updated', 'logo');
-      })();
-      res.json({ has_logo: true });
-    },
-  );
+  app.put(route + '/theme', adminOnly, (req, res) => {
+    const { theme } = z.object({ theme: z.enum(themeIds) }).strict().parse(req.body);
+    db.transaction(() => {
+      db.prepare(saveSetting).run('workspace_theme', theme);
+      audit(db, null, req.user.name, 'workspace.theme_updated', theme);
+    })();
+    res.json({ theme });
+  });
+  app.put(route + '/logo', adminOnly, uploadLogo, (req, res) => {
+    const { buffer, type } = readLogo(req.file);
+    db.transaction(() => {
+      db.prepare(
+        'UPDATE workspace_profile SET logo=?,logo_type=?,updated_by=?,updated_at=? WHERE id=1',
+      ).run(buffer, type, req.user.name, now());
+      audit(db, null, req.user.name, 'workspace.profile_updated', 'logo');
+    })();
+    res.json({ has_logo: true });
+  });
   app.get(route + '/logo', (_req, res) => {
     const row = db
       .prepare('SELECT logo,logo_type FROM workspace_profile WHERE id=1 AND logo IS NOT NULL')
-      .get() as { logo: Buffer; logo_type: string } | undefined;
-    if (!row) throw new HttpError(404, 'No logo saved.');
-    res
-      .set({
-        'Content-Security-Policy': "default-src 'none'; sandbox",
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'no-store',
-      })
-      .type(row.logo_type)
-      .send(row.logo);
+      .get() as LogoRow | undefined;
+    sendLogo(res, row);
   });
 }

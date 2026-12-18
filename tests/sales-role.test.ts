@@ -1174,6 +1174,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
 
     const allowlist = new Set([
       'GET ',
+      'GET /logo',
       'GET /leads',
       'GET /leads/check-duplicate',
       'POST /leads',

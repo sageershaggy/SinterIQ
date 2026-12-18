@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -389,7 +390,7 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                       return (
                         <tr key={idx}>
                           <td>{providerLabel}</td>
-                          <td>{row.project_name}</td>
+                          <td><ProjectChip id={row.project_id} name={row.project_name} /></td>
                           <td>{actionText.charAt(0).toUpperCase() + actionText.slice(1)}</td>
                           <td>{row.units.toLocaleString('en-US')}</td>
                           <td>{row.calls.toLocaleString('en-US')}</td>

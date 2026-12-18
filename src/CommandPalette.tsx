@@ -1,17 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Building2, CornerDownLeft, FolderOpen, Search, X } from 'lucide-react';
+import { Building2, CornerDownLeft, Search, X } from 'lucide-react';
 import { filterNavItems, filterProjects, type View } from '../shared/project-nav';
 import type { Role } from '../shared/roles';
 import { stageLabels } from '../shared/stages';
 import type { Lead, Project } from '../shared/types';
 import { api } from './api';
+import { ProjectBadge } from './ProjectBadge';
 import { parsePlainFilters } from '../shared/plain-filters';
 import { visibleFocusable } from './ui/Drawer';
 import { trapFocus } from './ui/keyboard';
 import './CommandPalette.css';
 
 interface PaletteEntry {
+  project?: Project;
   key: string;
   group: 'Companies' | 'Pages' | 'Projects';
   label: string;
@@ -169,6 +171,7 @@ export function CommandPalette({
         out.push({
           key: `project-${project.id}`,
           group: 'Projects',
+          project,
           label: project.name,
           sub: `${project.qualified_count} qualified of ${project.lead_count} leads`,
           badge: activeProject?.id === project.id ? 'Active' : undefined,
@@ -336,8 +339,8 @@ export function CommandPalette({
                         <span className="palette-item-icon" aria-hidden="true">
                           {entry.group === 'Companies' ? (
                             <Building2 size={15} />
-                          ) : entry.group === 'Projects' ? (
-                            <FolderOpen size={15} />
+                          ) : entry.project ? (
+                            <ProjectBadge project={entry.project} />
                           ) : (
                             <CornerDownLeft size={14} />
                           )}

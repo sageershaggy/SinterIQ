@@ -21,7 +21,7 @@
 
 .mailboxes-table th,
 .mailboxes-table td {
-  padding: 10px 12px;
+  padding: var(--ui-cell-y) var(--ui-cell-x);
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;

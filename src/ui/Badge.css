@@ -5,7 +5,7 @@
   border-radius: 4px;
   font-weight: 600;
   font-size: 12px;
-  background: var(--rail);
+  background: var(--panel-2);
   color: var(--ink-2);
 }
 .ui-badge[data-tone='positive'] {

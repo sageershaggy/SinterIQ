@@ -24,7 +24,7 @@ test('workspace profile, access, logo, owner settings and audit redaction', asyn
   const headers = { 'X-Requested-With': 'Innovista' };
   await request(app)
     .get(route + '/public')
-    .expect(200, { product_name: 'IMT', has_logo: false });
+    .expect(200, { product_name: 'IMT', has_logo: false, theme: 'teal' });
   await request(app).get(route).expect(401);
   const agent = request.agent(app);
   const password = 'Disposable-QA-Workspace-2026';
@@ -141,7 +141,7 @@ test('workspace profile, access, logo, owner settings and audit redaction', asyn
     .expect(200);
   await request(app)
     .get(route + '/public')
-    .expect(200, { product_name: 'Sample Desk', has_logo: true });
+    .expect(200, { product_name: 'Sample Desk', has_logo: true, theme: 'teal' });
   const events = db
     .prepare("SELECT detail FROM audit_events WHERE action LIKE 'workspace.%'")
     .all();

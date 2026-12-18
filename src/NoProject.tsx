@@ -1,4 +1,4 @@
-import { TipButton } from './ui/InfoTip';
+import { TipButton, TipLink } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { LogOut, Plus } from 'lucide-react';
 import type { User } from '../shared/types';
@@ -56,6 +56,9 @@ export function NoProject({
         </p>
         {error && <Alert>{error}</Alert>}
         <div className="no-project-actions">
+          <TipLink href="#settings?section=appearance" className="button" tip="Choose screen colours and spacing for this browser.">
+            Appearance
+          </TipLink>
           {user.role === 'admin' && onCreateProject && (
             <TipButton tip="Start a project for your companies." type="button" className="button primary" onClick={onCreateProject}>
               <Plus size={16} aria-hidden="true" />
