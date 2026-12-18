@@ -20,7 +20,7 @@ export interface PageHelpEntry {
   guide?: PageHelpGuide;
 }
 
-const GUIDE_BOOK = 'docs/guides/imt-guide-book.md';
+const GUIDE_BOOK = '/api/guides/book';
 
 function guide(label: string, anchor: string): PageHelpGuide {
   return { label, href: `${GUIDE_BOOK}#${anchor}` };
