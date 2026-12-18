@@ -117,7 +117,7 @@ export function CompanyProfile({
         {error && <Alert>{error}</Alert>}
 
         <RelatedContacts
-          key={base}
+          key={'contacts:' + base}
           contacts={profile?.contacts ?? []}
           locked={!!lead.contact_locked}
           base={writable ? base : undefined}
@@ -144,7 +144,7 @@ export function CompanyProfile({
           />
         </RelatedContacts>
         <CompanyDna
-          key={base}
+          key={'dna:' + base}
           onEditWebsite={onEditWebsite}
           onJumpCheck={onJumpCheck}
           base={base}
