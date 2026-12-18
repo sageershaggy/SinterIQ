@@ -1,3 +1,5 @@
+import { providerBinding } from '../server/ai-task-config';
+import { getAiConfig } from '../server/ai';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -797,8 +799,17 @@ test('localConfig resolves the effective Assistant override and paidOptions chec
     'ai_task_models',
     JSON.stringify({
       revision: 2,
-      provider: config.provider,
-      base_url: config.base_url,
+      binding: 'another-provider',
+      tasks: { screening: null, qualification: null, writing: null, dna: null, assistant: 'model-assistant' },
+    }),
+  );
+  // An override saved for a different provider or endpoint is ignored.
+  assert.equal(localConfig(dir).model, 'model-a');
+  set.run(
+    'ai_task_models',
+    JSON.stringify({
+      revision: 3,
+      binding: providerBinding(getAiConfig(db, secrets)),
       tasks: {
         screening: 'model-fast',
         qualification: null,
@@ -827,7 +838,7 @@ test('localConfig resolves the effective Assistant override and paidOptions chec
   assert.equal(passed.configKey, configKey(effective));
   assert.notEqual(passed.configKey, configKey(config));
 
-  // Also accepts `{ models: { assistant } }` and ignores overrides bound to a different provider/endpoint.
+  // Ignores overrides bound to a different provider/endpoint and any format the app never writes.
   assert.equal(
     resolveAssistantOverride(db, { ...config, base_url: 'https://other.example/v1' }).model,
     'model-a',
@@ -836,7 +847,7 @@ test('localConfig resolves the effective Assistant override and paidOptions chec
     'ai_task_models',
     JSON.stringify({ revision: 3, models: { assistant: 'model-assistant-alt' } }),
   );
-  assert.equal(localConfig(dir).model, 'model-assistant-alt');
+  assert.equal(localConfig(dir).model, 'model-a');
 
   // Incomplete persisted workspace provider settings still fail even when an override is saved.
   db.exec("DELETE FROM settings WHERE key='model'");
