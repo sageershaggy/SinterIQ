@@ -51,6 +51,8 @@ export function advanceStage(
   if (toRank === undefined) return false;
   const current = currentStage(db, options.projectId, options.leadId);
   if (settledStages.includes(current)) return false;
+  // A reply (including an inbox sync) is activity, never a qualification.
+  if (lockedStages.includes(current) && options.to !== 'ASSIGNED') return false;
   const curRank = stageRank[current];
   if (curRank === undefined || toRank <= curRank) return false;
   db.prepare(
@@ -382,6 +384,7 @@ export function moveSalesStage(
         '. Refresh before changing it.',
     );
   }
+  if (lockedStages.includes(current)) throw new HttpError(409, 'Check and qualify this company first.');
   if (current === to) return { from: current, to };
 
   const cleanReason = (options.reason ?? '').trim().slice(0, 300);

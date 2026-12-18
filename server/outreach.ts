@@ -351,6 +351,22 @@ export function isHistoricalUnsubscribe(
   return false;
 }
 
+/** Check both archive flags inside the transaction for a team-recorded outcome. */
+export function outreachEventLead(db: DB, projectId: number, leadId: number) {
+  const lead = db
+    .prepare(
+      `SELECT l.contact_email, l.archived_at, p.archived_at AS project_archived_at
+       FROM leads l JOIN projects p ON p.id=l.project_id WHERE l.id=? AND l.project_id=?`,
+    )
+    .get(leadId, projectId) as
+    | { contact_email: string; archived_at: string | null; project_archived_at: string | null }
+    | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  if (lead.project_archived_at) throw new HttpError(409, 'This project is archived.');
+  if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
+  return lead;
+}
+
 /**
  * Shared unsubscribe suppression path used both when a person marks a reply UNSUBSCRIBE in Inbox
  * and when an incoming reply matches the clear unsubscribe heuristic on sync.
@@ -371,10 +387,13 @@ export function applyReplyUnsubscribe(
     notifyAccountId?: number;
   },
 ) {
-  const lead = db
-    .prepare('SELECT id FROM leads WHERE id=? AND project_id=?')
-    .get(options.leadId, options.projectId) as { id: number } | undefined;
-  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  // An opt-out is always honored, even after archiving and whoever records it.
+  if (
+    !db.prepare('SELECT 1 FROM leads WHERE id=? AND project_id=?')
+      .get(options.leadId, options.projectId)
+  ) {
+    throw new HttpError(404, 'Lead not found in this project.');
+  }
 
   return applyUnsubscribe(db, {
     recipient: options.fromEmail,

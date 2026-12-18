@@ -36,6 +36,8 @@ for (const raw of [
   'person \n@\t acme.example',
   'person&nbsp;@&nbsp;acme.example',
   'first . last @ acme . example',
+  'first. last@acme.example',
+  'first.last @ acme. example',
   'mailto:person%40acme.example',
   '+49 (0)30/123 456',
   '+44 7700 123456',
@@ -56,6 +58,10 @@ for (const raw of [
   'Jane_Doe',
   'janedoe',
   'Ja\u200bne Doe',
+  'Ja\u00adne Do\u00ade',
+  'Ja\u2060ne Do\u2060e',
+  'Ja\u{e0001}ne Doe',
+  'Jos&eacute; &Aacute;vila',
   'Jose\u0301 A\u0301vila',
   'JOSE AVILA',
   'Jos%C3%A9%20%C3%81vila',
@@ -78,6 +84,43 @@ for (const raw of [
     assert.deepEqual(originals, [raw]);
   });
 }
+
+test('decode names in URL hosts and query fields, keeping surname-only company hosts', () => {
+  for (const host of ['janedoe.example', 'jane-doe.com', 'jane%2Ddoe.example'])
+    assert.equal(screen('https://' + host + '/about').includes(mask), true, host);
+  for (const query of ['?who%3DJane', '?Jane&ok=1', '?Jane=1', '?who%253DJane', '?name=Jane']) {
+    const raw = 'https://acme.example/' + query;
+    assert.equal(screen(raw), raw.replace('Jane', mask));
+  }
+  assert.equal(screen('https://weber.de/team'), 'https://weber.de/team');
+  const key = providerScreen({ ...privacy, names: ['Type Smith'] });
+  assert.equal(key('https://acme.example/?type=meeting'), 'https://acme.example/?type=meeting');
+  assert.equal(key('https://acme.example/?type%3Dmeeting'), 'https://acme.example/?' + mask + '%3Dmeeting');
+  assert.equal(key('https://acme.example/?who%3Dtype=1'), 'https://acme.example/?who%3D' + mask + '=1');
+});
+
+test('fold sharp s in either direction and recognize names without honorifics', () => {
+  const clean = providerScreen({ ...privacy, names: ['Hans Groß', 'Dr. Hannah Weber'] });
+  assert.equal(clean('Contact HANS GROSS at https://acme.example/team/hansgross'),
+    'Contact ' + mask + ' at https://acme.example/team/' + mask);
+  assert.equal(clean('https://acme.example/team/hannahweber'), 'https://acme.example/team/' + mask);
+  assert.equal(providerScreen({ ...privacy, names: ['Hans Gross'] })('Hans Groß'), mask);
+});
+
+test('match known short numbers across digit scripts and separators', () => {
+  for (const phone of ['12345', '１２３４５', '١٢٣٤٥']) {
+    const clean = providerScreen({ ...privacy, phones: [phone] });
+    for (const written of ['123·45', '１２３—４５', '١٢٣·٤٥', '१२३‑४५'])
+      assert.equal(clean('Ext ' + written), 'Ext ' + mask);
+  }
+});
+
+test('initials do not match inside ordinary text and links', () => {
+  const clean = providerScreen({ ...privacy, names: ['A. Li', 'I. N.'] });
+  const raw = 'A specialist in sales https://cal.com/specialist/intro';
+  assert.equal(clean(raw), raw);
+  assert.equal(clean('A. Li and I. N'), mask + ' and ' + mask);
+});
 
 test('a sentence after a published address is still available for a citation', () => {
   assert.equal(
@@ -112,14 +155,26 @@ for (const part of [
 for (const booking_link of [
   'https://offer.example/book%20meeting?token=a%26b',
   'https://cal.com/advisory/intro',
+  'https://cal.com/acme/book?type=intro',
+  'https://cal.com/specialist/intro',
+  'https://us06web.zoom.us/j/84512345678',
   'https://calendar.example/book?date=2026-12-15&lang=fr',
   'https://cal.example/schedule?offer=demo&time=10%3A00',
   'https://example.org/caf%C3%A9?return=%2Fhome%3Fa%3Db',
 ]) {
   test('keep safe booking link ' + booking_link, () => {
-    assert.deepEqual(screenDraftInput({ booking_link }, privacy), { booking_link });
+    const contacts = {
+      ...privacy, names: [...privacy.names, 'Jane Advisory', 'Mark Demo', 'Will Intro', 'A. Li', 'I. N.'],
+    };
+    assert.deepEqual(screenDraftInput({ booking_link }, contacts), { booking_link });
   });
 }
+
+test('booking link exemption is limited to validated top-level links', () => {
+  const input = { booking_link: 'Jane Doe', nested: { booking_link: 'https://acme.example/Jane' } };
+  assert.equal(screenDraftInput(input, privacy).booking_link, mask);
+  assert.equal(screenDraftInput(input, privacy).nested.booking_link, 'https://acme.example/' + mask);
+});
 
 for (const field of [
   { key: 'offer' },
@@ -149,11 +204,24 @@ for (const footer of [
   'Jane Doe\nSales Manager\nAcme Inc.\n42 Third Street',
   '--\nJane Doe\nCEO\nAcme Inc.',
   'Sent from my phone',
+  'Regards,\nAlex Miller\nVP Sales\n12 Main St.\nPlease consider the environment before printing.',
+  'Regards,\nAlex Miller\nVP Sales\nThis message is confidential. Please delete it if received in error.',
 ]) {
   test('remove signature ' + JSON.stringify(footer), () => {
     assert.equal(replyBodyForAi('Please send a quote.\n\n' + footer), 'Please send a quote.');
   });
 }
+
+test('thanks followed by a name or title and a real answer stays in the reply', () => {
+  const answer = 'Thanks,\nDirector declined the quote';
+  assert.equal(replyBodyForAi(answer), answer);
+  for (const line of ['Jane', 'Director']) {
+    const reply = 'Thanks,\n' + line + '\nNot interested right now, we already signed a 3-year contract.';
+    assert.equal(replyBodyForAi(reply), reply);
+    const budget = 'Thanks,\n' + line + '\nOur budget is 500 dollars.';
+    assert.equal(replyBodyForAi(budget), budget);
+  }
+});
 
 const config = {
   provider: 'gemini',
@@ -163,6 +231,22 @@ const config = {
   base_url: '',
   source: 'test',
 } as const;
+
+test('HTML named accents cannot reach reply classification', async () => {
+  let sent = '';
+  await classifyReplyWithAi({
+    aiConfig: config,
+    generate: async (_, _system, input) => {
+      sent = JSON.stringify(input);
+      return { category: 'QUESTION', summary: 'Asks about pricing.' };
+    },
+  }, {
+    privacy, subject: 'Pricing', company: 'Acme', project_name: 'Demo', received_at: '2026-12-18',
+    body: '<p>Please send pricing for Jos&eacute; &Aacute;vila.</p>',
+  });
+  assert.match(sent, /Please send pricing for \[redacted\]/);
+  assert.doesNotMatch(sent, /Jos|vila|acute/);
+});
 
 test('reply classification screens the whole new message before truncation', async () => {
   let sent = '';

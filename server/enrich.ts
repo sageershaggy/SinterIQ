@@ -1,4 +1,4 @@
-import { looksLikePerson } from './person-record';
+import { looksLikePerson, nameKey } from './person-record';
 export { looksLikePerson } from './person-record';
 import { canonicalHostname } from '../shared/public-url';
 import { providerScreen, type ProviderPrivacy } from './email-projection';
@@ -1133,6 +1133,10 @@ export async function researchMissing(options: {
     const training = options.training;
     const roles = rolesSought(training ? [training.summary, ...training.criteria] : []);
     const originals = new Map<string, string>();
+    // Link the person in the record to their own team-page mentions without
+    // disclosing their name or confusing them with another masked employee.
+    const personToken = person && findContacts ? '[C1]' : undefined;
+    if (personToken) originals.set(personToken, lead.name);
     // Also mask newly published names adjacent to a role or business channel.
     // Use the same local screen for the country retry.
     const publishedNames = new Set<string>();
@@ -1156,6 +1160,7 @@ export async function researchMissing(options: {
       const text = options.screen ? options.screen(raw) : raw;
       if (!findContacts) return screenPage(text);
       return screenPage(text, (original) => {
+        if (personToken && nameKey(original) === nameKey(lead.name)) return personToken;
         const token = '[C' + (originals.size + 1) + ']';
         originals.set(token, original);
         return token;
@@ -1165,14 +1170,24 @@ export async function researchMissing(options: {
     // puts another person's token in its email/phone field. Only a single
     // named contact followed directly by labelled channels is attributable.
     function evidenceChannels(quote: string, content: string, name: string) {
-      const published = content.replace(/\s+/g, ' ').toLowerCase();
       const sentence = quote.replace(/\s+/g, ' ').trim();
-      const start = published.indexOf(sentence.toLowerCase());
-      const at = sentence.toLowerCase().indexOf(name.toLowerCase());
-      if (start < 0 || at < 0 || /[.!?]\s/.test(sentence) ||
+      const needle = sentence.toLowerCase();
+      // Require one occurrence within one real line/sentence. A model can
+      // omit another person's name or channel at either edge of its quote.
+      const clauses = content.split(/[\r\n]+|(?<=[.!?])\s+/u)
+        .map((line) => line.replace(/\s+/g, ' ').trim().toLowerCase())
+        .filter((line) => line.includes(needle));
+      if (clauses.length !== 1) return {};
+      const [published] = clauses;
+      const start = published.indexOf(needle);
+      const prefix = published.slice(0, start);
+      const suffix = published.slice(start + needle.length);
+      const at = needle.indexOf(name.toLowerCase());
+      if (start !== published.lastIndexOf(needle) || at < 0 ||
+          /[^\s,.:;|<>\p{Pd}]/u.test(suffix) ||
+          /[()@]/.test(prefix) ||
           /(?:\b(?:and|or)\b|[&,;|/])/i.test(name) ||
-          /[\p{L}\p{N}@]/u.test(published[start + sentence.length] ?? '') ||
-          /\p{L}/u.test(sentence[at - 1] ?? '') ||
+          /\p{L}/u.test(published[start + at - 1] ?? '') ||
           /\p{L}/u.test(sentence[at + name.length] ?? '')) return {};
 
       const emails: string[] = [];
@@ -1189,8 +1204,10 @@ export async function researchMissing(options: {
       if ((!emails.length && !phones.length) || emails.length > 1 || phones.length > 1) return {};
       // A trailing attribution (for example "… (John Smith)") is ambiguous too.
       const tail = remainder.slice(remainder.lastIndexOf('#') + 1);
-      if (/[\p{Lu}@]|\b(?:and|or|for|via)\b/u.test(tail)) return {};
-      const labels = sentence.slice(0, at) + ' ' + remainder.slice(0, remainder.lastIndexOf('#'));
+      if (/[\p{L}\p{N}@]/u.test(tail)) return {};
+      const labels = prefix + sentence.slice(0, at) + ' ' + remainder;
+      if (/\bor\b/i.test(labels.slice(0, labels.indexOf('#'))) ||
+          /[()]/.test(labels.replace(/\([^()]*\)/g, ''))) return {};
       if (/[^\s,.:;|()<>#\p{Pd}]/u.test(labels.replace(
         /\b(?:our|contact|reach|call|at|on|by|via|or|email|e-mail|phone|tel|mobile|direct|director|manager|ceo|founder|owner|president|buyer|head|of|sales|purchasing|procurement|managing|leads|engineering)\b/gi, '',
       ))) return {};
@@ -1217,7 +1234,7 @@ export async function researchMissing(options: {
           })),
           contact_roles_sought: [...roles.phrases, ...roles.categories].map(screen),
           find_contacts: findContacts,
-          ...(person ? { person_in_record: screen(lead.name) } : {}),
+          ...(person ? { person_in_record: personToken ?? screen(lead.name) } : {}),
         }),
       ),
     );

@@ -235,7 +235,7 @@ export default function SalesLeads({
         : undefined;
     const disabled = readOnly || Boolean(busyKey) || ownedByOther;
 
-    const scheduleTip = scheduleCallTip(Boolean(project.archived_at), row.later_on, data.today);
+    const scheduleTip = scheduleCallTip(Boolean(project.archived_at), row.later_on, data.today, row.stage);
     switch (row.step) {
       case 'new':
         return (
@@ -586,7 +586,8 @@ export default function SalesLeads({
       </section>
 
       {bookingRow && data && !readOnly &&
-        !scheduleCallTip(Boolean(project.archived_at), bookingRow.later_on, data.today) && (
+        (user.role !== 'sales' || !bookingRow.owner || bookingRow.owner.id === user.id) &&
+        !scheduleCallTip(Boolean(project.archived_at), bookingRow.later_on, data.today, bookingRow.stage) && (
         <ScheduleCallDialog
           projectId={project.id}
           target={rowToTarget(bookingRow)}

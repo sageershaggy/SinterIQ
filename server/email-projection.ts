@@ -1,3 +1,5 @@
+import { decodeHTMLStrict } from 'entities';
+import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
 import type { Lead } from '../shared/types';
@@ -32,6 +34,15 @@ export function providerPrivacy(db: DB, lead: Lead) {
 }
 
 export type ProviderPrivacy = ReturnType<typeof providerPrivacy>;
+
+// Unicode decimal digits occur in contiguous groups of ten, starting at zero.
+function decimalDigit(char: string) {
+  const code = char.codePointAt(0)!;
+  if (code <= 57) return char;
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
+  return String((code - first) % 10);
+}
 
 // Decode for detection only. Each normalized code unit points back to the
 // original span, including nested percent escapes and compatibility characters.
@@ -79,14 +90,9 @@ function detectionText(raw: string) {
         }
       },
     );
-    transform(/&(?:commat|period|nbsp|amp|#(?:x[\da-f]{1,8}|\d{1,8}));/gi, (entity) => {
-      const code = entity.slice(1, -1).toLowerCase();
-      if (code === 'commat') return '@';
-      if (code === 'period') return '.';
-      if (code === 'nbsp') return ' ';
-      if (code === 'amp') return '&';
-      const n = code.startsWith('#x') ? parseInt(code.slice(2), 16) : Number(code.slice(1));
-      return n <= 0x10ffff ? String.fromCodePoint(n) : entity;
+    transform(/&(?:[a-z][a-z0-9]{1,31}|#(?:x[\da-f]{1,8}|\d{1,8}));/gi, (entity) => {
+      const decoded = decodeHTMLStrict(entity);
+      return decoded === entity ? decodeHTMLStrict(entity.toLowerCase()) : decoded;
     });
     if (before === text) break;
   }
@@ -96,7 +102,9 @@ function detectionText(raw: string) {
     part
       .normalize('NFC')
       .normalize('NFKD')
-      .replace(/[\p{M}\u200b-\u200d\ufeff]/gu, ''),
+      .replace(/[\p{M}\p{Cf}]/gu, '')
+      .replace(/[ßẞ]/gu, 'ss')
+      .replace(/\p{Nd}/gu, decimalDigit),
   );
   return { text, start, end };
 }
@@ -109,7 +117,17 @@ export function providerScreen(privacy?: ProviderPrivacy) {
   for (const name of privacy?.names ?? []) {
     const words = normalize(name || '').match(/[\p{L}\p{N}]+/gu) ?? [];
     for (const word of words) if (word.length >= 2) parts.add(escape(word));
-    if (words.length > 1) full.add(words.map(escape).join('[\\s._+’\\x27\\p{Pd}]*'));
+    const addFull = (tokens: string[]) => {
+      if (tokens.length < 2) return;
+      // Short initials need actual separators, or "I. N." would mask "in".
+      const short = tokens.join('').length < 4;
+      const separator = '[\\s._+’\\x27\\p{Pd}]' + (short ? '+' : '*');
+      const pattern = tokens.map(escape).join(separator);
+      full.add(short ? '(?<!\\p{L})' + pattern + '(?!\\p{L})' : pattern);
+    };
+    addFull(words);
+    if (/^(?:mr|ms|mrs|miss|dr|prof|professor|sir|herr|frau)$/i.test(words[0] ?? ''))
+      addFull(words.slice(1));
   }
   const namePattern = parts.size
     ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
@@ -117,7 +135,7 @@ export function providerScreen(privacy?: ProviderPrivacy) {
   const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
   const phoneNumber = /(?:\+\s*)?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
   const address =
-    /[^\s<>@,;()/?=&:]{1,128}(?:\s+\.\s*[\p{L}\p{N}_+-]+)*\s*@\s*[\p{L}\p{N}_-]+(?:(?:\s+\.\s*|\.)[\p{L}\p{N}_-]+)*/gu;
+    /[^\s<>@,;()/?=&:.]{1,128}(?:\s*\.\s*[\p{L}\p{N}_+-]+)*\s*@\s*[\p{L}\p{N}_-]+(?:\s*\.\s*[\p{L}\p{N}_-]+(?:(?:\s+\.\s*|\.)[\p{L}\p{N}_-]+)*)?/gu;
   const patterns = [
     /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:in|pub|profile\/view)\b[^\s<>"')]+/gi,
     /\b(?:mailto|tel):[^\s<>]+/gi,
@@ -125,8 +143,9 @@ export function providerScreen(privacy?: ProviderPrivacy) {
     phoneNumber,
   ];
   for (const phone of privacy?.phones ?? []) {
-    const digits = phone?.replace(/\D/g, '');
-    if (digits?.length >= 5) patterns.push(new RegExp(digits.split('').join('[\\s()./–-]*'), 'g'));
+    const digits = normalize(phone || '').replace(/\D/g, '');
+    if (digits.length >= 5)
+      patterns.push(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
   const notes = normalize(privacy?.notes || '').trim();
   if (notes) patterns.push(new RegExp(notes.split(/\s+/).map(escape).join('\\s+'), 'giu'));
@@ -135,8 +154,7 @@ export function providerScreen(privacy?: ProviderPrivacy) {
 
   return (raw: string, redact: (original: string) => string = () => '[redacted]') => {
     const { text, start, end } = detectionText(raw);
-    // Hosts and query keys are structural. Screen path segments and values
-    // against the decoded copy, including spaces inside a percent-encoded URL.
+    // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
     for (const pattern of patterns) {
@@ -149,15 +167,18 @@ export function providerScreen(privacy?: ProviderPrivacy) {
             (u) => originalStart >= u.index && originalStart < u.index + u[0].length,
           );
           if (url) {
-            const prefix = url[0].slice(0, originalStart - url.index);
-            if (/^internal:/i.test(url[0]) || !/[/?#]/.test(prefix.replace(/^https?:\/\//i, '')))
-              continue;
-            if (
-              pattern === namePattern &&
-              (/[?&][^=&#]*$/.test(prefix) ||
-                (!prefix.includes('?') && /^(?:book|meeting|intro|schedule|call)$/i.test(match[0])))
-            )
-              continue;
+            if (/^internal:/i.test(url[0])) continue;
+            if (pattern === namePattern) {
+              const prefix = normalize(url[0].slice(0, originalStart - url.index));
+              // A surname alone may be the company domain. Always mask full names.
+              if (!/[/?#]/.test(prefix.replace(/^https?:\/\//i, ''))) continue;
+              const after = end?.[i + match[0].length - 1] ?? i + match[0].length;
+              if (
+                /[?&]$/.test(prefix) &&
+                raw[after] === '=' &&
+                /^(?:lang|date|time|type|ref|utm_source|utm_campaign)$/i.test(match[0])
+              ) continue;
+            }
           }
         }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
@@ -196,6 +217,8 @@ export function screenDraftInput<T extends object>(input: T, privacy?: ProviderP
   return JSON.parse(
     JSON.stringify(input, function (key, value) {
       if (typeof value !== 'string') return value;
+      // Only the top-level, server-supplied workspace link is trusted.
+      if (this === input && key === 'booking_link' && webUrl.safeParse(value).success) return value;
       if (identifiers.has(key) && /^[a-z][a-z0-9_-]*$/i.test(value)) return value;
       if (Array.isArray(this) && this === (input as { merge_fields?: unknown }).merge_fields)
         return value;

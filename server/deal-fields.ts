@@ -337,12 +337,11 @@ export function installDealFields(
       .transaction(() => {
         const lead = db
           .prepare(
-            'SELECT id, name, assigned_to, archived_at, sales_next_step, sales_next_step_at FROM leads WHERE id = ? AND project_id = ?',
+            'SELECT id, assigned_to, archived_at, sales_next_step, sales_next_step_at FROM leads WHERE id = ? AND project_id = ?',
           )
           .get(leadId, project.id) as
           | {
               id: number;
-              name: string;
               assigned_to: number | null;
               archived_at: string | null;
               sales_next_step: string;
@@ -387,7 +386,7 @@ export function installDealFields(
             stamp,
             user,
           );
-          audit(db, project.id, user.name, 'lead.sales_next_step_updated', lead.name);
+          audit(db, project.id, user.name, 'lead.sales_next_step_updated', 'Company #' + lead.id);
         }
 
         return {

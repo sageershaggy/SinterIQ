@@ -48,6 +48,7 @@ import {
   DeliveryHold,
   inboxHealthySql,
   assertCanContact,
+  outreachEventLead,
   recipientKey,
   suppressRecipient,
   type createOutreach,
@@ -428,11 +429,8 @@ export function recordOutcome(
   notes: string,
   actor: string,
 ) {
-  const lead = db
-    .prepare('SELECT contact_email FROM leads WHERE id=? AND project_id=?')
-    .get(leadId, project.id) as { contact_email: string } | undefined;
-  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
   db.transaction(() => {
+    const lead = outreachEventLead(db, project.id, leadId);
     db.prepare(
       'INSERT INTO outreach_events (project_id,lead_id,outcome,notes,created_by,created_at) VALUES (?,?,?,?,?,?)',
     ).run(project.id, leadId, outcome, notes, actor, now());

@@ -181,6 +181,30 @@ test('ordinary research keeps notes and contact channels out of discovery, extra
   }
 });
 
+for (const [content, evidence, value] of [
+  ['Director: Jane Doe, email: john@acme.example (John Smith).', 'Director: [C1], email: [C2]', '[C2]'],
+  ['Reach jane@acme.example (Jane Doe) or john@acme.example (John Smith).', 'Jane Doe) or john@acme.example', 'john@acme.example'],
+  ['Director: Jane Doe, email: john@acme.example (john smith).', 'Jane Doe, email: john@acme.example', 'john@acme.example'],
+  ['Reach jane@acme.example (Jane Doe) or john@acme.example.', 'Jane Doe) or john@acme.example', 'john@acme.example'],
+] as const) {
+  test('no attribution from a sliced passage: ' + content, async () => {
+    const result = await researchMissing({
+      lead: { name: 'Acme Pumps Ltd', website: 'https://acme.example', contact_name: 'Jane Doe' } as Lead,
+      config: {
+        provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+      },
+      fetchPage: async (url) => ({ url, content, truncated: false }),
+      generate: async () => ({
+        fields: [{ field: 'contact_email', value, evidence }],
+        contacts: [{ name: 'Jane Doe', email: value, evidence }],
+      }),
+    });
+    assert.deepEqual(result.contacts?.map(({ name, email, phone }) => ({ name, email, phone })),
+      [{ name: 'Jane Doe', email: '', phone: '' }]);
+    assert.ok(!result.proposals.some((p) => p.field === 'contact_email'));
+  });
+}
+
 for (const raw of [false, true]) {
   test('two people in one passage leave channels unassigned, raw values=' + raw, async () => {
     const content = 'Director Jane Doe and John Smith, john@acme.example, +44 7700 123456.';
