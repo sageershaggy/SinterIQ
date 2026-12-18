@@ -299,9 +299,9 @@ test('fill previews only supported details, charges within the displayed maximum
   assert.match(html, /Empty .* France/);
   assert.match(html, /href="https:\/\/acme.example"/);
   assert.match(html, /Confirm updates/);
-  assert.equal(
-    db.prepare('SELECT cost_micros FROM ai_usage_events ORDER BY id DESC LIMIT 1').pluck().get(),
-    b.company.actual_micros,
+  assert.deepEqual(
+    db.prepare('SELECT task,cost_micros FROM ai_usage_events ORDER BY id DESC LIMIT 1').get(),
+    { task: 'assistant', cost_micros: b.company.actual_micros },
   );
   assert.doesNotMatch(state.prompts.join(''), /private-note|Swift|xyz@|777 1234/);
   assert.deepEqual(

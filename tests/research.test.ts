@@ -227,7 +227,11 @@ test('Qualification history keeps project and company on a 502, then links the s
     assert.equal(row.qualification_run_id, null);
     assert.equal(row.project_id, project.id);
     assert.equal(row.lead_id, lead.id);
-    assert.deepEqual(row.usage, []);
+    // A failed check still costs money, so its tokens are recorded once as usage.
+    assert.equal(row.usage.length, 1);
+    assert.equal(row.usage[0].feature, 'qualification');
+    assert.equal(row.usage[0].input_tokens, 74);
+    assert.equal(row.usage[0].output_tokens, 22);
     const inspect = (trace: string) =>
       f.get('/admin/request-history/' + project.id + '/' + trace + '/operations');
     const timeline = await inspect(row.trace_id);
@@ -252,7 +256,7 @@ test('Qualification history keeps project and company on a 502, then links the s
     const totals = (await inspect(linked.trace_id)).body.totals;
     assert.equal(totals.input_tokens, 37);
     assert.equal(totals.output_tokens, 11);
-    assert.deepEqual((await f.get(query + '&trace_id=' + row.trace_id)).body.items[0].usage, []);
+    assert.equal((await f.get(query + '&trace_id=' + row.trace_id)).body.items[0].usage.length, 1);
   } finally {
     f.dispose();
   }

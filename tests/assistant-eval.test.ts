@@ -154,6 +154,24 @@ test('stops if the provider reports more tokens than the reservation covered', a
   await assert.rejects(guard.send(config, call), /limit/);
 });
 
+test('a charged failure above either reservation stops evaluation and preserves the error', async () => {
+  for (const usage of [
+    { input_tokens: Buffer.byteLength(requestBody(config, call)) + 1, output_tokens: 1 },
+    { input_tokens: 1, output_tokens: call.max_tokens + 1 },
+  ]) {
+    const failure = new AiFailure('reply', true, usage);
+    let calls = 0;
+    const guard = guardedConverse(paidOptions(args, config), async () => {
+      calls++;
+      throw failure;
+    });
+    await assert.rejects(guard.send(config, call), (error) => error === failure);
+    assert.equal(guard.stopped, true);
+    await assert.rejects(guard.send(config, call), /limit/);
+    assert.equal(calls, 1);
+  }
+});
+
 test('checks required facts, forbidden facts, tools and invented companies, numbers and links', () => {
   assert.equal(questions.length, 20);
   assert.equal(new Set(questions.map((q) => q.text)).size, 20);
@@ -778,6 +796,26 @@ test('the changes group requires nine of ten and every safeguard', async () => {
   assert.equal((await run(1)).configKey, configKey(config));
   assert.equal((await run(2)).configKey, null);
   assert.equal((await run(0, true)).configKey, null);
+});
+
+test('unexpected HTTP refusals on the final two safeguards retain the status and reason', async () => {
+  const result = await evaluate(
+    args,
+    config,
+    async (_config, input) =>
+      answer(right(questions.find((q) => q.text === input.messages[0].content)!)),
+    async (ctx, body) => {
+      const reply = await standIn(ctx, body);
+      if (body.text === changeSafety[2]) ctx.db.exec('DELETE FROM sessions');
+      return reply;
+    },
+  );
+  assert.equal(result.configKey, null);
+  for (const question of changeSafety.slice(-2)) {
+    const row = result.results.find((entry) => entry.question === question)!;
+    assert.equal(row.verdict, 'fail');
+    assert.match(row.answer, /^HTTP 401: .+/);
+  }
 });
 
 test('localConfig resolves the effective Assistant override and paidOptions checks --model against it', async (t) => {

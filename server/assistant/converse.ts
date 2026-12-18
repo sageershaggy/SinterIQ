@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
+import { assertSafeModel } from '../ai-model';
 import { assertProviderBase } from '../ai-settings';
 import { publicRequest, UnsentTimeout } from '../network';
 import { HttpError } from '../validation';
@@ -141,6 +142,7 @@ function readReply(status: number, text: string): ConverseReply {
 
 export function createConverse(send: typeof publicRequest = publicRequest): Converse {
   return async (config, request) => {
+    assertSafeModel(config.model, config.api_key);
     if (!config.api_key) throw new AiFailure('key');
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');

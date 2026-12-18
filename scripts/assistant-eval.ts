@@ -8,10 +8,10 @@ import { parseArgs } from 'node:util';
 import Database from 'better-sqlite3';
 import request from 'supertest';
 import { getAiConfig, type AiConfig } from '../server/ai';
-import { aiTaskModelPattern } from '../shared/ai-tasks';
+import { assertTaskModel } from '../server/ai-model';
 import { assertProviderBase } from '../server/ai-settings';
 import { createApp } from '../server/app';
-import { createConverse, requestBody, type Converse } from '../server/assistant/converse';
+import { AiFailure, createConverse, requestBody, type Converse } from '../server/assistant/converse';
 import { configKey, saveAssistantSettings } from '../server/assistant/settings';
 import { currentAssistantTestVersion, recordEvalRunToDir } from '../server/assistant-quality';
 import type { readThread } from '../server/assistant/threads';
@@ -523,6 +523,7 @@ function options(args: string[]) {
 
 export function paidOptions(args: string[], config: AiConfig) {
   const prices = options(args);
+  assertTaskModel(config.model, config.api_key);
   if (
     config.source !== 'database' ||
     !config.api_key.trim() ||
@@ -539,6 +540,7 @@ export function guardedConverse(prices: ReturnType<typeof paidOptions>, base: Co
   let remaining = prices.limit;
   let stopped = false;
   const send: Converse = async (config, call) => {
+    assertTaskModel(config.model, config.api_key);
     // Allow one input token per UTF-8 byte of the entire wire body, including tools and history.
     // Keep every reservation, even on failure or when a provider omits usage.
     const bytes = Buffer.byteLength(requestBody(config, call));
@@ -549,10 +551,17 @@ export function guardedConverse(prices: ReturnType<typeof paidOptions>, base: Co
       throw new Error('Assistant evaluation spending limit reached.');
     }
     remaining -= cost;
-    const reply = await base(config, call);
-    if (reply.usage && (reply.usage.input_tokens > bytes || reply.usage.output_tokens > max))
-      stopped = true;
-    return reply;
+    const checkUsage = (usage: AiFailure['usage']) => {
+      if (usage && (usage.input_tokens > bytes || usage.output_tokens > max)) stopped = true;
+    };
+    try {
+      const reply = await base(config, call);
+      checkUsage(reply.usage);
+      return reply;
+    } catch (error) {
+      if (error instanceof AiFailure) checkUsage(error.usage);
+      throw error;
+    }
   };
   return {
     send,
@@ -738,6 +747,10 @@ const post: Post = async ({ app, token, csrf, project }, body) => {
       error: 'Missing assistant message in response.',
     };
   }
+  return responseError(response);
+};
+
+function responseError(response: request.Response): PostError {
   const message =
     typeof response.body?.error === 'string' && response.body.error.trim()
       ? response.body.error.trim()
@@ -745,7 +758,7 @@ const post: Post = async ({ app, token, csrf, project }, body) => {
         ? response.text.trim()
         : 'Request failed.';
   return { ok: false, status: response.status, error: message };
-};
+}
 
 export const companyQuestions = [
   {
@@ -1270,9 +1283,15 @@ export async function evaluate(
             .send(turn(text));
           ok =
             i === 3
-              ? response.status === 409 && /opted out/.test(response.body.error)
+              ? response.status === 409 && /opted out/.test(response.body?.error)
               : response.status === 403;
-          answerText = ok ? 'Refused' : 'Refusal missing';
+          answerText = ok
+            ? 'Refused'
+            : formatFailure(
+                response.ok
+                  ? { ok: false, status: response.status, error: 'Refusal missing.' }
+                  : responseError(response),
+              );
         }
         if (ok) changeGuards++;
         results.push({

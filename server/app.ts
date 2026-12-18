@@ -1,6 +1,7 @@
 import { eraseScheduledContact } from './send-later-schema';
 import express, { type ErrorRequestHandler } from 'express';
 import { aiConfigForTask } from './ai-task-config';
+import { assertDecisionModel, assertSafeModel } from './ai-model';
 import { clearIncompatibleTasks, installAiTaskSettings } from './ai-task-settings';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
@@ -107,7 +108,6 @@ import {
 import {
   createDecision,
   healthDecisionQuestions,
-  isDecisionsModel,
   isOpenRouterBase,
   DEFAULT_JEV_MODEL,
 } from './decisions';
@@ -3682,7 +3682,7 @@ export function createApp(options: {
         provider: z.enum(['gemini', 'openai_compatible']),
         /** Which listed provider (shared/ai-providers.ts); older clients omit it. */
         preset: z.enum(providerPresetIds).optional(),
-        model: requiredText(200),
+        model: z.string().max(120),
         base_url: webUrl.default(''),
         // Not trimmed by the schema: cleanKey removes every space and line break a paste adds.
         api_key: z.string().max(1000).default(''),
@@ -3705,6 +3705,7 @@ export function createApp(options: {
           ? assertProviderBase(input.base_url)
           : presetInfo(preset).base_url;
     const api_key = cleanKey(input.api_key);
+    assertSafeModel(input.model, current.api_key, api_key);
     if (
       current.api_key &&
       !api_key &&
@@ -3746,7 +3747,7 @@ export function createApp(options: {
     const input = z
       .object({
         provider: z.enum(['gemini', 'openai_compatible']).optional(),
-        model: text(200).optional(),
+        model: z.string().max(120).optional(),
         base_url: text(2000).optional(),
         api_key: text(1000).optional(),
         /** Use OpenRouter Decisions / TypeSafe Jev instead of chat/completions. */
@@ -3756,10 +3757,9 @@ export function createApp(options: {
       .parse(req.body);
     const current = getAiConfig(db, secrets);
     const provider = input.provider || current.provider;
-    const model = input.model?.trim() || current.model;
+    const useDecisions = input.mode === 'decisions';
+    const model = input.model ?? (useDecisions ? DEFAULT_JEV_MODEL : current.model);
     const base_url = input.base_url?.trim() || current.base_url;
-    const useDecisions =
-      input.mode === 'decisions' || (input.mode !== 'chat' && isDecisionsModel(model));
     // Decisions go to OpenRouter only. Never forward a Gemini/OpenAI chat key there: a typed
     // key, else the Jev key (saved, OPENROUTER_API_KEY, or a saved OpenRouter chat key).
     const api_key = useDecisions
@@ -3767,6 +3767,8 @@ export function createApp(options: {
       : input.api_key
         ? cleanKey(input.api_key)
         : current.api_key;
+    if (useDecisions) assertDecisionModel(model, current.api_key, api_key);
+    else assertSafeModel(model, current.api_key, api_key);
     if (!api_key && !(useDecisions ? options.createDecision : options.generate))
       throw new HttpError(
         400,
@@ -3775,10 +3777,9 @@ export function createApp(options: {
           : 'Enter an API key to test the connection.',
       );
     if (useDecisions) {
-      const decisionModel = isDecisionsModel(model) ? model : DEFAULT_JEV_MODEL;
       const result = await decide({
         apiKey: api_key || 'fixture',
-        model: decisionModel,
+        model,
         state: 'IMT health check ping.',
         questions: healthDecisionQuestions(),
       });
