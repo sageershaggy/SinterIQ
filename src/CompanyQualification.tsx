@@ -366,7 +366,7 @@ export function CompanyQualification({
     emptyRun
   ) : (
     <div className="result-content">
-      <div className="result-metrics">
+      <div className={'result-metrics' + (isSales ? ' is-three' : '')}>
         <div>
           <small>AI RECOMMENDATION</small>
           <Badge value={run.result.decision} />
@@ -385,10 +385,12 @@ export function CompanyQualification({
             <span>%</span>
           </strong>
         </div>
-        <div>
-          <small>TRAINING</small>
-          <strong>v{run.training_version}</strong>
-        </div>
+        {!isSales && (
+          <div>
+            <small>TRAINING</small>
+            <strong>v{run.training_version}</strong>
+          </div>
+        )}
       </div>
       <FitBands
         inline
@@ -475,7 +477,11 @@ export function CompanyQualification({
       {run.result.exclusions.length ? (
         <Criteria items={run.result.exclusions} kind="exclusion" evidence={run.evidence} />
       ) : (
-        <p className="muted">No exclusion rules defined in this training version.</p>
+        <p className="muted">
+          {isSales
+            ? 'No exclusion checks recorded.'
+            : 'No exclusion rules defined in this training version.'}
+        </p>
       )}
       {run.result.gaps.length > 0 && (
         <section className="gaps-box">
@@ -546,7 +552,9 @@ export function CompanyQualification({
         >
           <span>
             <strong>
-              Training v{item.training_version} · lead revision {item.lead_revision}
+              {isSales
+                ? 'Qualification check'
+                : `Training v${item.training_version} · lead revision ${item.lead_revision}`}
             </strong>
             <small>
               {date(item.created_at)} · {item.created_by} · {item.model}

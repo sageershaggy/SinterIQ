@@ -560,12 +560,14 @@ export function LeadCounts({
   active,
   onPick,
   trainingVersion,
+  hideTraining = false,
 }: {
   summary: LeadSummary | null;
   /** 'total' when the list is unfiltered, a state when only that qualification is applied. */
   active: 'total' | QualificationState | null;
   onPick: (state: QualificationState | null) => void;
   trainingVersion: number | null;
+  hideTraining?: boolean;
 }) {
   const value = (n: number | undefined) => (summary ? (n ?? 0).toLocaleString() : '–');
   const tiles: Array<{
@@ -595,7 +597,11 @@ export function LeadCounts({
       key: 'QUALIFIED',
       label: 'Qualified',
       // The published training the counts are measured against.
-      detail: trainingVersion ? 'On training v' + trainingVersion : 'On the current training',
+      detail: hideTraining
+        ? 'Ready for outreach'
+        : trainingVersion
+          ? 'On training v' + trainingVersion
+          : 'On the current training',
       count: summary?.qualified,
       icon: <CheckCircle2 size={16} />,
     },
@@ -610,7 +616,7 @@ export function LeadCounts({
     {
       key: 'REQUALIFY',
       label: 'Requalification needed',
-      detail: 'Training or lead changed',
+      detail: hideTraining ? 'Company details changed' : 'Training or lead changed',
       count: summary?.requalify,
       icon: <RefreshCw size={16} />,
       attention: true,
@@ -788,10 +794,22 @@ export function Pager({
  * same three lines — the score and its bar, one badge, a muted meta line — so rows line up
  * whether or not the lead has been scored.
  */
-export function FitQualification({ lead }: { lead: Lead }) {
+export function FitQualification({
+  lead,
+  showTrainingVersion = true,
+}: {
+  lead: Lead;
+  showTrainingVersion?: boolean;
+}) {
   const scored = lead.score !== null;
   const meta = [
-    lead.training_version ? 'Training v' + lead.training_version : 'No AI run yet',
+    showTrainingVersion
+      ? lead.training_version
+        ? 'Training v' + lead.training_version
+        : 'No AI run yet'
+      : lead.training_version
+        ? ''
+        : 'Not checked yet',
     lead.reviewed ? 'reviewed' : '',
     lead.outreach_status && lead.outreach_status !== 'NOT_CONTACTED'
       ? 'email ' + label(lead.outreach_status).toLowerCase()

@@ -311,6 +311,7 @@ const fieldLabels: Record<string, string> = {
   from_email: 'Sender email',
   url: 'Website address',
   targets: 'Target',
+  rows: 'Companies',
 };
 
 /** Only application-authored refinements can supply text. Never echo unknown keys or input. */

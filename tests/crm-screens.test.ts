@@ -174,7 +174,7 @@ test('views are scoped, validated, pinned per person and protected in View as an
   await sales.call('get', base + '/pipeline-summary').expect(200);
   for (const [m, u, b] of writes) await bda.call(m, u, b).expect(409);
   db.prepare('UPDATE projects SET archived_at=NULL WHERE id=?').run(id);
-  await admin('delete', url).expect(204);
+  await admin('delete', url).expect(404);
 });
 
 test('activity filters agree with board, stage dates and monthly totals across pages', async (t) => {

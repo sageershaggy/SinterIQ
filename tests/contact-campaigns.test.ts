@@ -608,11 +608,11 @@ test('two contacts of one lead, and its primary contact, can be in the same camp
       'ben@pumps.example',
       'primary@pumps.example',
     ]);
-    // Once per person per campaign, whichever way they are reached.
+    // Once per person per sequence, whichever way they are reached.
     const again = await f.add(funnel, lead, ann);
     assert.equal(again.status, 409);
-    assert.match(again.body.error, /already been in this campaign/);
-    assert.match((await f.add(funnel, lead, twin)).body.error, /already been in this campaign/);
+    assert.match(again.body.error, /already been in this sequence/);
+    assert.match((await f.add(funnel, lead, twin)).body.error, /already been in this sequence/);
     const repeat = await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, {
       lead_ids: [lead.id],
     });

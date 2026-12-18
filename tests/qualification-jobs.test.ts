@@ -882,12 +882,15 @@ test('failures are recorded per lead; three provider failures in a row stop the 
       progress.failures.map((failure) => failure.lead_name),
       ['Broken Pumps'],
     );
-    assert.match(progress.failures[0].error, /incomplete answer/);
-    assert.match(progress.failures[0].error, /score is missing/);
+    assert.equal(
+      progress.failures[0].error,
+      'The AI returned an incomplete answer after one retry. No qualification was saved. Please try again.',
+    );
     assert.equal(f.ai.calls.filter(name => name === 'Broken Pumps').length, 2);
 
     for (const name of ['Delta Pumps', 'Epsilon Pumps', 'Zeta Pumps', 'Eta Pumps', 'Theta Pumps'])
       await f.lead(project, name);
+    const callsBeforeOutage = f.ai.calls.length;
     f.ai.fail = () =>
       new HttpError(
         502,
@@ -896,6 +899,7 @@ test('failures are recorded per lead; three provider failures in a row stop the 
     job = ((await f.start(project, { scope: 'raw' })).body as QualificationJobState).job!;
     assert.equal(job.total, 6, 'the broken lead is still unanalysed');
     assert.equal(await f.jobs.drain(project.id), 'finished');
+    assert.equal(f.ai.calls.length - callsBeforeOutage, 3, 'stops calling provider after three failures');
     const response = await send(
       f.admin,
       'get',

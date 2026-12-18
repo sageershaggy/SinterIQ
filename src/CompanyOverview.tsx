@@ -581,7 +581,8 @@ export function CompanyDetailsCard({
             </div>
             <p>{latest.result.summary}</p>
             <small className="muted">
-              {lead.stale ? 'Previous result · ' : ''}Training v{latest.training_version} ·{' '}
+              {lead.stale ? 'Previous result · ' : ''}
+              {!isSales && `Training v${latest.training_version} · `}
               {date(latest.created_at)}
             </small>
             {(latest.result.criteria.length > 0 || excluded > 0) && (

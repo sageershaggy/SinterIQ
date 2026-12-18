@@ -1092,15 +1092,24 @@ export function installLeadImport(
    */
   app.post('/api/projects/:projectId/leads/import/screen', screenLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = z
+    const body = z
       .object({
         rows: z
-          .array(importLeadSchema)
+          .array(z.unknown())
           .min(1)
-          .max(screenBatchSize, 'Send at most ' + screenBatchSize + ' rows per quick screen.'),
+          .refine(
+            (rows) => rows.length <= screenBatchSize,
+            'Send at most ' + screenBatchSize + ' companies at a time.',
+          ),
       })
       .strict()
       .parse(req.body);
+    const input = z
+      .object({
+        rows: z.array(importLeadSchema).min(1),
+      })
+      .strict()
+      .parse(body);
     if (!trainingReady(project))
       throw new HttpError(409, 'Publish the current project training before quick-screening rows.');
     const version = db

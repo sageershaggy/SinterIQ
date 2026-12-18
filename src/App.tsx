@@ -1046,11 +1046,13 @@ export default function App({
                   <div className="project-meta">
                     <ExternalLink url={activeProject.website} />
                     <span>Created {date(activeProject.created_at)}</span>
-                    <Badge value={ready ? 'ready' : 'draft'}>
-                      {ready
-                        ? 'Training v' + activeProject.active_version + ' ready'
-                        : 'Training needs review'}
-                    </Badge>
+                    {effectiveUser.role !== 'sales' && (
+                      <Badge value={ready ? 'ready' : 'draft'}>
+                        {ready
+                          ? 'Training v' + activeProject.active_version + ' ready'
+                          : 'Training needs review'}
+                      </Badge>
+                    )}
                   </div>
                   {activeProject.preserved_lead_count > 0 && (
                     <section className="preserved-research-banner">
@@ -1080,7 +1082,11 @@ export default function App({
                     <Stat
                       label="Qualified leads"
                       value={activeProject.qualified_count}
-                      detail="Against current training"
+                      detail={
+                        effectiveUser.role === 'sales'
+                          ? 'Ready for outreach'
+                          : 'Against current training'
+                      }
                       icon={<Check />}
                     />
                     <Stat

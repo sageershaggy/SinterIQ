@@ -381,7 +381,7 @@ test('the screen refuses an oversized batch, an unpublished training and an unre
       rows: many,
     });
     assert.equal(tooMany.status, 400);
-    assert.match(tooMany.body.error, /at most 40 rows/);
+    assert.match(tooMany.body.error, /Send at most 40 companies at a time/);
     // A project whose training has not been published refuses screening with 409.
     const draftProject = (await f.post('/projects', { name: 'Draft Project' })).body as Project;
     const unpublished = await f.post(`/projects/${draftProject.id}/leads/import/screen`, {

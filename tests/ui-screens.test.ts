@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Project, Lead, User } from '../shared/types';
+import type { Project, Lead, Run, User } from '../shared/types';
 import { allowedStageMoves, stages, stageLabels } from '../shared/stages';
 import { flowGuide } from '../shared/flow';
 
@@ -18,6 +19,10 @@ const { LeadStatus } = await import('../src/LeadStatus');
 const { LeadHeader } = await import('../src/LeadInsight');
 const { default: Leads } = await import('../src/Leads');
 const { default: Pipeline } = await import('../src/Pipeline');
+const { FitQualification, LeadCounts } = await import('../src/LeadFilters');
+const { CompanyQualification } = await import('../src/CompanyQualification');
+const { CompanyDetailsCard } = await import('../src/CompanyOverview');
+const { GuidedDecision } = await import('../src/GuidedDecision');
 hooks.deregister();
 
 const project = {
@@ -173,4 +178,191 @@ test('Pipeline starts on Kanban and keeps owner filtering and Companies drilldow
   assert.match(html, /aria-selected="true"[^>]*>Kanban/);
   assert.match(html, />Table</);
   assert.match(html, /Open in Companies/);
+});
+
+test('company page uses Back to companies, hides Training version labels for Sales, and separates mobile tabs from utility dock', () => {
+  const detailHtml = renderToStaticMarkup(
+    h(Leads, {
+      project,
+      user: { ...user, role: 'sales' },
+      notify: noop,
+      onChange: noop,
+      onTraining: noop,
+      queue: false,
+      detailId: 3,
+      detailTab: 'profile',
+      refresh: 1,
+    }),
+  );
+  assert.match(detailHtml, /Back to companies/);
+  assert.doesNotMatch(detailHtml, /Back to leads/);
+
+  const scoredLead = {
+    id: 3,
+    project_id: 12,
+    name: 'Example Co',
+    stage: 'REPLIED',
+    status: 'QUALIFIED',
+    score: 85,
+    training_version: 1,
+    reviewed: true,
+    latest_run_id: 9,
+    next_step: 'NONE',
+  } as Lead;
+  const run = {
+    id: 9,
+    training_version: 1,
+    lead_revision: 2,
+    model: 'test-model',
+    created_by: 'Alex',
+    created_at: '2026-12-18T00:00:00Z',
+    evidence: [],
+    result: {
+      decision: 'QUALIFIED',
+      score: 85,
+      confidence: 90,
+      summary: 'Strong fit.',
+      criteria: [],
+      exclusions: [],
+      gaps: [],
+      next_steps: [],
+      outreach: { contact_name: '', contact_role: '', contact_source_ids: [], why_qualified: '', call_script: '' },
+    },
+  } as unknown as Run;
+  const leadWithRun = { ...scoredLead, runs: [run] } as Lead;
+
+  assert.match(renderToStaticMarkup(h(FitQualification, { lead: scoredLead })), /Training v1/);
+  assert.doesNotMatch(
+    renderToStaticMarkup(h(FitQualification, { lead: scoredLead, showTrainingVersion: false })),
+    /Training v1/i,
+  );
+  assert.match(
+    renderToStaticMarkup(
+      h(LeadCounts, { summary: null, active: 'total', onPick: noop, trainingVersion: 1 }),
+    ),
+    /On training v1/,
+  );
+  assert.doesNotMatch(
+    renderToStaticMarkup(
+      h(LeadCounts, {
+        summary: null,
+        active: 'total',
+        onPick: noop,
+        trainingVersion: null,
+        hideTraining: true,
+      }),
+    ),
+    /training/i,
+  );
+  const qualProps = {
+    project,
+    base: '/projects/12/leads/3',
+    lead: leadWithRun,
+    ready: true,
+    readOnly: false,
+    readOnlyTip: '',
+    run,
+    runId: 9,
+    onSelectRun: noop,
+    onEraseContact: noop,
+    onQualify: noop,
+    onTraining: noop,
+    onTab: noop,
+    onLeadPatch: noop,
+    onChanged: noop,
+    notify: noop,
+  };
+  const qualBda = renderToStaticMarkup(
+    h(CompanyQualification, { ...qualProps, user: { ...user, role: 'researcher' } }),
+  );
+  assert.match(qualBda, /<small>TRAINING<\/small><strong>v1<\/strong>/);
+  const qualBdaHistory = renderToStaticMarkup(
+    h(CompanyQualification, {
+      ...qualProps,
+      user: { ...user, role: 'researcher' },
+      section: 'history',
+    }),
+  );
+  assert.match(qualBdaHistory, /Training v1 · lead revision 2/);
+  const qualSales = renderToStaticMarkup(
+    h(CompanyQualification, { ...qualProps, user: { ...user, role: 'sales' } }),
+  );
+  assert.doesNotMatch(qualSales, /TRAINING|Training v1|training version/i);
+  const qualSalesHistory = renderToStaticMarkup(
+    h(CompanyQualification, {
+      ...qualProps,
+      user: { ...user, role: 'sales' },
+      section: 'history',
+    }),
+  );
+  assert.match(qualSalesHistory, /Qualification check/);
+  assert.doesNotMatch(qualSalesHistory, /Training v1|lead revision/i);
+  assert.match(
+    renderToStaticMarkup(
+      h(GuidedDecision, {
+        run,
+        lead: leadWithRun,
+        threshold: 60,
+        canDecide: false,
+        readOnly: false,
+        base: '/projects/12/leads/3',
+        stage: 'ASSIGNED',
+        onChanged: noop,
+        onQualified: noop,
+        notify: noop,
+        showTrainingVersion: true,
+      }),
+    ),
+    /Training v1/,
+  );
+  assert.doesNotMatch(
+    renderToStaticMarkup(
+      h(GuidedDecision, {
+        run,
+        lead: leadWithRun,
+        threshold: 60,
+        canDecide: false,
+        readOnly: false,
+        base: '/projects/12/leads/3',
+        stage: 'ASSIGNED',
+        onChanged: noop,
+        onQualified: noop,
+        notify: noop,
+        showTrainingVersion: false,
+      }),
+    ),
+    /Training v1/i,
+  );
+  const detailsProps = {
+    base: '/projects/12/leads/3',
+    lead: leadWithRun,
+    profile: null,
+    research: {
+      missing: [],
+      outcome: null,
+      running: false,
+      busy: false,
+      ready: true,
+      onRun: noop,
+      onQualify: noop,
+    },
+    readOnly: false,
+    readOnlyTip: '',
+    onOpenQualification: noop,
+    onChanged: noop,
+    notify: noop,
+  };
+  assert.match(
+    renderToStaticMarkup(h(CompanyDetailsCard, { ...detailsProps, isSales: false })),
+    /Training v1/,
+  );
+  assert.doesNotMatch(
+    renderToStaticMarkup(h(CompanyDetailsCard, { ...detailsProps, isSales: true })),
+    /Training v1/i,
+  );
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSrc, /effectiveUser\.role !== 'sales' && \(\s*<Badge/);
+  const profileCss = readFileSync(new URL('../src/CompanyProfile.css', import.meta.url), 'utf8');
+  assert.match(profileCss, /@media \(max-width: 760px\)/);
+  assert.match(profileCss, /\.main-shell:has\(\.company-tab-bar\) > \.ui-utilities/);
 });

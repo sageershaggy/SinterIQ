@@ -3593,6 +3593,9 @@ th:last-child {
   margin-bottom: 22px;
   padding: 20px 0;
 }
+.result-metrics.is-three {
+  grid-template-columns: 1.7fr 1fr 1fr;
+}
 .result-metrics > div {
   padding: 0 20px;
   border-right: 1px solid var(--line);
@@ -4582,6 +4585,9 @@ th:last-child {
   .result-metrics {
     grid-template-columns: 1.6fr 1fr 1fr 0.7fr;
   }
+  .result-metrics.is-three {
+    grid-template-columns: 1.6fr 1fr 1fr;
+  }
   .result-metrics > div {
     padding: 0 13px;
   }
@@ -4892,6 +4898,15 @@ th:last-child {
   }
   .result-metrics > div:nth-child(2) {
     border: 0;
+  }
+  .result-metrics.is-three > div:first-child {
+    grid-column: 1 / -1;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 14px;
+  }
+  .result-metrics.is-three > div:nth-child(2) {
+    border-right: 1px solid var(--line);
   }
   .result-metrics > div {
     padding: 0 18px;
