@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import dns from 'node:dns';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,99 @@ import { test } from 'node:test';
 import { createApp } from '../server/app';
 import { getInternalLead, getProject } from '../server/lead-query';
 import { createLeadResearch } from '../server/lead-research';
+import { screenDraftInput } from '../server/email-projection';
+
+test('delta: screen encoded and spaced channels without changing safe URLs or enum values', () => {
+  const booking_link = 'https://offer.example/book%20meeting?token=a%26b';
+  const clean = screenDraftInput(
+    {
+      text: 'jane @ example.com jane%2540example.com jane&#64;example.com Will Offer',
+      booking_link,
+      angle: 'meeting',
+      reply_category: 'QUESTION',
+    },
+    { names: ['Will Offer', 'Meeting Question'], phones: [], notes: '' },
+  );
+  assert.doesNotMatch(clean.text, /jane|example|Will|Offer/);
+  assert.equal(clean.booking_link, booking_link);
+  assert.equal(clean.angle, 'meeting');
+  assert.equal(clean.reply_category, 'QUESTION');
+});
+
+test('delta: recover published channels locally from masked website evidence', async (t) => {
+  t.mock.method(dns.promises.Resolver.prototype, 'resolveMx', async () => [
+    { exchange: 'mx.example', priority: 1 },
+  ]);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-contact-'));
+  const { db } = createApp({ dataDir, runJobs: false });
+  t.after(() => {
+    db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  db.exec(`
+    INSERT INTO projects(id,name,created_at,updated_at) VALUES(1,'First','2026','2026');
+    INSERT INTO leads(id,project_id,name,name_key,website,created_at,updated_at)
+    VALUES(1,1,'Acme Pumps Ltd','acme','https://acme.example/','2026','2026');
+  `);
+  const content =
+    'Acme Pumps Ltd. Director Jane Doe, jane@acme.example, +44 7700 123456. Headquarters in France, contact desk@acme.example. Support: help%40acme.example';
+  let sent = '';
+  const research = createLeadResearch({
+    db,
+    getProject,
+    fetchPage: async (url) => ({ url, content, truncated: false }),
+    generate: async (_, _system, input) => {
+      sent = JSON.stringify(input);
+      const page = (input as { pages: { text: string; url: string }[] }).pages[0];
+      const evidence = page.text.match(/Director [^.]+\./)?.[0] ?? '';
+      return {
+        fields: [
+          {
+            field: 'country',
+            value: 'France',
+            evidence: page.text.match(/Headquarters [^.]+\./)?.[0] ?? '',
+          },
+        ],
+        contacts: [
+          {
+            name: evidence.split(',')[0].slice('Director '.length),
+            role: 'Director',
+            evidence,
+            page_url: page.url,
+          },
+          { name: 'Fake Person', role: 'Director', evidence, page_url: page.url },
+        ],
+      };
+    },
+  });
+  await research.run({
+    project: getProject(db, 1),
+    lead: getInternalLead(db, getProject(db, 1), 1),
+    actor: 'Manager',
+    origin: 'manual',
+    config: {
+      provider: 'gemini',
+      preset: 'gemini',
+      model: 'test',
+      api_key: 'fake',
+      base_url: '',
+      source: 'test',
+    },
+  });
+  assert.deepEqual(
+    db.prepare('SELECT name,email,phone FROM lead_contacts WHERE project_id=1 AND lead_id=1').all(),
+    [{ name: 'Jane Doe', email: 'jane@acme.example', phone: '+44 7700 123456' }],
+  );
+  assert.doesNotMatch(sent, /Jane|Doe|@|%40|7700|123456/);
+  const citation = db
+    .prepare(
+      "SELECT evidence FROM lead_research_citations WHERE project_id=1 AND lead_id=1 AND field='country'",
+    )
+    .pluck()
+    .get();
+  assert.match(String(citation), /Headquarters in France/);
+  assert.doesNotMatch(String(citation), /desk@|\[C\d+\]/);
+});
 
 test('test bootstrap clears host provider keys before any fixture runs', () => {
   const keys = ['TAVILY_API_KEY', 'GOOGLE_PLACES_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY',

@@ -2325,11 +2325,7 @@ export function createFunnels(options: {
     if (running) return;
     running = true;
     try {
-      outreach.recover();
-      db.prepare(
-        `UPDATE funnel_enrollments SET status='BLOCKED',reason='Delivery interrupted; inspect email history before contacting again.',updated_at=?
-        WHERE status='SENDING' AND updated_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=funnel_enrollments.project_id AND p.archived_at IS NULL)`,
-      ).run(now(), new Date(clock() - 10 * 60_000).toISOString());
+      outreach.recover(time);
       // Auto-resume per-company pauses whose resume date has arrived.
       db.prepare(
         `UPDATE funnel_enrollments

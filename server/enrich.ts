@@ -1,4 +1,5 @@
 import { canonicalHostname } from '../shared/public-url';
+import { providerScreen, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
 import { fetchWebsite, type WebsitePage } from './network';
 import type { AiConfig, Generate } from './ai';
@@ -602,7 +603,8 @@ const extractSystem = [
   'Never guess, never infer a fact from the domain name, and never use knowledge from outside these pages.',
   'Personal contact details may be returned only where a page itself publishes them for business contact.',
   'In "contacts", list the people the pages name as working for this company: name and role exactly as written,',
-  'email and phone only when the page prints them for that person, and the verbatim sentence that names them.',
+  'Copy the verbatim sentence naming them, including any [C1] style markers. These stand for private',
+  'details. Keep markers intact in names and field values. Leave email and phone empty.',
   'Look first for the roles in contact_roles_sought. Never build an email address from a name pattern, and never',
   'list customers, quoted third parties or people from other companies.',
   'profile_url: that person’s own profile page where the page links one for them (a professional network, or',
@@ -726,7 +728,7 @@ export async function researchMissing(options: {
   lead: Lead;
   config: AiConfig;
   generate: Generate;
-  /** Additional known contacts from the project's own record. */
+  privacy?: ProviderPrivacy;
   screen?: (text: string) => string;
   fetchPage?: (url: string) => Promise<WebsitePage>;
   /** The qualification rules, so the pass looks for what the evaluation will need. */
@@ -746,20 +748,18 @@ export async function researchMissing(options: {
   reuseStored?: ReuseStoredPagesOptions;
 }): Promise<ResearchOutcome> {
   const { lead, config, generate } = options;
-  // Mask before truncation. Verification below always uses the untouched local pages.
-  const screen = (value: string) =>
-    (options.screen ?? scrubPublicContacts)(value)
-      .replace(/\s*@\s*/gu, '@')
-      .replace(/\S+/gu, word => word.includes('@') ? '[redacted]' : word)
-      .replace(/\+?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu, (n) =>
-        /^\d{4}-\d{2}-\d{2}$/.test(n) ? n : '[redacted]',
-      );
+  // Contact markers are local to this pass and never persisted as evidence.
+  const privacy = options.privacy ?? {
+    names: [lead.contact_name], phones: [lead.contact_phone], notes: lead.notes,
+  };
+  const person = !options.derivedName && looksLikePerson(lead);
+  const clean = providerScreen(person ? { ...privacy, names: [...privacy.names, lead.name] } : privacy);
+  const screen = (value: string) => clean(options.screen ? options.screen(value) : value);
   const fetchPage = options.fetchPage || fetchWebsite;
   const findContacts = options.findContacts !== false;
   const missing = researchableFields.filter((field) =>
     field === 'name' ? options.derivedName : !String(lead[field] ?? '').trim(),
   ) as ResearchableField[];
-  const person = !options.derivedName && looksLikePerson(lead);
   const outcome: ResearchOutcome = {
     website: lead.website,
     discovered: false,
@@ -1153,18 +1153,65 @@ export async function researchMissing(options: {
   if (wanted.length || findContacts) {
     const training = options.training;
     const roles = rolesSought(training ? [training.summary, ...training.criteria] : []);
+    const originals = new Map<string, string>();
+    // Also mask newly published names adjacent to a role or business channel.
+    // Use the same local screen for the country retry.
+    const publishedNames = new Set<string>();
+    for (const { content } of pages) {
+      for (const match of content.matchAll(
+        /\b(?:Director|Manager|CEO|Founder|Owner|President|Contact|Buyer|Head)[:,]?\s+(\p{Lu}[\p{L}'’-]{1,50}(?: +\p{Lu}[\p{L}'’-]{1,50}){1,3})\b/gu,
+      ))
+        publishedNames.add(match[1]);
+      for (const match of content.matchAll(
+        /(?<!\p{L})(\p{Lu}[\p{L}'’-]{1,50} +\p{Lu}[\p{L}'’-]{1,50})(?=[\s,:(-]+(?:(?:at\s+)?[^\s<>@]{1,128}@|(?:Managing |Sales )?(?:Director|Manager|CEO|Founder|Owner|President|Buyer)\b))/gu,
+      ))
+        publishedNames.add(match[1]);
+    }
+    const screenPage = providerScreen({ ...privacy, names: [...privacy.names, ...publishedNames] });
+    const providerUrl = (raw: string) => {
+      const url = safeWebsiteUrl(raw);
+      return clean(url) === url ? url : '';
+    };
+    const restore = (s: string) => s.replace(/\[C\d+\]/g, (token) => originals.get(token) ?? token);
+    const pageText = (raw: string) => {
+      const text = options.screen ? options.screen(raw) : raw;
+      if (!findContacts) return screenPage(text);
+      return screenPage(text, (original) => {
+        const token = '[C' + (originals.size + 1) + ']';
+        originals.set(token, original);
+        return token;
+      });
+    };
+    function evidenceChannels(masked: string, content: string, name: string) {
+      const published = content.replace(/\s+/g, ' ').toLowerCase();
+      const sentence = restore(masked).replace(/\s+/g, ' ').trim();
+      if (
+        !published.includes(sentence.toLowerCase()) ||
+        /[.!?]\s/.test(sentence) ||
+        !sentence.toLowerCase().includes(name.toLowerCase())
+      )
+        return {};
+      const values = (masked.match(/\[C\d+\]/g) ?? []).map(restore);
+      const emails = values.filter((s) => shapes.contact_email!.test(s));
+      const phones = values.filter((s) => shapes.contact_phone!.test(s));
+      return {
+        email: emails.length === 1 ? emails[0] : '',
+        phone: phones.length === 1 ? phones[0] : '',
+      };
+    }
+    const excerpts = pages.map((item, index) => ({
+      url: providerUrl(item.url),
+      text: pageText(item.content).slice(0, index === 0 ? 20000 : 6000),
+    }));
     const extracted = extractionSchema.safeParse(
       clipLists(
         await generate(config, extractSystem, {
           company: screen(lead.name),
-          page_url: safeWebsiteUrl(page.url),
+          page_url: providerUrl(page.url),
           requested_fields: wanted,
           // The home page in full and the others shorter, so reading eight pages costs about
           // what reading four did.
-          pages: pages.map((item, index) => ({
-            url: safeWebsiteUrl(item.url),
-            text: screen(item.content).slice(0, index === 0 ? 20000 : 6000),
-          })),
+          pages: excerpts,
           qualification_criteria: (training?.criteria ?? []).map(screen),
           exclusion_rules: (training?.exclusions ?? []).map(screen),
           service_categories: (training?.categories ?? []).map(({ name, description }) => ({
@@ -1184,8 +1231,11 @@ export async function researchMissing(options: {
           const field = candidate.field as ResearchableField;
           if (!wanted.includes(field)) continue;
           if (outcome.proposals.some((proposal) => proposal.field === field)) continue;
-          const value = candidate.value.replace(/\s+/g, ' ').trim();
-          if (!value) continue;
+          const contact = field.startsWith('contact_');
+          const value = (contact ? restore(candidate.value) : candidate.value)
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!value || /\[C\d+\]/.test(value)) continue;
           if (value.length > limits[field]) {
             outcome.refused.push({
               field,
@@ -1205,8 +1255,11 @@ export async function researchMissing(options: {
           }
           // Two checks, not one: the sentence has to be on a page, and the value has to be in
           // the sentence. Either alone is satisfied for free by a model holding the page text.
-          const evidence = candidate.evidence.slice(0, 400);
-          const source = pageWith(candidate.evidence, candidate.page_url);
+          const original = restore(candidate.evidence);
+          // Company citations can be reused in qualification. Resolve the quote
+          // locally, then keep contact details only on the contact itself.
+          const evidence = (contact ? original : screenPage(original)).slice(0, 400);
+          const source = pageWith(original, candidate.page_url);
           if (!source) {
             outcome.refused.push({
               field,
@@ -1216,6 +1269,7 @@ export async function researchMissing(options: {
             continue;
           }
           if (
+            !citationSupports(field, value, original) ||
             !citationSupports(field, value, evidence) ||
             (field === 'name' && !pageNamesPhrase(namePhrase(lead.name), value))
           ) {
@@ -1254,7 +1308,10 @@ export async function researchMissing(options: {
                   find_contacts: false,
                   correction:
                     'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
-                  pages: matches.map(({ url, content }) => ({ url: safeWebsiteUrl(url), text: screen(content).slice(0, 6000) })),
+                  pages: matches.map(item => {
+                    const excerpt = excerpts[pages.indexOf(item)];
+                    return { url: excerpt.url, text: excerpt.text.slice(0, 6000) };
+                  }),
                 }),
               ),
             );
@@ -1288,8 +1345,8 @@ export async function researchMissing(options: {
       const seen = new Set<string>();
       for (const offered of extracted.data.contacts) {
         if ((outcome.contacts?.length || 0) >= 10) break;
-        const name = offered.name.replace(/\s+/g, ' ').trim();
-        const quote = offered.evidence.replace(/\s+/g, ' ').trim();
+        const name = restore(offered.name).replace(/\s+/g, ' ').trim();
+        const quote = restore(offered.evidence).replace(/\s+/g, ' ').trim();
         const source = pageWith(quote, offered.page_url);
         const key = flatten(name);
         if (
@@ -1303,14 +1360,17 @@ export async function researchMissing(options: {
         }
         if (seen.has(key)) continue;
         seen.add(key);
-        const role = offered.role.replace(/\s+/g, ' ').slice(0, 120);
+        const role = restore(offered.role).replace(/\s+/g, ' ').slice(0, 120);
         const keptRole = role && citationSupports('contact_role', role, quote) ? role : '';
-        const email = offered.email.toLowerCase();
+        // Bind a channel only to a verified, single passage. Never take a
+        // neighbouring person's address or infer an address from a name.
+        const local = evidenceChannels(offered.evidence, source.content, name);
+        const email = (local.email || restore(offered.email)).toLowerCase();
         const keptEmail =
           email && shapes.contact_email!.test(email) && quote.toLowerCase().includes(email)
             ? email
             : '';
-        const phone = offered.phone.replace(/\s+/g, ' ');
+        const phone = (local.phone || restore(offered.phone)).replace(/\s+/g, ' ');
         const keptPhone =
           phone && shapes.contact_phone!.test(phone) && citationSupports('contact_phone', phone, quote)
             ? phone

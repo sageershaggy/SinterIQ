@@ -651,7 +651,7 @@ test('8 · recovery reconciles confirmed and ambiguous deliveries without drafts
   await fx.sendLater.tick(a.due + 700000);
   assert.deepEqual(fx.db.prepare('SELECT status FROM scheduled_emails ORDER BY id').pluck().all(), [
     'SENT',
-    'SENDING',
+    'BLOCKED',
   ]);
   assert.equal(fx.db.prepare('SELECT count(*) FROM email_drafts').pluck().get(), 0);
   assert.equal(fx.sent.length, 2);
@@ -856,4 +856,57 @@ test('QA 2 - a request ID consumes only its saved draft revision and survives ca
   assert.equal(replay.status, 'CANCELLED');
   assert.equal((await fx.bda('get', email + '/draft')).body.saved.revision, 1);
   assert.equal((await fx.bda('get', base + '/outbox')).body.counts.SCHEDULED, 0);
+});
+
+test('delta: archived interrupted sends release recipient and deletion locks without resending', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Interrupted Works');
+  const { db, proj } = fx;
+  const stamp = new Date(fx.getNow()).toISOString();
+  db.prepare('UPDATE projects SET archived_at=? WHERE id=?').run(stamp, proj.id);
+  db.prepare(
+    "UPDATE scheduled_emails SET status='SENDING',updated_at=? WHERE project_id=? AND id=?",
+  ).run(stamp, proj.id, a.id);
+  const funnel = db
+    .prepare(
+      `INSERT INTO funnels(project_id,name,steps_json,created_at,created_by)
+    VALUES(?,'Test','[]',?,'QA')`,
+    )
+    .run(proj.id, stamp).lastInsertRowid;
+  db.prepare(
+    `INSERT INTO funnel_enrollments(project_id,funnel_id,lead_id,recipient,lead_revision,training_version,
+    account_id,created_by,status,next_send_at,created_at,updated_at)
+    VALUES(?,?,?,'sequence@example.org',1,1,?,'QA','SENDING',0,?,?)`,
+  ).run(proj.id, funnel, a.lead.id, fx.bdaId, stamp, stamp);
+  const reserve =
+    db.prepare(`INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at)
+    VALUES(?, ?, ?, ?, 'SENDING', ?)`);
+  reserve.run('scheduled:' + a.id, proj.id, a.lead.id, a.doc.to, fx.getNow());
+  fx.setNow(fx.getNow() + 700000);
+  reserve.run('active', proj.id, a.lead.id, 'active@example.org', fx.getNow());
+  await fx.funnels.tick();
+  await fx.sendLater.tick();
+  assert.deepEqual(db.prepare('SELECT status FROM email_deliveries ORDER BY id').pluck().all(), [
+    'UNKNOWN',
+    'SENDING',
+  ]);
+  for (const table of ['scheduled_emails', 'funnel_enrollments']) {
+    assert.equal(
+      db
+        .prepare('SELECT status FROM ' + table + ' WHERE project_id=?')
+        .pluck()
+        .get(proj.id),
+      'BLOCKED',
+    );
+  }
+  assert.equal(db.prepare('SELECT count(*) FROM email_drafts').pluck().get(), 0);
+  assert.equal(fx.sent.length, 0);
+  await fx.admin('delete', a.base, { confirm_name: proj.name }).expect(409);
+  fx.setNow(fx.getNow() + 700000);
+  await fx.admin('delete', a.base, { confirm_name: proj.name }).expect(200);
+  assert.equal(
+    db.prepare("SELECT status FROM email_deliveries WHERE delivery_key='active'").pluck().get(),
+    'UNKNOWN',
+  );
 });

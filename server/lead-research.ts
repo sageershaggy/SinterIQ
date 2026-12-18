@@ -1,4 +1,4 @@
-import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
+import { providerPrivacy } from './email-projection';
 import { eraseScheduledContact } from './send-later-schema';
 import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
@@ -168,18 +168,9 @@ export function createLeadResearch(deps: {
   }) {
     const { project, lead, actor, origin, config } = options;
     const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
-    const contacts = contactRedactListForLead(db, project.id, lead);
-    const names = [lead.contact_name, ...db
-      .prepare("SELECT name FROM lead_contacts WHERE project_id=? AND lead_id=? AND name<>''")
-      .pluck().all(project.id, lead.id) as string[]]
-      .filter(Boolean).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const knownName = names.length ? new RegExp(names.join('|'), 'giu') : null;
     const outcome: ResearchOutcome = await researchMissing({
       lead,
-      screen(value) {
-        const clean = scrubContactDetails(value, contacts);
-        return knownName ? clean.replace(knownName, '[redacted]') : clean;
-      },
+      privacy: providerPrivacy(db, lead),
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
       generate: options.generate ?? meteredGenerate(db, deps.generate, {

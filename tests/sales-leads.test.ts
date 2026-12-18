@@ -1356,5 +1356,42 @@ test('QA 8 - booking replay keeps the original call and stale moves cannot repla
   const moved = await book(move);
   assert.equal(moved.status, 201);
   assert.equal((await book(move)).body.open_call.id, moved.body.open_call.id);
+  assert.equal((await book(slot)).body.open_call.id, moved.body.open_call.id);
   assert.equal((await book({ ...slot, replaces_call_id: a.body.open_call.id })).status, 409);
+  await f.salesA
+    .call('post', url + '/' + moved.body.open_call.id + '/result', {
+      result: 'OFFER',
+      notes: 'Send offer',
+    })
+    .expect(200);
+  const replay = await book(move);
+  assert.equal(replay.status, 201);
+  assert.equal(replay.body.open_call, null);
+  assert.equal(replay.body.calls.length, 2);
 });
+
+for (const withId of [false, true]) {
+  test('delta: a delayed booking retry preserves Later, request ID ' + withId, async (t) => {
+    const f = await createFixture('2026-01-12T06:00:00.000Z');
+    t.after(() => f.dispose());
+    const lead = await f.giveLeadToSales(f.project1.id, 'Deferred booking');
+    const base = '/projects/' + f.project1.id + '/leads/' + lead.id + '/sales';
+    const book = (body: object) => f.salesA.call('post', base + '/calls', body);
+    const slot = {
+      scheduled_at: '2026-01-13T08:00:00Z',
+      channel: 'PHONE',
+      ...(withId ? { request_id: crypto.randomUUID() } : {}),
+    };
+    const first = await book(slot);
+    assert.equal(first.status, 201, first.text);
+    if (withId)
+      assert.equal((await book({ ...slot, scheduled_at: '2026-01-14T08:00:00Z' })).status, 409);
+    await f.salesA.call('post', base + '/later', { later_on: '2026-01-15' }).expect(200);
+    const retry = await book(slot);
+    assert.equal(retry.status, 201, retry.text);
+    assert.equal(retry.body.later_on, '2026-01-15');
+    assert.equal(retry.body.open_call, null);
+    assert.equal(retry.body.calls.length, 1);
+    assert.equal((await book({ ...slot, request_id: crypto.randomUUID() })).status, 409);
+  });
+}

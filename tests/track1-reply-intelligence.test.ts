@@ -5,13 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { classifyReplyWithAi, detectReplyHeuristic } from '../server/reply-intelligence';
+import { classifyReplyWithAi, detectReplyHeuristic, replyBodyForAi } from '../server/reply-intelligence';
 import type { ReadInbox, ReceivedMail } from '../server/imap';
 import type { Funnel, FunnelStep } from '../shared/funnels';
 import type { IncomingMessage } from '../shared/mailbox';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
 
 delete process.env.INNOVISTA_SETUP_TOKEN;
+
+test('delta: keep requests after thanks but omit a trailing signature', () => {
+  for (const text of [
+    'Thanks, can you send pricing?',
+    'Thank you! We need a quote.',
+    'Thanks,\nPlease send pricing',
+    'Thanks,\nCan we meet?',
+    'Thanks,\nPricing details please',
+  ]) {
+    assert.equal(replyBodyForAi(text + '\nRegards,\nJane Smith\nCEO'), text);
+  }
+  assert.equal(replyBodyForAi('Send pricing\nThanks, Jane Smith\nDirector'), 'Send pricing');
+});
 
 test('detectReplyHeuristic detects OOO dates, clamps >30d, defaults +4 business days, and avoids human false positives', () => {
   const received = '2026-12-07T10:00:00.000Z'; // Monday

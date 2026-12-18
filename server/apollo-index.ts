@@ -47,6 +47,35 @@ export function installApolloIndexSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS apollo_idx_name ON workspace_apollo_contacts(name_key);
     CREATE INDEX IF NOT EXISTS apollo_idx_source ON workspace_apollo_contacts(source_file);
   `);
+  // Some installations already ran the lead-only hostname migration. Keep
+  // the canonical contact on conflict and fill its gaps before dropping a copy.
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM meta WHERE key='canonical_apollo_keys_v1'").get()) return;
+    db.exec(`UPDATE OR IGNORE workspace_apollo_contacts
+      SET website_key=rtrim(website_key,'.') WHERE website_key LIKE '%.'`);
+    const merge = db.prepare(`
+      UPDATE workspace_apollo_contacts AS keep SET
+        email=coalesce(nullif(keep.email,''),old.email),
+        phone=coalesce(nullif(keep.phone,''),old.phone),
+        profile_url=coalesce(nullif(keep.profile_url,''),old.profile_url),
+        role=coalesce(nullif(keep.role,''),old.role),
+        role_category=CASE WHEN keep.role='' THEN old.role_category ELSE keep.role_category END,
+        website=coalesce(nullif(keep.website,''),old.website),
+        source_file=coalesce(nullif(keep.source_file,''),old.source_file)
+      FROM workspace_apollo_contacts AS old
+      WHERE old.id=? AND keep.website_key=rtrim(old.website_key,'.')
+        AND keep.name_key=old.name_key AND keep.contact_key=old.contact_key`);
+    const remove = db.prepare('DELETE FROM workspace_apollo_contacts WHERE id=?');
+    const collisions = db
+      .prepare("SELECT id FROM workspace_apollo_contacts WHERE website_key LIKE '%.' ORDER BY id")
+      .pluck()
+      .all();
+    for (const id of collisions) {
+      if (merge.run(id).changes !== 1) throw new Error('Apollo hostname migration conflict.');
+      remove.run(id);
+    }
+    db.exec("INSERT INTO meta(key,value) VALUES('canonical_apollo_keys_v1','1')");
+  }).immediate();
 }
 
 const normalizeHeader = (header: string) =>

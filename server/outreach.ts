@@ -428,18 +428,47 @@ export function createOutreach(
   clock: () => number = Date.now,
   imageSnapshot?: (projectId:number,leadId:number)=>string,
 ) {
-  function recover() {
-    // SMTP acceptance may have preceded a crash. Never automatically resend that attempt.
-    db.prepare(
-      `UPDATE email_messages SET error='Delivery interrupted; check the mailbox before contacting again.'
-      WHERE EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=email_messages.id
-        AND d.project_id=email_messages.project_id AND d.lead_id=email_messages.lead_id
-        AND d.status='SENDING' AND d.started_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=d.project_id AND p.archived_at IS NULL))`,
-    ).run(clock() - 10 * 60_000);
-    db.prepare(
-      `UPDATE email_deliveries SET status='UNKNOWN',error='Delivery interrupted; check the mailbox before contacting again.'
-      WHERE status='SENDING' AND started_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=email_deliveries.project_id AND p.archived_at IS NULL)`,
-    ).run(clock() - 10 * 60_000);
+  function recover(time = clock()) {
+    // An archive stops dispatch, but a crashed worker still holds workspace-wide
+    // recipient locks. Settle claims without restoring drafts or starting follow-ups.
+    const cutoff = time - 10 * 60_000;
+    const stale = new Date(cutoff).toISOString();
+    const stamp = new Date(time).toISOString();
+    const reason = 'Delivery interrupted; check the mailbox before contacting again.';
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE email_messages AS m SET error=? FROM email_deliveries d
+        WHERE d.message_id=m.id AND d.project_id=m.project_id AND d.lead_id=m.lead_id
+          AND d.status='SENDING' AND d.started_at<?`,
+      ).run(reason, cutoff);
+      db.prepare(
+        `UPDATE email_deliveries SET status='UNKNOWN',error=?
+        WHERE status='SENDING' AND started_at<?`,
+      ).run(reason, cutoff);
+      db.prepare(
+        `UPDATE scheduled_emails AS s SET
+          status=CASE WHEN d.status='SENT' THEN 'SENT' ELSE 'BLOCKED' END,
+          sent_message_id=CASE WHEN d.status='SENT' THEN d.message_id END,
+          blocked_reason=CASE WHEN d.status='SENT' THEN '' ELSE ? END,updated_at=?
+        FROM email_deliveries d WHERE s.status='SENDING' AND s.updated_at<?
+          AND d.project_id=s.project_id AND d.lead_id=s.lead_id
+          AND d.delivery_key='scheduled:'||s.id AND d.status IN ('SENT','UNKNOWN')`,
+      ).run(reason, stamp, stale);
+      // Active, pre-transport claims still use Send Later's normal draft recovery.
+      db.prepare(
+        `UPDATE scheduled_emails AS s SET status='BLOCKED',blocked_reason=?,updated_at=?
+        WHERE status='SENDING' AND updated_at<?
+          AND EXISTS (SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.archived_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.project_id=s.project_id
+            AND d.lead_id=s.lead_id AND d.delivery_key='scheduled:'||s.id AND d.status='SENDING')`,
+      ).run(reason, stamp, stale);
+      db.prepare(
+        `UPDATE funnel_enrollments AS e SET status='BLOCKED',reason=?,updated_at=?
+        WHERE status='SENDING' AND updated_at<?
+          AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.project_id=e.project_id
+            AND d.lead_id=e.lead_id AND d.delivery_key='funnel:'||e.id||':'||e.next_step AND d.status='SENDING')`,
+      ).run(reason, stamp, stale);
+    }).immediate();
   }
 
   async function send(options: {
