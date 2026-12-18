@@ -10,7 +10,7 @@ import {
 } from '../shared/deal-fields';
 import type { RevenueTargetsResponse } from '../shared/revenue';
 import type { User, Lead } from '../shared/types';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import { api, json, ApiError } from './api';
 
 const names: Record<DealTrackedField, string> = {
@@ -130,9 +130,11 @@ export function DealFields({
                         Reload
                       </button>
                     ) : (
-                      <button disabled={busy} className="button primary small">
-                        Save
-                      </button>
+                      <ActionWithTip id="company.deal_save">
+                        <button disabled={busy} className="button primary small">
+                          Save
+                        </button>
+                      </ActionWithTip>
                     )}
                     <button
                       type="button"

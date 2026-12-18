@@ -10,7 +10,7 @@ import {
 } from '../shared/scorecard';
 import type { Role } from '../shared/roles';
 import { api, json } from './api';
-import { Alert, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, FormField, Spinner } from './ui';
 import {
   RevenueDealsDrawerView,
   ScorecardStrip,
@@ -135,14 +135,16 @@ export function ProjectScorecard({
               'Weekly scorecard'
             )}
           </span>
-          <button
-            type="button"
-            className="text-button"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? 'Hide' : 'Open'} scorecard
-          </button>
+          <ActionWithTip id="pipeline.open_scorecard">
+            <button
+              type="button"
+              className="text-button"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? 'Hide' : 'Open'} scorecard
+            </button>
+          </ActionWithTip>
         </div>
       ) : (
         <ScorecardStrip
@@ -403,9 +405,11 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
             </FormField>
           </div>
           <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? <Spinner text="Saving…" /> : 'Save targets'}
-            </button>
+            <ActionWithTip id="settings.scorecard_targets_save">
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? <Spinner text="Saving…" /> : 'Save targets'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

@@ -3,7 +3,7 @@ import { CheckCircle2, MapPin, RefreshCw, Save, XCircle } from 'lucide-react';
 import { cleanKey } from '../shared/ai-providers';
 import type { GooglePlacesSettings as Settings } from '../shared/discovery';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Spinner } from './ui';
 import './AiProviderSettings.css';
 
 const notACredential = {
@@ -177,34 +177,40 @@ export function GooglePlacesSettings({ notify }: { notify: (message: string) => 
             )}
           </div>
           <div className="form-actions">
-            <button className="button primary" disabled={!!busy || typed.length < 10}>
-              {busy === 'save' ? (
-                <Spinner text="Saving…" />
-              ) : (
-                <>
-                  <Save size={16} />
-                  Save and check
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!!busy || !settings.has_key}
-              onClick={() => void check()}
-            >
-              <RefreshCw size={16} />
-              Check
-            </button>
-            {settings.source === 'saved' && (
+            <ActionWithTip id="settings.discovery_save">
+              <button className="button primary" disabled={!!busy || typed.length < 10}>
+                {busy === 'save' ? (
+                  <Spinner text="Saving…" />
+                ) : (
+                  <>
+                    <Save size={16} />
+                    Save and check
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="settings.discovery_save">
               <button
                 type="button"
                 className="button secondary"
-                disabled={!!busy}
-                onClick={() => void clear()}
+                disabled={!!busy || !settings.has_key}
+                onClick={() => void check()}
               >
-                Remove key
+                <RefreshCw size={16} />
+                Check
               </button>
+            </ActionWithTip>
+            {settings.source === 'saved' && (
+              <ActionWithTip id="settings.discovery_save">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!!busy}
+                  onClick={() => void clear()}
+                >
+                  Remove key
+                </button>
+              </ActionWithTip>
             )}
           </div>
         </form>

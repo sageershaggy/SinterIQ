@@ -6,7 +6,7 @@ import type { Lead, Project, User } from '../shared/types';
 import type { LeadSection, LeadTab } from './navigation';
 import type { HandoffOrigin } from './GiveToSales';
 import { api, json, label } from './api';
-import { Alert, Badge, Modal } from './ui';
+import { ActionWithTip, Alert, Badge, Modal } from './ui';
 import { CompanyOutreachView, type OutreachSectionId } from './CompanyTabsView';
 import { LeadAiCostLine } from './LeadAiCostLine';
 import { ContactLockedCard } from './CheckCompany';
@@ -174,16 +174,18 @@ export function CompanyOutreach({
             Choose a sequence and track the next follow-up for this company.
           </p>
         </div>
-        <button
-          type="button"
-          className="button primary"
-          disabled={readOnly || locked || lead.stale || lead.status !== 'QUALIFIED' || !ready}
-          title={readOnly ? readOnlyTip : undefined}
-          onClick={onEnroll}
-        >
-          <Plus size={16} />
-          Add to sequence
-        </button>
+        <ActionWithTip id="company.sequence_add">
+          <button
+            type="button"
+            className="button primary"
+            disabled={readOnly || locked || lead.stale || lead.status !== 'QUALIFIED' || !ready}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={onEnroll}
+          >
+            <Plus size={16} />
+            Add to sequence
+          </button>
+        </ActionWithTip>
       </div>
       {pauseError && !pauseTarget && <Alert>{pauseError}</Alert>}
       {locked ? (
@@ -236,36 +238,40 @@ export function CompanyOutreach({
             {!isSales && campaign.status === 'QUEUED' && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {isPaused ? (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    disabled={readOnly || pauseBusy}
-                    title={readOnly ? readOnlyTip : 'Resume this company now'}
-                    onClick={() =>
-                      void resumeOne(campaign.id, campaign.funnel_id, campaign.funnel_name)
-                    }
-                  >
-                    <Play size={12} /> Resume early
-                  </button>
+                  <ActionWithTip id="company.sequence_resume">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={readOnly || pauseBusy}
+                      title={readOnly ? readOnlyTip : 'Resume this company now'}
+                      onClick={() =>
+                        void resumeOne(campaign.id, campaign.funnel_id, campaign.funnel_name)
+                      }
+                    >
+                      <Play size={12} /> Resume early
+                    </button>
+                  </ActionWithTip>
                 ) : (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    disabled={readOnly || pauseBusy}
-                    title={readOnly ? readOnlyTip : 'Pause only this company'}
-                    onClick={() => {
-                      setPauseError('');
-                      setPauseUntil('');
-                      setPauseReason('');
-                      setPauseTarget({
-                        id: campaign.id,
-                        funnel_id: campaign.funnel_id,
-                        funnel_name: campaign.funnel_name,
-                      });
-                    }}
-                  >
-                    <Pause size={12} /> Pause
-                  </button>
+                  <ActionWithTip id="company.sequence_pause">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={readOnly || pauseBusy}
+                      title={readOnly ? readOnlyTip : 'Pause only this company'}
+                      onClick={() => {
+                        setPauseError('');
+                        setPauseUntil('');
+                        setPauseReason('');
+                        setPauseTarget({
+                          id: campaign.id,
+                          funnel_id: campaign.funnel_id,
+                          funnel_name: campaign.funnel_name,
+                        });
+                      }}
+                    >
+                      <Pause size={12} /> Pause
+                    </button>
+                  </ActionWithTip>
                 )}
               </div>
             )}
@@ -308,9 +314,11 @@ export function CompanyOutreach({
               >
                 Cancel
               </button>
-              <button type="submit" className="button primary" disabled={pauseBusy}>
-                {pauseBusy ? 'Pausing…' : 'Pause company'}
-              </button>
+              <ActionWithTip id="company.sequence_pause">
+                <button type="submit" className="button primary" disabled={pauseBusy}>
+                  {pauseBusy ? 'Pausing…' : 'Pause company'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>

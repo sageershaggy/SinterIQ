@@ -7,7 +7,7 @@ import {
 } from '../shared/email-reports';
 import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
 import { api } from './api';
-import { Alert, Badge, DataTable, EmptyState, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHelp, Spinner } from './ui';
 import './C4EmailTools.css';
 
 function fmtPct(rate: number | null): string {
@@ -64,11 +64,14 @@ export function EmailReports({ projectId }: { projectId: number }) {
 
   return (
     <div className="c4-section">
+      <PageHelp id="funnels:reports" compact />
       <div className="c4-toolbar">
         <p className="c4-note-secondary">{report.opens_note}</p>
-        <button type="button" className="button secondary small" onClick={() => void load()}>
-          <RefreshCw size={13} /> Refresh
-        </button>
+        <ActionWithTip id="sequences.reports_refresh">
+          <button type="button" className="button secondary small" onClick={() => void load()}>
+            <RefreshCw size={13} /> Refresh
+          </button>
+        </ActionWithTip>
       </div>
 
       <section className="panel" aria-label="Results by template revision">

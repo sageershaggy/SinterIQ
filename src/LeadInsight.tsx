@@ -44,12 +44,14 @@ import { ContactLockedInfo } from './CompanyFacts';
 import { isLeadLocked, lockMessageFor } from './GateLock';
 import { useViewAs } from './ViewAs';
 import {
+  ActionWithTip,
   Badge,
   CameToUsChip,
   ContactedAgainBadge,
   ExternalLink,
   Spinner,
   Menu,
+  MenuItem,
   RecordHeader,
 } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
@@ -472,47 +474,51 @@ export function LeadHeader({
                 </button>
               ))}
             {onEmail && (
-              <button
-                type="button"
-                className="button secondary"
-                onClick={onEmail}
-                disabled={!lead || emailLocked || isReadOnly}
-                title={
-                  emailLocked ? lockMessageFor(lead) : isReadOnly ? disabledReason : undefined
-                }
-                aria-label={'Create email for ' + (lead?.name || 'company')}
-              >
-                <Mail size={16} />
-                Create email
-              </button>
+              <ActionWithTip id="company.email">
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={onEmail}
+                  disabled={!lead || emailLocked || isReadOnly}
+                  title={
+                    emailLocked ? lockMessageFor(lead) : isReadOnly ? disabledReason : undefined
+                  }
+                  aria-label={'Create email for ' + (lead?.name || 'company')}
+                >
+                  <Mail size={16} />
+                  Create email
+                </button>
+              </ActionWithTip>
             )}
             {onQualify && (
-              <button
-                type="button"
-                className="button secondary"
-                disabled={!lead || isReadOnly || busy || researching}
-                onClick={onQualify}
-                title={
-                  isReadOnly
-                    ? disabledReason
-                    : ready
-                      ? 'Researches any blank details first, then checks every approved rule.'
-                      : 'Publish the project training before qualifying.'
-                }
-              >
-                {busy ? (
-                  <Spinner text="Qualifying…" />
-                ) : (
-                  <>
-                    <Sparkles size={16} />
-                    {!ready
-                      ? 'Open training'
-                      : lead?.latest_run_id
-                        ? 'Run AI qualification again'
-                        : 'Run AI qualification'}
-                  </>
-                )}
-              </button>
+              <ActionWithTip id="company.qualify">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!lead || isReadOnly || busy || researching}
+                  onClick={onQualify}
+                  title={
+                    isReadOnly
+                      ? disabledReason
+                      : ready
+                        ? 'Researches any blank details first, then checks every approved rule.'
+                        : 'Publish the project training before qualifying.'
+                  }
+                >
+                  {busy ? (
+                    <Spinner text="Qualifying…" />
+                  ) : (
+                    <>
+                      <Sparkles size={16} />
+                      {!ready
+                        ? 'Open training'
+                        : lead?.latest_run_id
+                          ? 'Run AI qualification again'
+                          : 'Run AI qualification'}
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
             )}
 
             {brief}
@@ -524,49 +530,55 @@ export function LeadHeader({
                   title={compact ? 'Company details & actions' : 'More company actions'}
                 >
                   {onResearch && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={!canResearch || isReadOnly || busy || researching}
-                      onClick={onResearch}
-                      title={
-                        isReadOnly
-                          ? disabledReason
-                          : 'Reads the company’s own website and fills only what a page proves.'
-                      }
-                    >
-                      {researching ? (
-                        <Spinner text="Reading pages…" />
-                      ) : (
-                        <>
-                          <Search size={16} />
-                          Research missing details
-                          {missing > 0 && <span className="lead-header-count">{missing}</span>}
-                        </>
-                      )}
-                    </button>
+                    <MenuItem tip="company.research_run">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        disabled={!canResearch || isReadOnly || busy || researching}
+                        onClick={onResearch}
+                        title={
+                          isReadOnly
+                            ? disabledReason
+                            : 'Reads the company’s own website and fills only what a page proves.'
+                        }
+                      >
+                        {researching ? (
+                          <Spinner text="Reading pages…" />
+                        ) : (
+                          <>
+                            <Search size={16} />
+                            Research missing details
+                            {missing > 0 && <span className="lead-header-count">{missing}</span>}
+                          </>
+                        )}
+                      </button>
+                    </MenuItem>
                   )}
                   {onEdit && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={!lead || isReadOnly || busy || researching}
-                      title={isReadOnly ? disabledReason : undefined}
-                      onClick={onEdit}
-                    >
-                      <Pencil size={15} />
-                      Edit
-                    </button>
+                    <MenuItem tip="company.edit">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        disabled={!lead || isReadOnly || busy || researching}
+                        title={isReadOnly ? disabledReason : undefined}
+                        onClick={onEdit}
+                      >
+                        <Pencil size={15} />
+                        Edit
+                      </button>
+                    </MenuItem>
                   )}
                   {canExport && (
-                    <a
-                      className="button secondary"
-                      href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
-                      title="Download this lead's details, analysis and researched contacts as a CSV."
-                    >
-                      <ArrowDownToLine size={15} />
-                      Export
-                    </a>
+                    <MenuItem tip="company.export">
+                      <a
+                        className="button secondary"
+                        href={'/api/projects/' + lead.project_id + '/leads/export?lead=' + lead.id}
+                        title="Download this lead's details, analysis and researched contacts as a CSV."
+                      >
+                        <ArrowDownToLine size={15} />
+                        Export
+                      </a>
+                    </MenuItem>
                   )}
                   {children}
                 </Menu>
@@ -607,16 +619,18 @@ export function LeadHeader({
                   </span>
                 ) : null}
                 {showSecondaryGiveToSales && onGiveToSales && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={onGiveToSales}
-                    disabled={!lead || isReadOnly || busy || researching}
-                    title={isReadOnly ? disabledReason : undefined}
-                  >
-                    <ArrowRight size={16} />
-                    Give to Sales
-                  </button>
+                  <ActionWithTip id="company.give_to_sales">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={onGiveToSales}
+                      disabled={!lead || isReadOnly || busy || researching}
+                      title={isReadOnly ? disabledReason : undefined}
+                    >
+                      <ArrowRight size={16} />
+                      Give to Sales
+                    </button>
+                  </ActionWithTip>
                 )}
               </FlowLine>
             )
@@ -772,16 +786,18 @@ export function ContactsCard({
                 </details>
               )}
               {canErase && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  disabled={busy}
-                  onClick={() => onErase(contact)}
-                  title="Erase this person from the lead"
-                  aria-label={'Erase ' + contact.name + ' from this lead'}
-                >
-                  <Trash2 size={15} />
-                </button>
+                <ActionWithTip id="company.contact_erase">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    disabled={busy}
+                    onClick={() => onErase(contact)}
+                    title="Erase this person from the lead"
+                    aria-label={'Erase ' + contact.name + ' from this lead'}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </ActionWithTip>
               )}
               {base && (
                 <ContactCampaigns
@@ -805,14 +821,16 @@ export function ContactsCard({
         </p>
       )}
       {canErase && contacts.length > 1 && (
-        <button
-          type="button"
-          className="text-button contacts-erase-all"
-          disabled={busy}
-          onClick={onEraseAll}
-        >
-          Erase all {contacts.length} contacts
-        </button>
+        <ActionWithTip id="company.contact_erase">
+          <button
+            type="button"
+            className="text-button contacts-erase-all"
+            disabled={busy}
+            onClick={onEraseAll}
+          >
+            Erase all {contacts.length} contacts
+          </button>
+        </ActionWithTip>
       )}
     </section>
   );

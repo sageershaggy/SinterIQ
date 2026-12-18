@@ -17,7 +17,7 @@ import {
 import type { Project } from '../shared/types';
 import { api, date } from './api';
 import { leadsFilterLink } from './navigation';
-import { Alert, DataTable, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, Spinner } from './ui';
 import './TeamActivity.css';
 import './WorkspaceLists.css';
 
@@ -209,18 +209,20 @@ export function TeamActivity({ projects, query = '' }: { projects: Project[]; qu
           <Activity size={19} />
           Team activity
         </h2>
-        <a
-          className="button secondary"
-          href={invalidCustom ? undefined : csvHref}
-          download
-          aria-disabled={invalidCustom || undefined}
-          onClick={(e) => {
-            if (invalidCustom) e.preventDefault();
-          }}
-        >
-          <ArrowDownToLine size={14} />
-          Export CSV
-        </a>
+        <ActionWithTip id="settings.team_activity_csv">
+          <a
+            className="button secondary"
+            href={invalidCustom ? undefined : csvHref}
+            download
+            aria-disabled={invalidCustom || undefined}
+            onClick={(e) => {
+              if (invalidCustom) e.preventDefault();
+            }}
+          >
+            <ArrowDownToLine size={14} />
+            Export CSV
+          </a>
+        </ActionWithTip>
       </div>
       <p className="muted">
         Created leads, captures, calls, sent emails, checks, hand-offs and stage changes reflect the

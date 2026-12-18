@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Video } from 'lucide-react';
 import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
 import { api, date, json } from './api';
-import { Alert, Badge, Modal } from './ui';
+import { ActionWithTip, Alert, Badge, Modal } from './ui';
 import { useViewAs } from './ViewAs';
 import { VideoEmailComposer } from './EmailComposer';
 import './CompanyVideo.css';
@@ -94,14 +94,16 @@ export function CompanyVideo({
                 {sent ? 'View script' : 'Edit script'}
               </button>
             )}
-            <button
-              type="button"
-              className="button secondary"
-              disabled={disabled}
-              onClick={() => void run(() => save('script'))}
-            >
-              {busy ? 'Working…' : video ? 'Draft a new script' : 'Draft video script'}
-            </button>
+            <ActionWithTip id="company.video_prepare">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={disabled}
+                onClick={() => void run(() => save('script'))}
+              >
+                {busy ? 'Working…' : video ? 'Draft a new script' : 'Draft video script'}
+              </button>
+            </ActionWithTip>
           </div>
           {video && !sent && (
             <>
@@ -121,26 +123,30 @@ export function CompanyVideo({
                   : 'Ask a Manager to add a video host.'}
               </small>
               <div className="video-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={disabled || !url.trim() || url === video.video_url}
-                  onClick={() =>
-                    void run(() => save('link', { url, expected_updated_at: video.updated_at }))
-                  }
-                >
-                  Save video link
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={disabled || video.status !== 'READY' || url !== video.video_url}
-                  onClick={() =>
-                    void run(async () => setMessage(await api<VideoPrefill>(path + '/prefill')))
-                  }
-                >
-                  Send the video
-                </button>
+                <ActionWithTip id="company.video_prepare">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={disabled || !url.trim() || url === video.video_url}
+                    onClick={() =>
+                      void run(() => save('link', { url, expected_updated_at: video.updated_at }))
+                    }
+                  >
+                    Save video link
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="company.video_prepare">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={disabled || video.status !== 'READY' || url !== video.video_url}
+                    onClick={() =>
+                      void run(async () => setMessage(await api<VideoPrefill>(path + '/prefill')))
+                    }
+                  >
+                    Send the video
+                  </button>
+                </ActionWithTip>
                 {(video.status !== 'READY' || url !== video.video_url) && (
                   <small>Save the video link first.</small>
                 )}
@@ -214,21 +220,23 @@ export function CompanyVideo({
                 Copy script
               </button>
               {!sent && (
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={disabled}
-                  onClick={() =>
-                    void run(() =>
-                      save('script', {
-                        script: editor.script,
-                        expected_updated_at: editor.updated_at,
-                      }),
-                    )
-                  }
-                >
-                  Save script
-                </button>
+                <ActionWithTip id="company.video_prepare">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={disabled}
+                    onClick={() =>
+                      void run(() =>
+                        save('script', {
+                          script: editor.script,
+                          expected_updated_at: editor.updated_at,
+                        }),
+                      )
+                    }
+                  >
+                    Save script
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           </div>
@@ -330,9 +338,11 @@ export function VideoSettings({ notify }: { notify: (text: string) => void }) {
         </label>
         {error && <Alert>{error}</Alert>}
         <div>
-          <button className="button primary" disabled={busy || readOnly}>
-            Save video settings
-          </button>
+          <ActionWithTip id="settings.video_save">
+            <button className="button primary" disabled={busy || readOnly}>
+              Save video settings
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </section>

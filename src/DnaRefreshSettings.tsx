@@ -12,7 +12,7 @@ import {
 } from '../shared/dna-refresh';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Spinner } from './ui';
 
 export interface DnaRefreshDraft {
   dna_refresh_enabled: boolean;
@@ -419,14 +419,16 @@ export function DnaRefreshSettingsView({
           </small>
 
           <div className="form-actions">
-            <button
-              type="submit"
-              className="button primary"
-              disabled={disabled}
-              title={readOnly ? readOnlyTip : undefined}
-            >
-              {saving ? <Spinner text="Saving…" /> : 'Save refresh settings'}
-            </button>
+            <ActionWithTip id="settings.dna_refresh_save">
+              <button
+                type="submit"
+                className="button primary"
+                disabled={disabled}
+                title={readOnly ? readOnlyTip : undefined}
+              >
+                {saving ? <Spinner text="Saving…" /> : 'Save refresh settings'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

@@ -10,7 +10,7 @@ import {
 import { formatUsd } from '../shared/ai-cost';
 import { roleLabels, type Role } from '../shared/roles';
 import { api, date, json } from './api';
-import { Alert, Badge, DataTable, EmptyState, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHeader, Spinner } from './ui';
 
 export const FEEDBACK_REASONS = [
   'Wrong facts',
@@ -319,6 +319,8 @@ export function AssistantQualityView({
         icon={<BarChart3 size={18} aria-hidden="true" />}
         object="Settings · Assistant"
         title="Assistant quality"
+        helpId="settings:assistant-quality"
+        helpRole="admin"
         meta={
           <span>
             Last {period} days · Aggregate usage and ratings only. Conversations stay private.
@@ -342,16 +344,18 @@ export function AssistantQualityView({
               ))}
             </div>
             {onRefresh && (
-              <button
-                type="button"
-                data-readonly-allow="1"
-                className="button secondary small"
-                disabled={loading}
-                onClick={onRefresh}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                Refresh
-              </button>
+              <ActionWithTip id="settings.assistant_quality_refresh">
+                <button
+                  type="button"
+                  data-readonly-allow="1"
+                  className="button secondary small"
+                  disabled={loading}
+                  onClick={onRefresh}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Refresh
+                </button>
+              </ActionWithTip>
             )}
           </>
         }

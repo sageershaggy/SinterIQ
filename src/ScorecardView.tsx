@@ -1,4 +1,4 @@
-import { DataTable, Drawer } from './ui';
+import { ActionWithTip, DataTable, Drawer } from './ui';
 import { Fragment, useState } from 'react';
 import { BarChart3, Check, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { UTC_TIME_ZONE, calendarDayInTimeZone, parseTimeZone } from '../shared/lead-filters';
@@ -267,10 +267,12 @@ export function ScorecardStrip({
         )}
       </section>
       <div className="scorecard-strip-actions">
-        <button type="button" className="button secondary" aria-expanded={open} onClick={onToggle}>
-          <BarChart3 size={15} aria-hidden="true" />
-          {open ? 'Hide scorecard' : 'Open scorecard'}
-        </button>
+        <ActionWithTip id="pipeline.open_scorecard">
+          <button type="button" className="button secondary" aria-expanded={open} onClick={onToggle}>
+            <BarChart3 size={15} aria-hidden="true" />
+            {open ? 'Hide scorecard' : 'Open scorecard'}
+          </button>
+        </ActionWithTip>
       </div>
     </div>
   );
@@ -339,9 +341,11 @@ export function ScorecardTable({
             ))}
           </div>
           {isAdmin && (
-            <button type="button" className="button secondary" onClick={onEditTargets}>
-              Edit targets
-            </button>
+            <ActionWithTip id="pipeline.edit_targets">
+              <button type="button" className="button secondary" onClick={onEditTargets}>
+                Edit targets
+              </button>
+            </ActionWithTip>
           )}
           {onClose && (
             <button type="button" className="text-button" onClick={onClose}>

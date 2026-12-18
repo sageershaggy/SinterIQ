@@ -7,7 +7,7 @@ import { api, json } from './api';
 import { leadLink } from './navigation';
 import { GateLock, isGateMessage } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
-import { Alert, Badge, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './BulkEmailDrafts.css';
 
@@ -290,22 +290,24 @@ export function BulkEmailDrafts({
               Overwrite existing saved drafts for these leads
             </label>
             <div className="form-actions">
-              <button
-                type="button"
-                className="button primary"
-                disabled={readOnly || generating}
-                title={readOnly ? readOnlyTip : undefined}
-                onClick={() => void generateBatch()}
-              >
-                {generating ? (
-                  <Spinner text={`Drafting ${Math.min(leadIds.length, 50)} leads…`} />
-                ) : (
-                  <>
-                    <Sparkles size={15} />
-                    Generate AI drafts
-                  </>
-                )}
-              </button>
+              <ActionWithTip id="companies.bulk_draft_email">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || generating}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void generateBatch()}
+                >
+                  {generating ? (
+                    <Spinner text={`Drafting ${Math.min(leadIds.length, 50)} leads…`} />
+                  ) : (
+                    <>
+                      <Sparkles size={15} />
+                      Generate AI drafts
+                    </>
+                  )}
+                </button>
+              </ActionWithTip>
               <button type="button" className="button secondary" onClick={onClose}>
                 Cancel
               </button>
@@ -473,39 +475,43 @@ export function BulkEmailDrafts({
                           />
 
                           <div className="form-actions">
-                            <button
-                              type="button"
-                              className="button primary"
-                              disabled={
-                                readOnly ||
-                                sending ||
-                                Boolean(active.sent) ||
-                                !mailbox?.configured ||
-                                !active.to.trim() ||
-                                !active.subject.trim()
-                              }
-                              title={readOnly ? readOnlyTip : undefined}
-                              onClick={() => void sendDraft(active)}
-                            >
-                              {sending ? (
-                                <Spinner text="Sending…" />
-                              ) : (
-                                <>
-                                  <Send size={15} />
-                                  Send &amp; next
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="button secondary"
-                              disabled={readOnly || saving || Boolean(active.sent)}
-                              title={readOnly ? readOnlyTip : undefined}
-                              onClick={() => void saveDraft(active)}
-                            >
-                              <Mail size={15} />
-                              {saving ? 'Saving…' : 'Save draft'}
-                            </button>
+                            <ActionWithTip id="company.email_send">
+                              <button
+                                type="button"
+                                className="button primary"
+                                disabled={
+                                  readOnly ||
+                                  sending ||
+                                  Boolean(active.sent) ||
+                                  !mailbox?.configured ||
+                                  !active.to.trim() ||
+                                  !active.subject.trim()
+                                }
+                                title={readOnly ? readOnlyTip : undefined}
+                                onClick={() => void sendDraft(active)}
+                              >
+                                {sending ? (
+                                  <Spinner text="Sending…" />
+                                ) : (
+                                  <>
+                                    <Send size={15} />
+                                    Send &amp; next
+                                  </>
+                                )}
+                              </button>
+                            </ActionWithTip>
+                            <ActionWithTip id="company.email_save_draft">
+                              <button
+                                type="button"
+                                className="button secondary"
+                                disabled={readOnly || saving || Boolean(active.sent)}
+                                title={readOnly ? readOnlyTip : undefined}
+                                onClick={() => void saveDraft(active)}
+                              >
+                                <Mail size={15} />
+                                {saving ? 'Saving…' : 'Save draft'}
+                              </button>
+                            </ActionWithTip>
                             <button
                               type="button"
                               className="text-button"

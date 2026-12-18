@@ -1,4 +1,6 @@
 export { PageHeader } from './PageHeader';
+export { PageHelp } from './PageHelp';
+export { ActionWithTip, FloatingTip, InfoTip, TipButton, TipLink, useHoverTip } from './InfoTip';
 export { ListViewPicker } from './ListViewPicker';
 export { DataTable } from './DataTable';
 export { RecordHeader } from './RecordHeader';
@@ -10,7 +12,7 @@ export { ActivityTimeline } from './ActivityTimeline';
 export { UtilityBar } from './UtilityBar';
 export { Modal } from './Modal';
 export { Drawer } from './Drawer';
-export { Menu } from './Menu';
+export { Menu, MenuItem } from './Menu';
 export { Tabs } from './Tabs';
 export { Badge } from './Badge';
 export { Avatar } from './Avatar';

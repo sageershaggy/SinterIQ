@@ -3,7 +3,7 @@ import { DatabaseBackup, ShieldCheck, Trash2 } from 'lucide-react';
 import type { Project } from '../shared/types';
 import type { ProjectDeletionResult, ProjectDeletionSummary } from '../shared/project-deletion';
 import { api, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './DeleteProject.css';
 
 const plural = (count: number, one: string, many = one + 's') =>
@@ -151,16 +151,18 @@ export function DeleteProjectDialog({
           <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="button danger" disabled={!matches || busy || !summary}>
-            {busy ? (
-              <Spinner text="Deleting…" />
-            ) : (
-              <>
-                <Trash2 size={15} aria-hidden="true" />
-                Delete project
-              </>
-            )}
-          </button>
+          <ActionWithTip id="project.delete">
+            <button className="button danger" disabled={!matches || busy || !summary}>
+              {busy ? (
+                <Spinner text="Deleting…" />
+              ) : (
+                <>
+                  <Trash2 size={15} aria-hidden="true" />
+                  Delete project
+                </>
+              )}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

@@ -24,7 +24,8 @@
   border-radius: 10px;
   box-shadow: var(--shadow-md);
 }
-.archive-menu-list > button {
+.archive-menu-list > button,
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn) {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -37,15 +38,29 @@
   text-align: left;
   white-space: nowrap;
 }
-.archive-menu-list > button svg {
+.archive-menu-list .ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+}
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.archive-menu-list > button svg,
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn) svg {
   flex-shrink: 0;
   color: var(--ink-secondary);
 }
 .archive-menu-list > button:hover,
-.archive-menu-list > button:focus-visible {
+.archive-menu-list > button:focus-visible,
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn):hover,
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn):focus-visible {
   background: var(--pale);
 }
-.archive-menu-list > button:focus-visible {
+.archive-menu-list > button:focus-visible,
+.archive-menu-list .ui-menu-item > button:not(.ui-info-tip-btn):focus-visible {
   outline: 2px solid var(--green);
   outline-offset: -2px;
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, FolderOpen, History, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Project, User } from '../shared/types';
-import { Badge, DataTable, Empty, Menu } from './ui';
+import { ActionWithTip, Badge, DataTable, Empty, Menu, MenuItem } from './ui';
 import './ProjectLibrary.css';
 import './WorkspaceLists.css';
 
@@ -67,10 +67,12 @@ export function ProjectLibrary({
           title={admin ? 'No projects yet' : 'No projects are assigned to you'}
           action={
             admin ? (
-              <button className="button primary" onClick={onCreate}>
-                <Plus size={16} />
-                Create your first project
-              </button>
+              <ActionWithTip id="project.new">
+                <button className="button primary" onClick={onCreate}>
+                  <Plus size={16} />
+                  Create your first project
+                </button>
+              </ActionWithTip>
             ) : undefined
           }
         >
@@ -180,19 +182,25 @@ function ProjectRow({
       </td>
       <td data-label="Actions">
         <div className="plib-actions">
-          <button type="button" className="plib-open" onClick={onOpen}>
-            Open project
-            <ArrowRight size={15} aria-hidden="true" />
-            <span className="visually-hidden">: {p.name}</span>
-          </button>
+          <ActionWithTip id="project.open">
+            <button type="button" className="plib-open" onClick={onOpen}>
+              Open project
+              <ArrowRight size={15} aria-hidden="true" />
+              <span className="visually-hidden">: {p.name}</span>
+            </button>
+          </ActionWithTip>
           {onDelete && (
             <Menu label={'More actions for ' + p.name}>
-              <button type="button" onClick={onOpen}>
-                <ArrowRight size={15} /> Open project
-              </button>
-              <button type="button" className="danger" onClick={onDelete}>
-                <Trash2 size={15} /> Delete project…
-              </button>
+              <MenuItem tip="project.open">
+                <button type="button" onClick={onOpen}>
+                  <ArrowRight size={15} /> Open project
+                </button>
+              </MenuItem>
+              <MenuItem tip="project.delete">
+                <button type="button" className="danger" onClick={onDelete}>
+                  <Trash2 size={15} /> Delete project…
+                </button>
+              </MenuItem>
             </Menu>
           )}
         </div>

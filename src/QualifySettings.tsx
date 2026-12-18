@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { defaultQualifyThreshold, type QualificationSettings } from '../shared/qualify';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import './CheckCompany.css';
 
 /**
@@ -66,6 +66,7 @@ export function QualifySettings({ notify }: { notify: (message: string) => void 
           Qualification
         </h2>
       </div>
+      <PageHelp id="settings:outreach" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {loading ? (
         <Spinner text="Loading…" />
@@ -90,9 +91,11 @@ export function QualifySettings({ notify }: { notify: (message: string) => void 
             </small>
           </label>
           <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? <Spinner text="Saving…" /> : 'Save'}
-            </button>
+            <ActionWithTip id="settings.qualify_save">
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? <Spinner text="Saving…" /> : 'Save'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

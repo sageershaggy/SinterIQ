@@ -12,7 +12,7 @@ import {
 import type { ApiUsageSummary, TavilySettings } from '../shared/api-usage';
 import type { ApolloIndexStats, ApolloIndexUploadResult } from '../shared/apollo-index';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import './HybridDiscoverySettings.css';
 
 export function HybridDiscoverySettings({ notify }: { notify: (text: string) => void }) {
@@ -169,6 +169,7 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
 
   return (
     <>
+      <PageHelp id="settings:discovery" role="admin" compact />
       {/* 1. Tavily Web Search */}
       <section className="panel">
         <div className="section-title">
@@ -209,31 +210,37 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
             onChange={(e) => setTavilyInput(e.target.value)}
             disabled={Boolean(tavilyBusy)}
           />
-          <button
-            type="submit"
-            className="button primary"
-            disabled={Boolean(tavilyBusy) || !tavilyInput.trim()}
-          >
-            {tavilyBusy === 'Saving…' ? <Spinner text="Saving…" /> : 'Save key'}
-          </button>
+          <ActionWithTip id="settings.discovery_save">
+            <button
+              type="submit"
+              className="button primary"
+              disabled={Boolean(tavilyBusy) || !tavilyInput.trim()}
+            >
+              {tavilyBusy === 'Saving…' ? <Spinner text="Saving…" /> : 'Save key'}
+            </button>
+          </ActionWithTip>
           {tavily?.has_key && (
             <>
-              <button
-                type="button"
-                className="button secondary"
-                disabled={Boolean(tavilyBusy)}
-                onClick={() => void testTavily()}
-              >
-                {tavilyBusy === 'Testing…' ? <Spinner text="Testing…" /> : 'Test connection'}
-              </button>
-              <button
-                type="button"
-                className="button secondary"
-                disabled={Boolean(tavilyBusy)}
-                onClick={() => void clearTavily()}
-              >
-                Clear
-              </button>
+              <ActionWithTip id="settings.discovery_save">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={Boolean(tavilyBusy)}
+                  onClick={() => void testTavily()}
+                >
+                  {tavilyBusy === 'Testing…' ? <Spinner text="Testing…" /> : 'Test connection'}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="settings.discovery_save">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={Boolean(tavilyBusy)}
+                  onClick={() => void clearTavily()}
+                >
+                  Clear
+                </button>
+              </ActionWithTip>
             </>
           )}
         </form>
@@ -334,9 +341,11 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                 />
               </label>
               <div className="usage-caps-actions">
-                <button type="submit" className="button primary" disabled={Boolean(usageBusy)}>
-                  {usageBusy ? <Spinner text={usageBusy} /> : 'Save monthly caps'}
-                </button>
+                <ActionWithTip id="settings.discovery_save">
+                  <button type="submit" className="button primary" disabled={Boolean(usageBusy)}>
+                    {usageBusy ? <Spinner text={usageBusy} /> : 'Save monthly caps'}
+                  </button>
+                </ActionWithTip>
                 <button
                   type="button"
                   className="text-button"
@@ -424,30 +433,34 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
         </div>
 
         <div className="apollo-upload-row">
-          <label className="button primary apollo-upload-btn">
-            <Upload size={15} />
-            {apolloBusy ? apolloBusy : 'Upload contact CSV / XLSX (up to 50 MB)'}
-            <input
-              type="file"
-              accept=".csv,.tsv,.txt,.xlsx,text/csv"
-              disabled={Boolean(apolloBusy)}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void uploadApollo(file);
-              }}
-            />
-          </label>
+          <ActionWithTip id="settings.discovery_save">
+            <label className="button primary apollo-upload-btn">
+              <Upload size={15} />
+              {apolloBusy ? apolloBusy : 'Upload contact CSV / XLSX (up to 50 MB)'}
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt,.xlsx,text/csv"
+                disabled={Boolean(apolloBusy)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void uploadApollo(file);
+                }}
+              />
+            </label>
+          </ActionWithTip>
           {apollo && apollo.total_contacts > 0 && (
-            <button
-              type="button"
-              className="button secondary"
-              disabled={Boolean(apolloBusy)}
-              onClick={() => void clearApollo()}
-            >
-              <Trash2 size={14} />
-              Clear all
-            </button>
+            <ActionWithTip id="settings.discovery_save">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={Boolean(apolloBusy)}
+                onClick={() => void clearApollo()}
+              >
+                <Trash2 size={14} />
+                Clear all
+              </button>
+            </ActionWithTip>
           )}
         </div>
 

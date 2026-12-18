@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { DayBrief } from '../../shared/assistant';
 import { api } from '../api';
-import { Alert, Spinner } from '../ui';
+import { Alert, PageHelp, Spinner } from '../ui';
 import { useViewAs } from '../ViewAs';
 import { Chat } from './Chat';
 import type { BriefRequest } from './CompanyBrief';
@@ -230,6 +230,7 @@ function PanelDialog({
           <X size={18} />
         </button>
       </header>
+      <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
       <Chat
         brief={brief}
         onBriefStart={onBriefStart}

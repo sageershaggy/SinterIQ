@@ -18,11 +18,12 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { pageHelp } from '../shared/page-help';
 import { roleHints, roleLabels, roles, type Role } from '../shared/roles';
 import type { Account, Project, User } from '../shared/types';
 import { totalCreated, type TeamActivityRow } from '../shared/team-activity';
 import { api, date, json, setSession, type Session } from './api';
-import { Alert, Badge, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner, TipLink } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { AssistantSettings } from './AssistantSettings';
@@ -203,6 +204,7 @@ export default function Settings({
         </div>
         <Badge value="ready">{roleLabels[user.role]}</Badge>
       </div>
+      <PageHelp id="settings" role={user.role} />
       {error && <Alert>{error}</Alert>}
       <CrmSettings projects={projects} manager={user.role === 'admin'} />
       {user.role === 'admin' && (
@@ -212,15 +214,18 @@ export default function Settings({
               <Users size={19} />
               Research team
             </h2>
-            <button className="button primary" onClick={() => setInviting(true)}>
-              <Plus size={15} />
-              Invite member
-            </button>
+            <ActionWithTip id="settings.invite_member">
+              <button className="button primary" onClick={() => setInviting(true)}>
+                <Plus size={15} />
+                Invite member
+              </button>
+            </ActionWithTip>
           </div>
           <p className="muted">
             A BDA or a Sales person reaches only the projects assigned to them. Managers reach every
             project.
           </p>
+          <PageHelp id="settings:team" role="admin" compact />
           {waiting.length > 0 && (
             <div className="team-waiting">
               <div className="team-waiting-head">
@@ -236,14 +241,16 @@ export default function Settings({
                       <strong>{account.name}</strong>
                       <small className="muted">{account.email || '@' + account.username}</small>
                     </div>
-                    <button
-                      type="button"
-                      className="button secondary"
-                      onClick={() => setAssigning(account)}
-                    >
-                      <FolderPlus size={14} />
-                      Projects
-                    </button>
+                    <ActionWithTip id="settings.member_projects">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => setAssigning(account)}
+                      >
+                        <FolderPlus size={14} />
+                        Projects
+                      </button>
+                    </ActionWithTip>
                   </div>
                 ))}
               </div>
@@ -336,15 +343,17 @@ export default function Settings({
                       <td>
                         <div className="team-actions">
                           {account.role !== 'admin' && (
-                            <button
-                              type="button"
-                              className="text-button"
-                              disabled={!!busy}
-                              onClick={() => setAssigning(account)}
-                            >
-                              <FolderPlus size={14} />
-                              Projects
-                            </button>
+                            <ActionWithTip id="settings.member_projects">
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() => setAssigning(account)}
+                              >
+                                <FolderPlus size={14} />
+                                Projects
+                              </button>
+                            </ActionWithTip>
                           )}
                           {!isSelf && !(account.role === 'admin' && isLastAdmin) && (
                             <select
@@ -379,82 +388,40 @@ export default function Settings({
                             </select>
                           )}
                           {!isSelf && !(account.status !== 'revoked' && isLastAdmin) && (
-                            <button
-                              type="button"
-                              className="text-button"
-                              disabled={!!busy}
-                              onClick={() =>
-                                runUserAction('active-' + account.id, async () => {
-                                  const restore = account.status === 'revoked';
-                                  const result = await api<{ released: number }>(
-                                    '/users/' + account.id,
-                                    { method: 'PATCH', body: json({ active: restore }) },
-                                  );
-                                  await loadUsers();
-                                  notify(
-                                    restore
-                                      ? 'Account restored.'
-                                      : 'Access revoked and sessions ended.' +
-                                          released(result.released),
-                                  );
-                                })
-                              }
-                            >
-                              {account.status === 'revoked' ? 'Restore' : 'Revoke'}
-                            </button>
-                          )}
-                          {account.status === 'invited' && account.email && (
-                            <button
-                              type="button"
-                              className="text-button"
-                              disabled={!!busy}
-                              onClick={() =>
-                                runUserAction('send-' + account.id, async () => {
-                                  const result = await api<{ emailed: boolean }>(
-                                    '/users/' + account.id + '/link',
-                                    { method: 'POST', body: json({ deliver: true }) },
-                                  );
-                                  await loadUsers();
-                                  notify(
-                                    result.emailed
-                                      ? 'Invite link emailed to ' + account.email + '.'
-                                      : 'Email could not be sent. Use Copy link instead.',
-                                  );
-                                })
-                              }
-                            >
-                              <Mail size={14} />
-                              Send link
-                            </button>
-                          )}
-                          {account.status === 'invited' && (
-                            <button
-                              type="button"
-                              className="text-button"
-                              disabled={!!busy}
-                              onClick={() =>
-                                runUserAction('copy-' + account.id, async () => {
-                                  const result = await api<{ link: string }>(
-                                    '/users/' + account.id + '/link',
-                                    { method: 'POST', body: json({ deliver: false }) },
-                                  );
-                                  await loadUsers();
-                                  setCopiedLink({ name: account.name, link: result.link });
-                                })
-                              }
-                            >
-                              <Link2 size={14} />
-                              Copy link
-                            </button>
-                          )}
-                          {!isSelf && account.status === 'active' && account.email && (
-                            <>
+                            <ActionWithTip id="settings.member_revoke">
                               <button
                                 type="button"
                                 className="text-button"
                                 disabled={!!busy}
                                 onClick={() =>
-                                  runUserAction('reset-link-' + account.id, async () => {
+                                  runUserAction('active-' + account.id, async () => {
+                                    const restore = account.status === 'revoked';
+                                    const result = await api<{ released: number }>(
+                                      '/users/' + account.id,
+                                      { method: 'PATCH', body: json({ active: restore }) },
+                                    );
+                                    await loadUsers();
+                                    notify(
+                                      restore
+                                        ? 'Account restored.'
+                                        : 'Access revoked and sessions ended.' +
+                                            released(result.released),
+                                    );
+                                  })
+                                }
+                              >
+                                {account.status === 'revoked' ? 'Restore' : 'Revoke'}
+                              </button>
+                            </ActionWithTip>
+                          )}
+                          {account.status === 'invited' && account.email && (
+                            <ActionWithTip id="settings.member_send_link">
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  runUserAction('send-' + account.id, async () => {
                                     const result = await api<{ emailed: boolean }>(
                                       '/users/' + account.id + '/link',
                                       { method: 'POST', body: json({ deliver: true }) },
@@ -462,15 +429,19 @@ export default function Settings({
                                     await loadUsers();
                                     notify(
                                       result.emailed
-                                        ? 'Reset link emailed to ' + account.email + '.'
+                                        ? 'Invite link emailed to ' + account.email + '.'
                                         : 'Email could not be sent. Use Copy link instead.',
                                     );
                                   })
                                 }
                               >
                                 <Mail size={14} />
-                                Send reset link
+                                Send link
                               </button>
+                            </ActionWithTip>
+                          )}
+                          {account.status === 'invited' && (
+                            <ActionWithTip id="settings.member_copy_link">
                               <button
                                 type="button"
                                 className="text-button"
@@ -489,46 +460,100 @@ export default function Settings({
                                 <Link2 size={14} />
                                 Copy link
                               </button>
+                            </ActionWithTip>
+                          )}
+                          {!isSelf && account.status === 'active' && account.email && (
+                            <>
+                              <ActionWithTip id="settings.member_send_link">
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  disabled={!!busy}
+                                  onClick={() =>
+                                    runUserAction('reset-link-' + account.id, async () => {
+                                      const result = await api<{ emailed: boolean }>(
+                                        '/users/' + account.id + '/link',
+                                        { method: 'POST', body: json({ deliver: true }) },
+                                      );
+                                      await loadUsers();
+                                      notify(
+                                        result.emailed
+                                          ? 'Reset link emailed to ' + account.email + '.'
+                                          : 'Email could not be sent. Use Copy link instead.',
+                                      );
+                                    })
+                                  }
+                                >
+                                  <Mail size={14} />
+                                  Send reset link
+                                </button>
+                              </ActionWithTip>
+                              <ActionWithTip id="settings.member_copy_link">
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  disabled={!!busy}
+                                  onClick={() =>
+                                    runUserAction('copy-' + account.id, async () => {
+                                      const result = await api<{ link: string }>(
+                                        '/users/' + account.id + '/link',
+                                        { method: 'POST', body: json({ deliver: false }) },
+                                      );
+                                      await loadUsers();
+                                      setCopiedLink({ name: account.name, link: result.link });
+                                    })
+                                  }
+                                >
+                                  <Link2 size={14} />
+                                  Copy link
+                                </button>
+                              </ActionWithTip>
                             </>
                           )}
                           {!isSelf && account.status === 'active' && !account.email && (
+                            <ActionWithTip id="settings.member_reset_password">
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  runUserAction('password-' + account.id, async () => {
+                                    const result = await api<{ name: string; password: string }>(
+                                      '/users/' + account.id + '/password',
+                                      { method: 'POST' },
+                                    );
+                                    setIssued({ name: result.name, password: result.password });
+                                  })
+                                }
+                              >
+                                <LockKeyhole size={14} />
+                                Reset password
+                              </button>
+                            </ActionWithTip>
+                          )}
+                          <ActionWithTip id="settings.member_edit_email">
                             <button
                               type="button"
                               className="text-button"
                               disabled={!!busy}
-                              onClick={() =>
-                                runUserAction('password-' + account.id, async () => {
-                                  const result = await api<{ name: string; password: string }>(
-                                    '/users/' + account.id + '/password',
-                                    { method: 'POST' },
-                                  );
-                                  setIssued({ name: result.name, password: result.password });
-                                })
-                              }
+                              onClick={() => setEditingEmail(account)}
                             >
-                              <LockKeyhole size={14} />
-                              Reset password
+                              <Pencil size={14} />
+                              Edit email
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="text-button"
-                            disabled={!!busy}
-                            onClick={() => setEditingEmail(account)}
-                          >
-                            <Pencil size={14} />
-                            Edit email
-                          </button>
+                          </ActionWithTip>
                           {!isSelf && !isLastAdmin && (
-                            <button
-                              type="button"
-                              className="text-button danger"
-                              disabled={!!busy}
-                              onClick={() => setRemoving(account)}
-                            >
-                              <Trash2 size={14} />
-                              Remove
-                            </button>
+                            <ActionWithTip id="settings.member_remove">
+                              <button
+                                type="button"
+                                className="text-button danger"
+                                disabled={!!busy}
+                                onClick={() => setRemoving(account)}
+                              >
+                                <Trash2 size={14} />
+                                Remove
+                              </button>
+                            </ActionWithTip>
                           )}
                         </div>
                       </td>
@@ -544,19 +569,23 @@ export default function Settings({
       {user.role === 'admin' && <WorkspaceSettings notify={notify} readOnly={readOnly} />}
       {user.role === 'admin' && !readOnly && (
         <>
-          <a className="button secondary" href="#welcome">Open setup guide</a>
-          <a
+          <TipLink className="button secondary" href="#welcome" tip={pageHelp.welcome.short}>
+            Open setup guide
+          </TipLink>
+          <TipLink
             className="button secondary"
             href="#settings?section=audit"
+            tip={pageHelp['settings:audit'].short}
             onClick={() =>
               document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' })
             }
           >
             Audit history
-          </a>
-          <a
+          </TipLink>
+          <TipLink
             className="button secondary"
             href="#settings?section=assistant-quality"
+            tip={pageHelp['settings:assistant-quality'].short}
             onClick={() =>
               document
                 .getElementById('settings-assistant-quality')
@@ -564,7 +593,7 @@ export default function Settings({
             }
           >
             Assistant quality
-          </a>
+          </TipLink>
           <CostPlanner />
         </>
       )}
@@ -582,16 +611,19 @@ export default function Settings({
                 Create a research project for each business or product line. Each project has its
                 own training documents, websites and leads within your team workspace.
               </p>
+              <PageHelp id="settings:workspace" role="admin" compact />
               <div className="form-actions">
-                <button
-                  className="button primary"
-                  disabled={readOnly}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={onCreateProject}
-                >
-                  <Plus size={16} />
-                  Create research project
-                </button>
+                <ActionWithTip id="project.new">
+                  <button
+                    className="button primary"
+                    disabled={readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={onCreateProject}
+                  >
+                    <Plus size={16} />
+                    Create research project
+                  </button>
+                </ActionWithTip>
               </div>
               {archivedProjects.length > 0 && (
                 <div className="archived-projects-section">
@@ -612,40 +644,42 @@ export default function Settings({
                         <a className="button secondary" href={'#projects/' + archived.id + '/today'}>
                           Open (read-only)
                         </a>
-                        <button
-                          type="button"
-                          className="button secondary"
-                          disabled={readOnly || !!busy}
-                          title={readOnly ? readOnlyTip : undefined}
-                          onClick={async () => {
-                            setBusy('restore-' + archived.id);
-                            setError('');
-                            try {
-                              await api<Project>('/projects/' + archived.id + '/restore', {
-                                method: 'POST',
-                                body: json({}),
-                              });
-                              setArchivedProjects((prev) =>
-                                prev.filter((item) => item.id !== archived.id),
-                              );
-                              onProjectsChanged?.();
-                              notify(archived.name + ' restored.');
-                            } catch (e) {
-                              setError((e as Error).message);
-                            } finally {
-                              setBusy('');
-                            }
-                          }}
-                        >
-                          {busy === 'restore-' + archived.id ? (
-                            <Spinner />
-                          ) : (
-                            <>
-                              <RotateCcw size={14} aria-hidden="true" />
-                              Restore
-                            </>
-                          )}
-                        </button>
+                        <ActionWithTip id="project.restore">
+                          <button
+                            type="button"
+                            className="button secondary"
+                            disabled={readOnly || !!busy}
+                            title={readOnly ? readOnlyTip : undefined}
+                            onClick={async () => {
+                              setBusy('restore-' + archived.id);
+                              setError('');
+                              try {
+                                await api<Project>('/projects/' + archived.id + '/restore', {
+                                  method: 'POST',
+                                  body: json({}),
+                                });
+                                setArchivedProjects((prev) =>
+                                  prev.filter((item) => item.id !== archived.id),
+                                );
+                                onProjectsChanged?.();
+                                notify(archived.name + ' restored.');
+                              } catch (e) {
+                                setError((e as Error).message);
+                              } finally {
+                                setBusy('');
+                              }
+                            }}
+                          >
+                            {busy === 'restore-' + archived.id ? (
+                              <Spinner />
+                            ) : (
+                              <>
+                                <RotateCcw size={14} aria-hidden="true" />
+                                Restore
+                              </>
+                            )}
+                          </button>
+                        </ActionWithTip>
                       </li>
                     ))}
                   </ul>
@@ -771,13 +805,15 @@ export default function Settings({
                   <small>At least 15 characters. Other sessions will be signed out.</small>
                 </label>
                 <div className="form-actions">
-                  <button
-                    className="button secondary"
-                    disabled={readOnly || !!busy}
-                    title={readOnly ? readOnlyTip : undefined}
-                  >
-                    {busy === 'password' ? <Spinner /> : 'Update password'}
-                  </button>
+                  <ActionWithTip id="settings.password_update">
+                    <button
+                      className="button secondary"
+                      disabled={readOnly || !!busy}
+                      title={readOnly ? readOnlyTip : undefined}
+                    >
+                      {busy === 'password' ? <Spinner /> : 'Update password'}
+                    </button>
+                  </ActionWithTip>
                 </div>
               </form>
             )}
@@ -913,10 +949,18 @@ function WebsiteStatus({ notify }: { notify: (message: string) => void }) {
       <p>When you open the extension, it sends the current website’s domain to IMT. Access ends when you sign out. Connect again after restarting Chrome.</p>
       {error && <p role="alert">{error}</p>}
       <div className="integration-actions">
-        {installed && <button className="button secondary" disabled={busy} onClick={() => void run(pair, 'Chrome connected.')}>
-          {data.paired ? 'Reconnect Chrome' : 'Connect Chrome'}
-        </button>}
-        {data.paired && <button className="button secondary" disabled={busy} onClick={() => void run(() => api(url, { method: 'DELETE' }), 'Chrome disconnected.')}>Disconnect Chrome</button>}
+        {installed && (
+          <ActionWithTip id="settings.chrome_connect">
+            <button className="button secondary" disabled={busy} onClick={() => void run(pair, 'Chrome connected.')}>
+              {data.paired ? 'Reconnect Chrome' : 'Connect Chrome'}
+            </button>
+          </ActionWithTip>
+        )}
+        {data.paired && (
+          <ActionWithTip id="settings.chrome_connect">
+            <button className="button secondary" disabled={busy} onClick={() => void run(() => api(url, { method: 'DELETE' }), 'Chrome disconnected.')}>Disconnect Chrome</button>
+          </ActionWithTip>
+        )}
       </div>
     </section>
   );
@@ -992,9 +1036,11 @@ function AssignProjects({
         <button type="button" className="button secondary" onClick={onClose}>
           Cancel
         </button>
-        <button className="button primary" disabled={busy}>
-          {busy ? <Spinner text="Saving…" /> : 'Save project access'}
-        </button>
+        <ActionWithTip id="settings.member_projects">
+          <button className="button primary" disabled={busy}>
+            {busy ? <Spinner text="Saving…" /> : 'Save project access'}
+          </button>
+        </ActionWithTip>
       </div>
     </form>
   );
@@ -1105,9 +1151,11 @@ export function InviteUser({
         <button className="button secondary" type="button" onClick={onClose}>
           Cancel
         </button>
-        <button className="button primary" disabled={busy}>
-          {busy ? <Spinner text="Sending…" /> : 'Send invitation'}
-        </button>
+        <ActionWithTip id="settings.invite_member">
+          <button className="button primary" disabled={busy}>
+            {busy ? <Spinner text="Sending…" /> : 'Send invitation'}
+          </button>
+        </ActionWithTip>
       </div>
     </form>
   );
@@ -1161,9 +1209,11 @@ function EditEmail({
         <button type="button" className="button secondary" onClick={onClose}>
           Cancel
         </button>
-        <button className="button primary" disabled={busy || !email.trim()}>
-          {busy ? <Spinner text="Saving…" /> : 'Save email'}
-        </button>
+        <ActionWithTip id="settings.member_edit_email">
+          <button className="button primary" disabled={busy || !email.trim()}>
+            {busy ? <Spinner text="Saving…" /> : 'Save email'}
+          </button>
+        </ActionWithTip>
       </div>
     </form>
   );
@@ -1219,9 +1269,11 @@ function RemoveAccount({
         <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
           Cancel
         </button>
-        <button className="button danger" disabled={!matches || busy}>
-          {busy ? <Spinner text="Removing…" /> : 'Remove account'}
-        </button>
+        <ActionWithTip id="settings.member_remove">
+          <button className="button danger" disabled={!matches || busy}>
+            {busy ? <Spinner text="Removing…" /> : 'Remove account'}
+          </button>
+        </ActionWithTip>
       </div>
     </form>
   );
@@ -1255,10 +1307,12 @@ function OneTimeLink({
         </small>
       </label>
       <div className="form-actions">
-        <button type="button" className="button secondary" onClick={copy}>
-          {copied ? <Check size={16} /> : <Copy size={16} />}
-          {copied ? 'Copied' : 'Copy link'}
-        </button>
+        <ActionWithTip id="settings.member_copy_link">
+          <button type="button" className="button secondary" onClick={copy}>
+            {copied ? <Check size={16} /> : <Copy size={16} />}
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        </ActionWithTip>
         <button className="button primary" onClick={onClose}>
           <CheckCircle2 size={16} />
           Done

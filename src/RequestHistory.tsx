@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type CSSProperties, type ReactNode } from '
 import { Activity } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api } from './api';
-import { Alert, Badge, EmptyState, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, EmptyState, Spinner } from './ui';
 import './RequestHistory.css';
 import './WorkspaceLists.css';
 
@@ -256,9 +256,11 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
           {capture.dropped > 0 && (
             <Alert>{capture.dropped} operations or payloads could not be recorded or read.</Alert>
           )}
-          <button type="button" className="secondary" disabled={busy} onClick={toggleCapture}>
-            {capture.enabled ? 'Turn off and clear capture' : 'Enable AI capture'}
-          </button>
+          <ActionWithTip id="settings.request_history_capture">
+            <button type="button" className="secondary" disabled={busy} onClick={toggleCapture}>
+              {capture.enabled ? 'Turn off and clear capture' : 'Enable AI capture'}
+            </button>
+          </ActionWithTip>
         </div>
       )}
       <form
@@ -361,9 +363,11 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
               onChange={(e) => update('until', e.target.value)}
             />
           </label>
-          <button type="submit" className="button secondary">
-            {busy ? <Spinner text="Loading..." /> : 'Load requests'}
-          </button>
+          <ActionWithTip id="settings.request_history_load">
+            <button type="submit" className="button secondary">
+              {busy ? <Spinner text="Loading..." /> : 'Load requests'}
+            </button>
+          </ActionWithTip>
         </fieldset>
       </form>
       {error && <Alert>{error}</Alert>}

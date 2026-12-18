@@ -8,7 +8,7 @@ import type {
 } from '../shared/qualification-jobs';
 import { api, json } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './QualificationJob.css';
 
@@ -169,19 +169,21 @@ export function QualificationJob({
   const { counts } = state;
   const requalify = !running && state.ready && counts.requalify > 0;
   const startButton = (scope: QualificationJobScope, text: string) => (
-    <button
-      type="button"
-      className="button secondary"
-      disabled={readOnly}
-      title={readOnly ? readOnlyTip : undefined}
-      onClick={() => {
-        setError('');
-        setStarting(scope);
-      }}
-    >
-      <RotateCw size={15} />
-      {text}
-    </button>
+    <ActionWithTip id={variant === 'training' ? 'training.requalify' : 'companies.qualify_all'}>
+      <button
+        type="button"
+        className="button secondary"
+        disabled={readOnly}
+        title={readOnly ? readOnlyTip : undefined}
+        onClick={() => {
+          setError('');
+          setStarting(scope);
+        }}
+      >
+        <RotateCw size={15} />
+        {text}
+      </button>
+    </ActionWithTip>
   );
   return (
     <>
@@ -323,15 +325,17 @@ export function QualificationJob({
           ) : (
             // Rules can change outside a new version (a release changes how they are applied),
             // so an administrator can still redo every lead once.
-            <button
-              type="button"
-              className="text-button"
-              disabled={readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => setStarting('all')}
-            >
-              Requalify every lead…
-            </button>
+            <ActionWithTip id="training.requalify">
+              <button
+                type="button"
+                className="text-button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setStarting('all')}
+              >
+                Requalify every lead…
+              </button>
+            </ActionWithTip>
           )}
         </div>
       )}
@@ -481,16 +485,18 @@ function StartJob({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={busy || !count}>
-            {busy ? (
-              <Spinner text="Starting…" />
-            ) : (
-              <>
-                <RotateCw size={15} />
-                Requalify {leads(count)}
-              </>
-            )}
-          </button>
+          <ActionWithTip id="companies.qualify_all">
+            <button className="button primary" disabled={busy || !count}>
+              {busy ? (
+                <Spinner text="Starting…" />
+              ) : (
+                <>
+                  <RotateCw size={15} />
+                  Requalify {leads(count)}
+                </>
+              )}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

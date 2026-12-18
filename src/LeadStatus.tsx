@@ -15,7 +15,7 @@ import {
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import { useViewAs } from './ViewAs';
-import { Modal, Path } from './ui';
+import { ActionWithTip, Modal, Path } from './ui';
 import { stageProgressItems } from './theme';
 import './LeadStatus.css';
 
@@ -127,36 +127,40 @@ export function LeadStatus({
       guidance={guidance}
       action={
         <div className="lead-status">
-          <button
-            type="button"
-            className="button secondary small"
-            data-readonly-allow="1"
-            aria-expanded={open}
-            aria-label="Stage history"
-            title="Stage history"
-            onClick={() => {
-              setPendingBack(null);
-              setOpen((value) => !value);
-            }}
-          >
-            <History size={15} /> Stage history
-          </button>
-          {steps.some((item) => item.stage !== stage && allowed.includes(item.stage)) && (
+          <ActionWithTip id="company.stage_history">
             <button
               type="button"
               className="button secondary small"
-              disabled={!target || readOnly || busy}
-              title={
-                readOnly
-                  ? disabledTip
-                  : target
-                    ? stageLabels[target]
-                    : 'Select a stage on the path first.'
-              }
-              onClick={() => target && onSelect(target)}
+              data-readonly-allow="1"
+              aria-expanded={open}
+              aria-label="Stage history"
+              title="Stage history"
+              onClick={() => {
+                setPendingBack(null);
+                setOpen((value) => !value);
+              }}
             >
-              Mark as current stage{target && ' · ' + stageLabels[target]}
+              <History size={15} /> Stage history
             </button>
+          </ActionWithTip>
+          {steps.some((item) => item.stage !== stage && allowed.includes(item.stage)) && (
+            <ActionWithTip id="company.stage_advance">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={!target || readOnly || busy}
+                title={
+                  readOnly
+                    ? disabledTip
+                    : target
+                      ? stageLabels[target]
+                      : 'Select a stage on the path first.'
+                }
+                onClick={() => target && onSelect(target)}
+              >
+                Mark as current stage{target && ' · ' + stageLabels[target]}
+              </button>
+            </ActionWithTip>
           )}
           {error && !pendingBack && (
             <p className="lead-status-error" role="alert">
@@ -205,13 +209,15 @@ export function LeadStatus({
                   >
                     Cancel
                   </button>
-                  <button
-                    type="submit"
-                    className="button primary small"
-                    disabled={busy || readOnly || !allowed.includes(pendingBack)}
-                  >
-                    Move back
-                  </button>
+                  <ActionWithTip id="company.stage_back">
+                    <button
+                      type="submit"
+                      className="button primary small"
+                      disabled={busy || readOnly || !allowed.includes(pendingBack)}
+                    >
+                      Move back
+                    </button>
+                  </ActionWithTip>
                 </div>
               </form>
             </Modal>

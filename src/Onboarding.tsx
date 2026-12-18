@@ -5,6 +5,7 @@ import type { MailboxPublic } from '../shared/mailbox';
 import type { SetupState, SetupKey } from '../shared/onboarding';
 import { setupPath, type useOnboarding } from './useOnboarding';
 import { api, json } from './api';
+import { ActionWithTip, PageHelp } from './ui';
 import { WorkspaceSettings } from './WorkspaceSettings';
 import { BrandSettings } from './BrandSettings';
 import { MailboxSettings } from './MailboxSettings';
@@ -57,10 +58,13 @@ export default function Onboarding({
           <h1>Setup checklist</h1>
           <p>Return any time from Settings. Progress follows your saved changes.</p>
         </div>
-        <button className="button" onClick={recheck}>
-          Refresh progress
-        </button>
+        <ActionWithTip id="welcome.refresh">
+          <button className="button" onClick={recheck}>
+            Refresh progress
+          </button>
+        </ActionWithTip>
       </div>
+      <PageHelp id="welcome" role="admin" />
       {(error || setup.error) && <p role="alert">{error || setup.error}</p>}
       {!state && !setup.error && <p role="status">Checking setup…</p>}
       {state && (
@@ -128,9 +132,11 @@ export default function Onboarding({
                         Invite a Manager, BDA or Sales colleague. The checklist counts active
                         accounts.
                       </p>
-                      <button className="button" onClick={() => setInvite(true)}>
-                        Invite a teammate
-                      </button>
+                      <ActionWithTip id="welcome.invite">
+                        <button className="button" onClick={() => setInvite(true)}>
+                          Invite a teammate
+                        </button>
+                      </ActionWithTip>
                       {invite && (
                         <InviteUser
                           projects={projects}
@@ -149,21 +155,25 @@ export default function Onboarding({
                   )}
                   <div className="setup-actions">
                     {done && index < 4 && (
-                      <button
-                        className="button primary"
-                        onClick={() => setOpen(state.steps[index + 1].key)}
-                      >
-                        Continue
-                      </button>
+                      <ActionWithTip id="welcome.continue">
+                        <button
+                          className="button primary"
+                          onClick={() => setOpen(state.steps[index + 1].key)}
+                        >
+                          Continue
+                        </button>
+                      </ActionWithTip>
                     )}
                     {!done && !skipped && index >= 2 && (
-                      <button
-                        disabled={saving}
-                        className="text-button"
-                        onClick={() => update('skip', key)}
-                      >
-                        Skip for now
-                      </button>
+                      <ActionWithTip id="welcome.skip">
+                        <button
+                          disabled={saving}
+                          className="text-button"
+                          onClick={() => update('skip', key)}
+                        >
+                          Skip for now
+                        </button>
+                      </ActionWithTip>
                     )}
                   </div>
                 </div>
@@ -171,16 +181,20 @@ export default function Onboarding({
             </article>
           ))}
           <div className="setup-actions">
-            <button
-              className="button primary"
-              disabled={saving || !state.steps[0].done || !state.steps[1].done}
-              onClick={() => update('complete')}
-            >
-              Finish setup
-            </button>
-            <button className="text-button" disabled={saving} onClick={() => update('dismiss')}>
-              Leave setup
-            </button>
+            <ActionWithTip id="welcome.finish">
+              <button
+                className="button primary"
+                disabled={saving || !state.steps[0].done || !state.steps[1].done}
+                onClick={() => update('complete')}
+              >
+                Finish setup
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="welcome.dismiss">
+              <button className="text-button" disabled={saving} onClick={() => update('dismiss')}>
+                Leave setup
+              </button>
+            </ActionWithTip>
           </div>
         </>
       )}
@@ -236,40 +250,46 @@ function ProjectStep({
             publishing.
           </p>
           <div className="setup-actions">
-            <button
-              disabled={busy || !active.website}
-              className="button"
-              onClick={() =>
-                run(async () => {
-                  const base = '/projects/' + active.id;
-                  await post(base + '/sources/website', {
-                    url: active.website,
-                    revision: active.revision,
-                  });
-                  setLatest((await api<{ project: Project }>(base)).project);
-                  notify('Website captured.');
-                })
-              }
-            >
-              Capture the website
-            </button>
-            <button
-              disabled={busy || !hasKey}
-              className="button"
-              onClick={() =>
-                run(async () => {
-                  await post('/projects/' + active.id + '/training/analyze', {
-                    revision: active.revision,
-                  });
-                  notify('Rules drafted. Review them in Training.');
-                })
-              }
-            >
-              Draft rules with AI
-            </button>
-            <a className="button" href={'#projects/' + active.id + '/training'}>
-              Review and publish
-            </a>
+            <ActionWithTip id="welcome.capture_website">
+              <button
+                disabled={busy || !active.website}
+                className="button"
+                onClick={() =>
+                  run(async () => {
+                    const base = '/projects/' + active.id;
+                    await post(base + '/sources/website', {
+                      url: active.website,
+                      revision: active.revision,
+                    });
+                    setLatest((await api<{ project: Project }>(base)).project);
+                    notify('Website captured.');
+                  })
+                }
+              >
+                Capture the website
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="welcome.draft_rules">
+              <button
+                disabled={busy || !hasKey}
+                className="button"
+                onClick={() =>
+                  run(async () => {
+                    await post('/projects/' + active.id + '/training/analyze', {
+                      revision: active.revision,
+                    });
+                    notify('Rules drafted. Review them in Training.');
+                  })
+                }
+              >
+                Draft rules with AI
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="welcome.review_publish">
+              <a className="button" href={'#projects/' + active.id + '/training'}>
+                Review and publish
+              </a>
+            </ActionWithTip>
           </div>
           {!active.website && <p>Add a website in project settings first.</p>}
           {!hasKey && (
@@ -319,9 +339,11 @@ function ProjectStep({
             </select>
           </label>
           {template && <p>{templates.find((t) => t.id === template)?.summary}</p>}
-          <button className="button primary" disabled={busy}>
-            Create project
-          </button>
+          <ActionWithTip id="welcome.create_project">
+            <button className="button primary" disabled={busy}>
+              Create project
+            </button>
+          </ActionWithTip>
         </form>
       )}
       {busy && <p role="status">Working…</p>}

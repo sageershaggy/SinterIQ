@@ -3,7 +3,7 @@ import { CheckCircle2, RefreshCw, Save, XCircle, Zap } from 'lucide-react';
 import type { JevSettings as Settings } from '../shared/types';
 import { cleanKey } from '../shared/ai-providers';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Spinner } from './ui';
 import { WebSearchSetting } from './WebSearchSetting';
 import './AiProviderSettings.css';
 
@@ -167,34 +167,40 @@ export function JevSettings({ notify }: { notify: (message: string) => void }) {
             )}
           </div>
           <div className="form-actions">
-            <button className="button primary" disabled={!!busy || !typed || !typed.startsWith('sk-or-')}>
-              {busy === 'save' ? (
-                <Spinner text="Saving…" />
-              ) : (
-                <>
-                  <Save size={16} />
-                  Save and check
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!!busy || !settings.has_key}
-              onClick={() => void check()}
-            >
-              <RefreshCw size={16} />
-              Check
-            </button>
-            {settings.source === 'saved' && (
+            <ActionWithTip id="settings.fast_decisions_save">
+              <button className="button primary" disabled={!!busy || !typed || !typed.startsWith('sk-or-')}>
+                {busy === 'save' ? (
+                  <Spinner text="Saving…" />
+                ) : (
+                  <>
+                    <Save size={16} />
+                    Save and check
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="settings.fast_decisions_save">
               <button
                 type="button"
                 className="button secondary"
-                disabled={!!busy}
-                onClick={() => void clear()}
+                disabled={!!busy || !settings.has_key}
+                onClick={() => void check()}
               >
-                Remove key
+                <RefreshCw size={16} />
+                Check
               </button>
+            </ActionWithTip>
+            {settings.source === 'saved' && (
+              <ActionWithTip id="settings.fast_decisions_save">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!!busy}
+                  onClick={() => void clear()}
+                >
+                  Remove key
+                </button>
+              </ActionWithTip>
             )}
           </div>
         </form>

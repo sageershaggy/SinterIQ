@@ -29,7 +29,8 @@ import {
   scheduleCallTip,
   type SalesDialogTarget,
 } from './SalesDialogs';
-import { Alert, Empty, Spinner } from './ui';
+import { pageHelp } from '../shared/page-help';
+import { ActionWithTip, Alert, Empty, InfoTip, PageHelp, Spinner, TipButton } from './ui';
 import { useViewAs } from './ViewAs';
 import { BriefButton } from './assistant/CompanyBrief';
 import './BrandPanel.css';
@@ -240,63 +241,140 @@ export default function SalesLeads({
       case 'new':
         return (
           <>
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={disabled || Boolean(scheduleTip)}
-              title={disabledReason ?? scheduleTip}
-              onClick={() => setDialog({ kind: 'schedule', row })}
-            >
-              Schedule call
-            </button>
-            {user.role === 'sales' && (
+            <ActionWithTip id="sales.schedule_call">
               <button
                 type="button"
-                className="button primary small"
-                disabled={disabled}
-                title={disabledReason}
-                onClick={() => void takeLead(row)}
+                className="button secondary small"
+                disabled={disabled || Boolean(scheduleTip)}
+                title={disabledReason ?? scheduleTip}
+                onClick={() => setDialog({ kind: 'schedule', row })}
               >
-                {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
+                Schedule call
               </button>
+            </ActionWithTip>
+            {user.role === 'sales' && (
+              <ActionWithTip id="sales.take">
+                <button
+                  type="button"
+                  className="button primary small"
+                  disabled={disabled}
+                  title={disabledReason}
+                  onClick={() => void takeLead(row)}
+                >
+                  {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
+                </button>
+              </ActionWithTip>
             )}
           </>
         );
       case 'schedule':
         return (
           <>
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
-              onClick={() => setDialog({ kind: 'later', row })}
-            >
-              Later
-            </button>
-            <button
-              type="button"
-              className="button primary small"
-              disabled={disabled || Boolean(scheduleTip)}
-              title={disabledReason ?? scheduleTip}
-              onClick={() => setDialog({ kind: 'schedule', row })}
-            >
-              Schedule call
-            </button>
+            <ActionWithTip id="sales.set_later">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => setDialog({ kind: 'later', row })}
+              >
+                Later
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="sales.schedule_call">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled || Boolean(scheduleTip)}
+                title={disabledReason ?? scheduleTip}
+                onClick={() => setDialog({ kind: 'schedule', row })}
+              >
+                Schedule call
+              </button>
+            </ActionWithTip>
           </>
         );
       case 'call':
         return (
           <>
             {row.open_call && !readOnly && !project.archived_at && (
-              <a
-                className="button secondary small"
-                href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
-                download={`call-${row.open_call.id}.ics`}
-              >
-                Add to calendar
-              </a>
+              <ActionWithTip id="calls.invite">
+                <a
+                  className="button secondary small"
+                  href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
+                  download={`call-${row.open_call.id}.ics`}
+                >
+                  Add to calendar
+                </a>
+              </ActionWithTip>
             )}
+            <ActionWithTip id="sales.move_call">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={disabled || Boolean(scheduleTip)}
+                title={disabledReason ?? scheduleTip}
+                onClick={() => setDialog({ kind: 'schedule', row })}
+              >
+                Move call
+              </button>
+            </ActionWithTip>
+            {row.open_call && (
+              <ActionWithTip id="sales.call_result">
+                <button
+                  type="button"
+                  className="button primary small"
+                  disabled={disabled}
+                  title={disabledReason}
+                  onClick={() => setDialog({ kind: 'result', row, callId: row.open_call!.id })}
+                >
+                  Call result
+                </button>
+              </ActionWithTip>
+            )}
+          </>
+        );
+      case 'offer':
+        return (
+          <>
+            <ActionWithTip id="sales.set_later">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => setDialog({ kind: 'later', row })}
+              >
+                Later
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="sales.record_deal">
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => setDialog({ kind: 'deal', row, outcome: 'LOST' })}
+              >
+                Lost
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="sales.record_deal">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => setDialog({ kind: 'deal', row, outcome: 'WON' })}
+              >
+                Won
+              </button>
+            </ActionWithTip>
+          </>
+        );
+      case 'later':
+        return (
+          <ActionWithTip id="sales.schedule_call">
             <button
               type="button"
               className="button secondary small"
@@ -304,76 +382,23 @@ export default function SalesLeads({
               title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule', row })}
             >
-              Move call
+              Schedule call
             </button>
-            {row.open_call && (
-              <button
-                type="button"
-                className="button primary small"
-                disabled={disabled}
-                title={disabledReason}
-                onClick={() => setDialog({ kind: 'result', row, callId: row.open_call!.id })}
-              >
-                Call result
-              </button>
-            )}
-          </>
-        );
-      case 'offer':
-        return (
-          <>
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
-              onClick={() => setDialog({ kind: 'later', row })}
-            >
-              Later
-            </button>
-            <button
-              type="button"
-              className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
-              onClick={() => setDialog({ kind: 'deal', row, outcome: 'LOST' })}
-            >
-              Lost
-            </button>
-            <button
-              type="button"
-              className="button primary small"
-              disabled={disabled}
-              title={disabledReason}
-              onClick={() => setDialog({ kind: 'deal', row, outcome: 'WON' })}
-            >
-              Won
-            </button>
-          </>
-        );
-      case 'later':
-        return (
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={disabled || Boolean(scheduleTip)}
-            title={disabledReason ?? scheduleTip}
-            onClick={() => setDialog({ kind: 'schedule', row })}
-          >
-            Schedule call
-          </button>
+          </ActionWithTip>
         );
       default:
         return (
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={disabled}
-            title={disabledReason}
-            onClick={() => setDialog({ kind: 'deal', row })}
-          >
-            Open deal
-          </button>
+          <ActionWithTip id="sales.record_deal">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => setDialog({ kind: 'deal', row })}
+            >
+              Open deal
+            </button>
+          </ActionWithTip>
         );
     }
   }
@@ -383,6 +408,8 @@ export default function SalesLeads({
       <PageHeader
         object="Sales leads"
         icon={<Briefcase size={19} />}
+        helpId="sales"
+        helpRole={user.role}
         title={
           <SavedViews
             project={project}
@@ -451,19 +478,21 @@ export default function SalesLeads({
 
       <div className="sales-tabs" role="tablist" aria-label="Sales steps">
         {SALES_TABS.map(([key, tabLabel]) => (
-          <button
+          <TipButton
             key={key}
             type="button"
             role="tab"
             className="sales-tab"
             aria-selected={tab === key}
+            tip={pageHelp[`sales:${key}`].short}
             onClick={() => setTab(key)}
           >
             {tabLabel}
             <span className="sales-tab-count">{data?.counts[key] ?? 0}</span>
-          </button>
+          </TipButton>
         ))}
       </div>
+      <PageHelp id={`sales:${tab}`} role={user.role} compact />
 
       <div className="inline-notice" role="status"><strong>Next step</strong>
       <span>{({
@@ -550,24 +579,27 @@ export default function SalesLeads({
                   style={!shown.includes('owner') ? { display: 'none' } : undefined}
                 >
                   {user.role === 'admin' && data ? (
-                    <select
-                      className="sales-owner-select"
-                      aria-label={'Sales owner for ' + row.name}
-                      value={row.owner ? String(row.owner.id) : ''}
-                      disabled={readOnly || Boolean(busyKey)}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onChange={(e) => {
-                        const val = e.target.value ? Number(e.target.value) : null;
-                        void changeOwner(row, val);
-                      }}
-                    >
-                      <option value="">No one yet</option>
-                      {data.sales_people.map((person) => (
-                        <option key={person.id} value={String(person.id)}>
-                          {person.name}
-                        </option>
-                      ))}
-                    </select>
+                    <>
+                      <select
+                        className="sales-owner-select"
+                        aria-label={'Sales owner for ' + row.name}
+                        value={row.owner ? String(row.owner.id) : ''}
+                        disabled={readOnly || Boolean(busyKey)}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onChange={(e) => {
+                          const val = e.target.value ? Number(e.target.value) : null;
+                          void changeOwner(row, val);
+                        }}
+                      >
+                        <option value="">No one yet</option>
+                        {data.sales_people.map((person) => (
+                          <option key={person.id} value={String(person.id)}>
+                            {person.name}
+                          </option>
+                        ))}
+                      </select>
+                      <InfoTip id="sales.assign" />
+                    </>
                   ) : row.owner ? (
                     <>
                       <span className="user-avatar">{initials(row.owner.name)}</span>

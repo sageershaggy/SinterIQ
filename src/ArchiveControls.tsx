@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, ChevronDown } from 'lucide-react';
 import type { Lead, Project } from '../shared/types';
 import { api, date, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, MenuItem, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './ArchiveControls.css';
 import './ArchiveMenu.css';
@@ -78,34 +78,38 @@ export function LeadArchiveButton({
   if (lead.archived_at)
     return (
       <>
-        <button
-          type="button"
-          className="button secondary archive-action"
-          disabled={readOnly || busy}
-          title={readOnly ? readOnlyTip : error || 'Put this lead back in the lead lists'}
-          onClick={() => void call('/restore', {}, lead.name + ' restored to the lead list.')}
-        >
-          <ArchiveRestore size={15} />
-          Restore
-        </button>
+        <MenuItem tip="companies.unarchive">
+          <button
+            type="button"
+            className="button secondary archive-action"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : error || 'Put this lead back in the lead lists'}
+            onClick={() => void call('/restore', {}, lead.name + ' restored to the lead list.')}
+          >
+            <ArchiveRestore size={15} />
+            Restore
+          </button>
+        </MenuItem>
         {error && <Alert>{error}</Alert>}
       </>
     );
   return (
     <>
-      <button
-        type="button"
-        className="button secondary archive-action"
-        disabled={readOnly}
-        title={readOnly ? readOnlyTip : undefined}
-        onClick={() => {
-          setError('');
-          setOpen(true);
-        }}
-      >
-        <Archive size={15} />
-        Archive
-      </button>
+      <MenuItem tip="companies.row_archive">
+        <button
+          type="button"
+          className="button secondary archive-action"
+          disabled={readOnly}
+          title={readOnly ? readOnlyTip : undefined}
+          onClick={() => {
+            setError('');
+            setOpen(true);
+          }}
+        >
+          <Archive size={15} />
+          Archive
+        </button>
+      </MenuItem>
       {open && (
         <Modal title={'Archive ' + lead.name} onClose={() => !busy && setOpen(false)}>
           <form
@@ -157,9 +161,11 @@ export function LeadArchiveButton({
               <button type="button" className="button secondary" onClick={() => setOpen(false)}>
                 Cancel
               </button>
-              <button className="button primary" disabled={busy}>
-                {busy ? <Spinner text="Archiving…" /> : 'Archive lead'}
-              </button>
+              <ActionWithTip id="company.archive">
+                <button className="button primary" disabled={busy}>
+                  {busy ? <Spinner text="Archiving…" /> : 'Archive lead'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>
@@ -283,25 +289,29 @@ export function ArchiveTools({
         </button>
         {menu && (
           <div className="archive-menu-list" role="menu" aria-label="Archive">
-            <button
-              type="button"
-              role="menuitem"
-              disabled={readOnly}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={() => choose('bulk')}
-            >
-              <Archive size={15} aria-hidden="true" />
-              Archive leads below 50…
-            </button>
-            <button type="button" role="menuitem" onClick={() => choose('shelf')}>
-              <ArchiveRestore size={15} aria-hidden="true" />
-              <span>
-                View archived leads
-                {archivedCount !== null && (
-                  <span className="archive-menu-count"> ({archivedCount.toLocaleString()})</span>
-                )}
-              </span>
-            </button>
+            <MenuItem tip="companies.archive_rules">
+              <button
+                type="button"
+                role="menuitem"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => choose('bulk')}
+              >
+                <Archive size={15} aria-hidden="true" />
+                Archive leads below 50…
+              </button>
+            </MenuItem>
+            <MenuItem tip="companies.unarchive">
+              <button type="button" role="menuitem" onClick={() => choose('shelf')}>
+                <ArchiveRestore size={15} aria-hidden="true" />
+                <span>
+                  View archived leads
+                  {archivedCount !== null && (
+                    <span className="archive-menu-count"> ({archivedCount.toLocaleString()})</span>
+                  )}
+                </span>
+              </button>
+            </MenuItem>
           </div>
         )}
       </div>
@@ -330,31 +340,33 @@ export function ArchiveTools({
                         {lead.score !== null ? ' · fit ' + lead.score : ''}
                       </small>
                     </span>
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      disabled={readOnly || busy}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await api(base + '/leads/' + lead.id + '/restore', {
-                            method: 'POST',
-                            body: json({}),
-                          });
-                          setRefresh((n) => n + 1);
-                          onChange();
-                          notify(lead.name + ' restored to the lead list.');
-                        } catch (e) {
-                          setError((e as Error).message);
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <ArchiveRestore size={14} />
-                      Restore
-                    </button>
+                    <ActionWithTip id="companies.unarchive">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={readOnly || busy}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await api(base + '/leads/' + lead.id + '/restore', {
+                              method: 'POST',
+                              body: json({}),
+                            });
+                            setRefresh((n) => n + 1);
+                            onChange();
+                            notify(lead.name + ' restored to the lead list.');
+                          } catch (e) {
+                            setError((e as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <ArchiveRestore size={14} />
+                        Restore
+                      </button>
+                    </ActionWithTip>
                   </li>
                 ))}
               </ul>
@@ -405,34 +417,36 @@ export function ArchiveTools({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={busy || !bulk?.count}
-                onClick={async () => {
-                  if (!bulk) return;
-                  setBusy(true);
-                  setError('');
-                  try {
-                    const result = await api<{ archived: number }>(base + '/archive/below-50', {
-                      method: 'POST',
-                      body: json({ confirm: true, expected: bulk.count }),
-                    });
-                    setView(null);
-                    onChange();
-                    notify(
-                      result.archived + ' lead' + (result.archived === 1 ? '' : 's') + ' archived.',
-                    );
-                  } catch (e) {
-                    setError((e as Error).message);
-                    setRefresh((n) => n + 1);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {busy ? <Spinner text="Archiving…" /> : 'Archive ' + (bulk?.count || '') + ' leads'}
-              </button>
+              <ActionWithTip id="companies.bulk_archive">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy || !bulk?.count}
+                  onClick={async () => {
+                    if (!bulk) return;
+                    setBusy(true);
+                    setError('');
+                    try {
+                      const result = await api<{ archived: number }>(base + '/archive/below-50', {
+                        method: 'POST',
+                        body: json({ confirm: true, expected: bulk.count }),
+                      });
+                      setView(null);
+                      onChange();
+                      notify(
+                        result.archived + ' lead' + (result.archived === 1 ? '' : 's') + ' archived.',
+                      );
+                    } catch (e) {
+                      setError((e as Error).message);
+                      setRefresh((n) => n + 1);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? <Spinner text="Archiving…" /> : 'Archive ' + (bulk?.count || '') + ' leads'}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>

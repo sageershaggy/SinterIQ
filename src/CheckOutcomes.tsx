@@ -5,9 +5,10 @@ import type {
   CheckOutcomeRow,
   CheckOutcomesReport,
 } from '../shared/check-outcomes';
+import { pageHelp } from '../shared/page-help';
 import { formatRevenueList } from '../shared/revenue';
 import { api } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, PageHelp, Spinner, TipButton } from './ui';
 import './CheckOutcomes.css';
 
 type BreakdownTab = 'score_band' | 'training_version' | 'service' | 'source' | 'month';
@@ -91,6 +92,8 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
         </div>
       </header>
 
+      <PageHelp id="check-outcomes" role="admin" />
+
       {error && <Alert>{error}</Alert>}
 
       {loading ? (
@@ -143,20 +146,22 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
 
           <div className="co-tabs" role="tablist" aria-label="Breakdown by">
             {TABS.map((t) => (
-              <button
+              <TipButton
                 key={t.id}
                 type="button"
                 role="tab"
+                tip={pageHelp[`check-outcomes:${t.id}`].short}
                 aria-selected={tab === t.id}
                 className={`co-tab ${tab === t.id ? 'is-active' : ''}`}
                 onClick={() => setTab(t.id)}
               >
                 {t.label}
-              </button>
+              </TipButton>
             ))}
           </div>
 
           <div className="co-panel">
+            <PageHelp id={`check-outcomes:${tab}`} role="admin" compact />
             {currentRows().length === 0 ? (
               <p className="co-muted">No checked companies in this project yet.</p>
             ) : (

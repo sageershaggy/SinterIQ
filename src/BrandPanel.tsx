@@ -4,7 +4,7 @@ import type { Brand, BrandSuggestionResponse } from '../shared/brands';
 import { lockedStages } from '../shared/stages';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
-import { Alert } from './ui';
+import { ActionWithTip, Alert } from './ui';
 import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 
@@ -185,15 +185,17 @@ export function BrandPanel({
                         In use
                       </span>
                     ) : canChoose && !brand.archived_at ? (
-                      <button
-                        type="button"
-                        className="button secondary small"
-                        disabled={readOnly || busy !== null}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => void chooseBrand(brand)}
-                      >
-                        Use this brand
-                      </button>
+                      <ActionWithTip id="company.brand_save">
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={readOnly || busy !== null}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => void chooseBrand(brand)}
+                        >
+                          Use this brand
+                        </button>
+                      </ActionWithTip>
                     ) : null}
                   </div>
                 </div>

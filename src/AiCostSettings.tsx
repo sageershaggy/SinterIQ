@@ -9,7 +9,7 @@ import {
   type AiPriceTable,
 } from '../shared/ai-cost';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import './AiCostSettings.css';
 
 const CORE_FEATURES: AiFeature[] = ['video_script', 'company_image', 'video', 'qualification'];
@@ -310,18 +310,22 @@ export function AiCostSettings({ notify }: { notify: (message: string) => void }
                 </div>
               ))}
               <div className="form-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={saving || rows.length >= 50}
-                  onClick={() => addModelRow()}
-                >
-                  <Plus size={15} />
-                  Add model
-                </button>
-                <button type="submit" className="button primary" disabled={saving}>
-                  {saving ? <Spinner text="Saving…" /> : 'Save prices'}
-                </button>
+                <ActionWithTip id="settings.ai_cost_save">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={saving || rows.length >= 50}
+                    onClick={() => addModelRow()}
+                  >
+                    <Plus size={15} />
+                    Add model
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="settings.ai_cost_save">
+                  <button type="submit" className="button primary" disabled={saving}>
+                    {saving ? <Spinner text="Saving…" /> : 'Save prices'}
+                  </button>
+                </ActionWithTip>
               </div>
             </form>
           </div>

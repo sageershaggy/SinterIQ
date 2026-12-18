@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { BUYING_ROLES, type LeadContact } from '../shared/research';
 import { api, json, label } from './api';
-import { Alert, Badge, DataTable, Modal, RelatedList } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Modal, RelatedList } from './ui';
 
 export function RelatedContacts({
   base,
@@ -50,16 +50,18 @@ export function RelatedContacts({
       </td>
       {base && (
         <td>
-          <button
-            className="text-button"
-            aria-label={'Edit ' + c.name}
-            onClick={() => {
-              setError('');
-              setEditor(c);
-            }}
-          >
-            Edit
-          </button>
+          <ActionWithTip id="company.contact_save">
+            <button
+              className="text-button"
+              aria-label={'Edit ' + c.name}
+              onClick={() => {
+                setError('');
+                setEditor(c);
+              }}
+            >
+              Edit
+            </button>
+          </ActionWithTip>
         </td>
       )}
     </tr>
@@ -71,6 +73,7 @@ export function RelatedContacts({
         head={head}
         rows={rows}
         onAll={() => setAll(true)}
+        newTip="company.contact_new"
         onNew={
           base
             ? () => {
@@ -166,9 +169,11 @@ export function RelatedContacts({
             )}
             {error && <Alert>{error}</Alert>}
             <div className="crm-line">
-              <button className="button primary" disabled={busy}>
-                Save
-              </button>
+              <ActionWithTip id="company.contact_save">
+                <button className="button primary" disabled={busy}>
+                  Save
+                </button>
+              </ActionWithTip>
               <button
                 type="button"
                 className="text-button"

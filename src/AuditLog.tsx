@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Download, Filter, History, RotateCcw } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api, date } from './api';
-import { Alert, DataTable, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, PageHelp, Spinner } from './ui';
 import './AuditLog.css';
 import './WorkspaceLists.css';
 
@@ -155,15 +155,18 @@ export function AuditLog({ projects }: { projects: Project[] }) {
           <History size={19} aria-hidden="true" />
           Audit history
         </h2>
-        <a className="button secondary small" href={csvHref} download="audit-history.csv">
-          <Download size={14} aria-hidden="true" />
-          Download CSV
-        </a>
+        <ActionWithTip id="settings.audit_csv">
+          <a className="button secondary small" href={csvHref} download="audit-history.csv">
+            <Download size={14} aria-hidden="true" />
+            Download CSV
+          </a>
+        </ActionWithTip>
       </div>
       <p className="muted">
         Sign-in attempts and workspace actions across every project. Only Managers can open or
         download this record.
       </p>
+      <PageHelp id="settings:audit" role="admin" compact />
 
       <form className="audit-log-filters" onSubmit={applyFilters}>
         <label>
@@ -239,19 +242,23 @@ export function AuditLog({ projects }: { projects: Project[] }) {
         </label>
 
         <div className="audit-log-filter-actions">
-          <button type="submit" className="button primary small" disabled={loading}>
-            <Filter size={14} aria-hidden="true" />
-            Filter
-          </button>
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={loading}
-            onClick={resetFilters}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            Reset
-          </button>
+          <ActionWithTip id="settings.audit_filter">
+            <button type="submit" className="button primary small" disabled={loading}>
+              <Filter size={14} aria-hidden="true" />
+              Filter
+            </button>
+          </ActionWithTip>
+          <ActionWithTip id="settings.audit_reset">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={loading}
+              onClick={resetFilters}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              Reset
+            </button>
+          </ActionWithTip>
         </div>
       </form>
 

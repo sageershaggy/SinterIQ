@@ -10,7 +10,7 @@ import type {
 } from '../shared/duplicates';
 import type { Role } from '../shared/roles';
 import { api, date, json } from './api';
-import { Alert, DataTable, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
 import './Duplicates.css';
 import './WorkspaceLists.css';
 
@@ -143,6 +143,8 @@ export function Duplicates({
         icon={<GitMerge size={20} />}
         object="Companies"
         title="Possible duplicates"
+        helpId="duplicates"
+        helpRole={userRole}
         meta="Matches by website, name, business email domain or phone. Each merge needs your approval."
         actions={
           data.later_count > 0 && (
@@ -283,15 +285,17 @@ export function Duplicates({
           </DataTable>
 
           <div className="dup-merge-footer">
-            <button
-              type="button"
-              className="dup-btn dup-btn-primary"
-              disabled={readOnly || merging}
-              onClick={() => void confirmMerge()}
-            >
-              <GitMerge size={14} />
-              {merging ? 'Merging…' : 'Confirm merge'}
-            </button>
+            <ActionWithTip id="duplicates.merge_confirm">
+              <button
+                type="button"
+                className="dup-btn dup-btn-primary"
+                disabled={readOnly || merging}
+                onClick={() => void confirmMerge()}
+              >
+                <GitMerge size={14} />
+                {merging ? 'Merging…' : 'Confirm merge'}
+              </button>
+            </ActionWithTip>
             <button type="button" className="dup-btn" onClick={() => setPreview(null)}>
               Cancel
             </button>
@@ -348,34 +352,40 @@ export function Duplicates({
                 <td data-label="Actions">
                   <div className="dup-actions">
                     {isManager && !readOnly && (
-                      <button
-                        type="button"
-                        className="dup-btn dup-btn-primary"
-                        onClick={() => void openMergePreview(pair.lead_a.id, pair.lead_b.id)}
-                      >
-                        <GitMerge size={14} />
-                        Same company — merge
-                      </button>
+                      <ActionWithTip id="duplicates.merge_preview">
+                        <button
+                          type="button"
+                          className="dup-btn dup-btn-primary"
+                          onClick={() => void openMergePreview(pair.lead_a.id, pair.lead_b.id)}
+                        >
+                          <GitMerge size={14} />
+                          Same company — merge
+                        </button>
+                      </ActionWithTip>
                     )}
                     {!readOnly && (
                       <>
-                        <button
-                          type="button"
-                          className="dup-btn"
-                          onClick={() => void decide(pair, 'DIFFERENT')}
-                        >
-                          <XCircle size={14} />
-                          Different companies
-                        </button>
-                        {pair.decision !== 'LATER' && (
+                        <ActionWithTip id="duplicates.different">
                           <button
                             type="button"
                             className="dup-btn"
-                            onClick={() => void decide(pair, 'LATER')}
+                            onClick={() => void decide(pair, 'DIFFERENT')}
                           >
-                            <Clock size={14} />
-                            Decide later
+                            <XCircle size={14} />
+                            Different companies
                           </button>
+                        </ActionWithTip>
+                        {pair.decision !== 'LATER' && (
+                          <ActionWithTip id="duplicates.later">
+                            <button
+                              type="button"
+                              className="dup-btn"
+                              onClick={() => void decide(pair, 'LATER')}
+                            >
+                              <Clock size={14} />
+                              Decide later
+                            </button>
+                          </ActionWithTip>
                         )}
                       </>
                     )}

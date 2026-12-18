@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Project } from '../shared/types';
 import type { RevenueTargetsResponse } from '../shared/revenue';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 
 function Targets({ project, manager }: { project: Project; manager: boolean }) {
@@ -85,9 +85,11 @@ function Targets({ project, manager }: { project: Project; manager: boolean }) {
             </label>
           ))}
           {editable && (
-            <button disabled={busy} className="button primary">
-              Save targets
-            </button>
+            <ActionWithTip id="settings.targets_save">
+              <button disabled={busy} className="button primary">
+                Save targets
+              </button>
+            </ActionWithTip>
           )}
           {saved && <span role="status">Targets saved</span>}
         </form>
@@ -122,6 +124,7 @@ export function CrmSettings({ projects, manager }: { projects: Project[]; manage
   return (
     <section className="crm-panel">
       <h2>Account</h2>
+      <PageHelp id="settings:account" role={manager ? 'admin' : undefined} compact />
       {!readOnly && (
         <>
           <label className="crm-line">

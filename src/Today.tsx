@@ -43,7 +43,7 @@ import {
   ScheduleCallDialog,
   type SalesDialogTarget,
 } from './SalesDialogs';
-import { Alert, Avatar, DataTable, Menu, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Avatar, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
 import { TodayWhatChanged } from './TodayWhatChanged';
 import { useViewAs } from './ViewAs';
 import './AssignDialog.css';
@@ -337,6 +337,8 @@ export default function Today({
         icon={<CalendarDays size={20} />}
         object={project.name}
         title="Today"
+        helpId="today"
+        helpRole={user.role}
         meta={
           <>
             {headerDate} · {greeting}
@@ -356,28 +358,38 @@ export default function Today({
                   </>
                 }
               >
-                <button type="button" onClick={() => setImporting(true)}>
-                  <strong>Upload a database</strong>
-                  <small>A list with email and phone</small>
-                </button>
-                <button type="button" onClick={() => setInquiring(true)}>
-                  <strong>Add an inquiry</strong>
-                  <small>Phone call, email or by hand</small>
-                </button>
-                <a href={`#projects/${project.id}/leads`}>
-                  <strong>Add one company</strong>
-                  <small>Open Lead research to enter one</small>
-                </a>
-                <button type="button" onClick={() => setDiscovering(true)}>
-                  <strong>Find online</strong>
-                  <small>Search by country and industry</small>
-                </button>
+                <MenuItem tip="today.add_upload">
+                  <button type="button" onClick={() => setImporting(true)}>
+                    <strong>Upload a database</strong>
+                    <small>A list with email and phone</small>
+                  </button>
+                </MenuItem>
+                <MenuItem tip="today.add_inquiry">
+                  <button type="button" onClick={() => setInquiring(true)}>
+                    <strong>Add an inquiry</strong>
+                    <small>Phone call, email or by hand</small>
+                  </button>
+                </MenuItem>
+                <MenuItem tip="today.add_one">
+                  <a href={`#projects/${project.id}/leads`}>
+                    <strong>Add one company</strong>
+                    <small>Open Lead research to enter one</small>
+                  </a>
+                </MenuItem>
+                <MenuItem tip="today.add_discover">
+                  <button type="button" onClick={() => setDiscovering(true)}>
+                    <strong>Find online</strong>
+                    <small>Search by country and industry</small>
+                  </button>
+                </MenuItem>
               </Menu>
             )}
             {data?.kind === 'sales' && (
-              <a className="button secondary" href={`#projects/${project.id}/sales`}>
-                All Sales leads
-              </a>
+              <ActionWithTip id="today.sales_all">
+                <a className="button secondary" href={`#projects/${project.id}/sales`}>
+                  All Sales leads
+                </a>
+              </ActionWithTip>
             )}
           </>
         }
@@ -561,14 +573,16 @@ function ManagerView({
           <div className="today-panel-head">
             <h2 id="today-no-person-heading">No person yet</h2>
             {data.no_person.rows.length > 0 && (
-              <button
-                type="button"
-                className="button primary small"
-                disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
-                onClick={() => onAssign(data.no_person.rows.map((r) => r.lead_id))}
-              >
-                {data.no_person.rows.length < data.no_person.total ? 'Assign first' : 'Assign all'} {data.no_person.rows.length}
-              </button>
+              <ActionWithTip id="today.assign_all">
+                <button
+                  type="button"
+                  className="button primary small"
+                  disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => onAssign(data.no_person.rows.map((r) => r.lead_id))}
+                >
+                  {data.no_person.rows.length < data.no_person.total ? 'Assign first' : 'Assign all'} {data.no_person.rows.length}
+                </button>
+              </ActionWithTip>
             )}
           </div>
           {data.no_person.rows.length === 0 ? (
@@ -586,14 +600,16 @@ function ManagerView({
                     </a>
                     <span className="no-person-source">{sourceLine(row)}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="button small secondary"
-                    disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => onAssign([row.lead_id], row.name)}
-                  >
-                    Assign
-                  </button>
+                  <ActionWithTip id="today.assign_one">
+                    <button
+                      type="button"
+                      className="button small secondary"
+                      disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => onAssign([row.lead_id], row.name)}
+                    >
+                      Assign
+                    </button>
+                  </ActionWithTip>
                 </li>
               ))}
             </ul>
@@ -852,19 +868,21 @@ function BdaView({
                       {row.industry ? ' · ' + row.industry : ''}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    disabled={readOnly || loadingHandoffId === row.lead_id}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => onGiveToSales(row)}
-                  >
-                    {loadingHandoffId === row.lead_id ? (
-                      <Spinner text="Opening…" />
-                    ) : (
-                      'Give to Sales'
-                    )}
-                  </button>
+                  <ActionWithTip id="company.give_to_sales">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={readOnly || loadingHandoffId === row.lead_id}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => onGiveToSales(row)}
+                    >
+                      {loadingHandoffId === row.lead_id ? (
+                        <Spinner text="Opening…" />
+                      ) : (
+                        'Give to Sales'
+                      )}
+                    </button>
+                  </ActionWithTip>
                 </div>
               ))}
             </div>
@@ -902,12 +920,14 @@ function BdaView({
                       </div>
                       <span className="today-task-sub">{sub}</span>
                     </div>
-                    <a
-                      className="button secondary small"
-                      href={leadLink(project.id, row.lead_id, 'profile')}
-                    >
-                      {row.next_action_label}
-                    </a>
+                    <ActionWithTip id="today.check_company">
+                      <a
+                        className="button secondary small"
+                        href={leadLink(project.id, row.lead_id, 'profile')}
+                      >
+                        {row.next_action_label}
+                      </a>
+                    </ActionWithTip>
                   </div>
                 );
               })}
@@ -954,12 +974,14 @@ function BdaView({
                         .join(' · ') || 'Qualified, not contacted'}
                     </span>
                   </div>
-                  <a
-                    className="button secondary small"
-                    href={leadLink(project.id, row.lead_id, 'outreach', false, 'email')}
-                  >
-                    {row.next_action_label}
-                  </a>
+                  <ActionWithTip id="company.email">
+                    <a
+                      className="button secondary small"
+                      href={leadLink(project.id, row.lead_id, 'outreach', false, 'email')}
+                    >
+                      {row.next_action_label}
+                    </a>
+                  </ActionWithTip>
                 </div>
               ))}
             </div>
@@ -1022,25 +1044,29 @@ function SalesView({
     if (mode === 'new') {
       return (
         <>
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={disabled}
-            title={disabledReason}
-            onClick={() => onDialog({ kind: 'schedule', row })}
-          >
-            Schedule call
-          </button>
-          {user.role === 'sales' && (
+          <ActionWithTip id="sales.schedule_call">
             <button
               type="button"
-              className="button primary small"
+              className="button secondary small"
               disabled={disabled}
               title={disabledReason}
-              onClick={() => onTake(row)}
+              onClick={() => onDialog({ kind: 'schedule', row })}
             >
-              {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
+              Schedule call
             </button>
+          </ActionWithTip>
+          {user.role === 'sales' && (
+            <ActionWithTip id="today.take_handoff">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => onTake(row)}
+              >
+                {busyKey === 'take-' + row.lead_id ? <Spinner text="Taking…" /> : 'Take'}
+              </button>
+            </ActionWithTip>
           )}
         </>
       );
@@ -1048,25 +1074,29 @@ function SalesView({
     if (mode === 'call') {
       return (
         <>
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={disabled}
-            title={disabledReason}
-            onClick={() => onDialog({ kind: 'schedule', row })}
-          >
-            Move call
-          </button>
-          {row.open_call && (
+          <ActionWithTip id="sales.move_call">
             <button
               type="button"
-              className="button primary small"
+              className="button secondary small"
               disabled={disabled}
               title={disabledReason}
-              onClick={() => onDialog({ kind: 'result', row, callId: row.open_call!.id })}
+              onClick={() => onDialog({ kind: 'schedule', row })}
             >
-              Call result
+              Move call
             </button>
+          </ActionWithTip>
+          {row.open_call && (
+            <ActionWithTip id="sales.call_result">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={disabled}
+                title={disabledReason}
+                onClick={() => onDialog({ kind: 'result', row, callId: row.open_call!.id })}
+              >
+                Call result
+              </button>
+            </ActionWithTip>
           )}
         </>
       );
@@ -1074,6 +1104,34 @@ function SalesView({
     if (mode === 'schedule') {
       return (
         <>
+          <ActionWithTip id="sales.set_later">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => onDialog({ kind: 'later', row })}
+            >
+              Later
+            </button>
+          </ActionWithTip>
+          <ActionWithTip id="sales.schedule_call">
+            <button
+              type="button"
+              className="button primary small"
+              disabled={disabled}
+              title={disabledReason}
+              onClick={() => onDialog({ kind: 'schedule', row })}
+            >
+              Schedule call
+            </button>
+          </ActionWithTip>
+        </>
+      );
+    }
+    return (
+      <>
+        <ActionWithTip id="sales.set_later">
           <button
             type="button"
             className="button secondary small"
@@ -1083,47 +1141,29 @@ function SalesView({
           >
             Later
           </button>
+        </ActionWithTip>
+        <ActionWithTip id="sales.record_deal">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={disabled}
+            title={disabledReason}
+            onClick={() => onDialog({ kind: 'deal', row, outcome: 'LOST' })}
+          >
+            Lost
+          </button>
+        </ActionWithTip>
+        <ActionWithTip id="sales.record_deal">
           <button
             type="button"
             className="button primary small"
             disabled={disabled}
             title={disabledReason}
-            onClick={() => onDialog({ kind: 'schedule', row })}
+            onClick={() => onDialog({ kind: 'deal', row, outcome: 'WON' })}
           >
-            Schedule call
+            Won
           </button>
-        </>
-      );
-    }
-    return (
-      <>
-        <button
-          type="button"
-          className="button secondary small"
-          disabled={disabled}
-          title={disabledReason}
-          onClick={() => onDialog({ kind: 'later', row })}
-        >
-          Later
-        </button>
-        <button
-          type="button"
-          className="button secondary small"
-          disabled={disabled}
-          title={disabledReason}
-          onClick={() => onDialog({ kind: 'deal', row, outcome: 'LOST' })}
-        >
-          Lost
-        </button>
-        <button
-          type="button"
-          className="button primary small"
-          disabled={disabled}
-          title={disabledReason}
-          onClick={() => onDialog({ kind: 'deal', row, outcome: 'WON' })}
-        >
-          Won
-        </button>
+        </ActionWithTip>
       </>
     );
   };

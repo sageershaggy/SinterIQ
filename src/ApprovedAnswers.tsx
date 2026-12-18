@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { LibraryAnswer } from '../server/assistant/answers';
 import { api, json } from './api';
-import { Alert, Badge, DataTable, Modal, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Modal, PageHeader, Spinner } from './ui';
 import './ApprovedAnswers.css';
 
 type Brand = { id: number; name: string };
@@ -93,16 +93,20 @@ export default function ApprovedAnswers({
         object="Project library"
         title="Approved answers"
         meta={shown.length + ' of ' + rows.length + ' · Newest first'}
+        helpId="answers"
+        helpRole={canEdit ? 'admin' : undefined}
         actions={
           canEdit && (
-            <button
-              type="button"
-              className="button primary"
-              disabled={busy}
-              onClick={() => setEdit('new')}
-            >
-              New answer
-            </button>
+            <ActionWithTip id="answers.new">
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy}
+                onClick={() => setEdit('new')}
+              >
+                New answer
+              </button>
+            </ActionWithTip>
           )
         }
       />
@@ -187,14 +191,16 @@ export default function ApprovedAnswers({
               </td>
               {canEdit && (
                 <td data-label="Actions">
-                  <button
-                    type="button"
-                    className="text-button"
-                    aria-label={'Edit answer ' + r.id}
-                    onClick={() => setEdit(r)}
-                  >
-                    Edit
-                  </button>
+                  <ActionWithTip id="answers.edit">
+                    <button
+                      type="button"
+                      className="text-button"
+                      aria-label={'Edit answer ' + r.id}
+                      onClick={() => setEdit(r)}
+                    >
+                      Edit
+                    </button>
+                  </ActionWithTip>
                 </td>
               )}
             </tr>
@@ -252,9 +258,11 @@ export default function ApprovedAnswers({
               {archivedBrand &&
                 ' This brand is archived: keep it only when retiring, or choose an active brand.'}
             </small>
-            <button className="button primary" type="submit" disabled={busy}>
-              Save answer
-            </button>
+            <ActionWithTip id="answers.save">
+              <button className="button primary" type="submit" disabled={busy}>
+                Save answer
+              </button>
+            </ActionWithTip>
           </form>
         </Modal>
       )}

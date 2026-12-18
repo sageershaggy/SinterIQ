@@ -1,0 +1,55 @@
+.ui-action-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+}
+.ui-info-tip-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background 120ms var(--ease-out),
+    color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out);
+}
+.ui-info-tip-btn:hover,
+.ui-info-tip-btn[aria-expanded='true'] {
+  background: var(--action-soft);
+  color: var(--action);
+  border-color: var(--line);
+}
+.ui-info-tip-btn:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+  color: var(--action);
+}
+.ui-floating-tip {
+  position: fixed;
+  z-index: 400;
+  max-width: min(290px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--deep);
+  color: var(--deep-ink);
+  border: 1px solid var(--deep-line);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

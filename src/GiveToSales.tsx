@@ -4,7 +4,7 @@ import type { SalesHandoff, SalesPerson } from '../shared/handoff';
 import type { Stage } from '../shared/stages';
 import type { Lead, User } from '../shared/types';
 import { api, date, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './GiveToSales.css';
 
 export type HandoffOrigin =
@@ -179,14 +179,16 @@ export function GiveToSalesDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Not now
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || !note.trim()}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Giving to Sales…" /> : 'Give to Sales'}
-          </button>
+          <ActionWithTip id="company.give_to_sales">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy || !note.trim()}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Giving to Sales…" /> : 'Give to Sales'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>

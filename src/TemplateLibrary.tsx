@@ -23,8 +23,19 @@ import {
   type TemplateRevision,
 } from '../shared/template-library';
 import type { Lead } from '../shared/types';
+import { pageHelp } from '../shared/page-help';
 import { api, date, json } from './api';
-import { Alert, Badge, DataTable, EmptyState, Modal, Spinner } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  DataTable,
+  EmptyState,
+  Modal,
+  PageHelp,
+  Spinner,
+  TipButton,
+} from './ui';
 import { RichEmailEditor } from './RichEmailEditor';
 import { useViewAs } from './ViewAs';
 import './C4EmailTools.css';
@@ -349,24 +360,31 @@ export function TemplateLibrary({
 
   return (
     <div className="c4-section">
+      <PageHelp
+        id={section === 'snippets' ? 'funnels:snippets' : 'funnels:templates'}
+        role={isAdmin ? 'admin' : 'researcher'}
+        compact
+      />
       {error && <Alert>{error}</Alert>}
 
       <div className="c4-toolbar">
         <div className="c4-subtabs" role="group" aria-label="Library view">
-          <button
+          <TipButton
             type="button"
+            tip={pageHelp['funnels:templates'].short}
             className={section === 'templates' ? 'is-active' : ''}
             onClick={() => setSection('templates')}
           >
             Templates ({templates.length})
-          </button>
-          <button
+          </TipButton>
+          <TipButton
             type="button"
+            tip={pageHelp['funnels:snippets'].short}
             className={section === 'snippets' ? 'is-active' : ''}
             onClick={() => setSection('snippets')}
           >
             Snippets ({snippets.length})
-          </button>
+          </TipButton>
         </div>
 
         {section === 'templates' ? (
@@ -393,26 +411,30 @@ export function TemplateLibrary({
                 </option>
               ))}
             </select>
+            <ActionWithTip id="sequences.template_new">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : 'Create a draft template'}
+                onClick={openNewTemplate}
+              >
+                <Plus size={14} /> New template
+              </button>
+            </ActionWithTip>
+          </div>
+        ) : (
+          <ActionWithTip id="sequences.snippet_new">
             <button
               type="button"
               className="button primary small"
               disabled={readOnly}
-              title={readOnly ? readOnlyTip : 'Create a draft template'}
-              onClick={openNewTemplate}
+              title={readOnly ? readOnlyTip : 'Create a reusable snippet'}
+              onClick={openNewSnippet}
             >
-              <Plus size={14} /> New template
+              <Plus size={14} /> New snippet
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="button primary small"
-            disabled={readOnly}
-            title={readOnly ? readOnlyTip : 'Create a reusable snippet'}
-            onClick={openNewSnippet}
-          >
-            <Plus size={14} /> New snippet
-          </button>
+          </ActionWithTip>
         )}
       </div>
 
@@ -477,52 +499,62 @@ export function TemplateLibrary({
                   <td data-label="Availability">{templateAvailabilityLabels[t.availability]}</td>
                   <td data-label="Actions">
                     <div className="c4-row-actions">
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() => openPreview(t)}
-                      >
-                        <Eye size={13} /> Preview
-                      </button>
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() => void openHistory(t)}
-                      >
-                        <History size={13} /> Revisions
-                      </button>
-                      {canEditTemplate(t, isAdmin, currentUserId) && (
+                      <ActionWithTip id="sequences.template_preview">
                         <button
                           type="button"
                           className="text-button"
-                          disabled={readOnly}
-                          title={readOnly ? readOnlyTip : undefined}
-                          onClick={() => openEditTemplate(t)}
+                          onClick={() => openPreview(t)}
                         >
-                          <Pencil size={13} /> Edit
+                          <Eye size={13} /> Preview
                         </button>
+                      </ActionWithTip>
+                      <ActionWithTip id="sequences.template_revisions">
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => void openHistory(t)}
+                        >
+                          <History size={13} /> Revisions
+                        </button>
+                      </ActionWithTip>
+                      {canEditTemplate(t, isAdmin, currentUserId) && (
+                        <ActionWithTip id="sequences.template_save">
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={readOnly}
+                            title={readOnly ? readOnlyTip : undefined}
+                            onClick={() => openEditTemplate(t)}
+                          >
+                            <Pencil size={13} /> Edit
+                          </button>
+                        </ActionWithTip>
                       )}
                       {isAdmin && t.status !== 'APPROVED' && (
-                        <button
-                          type="button"
-                          className="text-button"
-                          title={readOnly ? readOnlyTip : undefined}
-                          disabled={readOnly || Boolean(busy)}
-                          onClick={() => void transitionStatus(t, 'approve')}
-                        >
-                          <CheckCircle2 size={13} /> Approve
-                        </button>
+                        <ActionWithTip id="sequences.template_approve">
+                          <button
+                            type="button"
+                            className="text-button"
+                            title={readOnly ? readOnlyTip : undefined}
+                            disabled={readOnly || Boolean(busy)}
+                            onClick={() => void transitionStatus(t, 'approve')}
+                          >
+                            <CheckCircle2 size={13} /> Approve
+                          </button>
+                        </ActionWithTip>
                       )}
                       {isAdmin && t.status !== 'RETIRED' && (
-                        <button
-                          type="button"
-                          className="text-button danger"
-                          title={readOnly ? readOnlyTip : undefined}
-                          disabled={readOnly || Boolean(busy)}
-                          onClick={() => void transitionStatus(t, 'retire')}
-                        >
-                          <Archive size={13} /> Retire
-                        </button>
+                        <ActionWithTip id="sequences.template_retire">
+                          <button
+                            type="button"
+                            className="text-button danger"
+                            title={readOnly ? readOnlyTip : undefined}
+                            disabled={readOnly || Boolean(busy)}
+                            onClick={() => void transitionStatus(t, 'retire')}
+                          >
+                            <Archive size={13} /> Retire
+                          </button>
+                        </ActionWithTip>
                       )}
                     </div>
                   </td>
@@ -566,24 +598,28 @@ export function TemplateLibrary({
                 <div className="c4-row-actions">
                   {canManageSnippet(s, isAdmin, currentUserId) && (
                     <>
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={readOnly}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => openEditSnippet(s)}
-                      >
-                        <Pencil size={13} /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="text-button danger"
-                        disabled={readOnly || Boolean(busy)}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => void deleteSnippet(s)}
-                      >
-                        <Trash2 size={13} /> Delete
-                      </button>
+                      <ActionWithTip id="sequences.snippet_save">
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => openEditSnippet(s)}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                      </ActionWithTip>
+                      <ActionWithTip id="sequences.snippet_delete">
+                        <button
+                          type="button"
+                          className="text-button danger"
+                          disabled={readOnly || Boolean(busy)}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => void deleteSnippet(s)}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </ActionWithTip>
                     </>
                   )}
                 </div>
@@ -704,9 +740,11 @@ export function TemplateLibrary({
               >
                 Cancel
               </button>
-              <button type="submit" className="button primary" disabled={Boolean(busy)}>
-                {busy === 'save-tpl' ? 'Saving…' : 'Save template'}
-              </button>
+              <ActionWithTip id="sequences.template_save">
+                <button type="submit" className="button primary" disabled={Boolean(busy)}>
+                  {busy === 'save-tpl' ? 'Saving…' : 'Save template'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>
@@ -894,9 +932,11 @@ export function TemplateLibrary({
               >
                 Cancel
               </button>
-              <button type="submit" className="button primary" disabled={Boolean(busy)}>
-                {busy === 'save-snip' ? 'Saving…' : 'Save snippet'}
-              </button>
+              <ActionWithTip id="sequences.snippet_save">
+                <button type="submit" className="button primary" disabled={Boolean(busy)}>
+                  {busy === 'save-snip' ? 'Saving…' : 'Save snippet'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>

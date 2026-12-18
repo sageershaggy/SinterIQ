@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Mail, Send } from 'lucide-react';
 import type { SystemEmailSettings as Settings } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
 
 /** The sender for sign-up and password links. Lead outreach uses each project's own mailbox. */
 export function SystemEmailSettings({ notify }: { notify: (message: string) => void }) {
@@ -38,6 +38,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
         )}
       </div>
       <p className="muted">Sends sign-up and password links. Not used for lead outreach.</p>
+      <PageHelp id="settings:system-email" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {!form ? (
         !error && <Spinner text="Loading system email…" />
@@ -148,33 +149,37 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
               maxLength={200}
               placeholder="Send the test to"
             />
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!!busy || !form.configured || !to}
-              onClick={async () => {
-                setBusy('test');
-                setError('');
-                try {
-                  const result = await api<{ sent_to: string }>('/settings/system-email/test', {
-                    method: 'POST',
-                    body: json({ to }),
-                  });
-                  notify('Test email sent to ' + result.sent_to + '.');
-                } catch (err) {
-                  setError((err as Error).message);
-                } finally {
-                  setBusy('');
-                  api<Settings>('/settings/system-email').then(setForm, () => undefined);
-                }
-              }}
-            >
-              <Send size={16} />
-              Send test email
-            </button>
-            <button className="button" disabled={!!busy}>
-              Save
-            </button>
+            <ActionWithTip id="settings.system_email_test">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!!busy || !form.configured || !to}
+                onClick={async () => {
+                  setBusy('test');
+                  setError('');
+                  try {
+                    const result = await api<{ sent_to: string }>('/settings/system-email/test', {
+                      method: 'POST',
+                      body: json({ to }),
+                    });
+                    notify('Test email sent to ' + result.sent_to + '.');
+                  } catch (err) {
+                    setError((err as Error).message);
+                  } finally {
+                    setBusy('');
+                    api<Settings>('/settings/system-email').then(setForm, () => undefined);
+                  }
+                }}
+              >
+                <Send size={16} />
+                Send test email
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="settings.system_email_save">
+              <button className="button" disabled={!!busy}>
+                Save
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

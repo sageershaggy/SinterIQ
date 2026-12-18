@@ -6,7 +6,7 @@ import type { IncomingMessage } from '../shared/mailbox';
 import { stageActorLabel, stageLabel } from '../shared/stages';
 import { callOutcomeLabels } from '../shared/calls';
 import { api, json, label } from './api';
-import { ActivityTimeline, Tabs, Alert, RelatedList, Modal, DataTable } from './ui';
+import { ActionWithTip, ActivityTimeline, Tabs, Alert, RelatedList, Modal, DataTable } from './ui';
 import { completeTask, TaskForm, useTaskVersion } from './MyTasks';
 import { useViewAs } from './viewAsContext';
 
@@ -100,6 +100,7 @@ export function RecordTasks({
         title="Tasks"
         head={head}
         rows={rows}
+        newTip="tasks.add"
         onNew={locked ? undefined : () => setAdd(true)}
         onAll={() => setAll(true)}
       />
@@ -243,11 +244,13 @@ export function RecordActivity({
             {
               id: 'task',
               label: 'Task',
+              hint: 'Add a follow-up task linked to this company.',
               content: <TaskForm projectId={lead.project_id} leadId={lead.id} />,
             },
             {
               id: 'note',
               label: 'Note',
+              hint: 'Save an internal team note on this company timeline.',
               content: (
                 <form
                   className="crm-form"
@@ -277,14 +280,30 @@ export function RecordActivity({
                     />
                   </label>
                   {message && <Alert>{message}</Alert>}
-                  <button className="button primary" disabled={busy || !body.trim()}>
-                    Add note
-                  </button>
+                  <ActionWithTip id="company.comment_save">
+                    <button className="button primary" disabled={busy || !body.trim()}>
+                      Add note
+                    </button>
+                  </ActionWithTip>
                 </form>
               ),
             },
-            ...(showEmailTab ? [{ id: 'email', label: 'Email', content: null }] : []),
-            { id: 'call', label: 'Call', content: null },
+            ...(showEmailTab
+              ? [
+                  {
+                    id: 'email',
+                    label: 'Email',
+                    hint: 'Open the email composer for this company.',
+                    content: null,
+                  },
+                ]
+              : []),
+            {
+              id: 'call',
+              label: 'Call',
+              hint: 'Jump to the call log to record a call.',
+              content: null,
+            },
           ]}
         />
       )}

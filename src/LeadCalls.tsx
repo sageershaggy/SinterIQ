@@ -1,4 +1,4 @@
-import { Badge, EmptyState } from './ui';
+import { ActionWithTip, Badge, EmptyState } from './ui';
 import { useEffect } from 'react';
 import { ArrowRight, CalendarClock, Mail, Phone } from 'lucide-react';
 import type { CallLog, Lead } from '../shared/types';
@@ -125,16 +125,18 @@ export function LeadCalls({
                   {call.created_by} · {date(call.created_at)}
                 </small>
                 {call.outcome === 'INTERESTED' && onGiveToSales && (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    disabled={readOnly}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => onGiveToSales({ callId: call.id, notes: call.notes })}
-                  >
-                    <ArrowRight size={13} />
-                    Give to Sales
-                  </button>
+                  <ActionWithTip id="company.give_to_sales">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => onGiveToSales({ callId: call.id, notes: call.notes })}
+                    >
+                      <ArrowRight size={13} />
+                      Give to Sales
+                    </button>
+                  </ActionWithTip>
                 )}
               </div>
               {call.notes && <p>{call.notes}</p>}

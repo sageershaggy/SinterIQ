@@ -9,7 +9,7 @@ import type {
 } from '../shared/rule-suggestions';
 import type { User } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, DataTable, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './SuggestedRules.css';
 import './WorkspaceLists.css';
@@ -218,36 +218,40 @@ export function SuggestedRules({
         {isManager && (
           <div className="suggested-rules-head-actions">
             {items.length > 0 && (
+              <ActionWithTip id="training.suggestions_approve">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || !!busy || loading || selectedIds.length === 0}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void approveSelected()}
+                >
+                  {busy === 'approve' ? (
+                    <Spinner text="Approving…" />
+                  ) : (
+                    <>Approve selected ({selectedIds.length})</>
+                  )}
+                </button>
+              </ActionWithTip>
+            )}
+            <ActionWithTip id="training.suggestions_refresh">
               <button
                 type="button"
-                className="button primary"
-                disabled={readOnly || !!busy || loading || selectedIds.length === 0}
+                className="button secondary"
+                disabled={readOnly || !!busy || loading}
                 title={readOnly ? readOnlyTip : undefined}
-                onClick={() => void approveSelected()}
+                onClick={refresh}
               >
-                {busy === 'approve' ? (
-                  <Spinner text="Approving…" />
+                {busy === 'refresh' ? (
+                  <Spinner text="Refreshing…" />
                 ) : (
-                  <>Approve selected ({selectedIds.length})</>
+                  <>
+                    <RefreshCw size={15} />
+                    Refresh suggestions
+                  </>
                 )}
               </button>
-            )}
-            <button
-              type="button"
-              className="button secondary"
-              disabled={readOnly || !!busy || loading}
-              title={readOnly ? readOnlyTip : undefined}
-              onClick={refresh}
-            >
-              {busy === 'refresh' ? (
-                <Spinner text="Refreshing…" />
-              ) : (
-                <>
-                  <RefreshCw size={15} />
-                  Refresh suggestions
-                </>
-              )}
-            </button>
+            </ActionWithTip>
           </div>
         )}
       </div>
@@ -418,16 +422,18 @@ export function SuggestedRules({
                                     <Pencil size={13} aria-hidden="true" />
                                     Edit
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="button secondary"
-                                    disabled={readOnly || !!busy}
-                                    title={readOnly ? readOnlyTip : undefined}
-                                    onClick={() => void dismiss(item.id)}
-                                  >
-                                    <X size={14} aria-hidden="true" />
-                                    Dismiss
-                                  </button>
+                                  <ActionWithTip id="training.suggestions_dismiss">
+                                    <button
+                                      type="button"
+                                      className="button secondary"
+                                      disabled={readOnly || !!busy}
+                                      title={readOnly ? readOnlyTip : undefined}
+                                      onClick={() => void dismiss(item.id)}
+                                    >
+                                      <X size={14} aria-hidden="true" />
+                                      Dismiss
+                                    </button>
+                                  </ActionWithTip>
                                 </div>
                               )}
                             </div>

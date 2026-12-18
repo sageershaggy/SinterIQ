@@ -20,7 +20,7 @@ import type {
 } from '../shared/types';
 import type { LeadSection, LeadTab } from './navigation';
 import { api, date, json, label } from './api';
-import { Alert, Badge, Empty, ExternalLink, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Empty, ExternalLink, Spinner } from './ui';
 import { CheckCompany } from './CheckCompany';
 import { QuickDecisionCard } from './QuickDecision';
 import {
@@ -174,13 +174,15 @@ function FeedbackSection({
           <small>At least 15 characters. Describe the rule, not just this one company.</small>
         </label>
         <div className="form-actions">
-          <button
-            className="button primary"
-            disabled={readOnly || busy}
-            title={readOnly ? readOnlyTip : undefined}
-          >
-            {busy ? <Spinner text="Saving…" /> : 'Add to training library'}
-          </button>
+          <ActionWithTip id="company.feedback_save">
+            <button
+              className="button primary"
+              disabled={readOnly || busy}
+              title={readOnly ? readOnlyTip : undefined}
+            >
+              {busy ? <Spinner text="Saving…" /> : 'Add to training library'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
       <h3>Feedback on this lead</h3>

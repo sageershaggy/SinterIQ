@@ -5,7 +5,7 @@ import { stageActorLabel, stageLabel } from '../shared/stages';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import type { LeadSection, LeadTab } from './navigation';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import { StatusHistory } from './LeadStatus';
 import { useViewAs } from './ViewAs';
 import './LeadComments.css';
@@ -107,13 +107,15 @@ export function LeadComments({
           </label>
           {error && <Alert>{error}</Alert>}
           <div>
-            <button
-              className="button primary"
-              disabled={readOnly || busy || !body.trim()}
-              title={readOnly ? readOnlyTip : undefined}
-            >
-              {busy ? <Spinner text="Saving…" /> : 'Add comment'}
-            </button>
+            <ActionWithTip id="company.comment_save">
+              <button
+                className="button primary"
+                disabled={readOnly || busy || !body.trim()}
+                title={readOnly ? readOnlyTip : undefined}
+              >
+                {busy ? <Spinner text="Saving…" /> : 'Add comment'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
         {comments.length ? (

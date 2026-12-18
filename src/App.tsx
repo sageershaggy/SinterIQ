@@ -53,6 +53,7 @@ import {
   type NavChildItem,
   type NavGroupId,
 } from '../shared/project-nav';
+import { pageHelp } from '../shared/page-help';
 import { stageLabels } from '../shared/stages';
 import type { WorkspaceProfile } from '../shared/workspace-profile';
 import { api, ApiError, date, json, setApiViewAs, type Session } from './api';
@@ -63,7 +64,21 @@ import {
   type ViewAsTarget,
 } from '../shared/view-as';
 import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
-import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner, Toast, UtilityBar } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  Brand,
+  Empty,
+  ExternalLink,
+  Modal,
+  NewBadge,
+  PageHelp,
+  Spinner,
+  TipButton,
+  Toast,
+  UtilityBar,
+} from './ui';
 import { Notifications } from './Notifications';
 import { MyTasks, TaskDock } from './MyTasks';
 import { AccountMenu } from './AccountMenu';
@@ -696,10 +711,12 @@ export default function App({
               {workspaceGroup.items.map((item) => {
                 const Icon = navIcons[item.id];
                 const isActive = view === item.id;
+                const desc = pageHelp[item.id].short;
                 return (
-                  <button
+                  <TipButton
                     key={item.id}
-                    title={item.label}
+                    tip={navCollapsed ? `${item.label} — ${desc}` : desc}
+                    tipPlacement="right"
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -709,17 +726,25 @@ export default function App({
                     <Icon size={17} aria-hidden="true" />
                     <span>{item.label}</span>
                     {renderNavBadge(item)}
-                  </button>
+                  </TipButton>
                 );
               })}
               {setup.state && !setup.state.complete && (
-                <button type="button" className={'nav-item ' + (view === 'welcome' ? 'active' : '')}
-                  title="Finish setup"
+                <TipButton
+                  type="button"
+                  className={'nav-item ' + (view === 'welcome' ? 'active' : '')}
+                  tip={
+                    navCollapsed
+                      ? `Finish setup — ${pageHelp.welcome.short}`
+                      : pageHelp.welcome.short
+                  }
+                  tipPlacement="right"
                   aria-current={view === 'welcome' ? 'page' : undefined}
-                  onClick={() => navigate('welcome')}>
+                  onClick={() => navigate('welcome')}
+                >
                   <FolderOpen size={17} aria-hidden="true" />
                   <span>Finish setup ({setup.state.steps.filter(step => step.done).length} of 5)</span>
-                </button>
+                </TipButton>
               )}
             </nav>
           )}
@@ -744,10 +769,12 @@ export default function App({
               {projectGroup?.items.map((item) => {
                 const Icon = navIcons[item.id];
                 const isActive = onProjectView && view === item.id;
+                const desc = pageHelp[item.id].short;
                 return (
-                  <button
+                  <TipButton
                     key={item.id}
-                    title={item.label}
+                    tip={navCollapsed ? `${item.label} — ${desc}` : desc}
+                    tipPlacement="right"
                     type="button"
                     data-readonly-allow="1"
                     className={'nav-item ' + (isActive ? 'active' : '')}
@@ -757,7 +784,7 @@ export default function App({
                     <Icon size={17} aria-hidden="true" />
                     <span>{item.label}</span>
                     {renderNavBadge(item)}
-                  </button>
+                  </TipButton>
                 );
               })}
 
@@ -796,10 +823,12 @@ export default function App({
                       {moreGroup.items.map((item) => {
                         const Icon = navIcons[item.id];
                         const isActive = onProjectView && view === item.id;
+                        const desc = pageHelp[item.id].short;
                         return (
-                          <button
+                          <TipButton
                             key={item.id}
-                            title={item.label}
+                            tip={navCollapsed ? `${item.label} — ${desc}` : desc}
+                            tipPlacement="right"
                             type="button"
                             data-readonly-allow="1"
                             className={'nav-item ' + (isActive ? 'active' : '')}
@@ -809,7 +838,7 @@ export default function App({
                             <Icon size={17} aria-hidden="true" />
                             <span>{item.label}</span>
                             {renderNavBadge(item)}
-                          </button>
+                          </TipButton>
                         );
                       })}
                     </div>
@@ -956,12 +985,15 @@ export default function App({
                       <p>A dedicated space for every business. A clear reason behind every lead.</p>
                     </div>
                     {effectiveUser.role === 'admin' && (
-                      <button className="button primary" onClick={() => setNewProject(true)}>
-                        <Plus size={16} />
-                        New project
-                      </button>
+                      <ActionWithTip id="project.new">
+                        <button className="button primary" onClick={() => setNewProject(true)}>
+                          <Plus size={16} />
+                          New project
+                        </button>
+                      </ActionWithTip>
                     )}
                   </div>
+                  <PageHelp id="projects" role={effectiveUser.role} />
                   {/* No workspace totals here: each project card carries its own numbers. */}
                   <ProjectLibrary
                     projects={visibleProjects}
@@ -976,16 +1008,20 @@ export default function App({
                 </>
               )}
               {view === 'today' && !activeProject && !route.projectId && (
-                <section className="panel">
+                <>
+                  <PageHelp id="today" role={effectiveUser.role} />
+                  <section className="panel">
                   <Empty
                     icon={<FolderOpen />}
                     title={viewAs ? `${viewAs.name} has no assigned projects yet` : 'No projects yet'}
                     action={
                       effectiveUser.role === 'admin' && !readOnly ? (
-                        <button className="button primary" onClick={() => setNewProject(true)}>
-                          <Plus size={16} />
-                          Create your first project
-                        </button>
+                        <ActionWithTip id="project.new">
+                          <button className="button primary" onClick={() => setNewProject(true)}>
+                            <Plus size={16} />
+                            Create your first project
+                          </button>
+                        </ActionWithTip>
                       ) : undefined
                     }
                   >
@@ -994,6 +1030,7 @@ export default function App({
                       : 'Create your first project to start seeing Today.'}
                   </Empty>
                 </section>
+                </>
               )}
               {activeProject && view === 'today' && (
                 <Today
@@ -1023,26 +1060,31 @@ export default function App({
                     </div>
                     <div className="heading-actions">
                       {!readOnly && effectiveUser.role !== 'sales' && (
-                        <button className="button secondary" onClick={() => setEditProject(true)}>
-                          <SettingsIcon size={16} />
-                          Project settings
-                        </button>
+                        <ActionWithTip id="project.settings">
+                          <button className="button secondary" onClick={() => setEditProject(true)}>
+                            <SettingsIcon size={16} />
+                            Project settings
+                          </button>
+                        </ActionWithTip>
                       )}
-                      <button
-                        className="button primary"
-                        onClick={() =>
-                          navigate(effectiveUser.role === 'sales' || ready ? 'leads' : 'training')
-                        }
-                      >
-                        {effectiveUser.role === 'sales'
-                          ? 'Lead research'
-                          : ready
-                            ? 'Research leads'
-                            : 'Review training'}
-                        <ArrowRight size={16} />
-                      </button>
+                      <ActionWithTip id="project.open_companies">
+                        <button
+                          className="button primary"
+                          onClick={() =>
+                            navigate(effectiveUser.role === 'sales' || ready ? 'leads' : 'training')
+                          }
+                        >
+                          {effectiveUser.role === 'sales'
+                            ? 'Lead research'
+                            : ready
+                              ? 'Research leads'
+                              : 'Review training'}
+                          <ArrowRight size={16} />
+                        </button>
+                      </ActionWithTip>
                     </div>
                   </div>
+                  <PageHelp id="overview" role={effectiveUser.role} />
                   <div className="project-meta">
                     <ExternalLink url={activeProject.website} />
                     <span>Created {date(activeProject.created_at)}</span>
@@ -1066,10 +1108,12 @@ export default function App({
                           lead to see its previous details and reasoning.
                         </p>
                       </div>
-                      <button className="button secondary" onClick={() => navigate('leads')}>
-                        Explore existing research
-                        <ArrowRight size={16} />
-                      </button>
+                      <ActionWithTip id="project.explore_preserved">
+                        <button className="button secondary" onClick={() => navigate('leads')}>
+                          Explore existing research
+                          <ArrowRight size={16} />
+                        </button>
+                      </ActionWithTip>
                     </section>
                   )}
                   <div className="stat-grid">
@@ -1684,9 +1728,11 @@ function ProjectForm({
           <button type="button" className="button secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? <Spinner /> : project ? 'Save project' : 'Create project'}
-          </button>
+          <ActionWithTip id="project.save">
+            <button className="button primary" disabled={busy}>
+              {busy ? <Spinner /> : project ? 'Save project' : 'Create project'}
+            </button>
+          </ActionWithTip>
         </div>
         {onArchive && (
           <div className="project-archive-zone">
@@ -1694,21 +1740,23 @@ function ProjectForm({
               <strong>Archive project</strong>
               <p>It is hidden from lists and becomes read-only. You can restore it at any time.</p>
             </div>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={busy || archiving}
-              onClick={() => void archiveProject()}
-            >
-              {archiving ? (
-                <Spinner text="Archiving…" />
-              ) : (
-                <>
-                  <Archive size={15} aria-hidden="true" />
-                  Archive project
-                </>
-              )}
-            </button>
+            <ActionWithTip id="project.archive">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy || archiving}
+                onClick={() => void archiveProject()}
+              >
+                {archiving ? (
+                  <Spinner text="Archiving…" />
+                ) : (
+                  <>
+                    <Archive size={15} aria-hidden="true" />
+                    Archive project
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
           </div>
         )}
         {onDelete && (
@@ -1717,10 +1765,12 @@ function ProjectForm({
               <strong>Delete this project</strong>
               <p>Removes its companies, training, history, campaigns, sequences and mailbox settings.</p>
             </div>
-            <button type="button" className="button secondary" onClick={onDelete}>
-              <Trash2 size={15} aria-hidden="true" />
-              Delete project…
-            </button>
+            <ActionWithTip id="project.delete">
+              <button type="button" className="button secondary" onClick={onDelete}>
+                <Trash2 size={15} aria-hidden="true" />
+                Delete project…
+              </button>
+            </ActionWithTip>
           </div>
         )}
       </form>
@@ -1837,10 +1887,12 @@ function Activity({
         </div>
       )}
       {compact && onViewAll && items.length > 0 && (
-        <button type="button" className="text-button activity-all" onClick={onViewAll}>
-          View full history
-          <ArrowRight size={14} />
-        </button>
+        <ActionWithTip id="project.view_activity">
+          <button type="button" className="text-button activity-all" onClick={onViewAll}>
+            View full history
+            <ArrowRight size={14} />
+          </button>
+        </ActionWithTip>
       )}
     </section>
   );

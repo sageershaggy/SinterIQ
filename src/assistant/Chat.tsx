@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
 import { api, json } from '../api';
-import { Alert, Spinner } from '../ui';
+import { ActionWithTip, Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
@@ -131,13 +131,15 @@ export function Composer({
       />
       <div className="assistant-row">
         {waiting && <Spinner text="Looking…" />}
-        <button
-          className="button primary small"
-          type="submit"
-          disabled={loading || waiting || !draft.trim()}
-        >
-          Send
-        </button>
+        <ActionWithTip id="assistant.send">
+          <button
+            className="button primary small"
+            type="submit"
+            disabled={loading || waiting || !draft.trim()}
+          >
+            Send
+          </button>
+        </ActionWithTip>
       </div>
       <p id="assistant-privacy" className="assistant-note">
         AI can be wrong. Check before you act. What you type, and website quotes that may include
@@ -302,23 +304,27 @@ function Conversation({
       <section className="assistant-chat" aria-label="Ask IMT">
         <div className="assistant-row">
           <h2>Ask IMT</h2>
-          <button
-            type="button"
-            className="text-button"
-            disabled={!!busy}
-            aria-expanded={!!list}
-            onClick={() => (list ? setList(null) : listThreads())}
-          >
-            Conversations
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            disabled={!!busy}
-            onClick={() => show(null, { messages: [], next_before: null })}
-          >
-            New
-          </button>
+          <ActionWithTip id="assistant.threads">
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!busy}
+              aria-expanded={!!list}
+              onClick={() => (list ? setList(null) : listThreads())}
+            >
+              Conversations
+            </button>
+          </ActionWithTip>
+          <ActionWithTip id="assistant.new_chat">
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!busy}
+              onClick={() => show(null, { messages: [], next_before: null })}
+            >
+              New
+            </button>
+          </ActionWithTip>
         </div>
         {busy === 'loading' && <Spinner />}
         <button

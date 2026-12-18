@@ -3,7 +3,7 @@ import { Copy, FileCheck2, LoaderCircle } from 'lucide-react';
 import { refusedAsCopy } from '../shared/research';
 import type { SourceDuplicate, SourceUpload } from '../shared/research';
 import { date } from './api';
-import { Alert, DataTable, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, Modal, Spinner } from './ui';
 import './TrainingLibraryStatus.css';
 import './WorkspaceLists.css';
 
@@ -152,17 +152,19 @@ export function DuplicateSources({
           each.
         </small>
       </span>
-      <button
-        type="button"
-        className="button secondary"
-        disabled={busy}
-        onClick={() => {
-          setError('');
-          setConfirming(true);
-        }}
-      >
-        Remove duplicates
-      </button>
+      <ActionWithTip id="training.remove_duplicates">
+        <button
+          type="button"
+          className="button secondary"
+          disabled={busy}
+          onClick={() => {
+            setError('');
+            setConfirming(true);
+          }}
+        >
+          Remove duplicates
+        </button>
+      </ActionWithTip>
       {confirming && (
         <Modal title="Remove duplicate sources?" onClose={() => !working && setConfirming(false)}>
           <div className="form-stack">
@@ -195,29 +197,31 @@ export function DuplicateSources({
               >
                 Keep them
               </button>
-              <button
-                className="button danger"
-                type="button"
-                disabled={working}
-                onClick={async () => {
-                  setWorking(true);
-                  setError('');
-                  try {
-                    await onRemove(copies.map((item) => item.id));
-                    setConfirming(false);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setWorking(false);
-                  }
-                }}
-              >
-                {working ? (
-                  <Spinner text="Removing…" />
-                ) : (
-                  'Remove ' + copies.length + (copies.length === 1 ? ' copy' : ' copies')
-                )}
-              </button>
+              <ActionWithTip id="training.remove_duplicates">
+                <button
+                  className="button danger"
+                  type="button"
+                  disabled={working}
+                  onClick={async () => {
+                    setWorking(true);
+                    setError('');
+                    try {
+                      await onRemove(copies.map((item) => item.id));
+                      setConfirming(false);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setWorking(false);
+                    }
+                  }}
+                >
+                  {working ? (
+                    <Spinner text="Removing…" />
+                  ) : (
+                    'Remove ' + copies.length + (copies.length === 1 ? ' copy' : ' copies')
+                  )}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>

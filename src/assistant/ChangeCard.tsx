@@ -3,7 +3,7 @@ import type { Lead } from '../../shared/types';
 import type { VideoPrefill } from '../../shared/video';
 import { datedCallOutcomes } from '../../shared/calls';
 import { textToHtml } from '../../shared/email-html';
-import { Alert, Modal } from '../ui';
+import { ActionWithTip, Alert, Modal } from '../ui';
 import { api, json } from '../api';
 const EmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).EmailComposer,
@@ -131,20 +131,24 @@ export function ChangeCard({ action, base, onChanged }: Props) {
           )}
           {waiting && (
             <div className="assistant-row">
-              <button
-                type="submit"
-                className="button primary small"
-                disabled={rows.every((row) => row.skip)}
-              >
-                {r.kind === 'draft' ? 'Confirm and open composer' : 'Confirm'}
-              </button>
-              <button
-                type="button"
-                className="button secondary small"
-                onClick={() => void settle('cancel')}
-              >
-                Cancel
-              </button>
+              <ActionWithTip id="assistant.confirm">
+                <button
+                  type="submit"
+                  className="button primary small"
+                  disabled={rows.every((row) => row.skip)}
+                >
+                  {r.kind === 'draft' ? 'Confirm and open composer' : 'Confirm'}
+                </button>
+              </ActionWithTip>
+              <ActionWithTip id="assistant.cancel_card">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => void settle('cancel')}
+                >
+                  Cancel
+                </button>
+              </ActionWithTip>
             </div>
           )}
         </fieldset>

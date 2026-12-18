@@ -12,7 +12,7 @@ import {
   type ProviderPreset,
 } from '../shared/ai-providers';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
 import './AiProviderSettings.css';
 
 /** Attributes that keep password managers from treating the key as a site password. */
@@ -270,6 +270,7 @@ export function AiProviderSettings({
         provider and model are chosen for you; open-model providers such as OpenRouter, Groq,
         Together, Hugging Face and DeepSeek work too.
       </p>
+      <PageHelp id="settings:ai" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {!settings ? (
         <Spinner text="Loading configuration…" />
@@ -472,31 +473,35 @@ export function AiProviderSettings({
             )}
           </div>
           <div className="form-actions">
-            <button
-              className="button primary"
-              disabled={!!busy || connection.state === 'connecting' || !model.trim() || keyForOtherProvider}
-            >
-              {busy === 'save' ? (
-                <Spinner text="Saving…" />
-              ) : (
-                <>
-                  <Save size={16} />
-                  Save and connect
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!!busy || connection.state === 'connecting' || !settings.has_api_key}
-              onClick={() =>
-                void check('Connecting to ' + presetInfo(settings.preset).label + ' · ' + settings.model + '…')
-              }
-              title="Checks the saved provider, model and key"
-            >
-              <RefreshCw size={16} />
-              Check connection
-            </button>
+            <ActionWithTip id="settings.ai_save">
+              <button
+                className="button primary"
+                disabled={!!busy || connection.state === 'connecting' || !model.trim() || keyForOtherProvider}
+              >
+                {busy === 'save' ? (
+                  <Spinner text="Saving…" />
+                ) : (
+                  <>
+                    <Save size={16} />
+                    Save and connect
+                  </>
+                )}
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="settings.ai_test">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!!busy || connection.state === 'connecting' || !settings.has_api_key}
+                onClick={() =>
+                  void check('Connecting to ' + presetInfo(settings.preset).label + ' · ' + settings.model + '…')
+                }
+                title="Checks the saved provider, model and key"
+              >
+                <RefreshCw size={16} />
+                Check connection
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

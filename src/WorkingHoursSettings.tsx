@@ -6,7 +6,7 @@ import {
   type WorkingHours,
 } from '../shared/sales';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import './WorkingHoursSettings.css';
 
 const commonTimeZones = [
@@ -172,9 +172,11 @@ export function WorkingHoursSettings({ notify }: { notify: (message: string) => 
           </div>
 
           <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy}>
-              {busy ? <Spinner text="Saving…" /> : 'Save working hours'}
-            </button>
+            <ActionWithTip id="settings.working_hours_save">
+              <button type="submit" className="button primary" disabled={busy}>
+                {busy ? <Spinner text="Saving…" /> : 'Save working hours'}
+              </button>
+            </ActionWithTip>
           </div>
         </form>
       )}

@@ -33,7 +33,7 @@ import { stageLabel } from '../shared/stages';
 import type { Assignee, Lead, Project, User } from '../shared/types';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, DataTable, Empty, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Empty, Modal, PageHelp, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 import './Campaigns.css';
@@ -160,18 +160,25 @@ export default function Campaigns({
           <span className="campaigns-count">{campaigns.length}</span>
         </div>
         {isAdmin && !selectedCampaign && (
-          <button
-            type="button"
-            className="button primary"
-            disabled={loading || readOnly || brands.length === 0 || !lists}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={() => setDialogMode('new')}
-          >
-            <Plus size={16} />
-            New campaign
-          </button>
+          <ActionWithTip id="campaigns.new">
+            <button
+              type="button"
+              className="button primary"
+              disabled={loading || readOnly || brands.length === 0 || !lists}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => setDialogMode('new')}
+            >
+              <Plus size={16} />
+              New campaign
+            </button>
+          </ActionWithTip>
         )}
       </div>
+
+      <PageHelp
+        id={selectedCampaign ? 'campaigns:detail' : 'campaigns'}
+        role={user.role}
+      />
 
       {error && <Alert>{error}</Alert>}
 
@@ -200,16 +207,18 @@ export default function Campaigns({
                 title="No campaigns yet"
                 action={
                   isAdmin ? (
-                    <button
-                      type="button"
-                      className="button primary"
-                      disabled={readOnly || brands.length === 0 || !lists}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => setDialogMode('new')}
-                    >
-                      <Plus size={16} />
-                      New campaign
-                    </button>
+                    <ActionWithTip id="campaigns.new">
+                      <button
+                        type="button"
+                        className="button primary"
+                        disabled={readOnly || brands.length === 0 || !lists}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => setDialogMode('new')}
+                      >
+                        <Plus size={16} />
+                        New campaign
+                      </button>
+                    </ActionWithTip>
                   ) : undefined
                 }
               >
@@ -298,54 +307,64 @@ export default function Campaigns({
                             </td>
                             <td className="campaigns-actions-cell">
                               <div className="campaigns-actions">
-                                <button
-                                  type="button"
-                                  className="button secondary small"
-                                  onClick={() => setSelectedId(campaign.id)}
-                                >
-                                  <BarChart3 size={13} />
-                                  Payback &amp; members
-                                </button>
+                                <ActionWithTip id="campaigns.payback">
+                                  <button
+                                    type="button"
+                                    className="button secondary small"
+                                    onClick={() => setSelectedId(campaign.id)}
+                                  >
+                                    <BarChart3 size={13} />
+                                    Payback &amp; members
+                                  </button>
+                                </ActionWithTip>
                                 {isAdmin && (
                                   <>
-                                    <button
-                                      type="button"
-                                      className="button secondary small"
-                                      disabled={busyId === campaign.id}
-                                      onClick={() => void openForm(campaign)}
-                                    >
-                                      <ExternalLink size={14} />
-                                      Form
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="button ghost small"
-                                      disabled={busyId === campaign.id}
-                                      onClick={() => setSubmissionsCampaign(campaign)}
-                                    >
-                                      Submissions
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="button ghost small"
-                                      title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
-                                      onClick={() =>
-                                        campaign.status === 'LIVE'
-                                          ? void setStatus(campaign, 'PAUSED')
-                                          : setConfirmStart(campaign)
-                                      }
-                                    >
-                                      {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="icon-button"
-                                      aria-label={'Edit ' + campaign.name}
-                                      title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
-                                      onClick={() => setDialogMode(campaign)}
-                                    >
-                                      <Pencil size={15} />
-                                    </button>
+                                    <ActionWithTip id="campaigns.open_form">
+                                      <button
+                                        type="button"
+                                        className="button secondary small"
+                                        disabled={busyId === campaign.id}
+                                        onClick={() => void openForm(campaign)}
+                                      >
+                                        <ExternalLink size={14} />
+                                        Form
+                                      </button>
+                                    </ActionWithTip>
+                                    <ActionWithTip id="campaigns.submissions">
+                                      <button
+                                        type="button"
+                                        className="button ghost small"
+                                        disabled={busyId === campaign.id}
+                                        onClick={() => setSubmissionsCampaign(campaign)}
+                                      >
+                                        Submissions
+                                      </button>
+                                    </ActionWithTip>
+                                    <ActionWithTip id="campaigns.toggle_status">
+                                      <button
+                                        type="button"
+                                        className="button ghost small"
+                                        title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
+                                        onClick={() =>
+                                          campaign.status === 'LIVE'
+                                            ? void setStatus(campaign, 'PAUSED')
+                                            : setConfirmStart(campaign)
+                                        }
+                                      >
+                                        {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
+                                      </button>
+                                    </ActionWithTip>
+                                    <ActionWithTip id="campaigns.edit">
+                                      <button
+                                        type="button"
+                                        className="icon-button"
+                                        aria-label={'Edit ' + campaign.name}
+                                        title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
+                                        onClick={() => setDialogMode(campaign)}
+                                      >
+                                        <Pencil size={15} />
+                                      </button>
+                                    </ActionWithTip>
                                   </>
                                 )}
                               </div>
@@ -449,14 +468,16 @@ export default function Campaigns({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={busyId === confirmStart.id}
-                onClick={() => void setStatus(confirmStart, 'LIVE')}
-              >
-                {busyId === confirmStart.id ? 'Starting…' : 'Start'}
-              </button>
+              <ActionWithTip id="campaigns.toggle_status">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busyId === confirmStart.id}
+                  onClick={() => void setStatus(confirmStart, 'LIVE')}
+                >
+                  {busyId === confirmStart.id ? 'Starting…' : 'Start'}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -573,15 +594,17 @@ function CampaignSubmissionsModal({
                   {sub.erased_at ? (
                     <span className="campaign-status-chip">Personal details erased</span>
                   ) : (
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      disabled={readOnly || erasingId === sub.id}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => void erasePersonalData(sub)}
-                    >
-                      {erasingId === sub.id ? 'Erasing…' : "Erase this person's details"}
-                    </button>
+                    <ActionWithTip id="campaigns.erase_submission">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={readOnly || erasingId === sub.id}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => void erasePersonalData(sub)}
+                      >
+                        {erasingId === sub.id ? 'Erasing…' : "Erase this person's details"}
+                      </button>
+                    </ActionWithTip>
                   )}
                 </div>
                 {!sub.erased_at && sub.ask && (
@@ -749,15 +772,17 @@ function CampaignDetail({
           <ArrowLeft size={15} /> All campaigns
         </button>
         {isAdmin && (
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={readOnly}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={onEdit}
-          >
-            <Pencil size={14} /> Edit campaign
-          </button>
+          <ActionWithTip id="campaigns.edit">
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={onEdit}
+            >
+              <Pencil size={14} /> Edit campaign
+            </button>
+          </ActionWithTip>
         )}
       </div>
 
@@ -861,17 +886,19 @@ function CampaignDetail({
             <span className="campaigns-count">{members.length}</span>
           </div>
           {canEditMembers && (
-            <button
-              type="button"
-              className="button primary small"
-              onClick={() => {
-                setPicked([]);
-                setSearch('');
-                setAddingOpen(true);
-              }}
-            >
-              <Plus size={14} /> Add companies
-            </button>
+            <ActionWithTip id="campaigns.add_member">
+              <button
+                type="button"
+                className="button primary small"
+                onClick={() => {
+                  setPicked([]);
+                  setSearch('');
+                  setAddingOpen(true);
+                }}
+              >
+                <Plus size={14} /> Add companies
+              </button>
+            </ActionWithTip>
           )}
         </div>
 
@@ -929,15 +956,17 @@ function CampaignDetail({
                 <td data-label="Added">{date(m.added_at)}</td>
                 {canEditMembers && (
                   <td data-label="Actions">
-                    <button
-                      type="button"
-                      className="icon-button danger"
-                      aria-label={`Remove ${m.lead_name}`}
-                      disabled={Boolean(busy)}
-                      onClick={() => void removeMember(m)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <ActionWithTip id="campaigns.remove_member">
+                      <button
+                        type="button"
+                        className="icon-button danger"
+                        aria-label={`Remove ${m.lead_name}`}
+                        disabled={Boolean(busy)}
+                        onClick={() => void removeMember(m)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </ActionWithTip>
                   </td>
                 )}
               </tr>
@@ -997,16 +1026,18 @@ function CampaignDetail({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="button primary"
-                disabled={busy === 'add' || picked.length === 0}
-                onClick={() => void addSelectedMembers()}
-              >
-                {busy === 'add'
-                  ? 'Adding…'
-                  : `Add ${picked.length} ${picked.length === 1 ? 'company' : 'companies'}`}
-              </button>
+              <ActionWithTip id="campaigns.add_member">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy === 'add' || picked.length === 0}
+                  onClick={() => void addSelectedMembers()}
+                >
+                  {busy === 'add'
+                    ? 'Adding…'
+                    : `Add ${picked.length} ${picked.length === 1 ? 'company' : 'companies'}`}
+                </button>
+              </ActionWithTip>
             </div>
           </div>
         </Modal>
@@ -1388,15 +1419,17 @@ function CampaignDialog({
                   Rotating makes a new link and stops the old one at once.
                 </span>
               </div>
-              <button
-                type="button"
-                className="button secondary small"
-                disabled={rotating}
-                onClick={() => void rotateLink()}
-              >
-                <RefreshCw size={14} />
-                {rotating ? 'Rotating…' : 'New link'}
-              </button>
+              <ActionWithTip id="campaigns.rotate_link">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={rotating}
+                  onClick={() => void rotateLink()}
+                >
+                  <RefreshCw size={14} />
+                  {rotating ? 'Rotating…' : 'New link'}
+                </button>
+              </ActionWithTip>
             </div>
             {rotatedUrl && <code className="campaign-link-preview">{rotatedUrl}</code>}
           </div>
@@ -1406,13 +1439,15 @@ function CampaignDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="button primary"
-            disabled={busy || !name.trim() || !service || !channel || !lane}
-          >
-            {busy ? 'Saving…' : editing ? 'Save changes' : 'Save campaign'}
-          </button>
+          <ActionWithTip id="campaigns.save">
+            <button
+              type="submit"
+              className="button primary"
+              disabled={busy || !name.trim() || !service || !channel || !lane}
+            >
+              {busy ? 'Saving…' : editing ? 'Save changes' : 'Save campaign'}
+            </button>
+          </ActionWithTip>
         </div>
       </form>
     </Modal>

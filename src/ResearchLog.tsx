@@ -10,9 +10,10 @@ import {
   type ResearchPassEntry,
   type ReviewEntry,
 } from '../shared/research-log';
+import { pageHelp } from '../shared/page-help';
 import { api, safeHref } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, Empty, PageHeader, Spinner, Tabs } from './ui';
+import { Alert, Badge, Empty, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { ResearchTrail } from './ResearchTrail';
 import './ResearchLog.css';
 import './WorkspaceLists.css';
@@ -248,6 +249,7 @@ export default function ResearchLog({
         object={project.name}
         title="Research log"
         meta={tab === 'log' ? `${entries.length} entries shown` : undefined}
+        helpId="activity"
       />
       <Tabs
         label="Research history"
@@ -257,8 +259,11 @@ export default function ResearchLog({
           {
             id: 'log',
             label: 'Research log',
+            hint: pageHelp['activity:log'].short,
             content: (
-              <section className="panel research-log-panel" aria-label="Research log">
+              <>
+                <PageHelp id="activity:log" compact />
+                <section className="panel research-log-panel" aria-label="Research log">
                 <div className="log-toolbar">
                   <div className="log-kinds" role="group" aria-label="Show">
                     {kinds.map((item) => (
@@ -366,9 +371,20 @@ export default function ResearchLog({
                   </div>
                 )}
               </section>
+              </>
             ),
           },
-          { id: 'activity', label: 'All project activity', content: activity },
+          {
+            id: 'activity',
+            label: 'All project activity',
+            hint: pageHelp['activity:project'].short,
+            content: (
+              <>
+                <PageHelp id="activity:project" compact />
+                {activity}
+              </>
+            ),
+          },
         ]}
       />
     </div>

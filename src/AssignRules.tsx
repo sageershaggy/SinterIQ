@@ -13,7 +13,7 @@ import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
 import { api, json } from './api';
 import { useViewAs } from './ViewAs';
-import { Alert, DataTable, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
 import './AssignRules.css';
 import './WorkspaceLists.css';
 
@@ -356,28 +356,34 @@ export function AssignRules({
         icon={<Route size={20} />}
         object="Project settings"
         title="Assignment rules"
+        helpId="assign-rules"
+        helpRole="admin"
         meta="Rules run from top to bottom when a company is added. The first match wins."
         actions={
           <>
-            <button
-              type="button"
-              className="c3-btn"
-              onClick={() => void loadPreview()}
-              disabled={readOnly || previewLoading || loading}
-              title={readOnly ? lockTip : undefined}
-            >
-              <Play size={15} />
-              {previewLoading ? 'Checking…' : 'Apply rules to unassigned'}
-            </button>
-            {!readOnly && (
+            <ActionWithTip id="assign_rules.apply">
               <button
                 type="button"
-                className="c3-btn c3-btn-primary"
-                onClick={() => setEditing({ ...emptyDraft })}
+                className="c3-btn"
+                onClick={() => void loadPreview()}
+                disabled={readOnly || previewLoading || loading}
+                title={readOnly ? lockTip : undefined}
               >
-                <Plus size={15} />
-                New rule
+                <Play size={15} />
+                {previewLoading ? 'Checking…' : 'Apply rules to unassigned'}
               </button>
+            </ActionWithTip>
+            {!readOnly && (
+              <ActionWithTip id="assign_rules.new">
+                <button
+                  type="button"
+                  className="c3-btn c3-btn-primary"
+                  onClick={() => setEditing({ ...emptyDraft })}
+                >
+                  <Plus size={15} />
+                  New rule
+                </button>
+              </ActionWithTip>
             )}
           </>
         }
@@ -424,7 +430,7 @@ export function AssignRules({
                       <div className="c3-order-controls">
                         <span className="c3-order-num">{idx + 1}</span>
                         {!readOnly && (
-                          <>
+                          <ActionWithTip id="assign_rules.move">
                             <button
                               type="button"
                               className="c3-icon-btn"
@@ -443,7 +449,7 @@ export function AssignRules({
                             >
                               <ArrowDown size={14} />
                             </button>
-                          </>
+                          </ActionWithTip>
                         )}
                       </div>
                     </td>
@@ -468,22 +474,26 @@ export function AssignRules({
                     <td data-label="Actions">
                       {!readOnly && (
                         <div className="c3-row-actions">
-                          <button
-                            type="button"
-                            className="c3-icon-btn"
-                            aria-label={`Edit ${rule.name}`}
-                            onClick={() => setEditing(draftFromRule(rule))}
-                          >
-                            <Edit3 size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="c3-icon-btn c3-icon-danger"
-                            aria-label={`Delete ${rule.name}`}
-                            onClick={() => void removeRule(rule)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          <ActionWithTip id="assign_rules.save">
+                            <button
+                              type="button"
+                              className="c3-icon-btn"
+                              aria-label={`Edit ${rule.name}`}
+                              onClick={() => setEditing(draftFromRule(rule))}
+                            >
+                              <Edit3 size={14} />
+                            </button>
+                          </ActionWithTip>
+                          <ActionWithTip id="assign_rules.delete">
+                            <button
+                              type="button"
+                              className="c3-icon-btn c3-icon-danger"
+                              aria-label={`Delete ${rule.name}`}
+                              onClick={() => void removeRule(rule)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </ActionWithTip>
                         </div>
                       )}
                     </td>
@@ -675,9 +685,11 @@ export function AssignRules({
               </div>
 
               <div className="c3-form-actions">
-                <button type="submit" className="c3-btn c3-btn-primary" disabled={saving}>
-                  {saving ? 'Saving…' : 'Save rule'}
-                </button>
+                <ActionWithTip id="assign_rules.save">
+                  <button type="submit" className="c3-btn c3-btn-primary" disabled={saving}>
+                    {saving ? 'Saving…' : 'Save rule'}
+                  </button>
+                </ActionWithTip>
                 <button type="button" className="c3-btn" onClick={() => setEditing(null)}>
                   Cancel
                 </button>
@@ -698,15 +710,17 @@ export function AssignRules({
                 </div>
                 <div className="c3-header-actions">
                   {!readOnly && preview.to_assign_count > 0 && (
-                    <button
-                      type="button"
-                      className="c3-btn c3-btn-primary"
-                      disabled={applying}
-                      onClick={() => void confirmApply()}
-                    >
-                      <Check size={15} />
-                      {applying ? 'Applying…' : `Confirm (${preview.to_assign_count})`}
-                    </button>
+                    <ActionWithTip id="assign_rules.confirm_apply">
+                      <button
+                        type="button"
+                        className="c3-btn c3-btn-primary"
+                        disabled={applying}
+                        onClick={() => void confirmApply()}
+                      >
+                        <Check size={15} />
+                        {applying ? 'Applying…' : `Confirm (${preview.to_assign_count})`}
+                      </button>
+                    </ActionWithTip>
                   )}
                   <button type="button" className="c3-btn" onClick={() => setPreview(null)}>
                     Close
@@ -762,15 +776,17 @@ export function AssignRules({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="c3-btn"
-                disabled={!testLeadId || testing}
-                onClick={() => void runTest()}
-              >
-                <Search size={14} />
-                {testing ? 'Testing…' : 'Test rules'}
-              </button>
+              <ActionWithTip id="assign_rules.test">
+                <button
+                  type="button"
+                  className="c3-btn"
+                  disabled={!testLeadId || testing}
+                  onClick={() => void runTest()}
+                >
+                  <Search size={14} />
+                  {testing ? 'Testing…' : 'Test rules'}
+                </button>
+              </ActionWithTip>
             </div>
             {testResult && (
               <div className="c3-test-result">

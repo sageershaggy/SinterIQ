@@ -20,7 +20,7 @@ import {
 } from '../shared/sales';
 import type { User } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './SalesDialogs.css';
 
 function ReasonFields({
@@ -352,14 +352,16 @@ export function ScheduleCallDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || (user.role === 'admin' && salesPeople.length === 0)}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Booking…" /> : 'Book the call'}
-          </button>
+          <ActionWithTip id="sales.save_call">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy || (user.role === 'admin' && salesPeople.length === 0)}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Booking…" /> : 'Book the call'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>
@@ -762,14 +764,16 @@ export function CallResultDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Saving…" /> : 'Save result'}
-          </button>
+          <ActionWithTip id="sales.save_result">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Saving…" /> : 'Save result'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>
@@ -1023,14 +1027,16 @@ export function DealDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Saving…" /> : 'Save deal'}
-          </button>
+          <ActionWithTip id="sales.save_deal">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Saving…" /> : 'Save deal'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>
@@ -1116,14 +1122,16 @@ export function LaterDialog({
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || !laterOn}
-            onClick={() => void submit()}
-          >
-            {busy ? <Spinner text="Saving…" /> : 'Save'}
-          </button>
+          <ActionWithTip id="sales.save_later">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy || !laterOn}
+              onClick={() => void submit()}
+            >
+              {busy ? <Spinner text="Saving…" /> : 'Save'}
+            </button>
+          </ActionWithTip>
         </div>
       </div>
     </Modal>

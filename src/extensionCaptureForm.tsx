@@ -2,9 +2,10 @@ import type { FormEvent } from 'react';
 import type { CrossProjectMatch } from '../shared/duplicates';
 import type { CapturedPost } from '../shared/extension-capture';
 import { isPersonProfileUrl } from '../shared/dna';
+import { pageHelp } from '../shared/page-help';
 import { label } from './api';
 import { leadLink } from './navigation';
-import { Alert } from './ui';
+import { ActionWithTip, Alert, PageHelp, TipButton } from './ui';
 
 export type CaptureMode = 'signal' | 'dna' | 'lead' | 'contact';
 
@@ -208,43 +209,48 @@ export function Capture({
   return (
     <div className="extension-capture-form">
       {!sales && <div className="form-actions" role="tablist" aria-label="Capture mode">
-        <button
+        <TipButton
           type="button"
           role="tab"
+          tip={pageHelp['extension-capture:signal'].short}
           aria-selected={mode === 'signal'}
           className={'button' + (mode === 'signal' ? ' primary' : ' secondary')}
           onClick={() => onModeChange('signal')}
         >
           Save as Signal
-        </button>
-        <button
+        </TipButton>
+        <TipButton
           type="button"
           role="tab"
+          tip={pageHelp['extension-capture:dna'].short}
           aria-selected={mode === 'dna'}
           className={'button' + (mode === 'dna' ? ' primary' : ' secondary')}
           onClick={() => onModeChange('dna')}
         >
           Save to company DNA
-        </button>
-        <button
+        </TipButton>
+        <TipButton
           type="button"
           role="tab"
+          tip={pageHelp['extension-capture:lead'].short}
           aria-selected={mode === 'lead'}
           className={'button' + (mode === 'lead' ? ' primary' : ' secondary')}
           onClick={() => onModeChange('lead')}
         >
           Save as Lead
-        </button>
-        <button
+        </TipButton>
+        <TipButton
           type="button"
           role="tab"
+          tip={pageHelp['extension-capture:contact'].short}
           aria-selected={mode === 'contact'}
           className={'button' + (mode === 'contact' ? ' primary' : ' secondary')}
           onClick={() => onModeChange('contact')}
         >
           Save as Contact
-        </button>
+        </TipButton>
       </div>}
+      <PageHelp id={`extension-capture:${mode}`} compact />
 
       <label>
         Project
@@ -284,9 +290,11 @@ export function Capture({
             <textarea name="text" rows={10} required maxLength={20000} defaultValue={post.text} />
           </label>
           <div className="form-actions">
-            <button className="button primary" disabled={busy || !projectId}>
-              {busy ? 'Saving…' : 'Save post'}
-            </button>
+            <ActionWithTip id="extension.save_signal">
+              <button className="button primary" disabled={busy || !projectId}>
+                {busy ? 'Saving…' : 'Save post'}
+              </button>
+            </ActionWithTip>
             <a href="#projects" className="button">
               Cancel
             </a>
@@ -364,12 +372,14 @@ export function Capture({
             <textarea name="text" rows={10} required maxLength={20000} defaultValue={post.text} />
           </label>
           <div className="form-actions">
-            <button
-              className="button primary"
-              disabled={busy || !projectId || !dnaSelectedLead}
-            >
-              {busy ? 'Saving…' : 'Save to company DNA'}
-            </button>
+            <ActionWithTip id="extension.save_dna">
+              <button
+                className="button primary"
+                disabled={busy || !projectId || !dnaSelectedLead}
+              >
+                {busy ? 'Saving…' : 'Save to company DNA'}
+              </button>
+            </ActionWithTip>
             <a href="#projects" className="button">
               Cancel
             </a>
@@ -475,17 +485,19 @@ export function Capture({
             />
           </label>
           <div className="form-actions">
-            <button
-              type="submit"
-              className="button primary"
-              disabled={busy || !projectId || !contact.companyName.trim() || !contact.name.trim()}
-            >
-              {busy
-                ? 'Saving…'
-                : duplicateLead
-                  ? 'Attach contact to lead'
-                  : 'Create lead & save contact'}
-            </button>
+            <ActionWithTip id="extension.save_contact">
+              <button
+                type="submit"
+                className="button primary"
+                disabled={busy || !projectId || !contact.companyName.trim() || !contact.name.trim()}
+              >
+                {busy
+                  ? 'Saving…'
+                  : duplicateLead
+                    ? 'Attach contact to lead'
+                    : 'Create lead & save contact'}
+              </button>
+            </ActionWithTip>
             <a href="#projects" className="button">
               Cancel
             </a>
@@ -530,21 +542,27 @@ export function Capture({
             <Alert>Also in {otherProjects.map((p) => p.name).join(', ')}.</Alert>
           )}
           <div className="form-actions">
-            <button
-              type="submit"
-              className="button secondary"
-              disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
-            >
-              {busy ? 'Saving…' : sales ? 'Save as company' : 'Save lead'}
-            </button>
-            {!sales && <button
-              type="button"
-              className="button primary"
-              disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
-              onClick={() => onSaveLead(true)}
-            >
-              Save &amp; qualify
-            </button>}
+            <ActionWithTip id="extension.save_company">
+              <button
+                type="submit"
+                className="button secondary"
+                disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
+              >
+                {busy ? 'Saving…' : sales ? 'Save as company' : 'Save lead'}
+              </button>
+            </ActionWithTip>
+            {!sales && (
+              <ActionWithTip id="extension.save_company">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
+                  onClick={() => onSaveLead(true)}
+                >
+                  Save &amp; qualify
+                </button>
+              </ActionWithTip>
+            )}
             <a href="#projects" className="button">
               Cancel
             </a>

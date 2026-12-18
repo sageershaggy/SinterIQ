@@ -3,7 +3,7 @@ import type { DealList, Opportunity } from '../server/opportunities';
 import { dealConfidences, dealConfidenceLabels } from '../shared/deal-fields';
 import { LOST_REASON_OPTIONS, WON_REASON_OPTIONS } from '../shared/sales';
 import type { User } from '../shared/types';
-import { Alert, Badge, DataTable, FormField, Modal, RelatedList } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, FormField, Modal, RelatedList } from './ui';
 
 type Props = {
   data: DealList;
@@ -95,9 +95,11 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
   );
   const token = row ? { deal_id: row.id, updated_at: row.updated_at } : {};
   const newButton = canCreate && (
-    <button type="button" className="button secondary small" onClick={() => open('new')}>
-      New deal
-    </button>
+    <ActionWithTip id="company.deal_new">
+      <button type="button" className="button secondary small" onClick={() => open('new')}>
+        New deal
+      </button>
+    </ActionWithTip>
   );
   return (
     <>
@@ -317,31 +319,45 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
             )}
             <div className="crm-line">
               {editable && (
-                <button disabled={busy} className="button primary small">
-                  {closing ? 'Confirm ' + stageLabels[closing].toLowerCase() : 'Save deal'}
-                </button>
+                <ActionWithTip
+                  id={
+                    closing === 'WON'
+                      ? 'company.deal_won'
+                      : closing === 'LOST'
+                        ? 'company.deal_lost'
+                        : 'company.deal_save'
+                  }
+                >
+                  <button disabled={busy} className="button primary small">
+                    {closing ? 'Confirm ' + stageLabels[closing].toLowerCase() : 'Save deal'}
+                  </button>
+                </ActionWithTip>
               )}
               {editable && row && dirty && (
                 <small>Save your changes before closing the deal.</small>
               )}
               {editable && row && !dirty && !closing && (
                 <>
-                  <button
-                    className="button secondary small"
-                    type="button"
-                    onClick={() => close('WON')}
-                    disabled={busy}
-                  >
-                    Mark won
-                  </button>
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    onClick={() => close('LOST')}
-                    disabled={busy}
-                  >
-                    Mark lost
-                  </button>
+                  <ActionWithTip id="company.deal_won">
+                    <button
+                      className="button secondary small"
+                      type="button"
+                      onClick={() => close('WON')}
+                      disabled={busy}
+                    >
+                      Mark won
+                    </button>
+                  </ActionWithTip>
+                  <ActionWithTip id="company.deal_lost">
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={() => close('LOST')}
+                      disabled={busy}
+                    >
+                      Mark lost
+                    </button>
+                  </ActionWithTip>
                 </>
               )}
               <button

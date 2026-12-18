@@ -9,7 +9,17 @@ import {
   formatScheduledTime,
 } from '../shared/send-later';
 import { api, json } from './api';
-import { Alert, Badge, DataTable, EmptyState, Modal, Spinner } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  DataTable,
+  EmptyState,
+  Modal,
+  PageHelp,
+  Spinner,
+  TipButton,
+} from './ui';
 import { RichEmailEditor } from './RichEmailEditor';
 import { useViewAs } from './ViewAs';
 import './C4EmailTools.css';
@@ -22,12 +32,12 @@ const outboxStatusLabels: Record<string, string> = {
   CANCELLED: 'Cancelled',
 };
 
-const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string }> = [
-  { id: 'SCHEDULED', label: 'Scheduled' },
-  { id: 'SENDING', label: 'Sending / unconfirmed' },
-  { id: 'BLOCKED', label: 'Blocked' },
-  { id: 'SENT', label: 'Sent' },
-  { id: 'CANCELLED', label: 'Cancelled' },
+const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string; hint: string }> = [
+  { id: 'SCHEDULED', label: 'Scheduled', hint: 'Emails queued to send at the chosen recipient working hour.' },
+  { id: 'SENDING', label: 'Sending / unconfirmed', hint: 'Emails currently being dispatched or awaiting confirmation.' },
+  { id: 'BLOCKED', label: 'Blocked', hint: 'Scheduled emails stopped by a safety check before delivery.' },
+  { id: 'SENT', label: 'Sent', hint: 'Scheduled emails that were accepted and delivered.' },
+  { id: 'CANCELLED', label: 'Cancelled', hint: 'Scheduled emails cancelled before sending.' },
 ];
 
 export function OutboxPanel({
@@ -158,29 +168,33 @@ export function OutboxPanel({
 
   return (
     <div className="c4-section">
+      <PageHelp id="funnels:outbox" compact />
       {error && <Alert>{error}</Alert>}
 
       <div className="c4-toolbar">
         <div className="c4-subtabs" role="group" aria-label="Outbox status">
           {STATUS_TABS.map((t) => (
-            <button
+            <TipButton
               key={t.id}
               type="button"
+              tip={t.hint}
               className={status === t.id ? 'is-active' : ''}
               onClick={() => setStatus(t.id)}
             >
               {t.label} ({counts[t.id] ?? 0})
-            </button>
+            </TipButton>
           ))}
         </div>
-        <button
-          type="button"
-          className="button secondary small"
-          disabled={loading}
-          onClick={() => void load(status)}
-        >
-          <RefreshCw size={13} /> Refresh
-        </button>
+        <ActionWithTip id="sequences.outbox_refresh">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={loading}
+            onClick={() => void load(status)}
+          >
+            <RefreshCw size={13} /> Refresh
+          </button>
+        </ActionWithTip>
       </div>
 
       {loading ? (
@@ -245,37 +259,43 @@ export function OutboxPanel({
                 <td data-label="Actions">
                   {item.status === 'SCHEDULED' ? (
                     <div className="c4-row-actions">
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={item.contact_locked || readOnly || Boolean(busy)}
-                        title={readOnly ? readOnlyTip : 'Edit or reschedule'}
-                        onClick={() => openEdit(item)}
-                      >
-                        <Pencil size={13} /> Edit / Reschedule
-                      </button>
-                      <button
-                        type="button"
-                        className="text-button danger"
-                        disabled={readOnly || Boolean(busy)}
-                        title={readOnly ? readOnlyTip : 'Cancel and return to drafts'}
-                        onClick={() => void cancelItem(item, true)}
-                      >
-                        <XCircle size={13} /> Cancel to draft
-                      </button>
+                      <ActionWithTip id="sequences.outbox_edit">
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={item.contact_locked || readOnly || Boolean(busy)}
+                          title={readOnly ? readOnlyTip : 'Edit or reschedule'}
+                          onClick={() => openEdit(item)}
+                        >
+                          <Pencil size={13} /> Edit / Reschedule
+                        </button>
+                      </ActionWithTip>
+                      <ActionWithTip id="sequences.outbox_cancel">
+                        <button
+                          type="button"
+                          className="text-button danger"
+                          disabled={readOnly || Boolean(busy)}
+                          title={readOnly ? readOnlyTip : 'Cancel and return to drafts'}
+                          onClick={() => void cancelItem(item, true)}
+                        >
+                          <XCircle size={13} /> Cancel to draft
+                        </button>
+                      </ActionWithTip>
                     </div>
                   ) : item.can_restore &&
                     !item.contact_locked &&
                     ['BLOCKED', 'CANCELLED'].includes(item.status) ? (
-                    <button
-                      type="button"
-                      className="text-button"
-                      disabled={readOnly || !!busy}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => void restoreItem(item)}
-                    >
-                      Restore draft
-                    </button>
+                    <ActionWithTip id="sequences.outbox_restore">
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={readOnly || !!busy}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => void restoreItem(item)}
+                      >
+                        Restore draft
+                      </button>
+                    </ActionWithTip>
                   ) : (
                     <span className="muted">—</span>
                   )}
@@ -346,9 +366,11 @@ export function OutboxPanel({
               >
                 Close
               </button>
-              <button type="submit" className="button primary" disabled={Boolean(busy)}>
-                {busy ? 'Saving…' : 'Save changes'}
-              </button>
+              <ActionWithTip id="sequences.outbox_edit">
+                <button type="submit" className="button primary" disabled={Boolean(busy)}>
+                  {busy ? 'Saving…' : 'Save changes'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </Modal>

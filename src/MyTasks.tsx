@@ -3,7 +3,7 @@ import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
 import type { Account, Project, Lead } from '../shared/types';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
-import { Alert, Badge, PageHeader, Spinner, EmptyState } from './ui';
+import { ActionWithTip, Alert, Badge, PageHeader, Spinner, EmptyState } from './ui';
 import { leadLink } from './navigation';
 import { api, json } from './api';
 
@@ -203,9 +203,11 @@ export function TaskForm({
         </>
       )}
       {error && <Alert>{error}</Alert>}
-      <button className="button primary" disabled={busy || !title.trim()}>
-        Add task
-      </button>
+      <ActionWithTip id="tasks.save">
+        <button className="button primary" disabled={busy || !title.trim()}>
+          Add task
+        </button>
+      </ActionWithTip>
     </form>
   );
 }
@@ -311,14 +313,16 @@ export function TaskGroups({
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        className="text-button danger"
-                        aria-label={'Delete ' + t.title}
-                        onClick={() => setConfirmDeleteId(t.id)}
-                      >
-                        <Trash2 size={13} aria-hidden="true" /> Delete
-                      </button>
+                      <ActionWithTip id="tasks.delete">
+                        <button
+                          type="button"
+                          className="text-button danger"
+                          aria-label={'Delete ' + t.title}
+                          onClick={() => setConfirmDeleteId(t.id)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" /> Delete
+                        </button>
+                      </ActionWithTip>
                     )
                   )}
                 </div>
@@ -427,9 +431,11 @@ export function MyTasks({
         </select>
       )}
       {!locked && (
-        <button className="button secondary small" onClick={() => setAdding(!adding)}>
-          {adding ? 'Cancel' : 'Add a task'}
-        </button>
+        <ActionWithTip id="tasks.add">
+          <button className="button secondary small" onClick={() => setAdding(!adding)}>
+            {adding ? 'Cancel' : 'Add a task'}
+          </button>
+        </ActionWithTip>
       )}
     </div>
   );
@@ -439,9 +445,11 @@ export function MyTasks({
     <div className="crm-panel">
       {docked ? (
         <div className="crm-line">
-          <a className="text-button" href={'#projects/' + project.id + '/tasks'}>
-            Open My tasks
-          </a>
+          <ActionWithTip id="tasks.open_full">
+            <a className="text-button" href={'#projects/' + project.id + '/tasks'}>
+              Open My tasks
+            </a>
+          </ActionWithTip>
           {actions}
         </div>
       ) : (
@@ -451,6 +459,8 @@ export function MyTasks({
           icon={<ListChecks />}
           actions={actions}
           meta={data && data.counts.open + ' open · ' + data.tz}
+          helpId="tasks"
+          helpRole={isManager ? 'admin' : undefined}
         />
       )}
       {adding && !locked && (

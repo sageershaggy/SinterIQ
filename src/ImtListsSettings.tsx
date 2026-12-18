@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ListChecks, Plus, X } from 'lucide-react';
 import { isAdChannel, type ImtLists } from '../shared/campaigns';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import './ImtListsSettings.css';
 
 export function ImtListsSettings({ notify }: { notify: (text: string) => void }) {
@@ -105,6 +105,7 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
         when creating an online campaign. Removing a lane keeps it visible on companies that already
         use it.
       </p>
+      <PageHelp id="settings:lists" role="admin" compact />
 
       {error && <Alert>{error}</Alert>}
 
@@ -141,14 +142,16 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
                 placeholder="Add a lane (e.g. UAE SMEs)"
                 onChange={(e) => setLaneDraft(e.target.value)}
               />
-              <button
-                type="submit"
-                className="button secondary small"
-                disabled={busy || !laneDraft.trim() || lists.lanes.length >= 20}
-              >
-                <Plus size={14} />
-                Add
-              </button>
+              <ActionWithTip id="settings.lists_save">
+                <button
+                  type="submit"
+                  className="button secondary small"
+                  disabled={busy || !laneDraft.trim() || lists.lanes.length >= 20}
+                >
+                  <Plus size={14} />
+                  Add
+                </button>
+              </ActionWithTip>
             </form>
           </div>
 
@@ -182,14 +185,16 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
                 placeholder="Add a channel (end with “ad” for campaigns)"
                 onChange={(e) => setChannelDraft(e.target.value)}
               />
-              <button
-                type="submit"
-                className="button secondary small"
-                disabled={busy || !channelDraft.trim() || lists.channels.length >= 20}
-              >
-                <Plus size={14} />
-                Add
-              </button>
+              <ActionWithTip id="settings.lists_save">
+                <button
+                  type="submit"
+                  className="button secondary small"
+                  disabled={busy || !channelDraft.trim() || lists.channels.length >= 20}
+                >
+                  <Plus size={14} />
+                  Add
+                </button>
+              </ActionWithTip>
             </form>
           </div>
 
@@ -210,13 +215,15 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
               </small>
             </label>
             <div className="form-actions">
-              <button
-                type="submit"
-                className="button secondary"
-                disabled={busy || consent.trim() === lists.consent_default}
-              >
-                {busy ? 'Saving…' : 'Save consent wording'}
-              </button>
+              <ActionWithTip id="settings.lists_save">
+                <button
+                  type="submit"
+                  className="button secondary"
+                  disabled={busy || consent.trim() === lists.consent_default}
+                >
+                  {busy ? 'Saving…' : 'Save consent wording'}
+                </button>
+              </ActionWithTip>
             </div>
           </form>
         </div>

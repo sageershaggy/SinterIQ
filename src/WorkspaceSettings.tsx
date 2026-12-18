@@ -3,7 +3,7 @@ import { Building2 } from 'lucide-react';
 import { stageLabels, stages } from '../shared/stages';
 import type { WorkspaceProfile, WorkspaceSetting } from '../shared/workspace-profile';
 import { api, json } from './api';
-import { Alert } from './ui';
+import { ActionWithTip, Alert } from './ui';
 import { YourPlan } from './YourPlan';
 import { YourData } from './YourData';
 import './WorkspaceSettings.css';
@@ -249,9 +249,11 @@ export function WorkspaceSettings({
                 ),
               )}
             <div>
-              <button className="button primary" type="submit">
-                {busy ? 'Saving...' : 'Save workspace'}
-              </button>
+              <ActionWithTip id="settings.workspace_save">
+                <button className="button primary" type="submit">
+                  {busy ? 'Saving...' : 'Save workspace'}
+                </button>
+              </ActionWithTip>
             </div>
           </fieldset>
         </form>

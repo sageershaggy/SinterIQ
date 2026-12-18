@@ -3,6 +3,7 @@ import { Pencil, UserPlus } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
+import { ActionWithTip } from './ui';
 import { useViewAs } from './ViewAs';
 import './LeadFilters.css';
 import './AssignDialog.css';
@@ -70,32 +71,34 @@ export function AssignForCalling({
   if (user.role === 'admin') {
     return (
       <>
-        <button
-          type="button"
-          className={'assign-chip' + (who ? ' is-assigned' : '')}
-          disabled={readOnly}
-          onClick={() => setOpen(true)}
-          title={
-            readOnly
-              ? readOnlyTip
-              : who
-                ? 'Assigned to ' + who + '. Change the person'
-                : 'Assign'
-          }
-        >
-          {who ? (
-            <>
-              <span className="assignee-avatar">{who[0]}</span>
-              {who}
-              <Pencil size={12} aria-hidden="true" />
-            </>
-          ) : (
-            <>
-              <UserPlus size={13} aria-hidden="true" />
-              Assign
-            </>
-          )}
-        </button>
+        <ActionWithTip id="company.assign">
+          <button
+            type="button"
+            className={'assign-chip' + (who ? ' is-assigned' : '')}
+            disabled={readOnly}
+            onClick={() => setOpen(true)}
+            title={
+              readOnly
+                ? readOnlyTip
+                : who
+                  ? 'Assigned to ' + who + '. Change the person'
+                  : 'Assign'
+            }
+          >
+            {who ? (
+              <>
+                <span className="assignee-avatar">{who[0]}</span>
+                {who}
+                <Pencil size={12} aria-hidden="true" />
+              </>
+            ) : (
+              <>
+                <UserPlus size={13} aria-hidden="true" />
+                Assign
+              </>
+            )}
+          </button>
+        </ActionWithTip>
         {open && (
           <AssignDialog
             projectId={projectId}
@@ -137,16 +140,18 @@ export function AssignForCalling({
 
   if (lead.assigned_to === null) {
     return (
-      <button
-        type="button"
-        className="assign-chip"
-        disabled={readOnly || busy}
-        title={readOnly ? readOnlyTip : undefined}
-        onClick={() => void updateOwn(user.id)}
-      >
-        <UserPlus size={13} aria-hidden="true" />
-        Take it
-      </button>
+      <ActionWithTip id="companies.take_ownership">
+        <button
+          type="button"
+          className="assign-chip"
+          disabled={readOnly || busy}
+          title={readOnly ? readOnlyTip : undefined}
+          onClick={() => void updateOwn(user.id)}
+        >
+          <UserPlus size={13} aria-hidden="true" />
+          Take it
+        </button>
+      </ActionWithTip>
     );
   }
 
@@ -157,15 +162,17 @@ export function AssignForCalling({
           <span className="assignee-avatar">{(who || user.name)[0]}</span>
           {who || user.name}
         </span>
-        <button
-          type="button"
-          className="text-button"
-          disabled={readOnly || busy}
-          title={readOnly ? readOnlyTip : undefined}
-          onClick={() => void updateOwn(null)}
-        >
-          Give back
-        </button>
+        <ActionWithTip id="company.assign">
+          <button
+            type="button"
+            className="text-button"
+            disabled={readOnly || busy}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => void updateOwn(null)}
+          >
+            Give back
+          </button>
+        </ActionWithTip>
       </span>
     );
   }

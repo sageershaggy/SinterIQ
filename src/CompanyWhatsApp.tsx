@@ -12,7 +12,7 @@ import {
   type WhatsAppNumberStatus,
 } from '../shared/whatsapp';
 import { api, date, json } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CompanyWhatsApp.css';
 
@@ -229,27 +229,31 @@ export function CompanyWhatsApp({
           WhatsApp
         </h3>
         <div className="whatsapp-head-actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={readOnly || !!busy}
-            title={readOnly ? readOnlyTip : undefined}
-            onClick={() => openOptInForm(selected && !selected.opted_in ? selected : null)}
-          >
-            <Plus size={15} />
-            Record opt-in
-          </button>
-          {user.role === 'admin' && state?.has_records && (
+          <ActionWithTip id="company.whatsapp_consent">
             <button
               type="button"
-              className="text-button danger"
+              className="button secondary"
               disabled={readOnly || !!busy}
               title={readOnly ? readOnlyTip : undefined}
-              onClick={() => setConfirmErase(true)}
+              onClick={() => openOptInForm(selected && !selected.opted_in ? selected : null)}
             >
-              <Trash2 size={14} />
-              Erase records
+              <Plus size={15} />
+              Record opt-in
             </button>
+          </ActionWithTip>
+          {user.role === 'admin' && state?.has_records && (
+            <ActionWithTip id="company.whatsapp_consent">
+              <button
+                type="button"
+                className="text-button danger"
+                disabled={readOnly || !!busy}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setConfirmErase(true)}
+              >
+                <Trash2 size={14} />
+                Erase records
+              </button>
+            </ActionWithTip>
           )}
         </div>
       </div>
@@ -300,18 +304,20 @@ export function CompanyWhatsApp({
                   )}
                 </button>
                 {item.opted_in && item.phone && (
-                  <button
-                    type="button"
-                    className="text-button danger"
-                    disabled={readOnly || !!busy}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => {
-                      setOptOutTarget(item);
-                      setOptOutWording('Contact asked not to be contacted on WhatsApp.');
-                    }}
-                  >
-                    They asked us to stop
-                  </button>
+                  <ActionWithTip id="company.whatsapp_consent">
+                    <button
+                      type="button"
+                      className="text-button danger"
+                      disabled={readOnly || !!busy}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => {
+                        setOptOutTarget(item);
+                        setOptOutWording('Contact asked not to be contacted on WhatsApp.');
+                      }}
+                    >
+                      They asked us to stop
+                    </button>
+                  </ActionWithTip>
                 )}
               </li>
             );
@@ -377,9 +383,11 @@ export function CompanyWhatsApp({
             />
           </label>
           <div className="whatsapp-send-buttons">
-            <button type="submit" className="button primary" disabled={busy === 'opt-in'}>
-              {busy === 'opt-in' ? <Spinner text="Saving…" /> : 'Save opt-in'}
-            </button>
+            <ActionWithTip id="company.whatsapp_consent">
+              <button type="submit" className="button primary" disabled={busy === 'opt-in'}>
+                {busy === 'opt-in' ? <Spinner text="Saving…" /> : 'Save opt-in'}
+              </button>
+            </ActionWithTip>
             <button
               type="button"
               className="button secondary"
@@ -429,26 +437,30 @@ export function CompanyWhatsApp({
               </label>
               <div className="whatsapp-send-actions">
                 <div className="whatsapp-send-buttons">
-                  <button
-                    type="button"
-                    className="button secondary"
-                    disabled={readOnly || !!busy}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => void writeDraft()}
-                  >
-                    <Sparkles size={15} />
-                    {busy === 'draft' ? 'Writing…' : 'Write a draft'}
-                  </button>
-                  <button
-                    type="button"
-                    className="button primary"
-                    disabled={readOnly || !!busy || !message.trim()}
-                    title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => void openInWhatsApp()}
-                  >
-                    <ExternalLink size={15} />
-                    {busy === 'link' ? 'Opening…' : 'Open in WhatsApp'}
-                  </button>
+                  <ActionWithTip id="company.whatsapp_open">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={readOnly || !!busy}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void writeDraft()}
+                    >
+                      <Sparkles size={15} />
+                      {busy === 'draft' ? 'Writing…' : 'Write a draft'}
+                    </button>
+                  </ActionWithTip>
+                  <ActionWithTip id="company.whatsapp_open">
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={readOnly || !!busy || !message.trim()}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void openInWhatsApp()}
+                    >
+                      <ExternalLink size={15} />
+                      {busy === 'link' ? 'Opening…' : 'Open in WhatsApp'}
+                    </button>
+                  </ActionWithTip>
                 </div>
                 <span className="whatsapp-meta">{message.trim().length} / 1,000</span>
               </div>
@@ -498,13 +510,15 @@ export function CompanyWhatsApp({
               />
             </label>
             <div className="form-actions">
-              <button
-                type="submit"
-                className="button primary"
-                disabled={busy === 'opt-out' || optOutWording.trim().length < 10}
-              >
-                {busy === 'opt-out' ? <Spinner text="Recording…" /> : 'Record opt-out'}
-              </button>
+              <ActionWithTip id="company.whatsapp_consent">
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={busy === 'opt-out' || optOutWording.trim().length < 10}
+                >
+                  {busy === 'opt-out' ? <Spinner text="Recording…" /> : 'Record opt-out'}
+                </button>
+              </ActionWithTip>
               <button
                 type="button"
                 className="button secondary"

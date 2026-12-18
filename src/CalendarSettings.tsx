@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { api, json } from './api';
-import { Alert, Badge, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, FormField, PageHelp, Spinner } from './ui';
 import './CalendarSettings.css';
 
 interface Calendar {
@@ -80,6 +80,7 @@ export function CalendarSettings({
         </h2>
         {manager && data?.saved && <Badge tone="positive">Saved</Badge>}
       </div>
+      <PageHelp id="settings:integrations" role={manager ? 'admin' : undefined} compact />
       {error && <Alert>{error}</Alert>}
       {busy && <Spinner text="Updating calendar settings" />}
       {data?.saved && (
@@ -90,30 +91,34 @@ export function CalendarSettings({
           </p>
           {data.revoked && <Alert>Calendar access expired. Connect again to sync new calls.</Alert>}
           {data.connected ? (
-            <button
-              className="button secondary"
-              disabled={busy}
-              onClick={() =>
-                void run(() => api(account, { method: 'DELETE' }), 'Calendar disconnected.')
-              }
-            >
-              Disconnect
-            </button>
+            <ActionWithTip id="settings.calendar_connect">
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(() => api(account, { method: 'DELETE' }), 'Calendar disconnected.')
+                }
+              >
+                Disconnect
+              </button>
+            </ActionWithTip>
           ) : (
-            <button
-              className="button primary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  const { url } = await api<{ url: string }>(account + '/connect', {
-                    method: 'POST',
-                  });
-                  window.location.assign(url);
-                })
-              }
-            >
-              Connect my {provider} calendar
-            </button>
+            <ActionWithTip id="settings.calendar_connect">
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const { url } = await api<{ url: string }>(account + '/connect', {
+                      method: 'POST',
+                    });
+                    window.location.assign(url);
+                  })
+                }
+              >
+                Connect my {provider} calendar
+              </button>
+            </ActionWithTip>
           )}
           {data.failures?.map((f) => (
             <p key={f.call_id}>
@@ -165,20 +170,24 @@ export function CalendarSettings({
               <input required type="password" name="client_secret" autoComplete="new-password" />
             </FormField>
             <div className="integration-actions">
-              <button disabled={busy} className="button primary">
-                {data?.saved ? 'Replace app' : 'Save app'}
-              </button>
-              {data?.saved && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(() => api(setup, { method: 'DELETE' }), 'Calendar app removed.')
-                  }
-                >
-                  Remove app
+              <ActionWithTip id="settings.calendar_app_save">
+                <button disabled={busy} className="button primary">
+                  {data?.saved ? 'Replace app' : 'Save app'}
                 </button>
+              </ActionWithTip>
+              {data?.saved && (
+                <ActionWithTip id="settings.calendar_app_save">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(() => api(setup, { method: 'DELETE' }), 'Calendar app removed.')
+                    }
+                  >
+                    Remove app
+                  </button>
+                </ActionWithTip>
               )}
             </div>
           </form>

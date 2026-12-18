@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Globe, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { SignupDomain } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 
 /** Email domains whose owners may create their own account. */
 export function SignupDomains({ notify }: { notify: (message: string) => void }) {
@@ -71,9 +71,11 @@ export function SignupDomains({ notify }: { notify: (message: string) => void })
                       onChange={(e) => setValue(e.target.value)}
                       maxLength={253}
                     />
-                    <button className="button" disabled={busy || !value.trim()}>
-                      Save
-                    </button>
+                    <ActionWithTip id="settings.signup_domains_save">
+                      <button className="button" disabled={busy || !value.trim()}>
+                        Save
+                      </button>
+                    </ActionWithTip>
                     <button
                       type="button"
                       className="button secondary"
@@ -136,10 +138,12 @@ export function SignupDomains({ notify }: { notify: (message: string) => void })
               maxLength={253}
               placeholder="example.com"
             />
-            <button className="button" disabled={busy || !draft.trim()}>
-              <Plus size={16} />
-              Add domain
-            </button>
+            <ActionWithTip id="settings.signup_domains_save">
+              <button className="button" disabled={busy || !draft.trim()}>
+                <Plus size={16} />
+                Add domain
+              </button>
+            </ActionWithTip>
           </form>
         </>
       )}
