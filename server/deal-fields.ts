@@ -1,16 +1,23 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB } from './database';
-import { readDealCurrencies } from './sales';
-import { stageSql } from './stages';
-import { calendarDay, HttpError, positiveId } from './validation';
 import {
-  dealConfidences,
+  changeSchema,
+  legacyPatch,
+  listOpportunities,
+  monotonicIso,
+  peopleForDeals,
+  recordDealHistory,
+  saveOpportunity,
+  type DealList,
+} from './opportunities';
+import { stageSql } from './stages';
+import { HttpError, positiveId } from './validation';
+import {
   dealConfidenceWeightTenths,
   dealTrackedFields,
   type DealConfidence,
   type DealFieldChange,
-  type LeadDealFields,
   type SalesNextStepResponse,
 } from '../shared/deal-fields';
 import type { Money } from '../shared/revenue';
@@ -20,7 +27,7 @@ import type { Project, User } from '../shared/types';
 /**
  * Forecast contract (W1-D):
  * - Expected value is a monthly recurring amount in one currency, the same unit as `deals.monthly_value`.
- * - Counted: open hand-offs not Won, Lost, Later, archived or deleted. Reopened deals count again.
+ * - Counted: open opportunities not Won, Lost, Later, archived or deleted. Reopened deals count again.
  * - Weighted: likely 0.7, possible 0.4, long shot 0.1. No confidence: counted in the unweighted
  *   total and shown as "no confidence", not in the weighted total. No close date: shown as
  *   "no date", not in any month.
@@ -28,35 +35,10 @@ import type { Project, User } from '../shared/types';
  *   currency at the end.
  * - A "push" is each change of the close date to a later date than the value before it.
  * - Months use the workspace time zone. Targets are per project, month (`YYYY-MM`) and currency.
- * - Won/lost reason reports count current outcomes by their outcome date (`lead_status_events`).
- *
- * Wave 4 multi-deal migration plan:
- * - All open forecast fields (`expected_value`, `expected_currency`, `expected_close_date`,
- *   `confidence`, `close_date_pushes`) and forecast math live here in one place.
- * - Today they are stored on the single `sales_handoffs` row per company (`leads.sales_next_step`
- *   holds the company-level commercial next step).
- * - In Wave 4 (several deals per customer), forecast columns move onto per-deal rows (a new
- *   `deals.id` or `opportunities` table) and `deal_field_history` adds `deal_id`; callers keep
- *   using this module's forecast helpers and contract unchanged.
+ * - Won/lost reason reports count current outcomes by deal close date.
  */
 
 type GetProject = (db: DB, id: number, user: User) => Project;
-
-const dealFieldsPatchSchema = z
-  .object({
-    expected_value: z.number().nullable().optional(),
-    expected_currency: z.string().trim().max(10).nullable().optional(),
-    expected_close_date: calendarDay.nullable().optional(),
-    confidence: z.enum(dealConfidences).nullable().optional(),
-    sales_next_step: z
-      .string()
-      .trim()
-      .max(200, 'Keep the next step to 200 characters or fewer.')
-      .nullable()
-      .optional(),
-    updated_at: z.string().nullable().optional(),
-  })
-  .strict();
 
 const salesNextStepPatchSchema = z
   .object({
@@ -69,27 +51,10 @@ const salesNextStepPatchSchema = z
   })
   .strict();
 
-function validateExpectedValue(value: number | null | undefined): number | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (!Number.isSafeInteger(value) || value < 0 || value > 10_000_000) {
-    throw new HttpError(400, 'Expected value must be a whole number from 0 to 10,000,000.');
-  }
-  return value;
-}
-
 function maxTimestamp(a: string | null | undefined, b: string | null | undefined): string | null {
   if (!a) return b ?? null;
   if (!b) return a;
   return a >= b ? a : b;
-}
-
-/** Ensures updated_at strictly advances even when two sequential writes happen in the same millisecond. */
-function monotonicIso(clockMs: number, previous: string | null): string {
-  const candidate = new Date(clockMs).toISOString();
-  if (!previous || candidate > previous) return candidate;
-  const prevMs = Date.parse(previous);
-  return new Date((Number.isFinite(prevMs) ? prevMs : clockMs) + 1).toISOString();
 }
 
 function parseCurrencyOrder(rawJson: string | null | undefined): string[] {
@@ -137,7 +102,7 @@ export interface ExpectedRevenueForecast {
 
 /**
  * Computes monthly expected revenue per the forecast contract in ONE SQL query:
- * - Open hand-offs not Won, Lost, Later, Not a fit, archived or deleted (reopened deals count again).
+ * - Open opportunities not Won, Lost, Later, Not a fit, archived or deleted (reopened deals count again).
  * - Deals with close date in `[monthStart, monthEnd]` feed `weighted` (summed in exact tenths,
  *   rounded to whole units per currency at the end), `unweighted`, and `no_confidence`.
  * - Open deals with no close date feed `no_date` and are never included in any month.
@@ -157,15 +122,16 @@ export function expectedRevenueForMonth(
               h.expected_close_date,
               h.confidence,
               (SELECT value FROM settings WHERE key = 'deal_currencies') AS currencies_json
-       FROM sales_handoffs h
+       FROM opportunities h
+       LEFT JOIN sales_handoffs sh ON sh.project_id=h.project_id AND sh.lead_id=h.lead_id
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
        WHERE h.project_id = ?
-         AND l.archived_at IS NULL
+         AND h.stage='OPEN' AND l.archived_at IS NULL
          AND h.expected_value IS NOT NULL
          AND h.expected_value > 0
-         AND (${stageSql}) NOT IN ('WON', 'LOST', 'NOT_A_FIT')
-         AND NOT ((${stageSql}) = 'LATER' AND h.later_on IS NULL)
-         AND (h.later_on IS NULL OR h.later_on <= ?)`,
+         AND (${stageSql}) <> 'NOT_A_FIT'
+         AND NOT ((${stageSql}) = 'LATER' AND sh.later_on IS NULL)
+         AND (sh.later_on IS NULL OR sh.later_on <= ?)`,
     )
     .all(projectId, todayDay) as Array<{
     expected_value: number;
@@ -229,7 +195,7 @@ function readDealFieldHistory(
   const placeholders = fields.map(() => '?').join(',');
   return db
     .prepare(
-      `SELECT id, field, previous_value, new_value, changed_at, changed_by
+      `SELECT id, deal_id, field, previous_value, new_value, changed_at, changed_by
        FROM deal_field_history
        WHERE project_id = ? AND lead_id = ? AND field IN (${placeholders})
        ORDER BY id DESC
@@ -238,64 +204,42 @@ function readDealFieldHistory(
     .all(projectId, leadId, ...fields) as DealFieldChange[];
 }
 
-export function readLeadDealFields(db: DB, projectId: number, leadId: number): LeadDealFields {
+export function readLeadDealFields(db: DB, projectId: number, leadId: number): DealList {
   const lead = db
-    .prepare('SELECT id, sales_next_step, sales_next_step_at FROM leads WHERE id = ? AND project_id = ?')
-    .get(leadId, projectId) as
-    | { id: number; sales_next_step: string; sales_next_step_at: string | null }
-    | undefined;
-  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-
-  const handoff = db
     .prepare(
-      `SELECT expected_value, expected_currency, expected_close_date, confidence, close_date_pushes, updated_at
-       FROM sales_handoffs
-       WHERE project_id = ? AND lead_id = ?`,
+      `SELECT l.id,l.sales_next_step,l.sales_next_step_at,h.id AS handoff,h.owner_id,h.updated_at
+ FROM leads l LEFT JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
+ WHERE l.project_id=? AND l.id=?`,
     )
     .get(projectId, leadId) as
     | {
-        expected_value: number | null;
-        expected_currency: string | null;
-        expected_close_date: string | null;
-        confidence: DealConfidence | null;
-        close_date_pushes: number;
+        id: number;
+        sales_next_step: string;
+        sales_next_step_at: string | null;
+        handoff: number | null;
+        owner_id: number | null;
         updated_at: string | null;
       }
     | undefined;
-
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  const opportunities = listOpportunities(db, projectId, leadId);
+  const first = opportunities[0];
   return {
-    lead_id: lead.id,
-    has_handoff: Boolean(handoff),
-    expected_value: handoff?.expected_value ?? null,
-    expected_currency: handoff?.expected_currency ?? null,
-    expected_close_date: handoff?.expected_close_date ?? null,
-    confidence: handoff?.confidence ?? null,
-    close_date_pushes: handoff?.close_date_pushes ?? 0,
-    sales_next_step: lead.sales_next_step ?? '',
-    sales_next_step_at: lead.sales_next_step_at ?? null,
-    updated_at: maxTimestamp(handoff?.updated_at ?? null, lead.sales_next_step_at ?? null),
+    lead_id: leadId,
+    has_handoff: !!lead.handoff,
+    owner_id: lead.owner_id,
+    opportunities,
+    sales_people: peopleForDeals(db, projectId),
+    expected_value: first?.expected_value ?? null,
+    expected_currency: first?.expected_currency ?? null,
+    expected_close_date: first?.expected_close_date ?? null,
+    confidence: first?.confidence ?? null,
+    close_date_pushes: first?.close_date_pushes ?? 0,
+    sales_next_step: lead.sales_next_step,
+    sales_next_step_at: lead.sales_next_step_at,
+    updated_at: maxTimestamp(first?.updated_at ?? lead.updated_at, lead.sales_next_step_at),
     history: readDealFieldHistory(db, projectId, leadId),
   };
-}
-
-function recordDealHistory(
-  db: DB,
-  projectId: number,
-  leadId: number,
-  changes: Array<{ field: string; previous: string; next: string }>,
-  stamp: string,
-  user: Pick<User, 'id' | 'name'>,
-) {
-  if (!changes.length) return;
-  const insert = db.prepare(
-    `INSERT INTO deal_field_history
-      (project_id, lead_id, field, previous_value, new_value, changed_by_id, changed_by, changed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const change of changes) {
-    if (change.previous === change.next) continue;
-    insert.run(projectId, leadId, change.field, change.previous, change.next, user.id, user.name, stamp);
-  }
 }
 
 export function installDealFields(
@@ -304,200 +248,79 @@ export function installDealFields(
   getProject: GetProject,
   clock: () => number = Date.now,
 ) {
-  app.get('/api/projects/:projectId/leads/:leadId/deal-fields', (req, res) => {
+  const url = '/api/projects/:projectId/leads/:leadId/deal-fields';
+  app.get(url, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const leadId = positiveId(req.params.leadId);
-    res.json(readLeadDealFields(db, project.id, leadId));
+    res.json(readLeadDealFields(db, project.id, positiveId(req.params.leadId)));
   });
-
-  app.patch('/api/projects/:projectId/leads/:leadId/deal-fields', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const leadId = positiveId(req.params.leadId);
-    const input = dealFieldsPatchSchema.parse(req.body ?? {});
-
-    const hasDealField =
-      input.expected_value !== undefined ||
-      input.expected_currency !== undefined ||
-      input.expected_close_date !== undefined ||
-      input.confidence !== undefined;
-    const hasSalesNextStep = input.sales_next_step !== undefined;
-
-    if (hasDealField && req.user.role === 'researcher') {
-      throw new HttpError(403, 'Only Sales or a Manager can edit open deal fields.');
-    }
-
-    const updated = db
+  app.patch(url, (req, res) => {
+    const { id: project } = getProject(db, positiveId(req.params.projectId), req.user);
+    const lead = positiveId(req.params.leadId);
+    const user = req.user;
+    const result = db
       .transaction(() => {
-        const lead = db
-          .prepare(
-            'SELECT id, name, assigned_to, archived_at, sales_next_step, sales_next_step_at FROM leads WHERE id = ? AND project_id = ?',
-          )
-          .get(leadId, project.id) as
-          | {
-              id: number;
-              name: string;
-              assigned_to: number | null;
-              archived_at: string | null;
-              sales_next_step: string;
-              sales_next_step_at: string | null;
-            }
-          | undefined;
-        if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-        if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
-
-        if (hasSalesNextStep && req.user.role === 'researcher' && lead.assigned_to !== req.user.id) {
-          throw new HttpError(403, 'Only the owner, Sales or a Manager can update the next step.');
-        }
-
-        const handoff = db
-          .prepare(
-            `SELECT id, expected_value, expected_currency, expected_close_date, confidence, close_date_pushes, updated_at
-             FROM sales_handoffs
-             WHERE project_id = ? AND lead_id = ?`,
-          )
-          .get(project.id, lead.id) as
-          | {
-              id: number;
-              expected_value: number | null;
-              expected_currency: string | null;
-              expected_close_date: string | null;
-              confidence: DealConfidence | null;
-              close_date_pushes: number;
-              updated_at: string | null;
-            }
-          | undefined;
-
-        if (hasDealField && !handoff) {
-          throw new HttpError(409, 'Give this company to Sales first.');
-        }
-
-        const currentUpdatedAt = maxTimestamp(handoff?.updated_at ?? null, lead.sales_next_step_at ?? null);
-        const expectedUpdatedAt = input.updated_at ?? null;
-        if (currentUpdatedAt !== expectedUpdatedAt) {
-          throw new HttpError(409, 'Someone else changed this. Refresh first.');
-        }
-
-        const stamp = monotonicIso(clock(), currentUpdatedAt);
-        const historyChanges: Array<{ field: string; previous: string; next: string }> = [];
-
-        if (hasDealField && handoff) {
-          const currencies = readDealCurrencies(db);
-          const defaultCurrency = currencies[0] || 'USD';
-
-          const validatedValue = validateExpectedValue(input.expected_value);
-          const nextValue = validatedValue !== undefined ? validatedValue : handoff.expected_value;
-
-          let nextCurrency = handoff.expected_currency;
-          if (input.expected_currency !== undefined) {
-            if (input.expected_currency === null || input.expected_currency === '') {
-              nextCurrency = null;
-            } else {
-              const code = input.expected_currency.trim().toUpperCase();
-              if (!currencies.includes(code)) {
-                throw new HttpError(400, `Choose a supported currency: ${currencies.join(', ')}.`);
-              }
-              nextCurrency = code;
-            }
-          } else if (nextValue !== null && !nextCurrency) {
-            nextCurrency = defaultCurrency;
-          }
-
-          const nextCloseDate =
-            input.expected_close_date !== undefined
-              ? input.expected_close_date
-              : handoff.expected_close_date;
-          const nextConfidence =
-            input.confidence !== undefined ? input.confidence : handoff.confidence;
-
-          const pushed =
-            Boolean(handoff.expected_close_date) &&
-            Boolean(nextCloseDate) &&
-            nextCloseDate! > handoff.expected_close_date!;
-          const nextPushes = handoff.close_date_pushes + (pushed ? 1 : 0);
-
-          if (handoff.expected_value !== nextValue) {
-            historyChanges.push({
-              field: 'expected_value',
-              previous: handoff.expected_value === null ? '' : String(handoff.expected_value),
-              next: nextValue === null ? '' : String(nextValue),
-            });
-          }
-          if ((handoff.expected_currency ?? '') !== (nextCurrency ?? '')) {
-            historyChanges.push({
-              field: 'expected_currency',
-              previous: handoff.expected_currency ?? '',
-              next: nextCurrency ?? '',
-            });
-          }
-          if ((handoff.expected_close_date ?? '') !== (nextCloseDate ?? '')) {
-            historyChanges.push({
-              field: 'expected_close_date',
-              previous: handoff.expected_close_date ?? '',
-              next: nextCloseDate ?? '',
-            });
-          }
-          if ((handoff.confidence ?? '') !== (nextConfidence ?? '')) {
-            historyChanges.push({
-              field: 'confidence',
-              previous: handoff.confidence ?? '',
-              next: nextConfidence ?? '',
-            });
-          }
-
-          if (historyChanges.length > 0) {
-            db.prepare(
-              `UPDATE sales_handoffs
-               SET expected_value = ?,
-                   expected_currency = ?,
-                   expected_close_date = ?,
-                   confidence = ?,
-                   close_date_pushes = ?,
-                   updated_at = ?
-               WHERE project_id = ? AND lead_id = ?`,
-            ).run(
-              nextValue,
-              nextCurrency,
-              nextCloseDate,
-              nextConfidence,
-              nextPushes,
-              stamp,
-              project.id,
-              lead.id,
+        const row = db
+          .prepare('SELECT archived_at,assigned_to FROM leads WHERE project_id=? AND id=?')
+          .get(project, lead) as
+          { archived_at: string | null; assigned_to: number | null } | undefined;
+        if (!row) throw new HttpError(404, 'Lead not found in this project.');
+        if (row.archived_at) throw new HttpError(409, 'This company is archived.');
+        const list = readLeadDealFields(db, project, lead);
+        if (req.body?.action !== undefined) {
+          saveOpportunity(db, project, list, changeSchema.parse(req.body), user, clock());
+        } else {
+          // Original inline editor. The commercial company step remains editable before hand-off.
+          const { updated_at, sales_next_step, ...fields } = legacyPatch.parse(req.body ?? {});
+          const hasForecast = Object.keys(fields).length > 0;
+          const first = list.opportunities[0];
+          if (user.role === 'researcher' && (hasForecast || row.assigned_to !== user.id))
+            throw new HttpError(403, 'Only the owner can change this field.');
+          if ((updated_at ?? null) !== list.updated_at)
+            throw new HttpError(409, 'Someone else changed this. Refresh first.');
+          const stamp = monotonicIso(clock(), list.updated_at);
+          const step = sales_next_step ?? '';
+          const changeStep = sales_next_step !== undefined && step !== list.sales_next_step;
+          const withStep =
+            changeStep &&
+            list.opportunities.length <= 1 &&
+            (!first || first.sales_next_step === list.sales_next_step) &&
+            user.role !== 'researcher' &&
+            first?.stage !== 'WON' &&
+            first?.stage !== 'LOST';
+          if (hasForecast || (withStep && first)) {
+            const data = { ...fields, ...(withStep ? { sales_next_step: step } : {}) };
+            saveOpportunity(
+              db,
+              project,
+              list,
+              first
+                ? { action: 'edit', deal_id: first.id, updated_at: first.updated_at, ...data }
+                : { action: 'create', name: 'First deal', ...data },
+              user,
+              Date.parse(stamp),
             );
           }
-        }
-
-        if (hasSalesNextStep) {
-          const nextStepValue = (input.sales_next_step ?? '').trim();
-          if ((lead.sales_next_step ?? '') !== nextStepValue) {
-            // Commercial next step never alters qualification revision, review, score or decision.
+          if (changeStep) {
             db.prepare(
-              'UPDATE leads SET sales_next_step = ?, sales_next_step_at = ? WHERE id = ? AND project_id = ?',
-            ).run(nextStepValue, stamp, lead.id, project.id);
-            historyChanges.push({
-              field: 'sales_next_step',
-              previous: lead.sales_next_step ?? '',
-              next: nextStepValue,
-            });
+              'UPDATE leads SET sales_next_step=?,sales_next_step_at=? WHERE project_id=? AND id=?',
+            ).run(step, stamp, project, lead);
+            if (!(withStep && (hasForecast || first)))
+              recordDealHistory(
+                db,
+                project,
+                lead,
+                null,
+                [{ field: 'sales_next_step', previous: list.sales_next_step, next: step }],
+                stamp,
+                user,
+              );
+            audit(db, project, user.name, 'lead.sales_next_step_updated', `Company #${lead}`);
           }
         }
-
-        if (historyChanges.length > 0) {
-          recordDealHistory(db, project.id, lead.id, historyChanges, stamp, req.user);
-          audit(
-            db,
-            project.id,
-            req.user.name,
-            'sales.deal_fields_updated',
-            `${lead.name}: ${historyChanges.map((c) => c.field).join(', ')}`,
-          );
-        }
-
-        return readLeadDealFields(db, project.id, lead.id);
+        return readLeadDealFields(db, project, lead);
       })
       .immediate();
-
-    res.json(updated);
+    res.json(result);
   });
 
   app.patch('/api/projects/:projectId/leads/:leadId/sales-next-step', (req, res) => {
@@ -548,7 +371,14 @@ export function installDealFields(
             db,
             project.id,
             lead.id,
-            [{ field: 'sales_next_step', previous: lead.sales_next_step ?? '', next: nextStepValue }],
+            null,
+            [
+              {
+                field: 'sales_next_step',
+                previous: lead.sales_next_step ?? '',
+                next: nextStepValue,
+              },
+            ],
             stamp,
             req.user,
           );

@@ -90,12 +90,12 @@ export function ForecastTable({ months }: { months: Month[] }) {
         })}
       </DataTable>
       <p className="muted">
-        Likely 70% · Possible 40% · Long shot 10%. Deals without confidence count only toward the
-        unweighted amount.
+        Each open deal counts separately. Likely 70% · Possible 40% · Long shot 10%. Deals without
+        confidence count only toward the unweighted amount.
       </p>
       {!!months[0]?.no_date_count && (
         <p>
-          No date · {months[0].no_date_count} outside the forecast ·{' '}
+          No date · {months[0].no_date_count} deals outside the forecast ·{' '}
           {months[0].no_date?.map((v) => v.currency + ' ' + v.amount.toLocaleString()).join(' · ')}
         </p>
       )}
@@ -138,8 +138,6 @@ export function PipelineSummary({ projectId, refresh }: { projectId: number; ref
           [
             ['offers', 'New offers', 'PROPOSAL'],
             ['pushed', 'Close dates pushed', null],
-            ['won', 'Won', 'WON'],
-            ['lost', 'Lost', 'LOST'],
           ] as const
         ).map(([key, title, status]) => (
           <a
@@ -156,6 +154,8 @@ export function PipelineSummary({ projectId, refresh }: { projectId: number; ref
             {title} · {summary.moved[key]}
           </a>
         ))}
+        <span>Deals won · {summary.moved.won}</span>
+        <span>Deals lost · {summary.moved.lost}</span>
       </div>
       <details>
         <summary>Forecast · Monthly revenue for this month and next</summary>

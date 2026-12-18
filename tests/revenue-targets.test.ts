@@ -1,3 +1,4 @@
+import {migrateOpportunities} from '../server/opportunities-schema';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -114,6 +115,7 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
       opts.expectedCloseDate,
       opts.confidence,
     );
+    migrateOpportunities(db);
     return leadId;
   }
 

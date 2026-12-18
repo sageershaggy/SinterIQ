@@ -15,6 +15,8 @@ import { positiveId } from './validation';
 export interface BoardCard {
   id: number;
   name: string;
+  deal_id?: number;
+  deal_name?: string;
   assigned_to_name: string | null;
   score: number | null;
   entered_at: string;
@@ -33,6 +35,7 @@ export interface BoardCard {
 export interface BoardColumn {
   stage: Stage;
   count: number;
+  companies?: number;
   cards: BoardCard[];
   totals: { currency: string; amount: number; weighted: number }[];
 }
@@ -60,6 +63,7 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
     const now = clock(),
       filters = leadQuerySchema.parse(req.query);
     const { where, params } = companyListFilter(project, filters, req.user, now, req.viewAs);
+    const today = calendarDayInTimeZone(now, resolveScorecardTimeZone(db, undefined));
     const currency = readDealCurrencies(db)[0] || 'USD';
     const { stage_enabled } = getAuditSettings(db);
     const columns: BoardColumn[] = stages
@@ -74,7 +78,8 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
         LEFT JOIN lead_status_events e ON e.project_id=l.project_id AND e.lead_id=l.id
           AND e.id=(SELECT s.id FROM lead_status_events s
                     WHERE s.project_id=l.project_id AND s.lead_id=l.id ORDER BY s.id DESC LIMIT 1)
-        LEFT JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
+        LEFT JOIN opportunities h ON h.project_id=l.project_id AND h.lead_id=l.id AND h.stage='OPEN'
+        LEFT JOIN sales_handoffs sh ON sh.project_id=l.project_id AND sh.lead_id=l.id
         WHERE ${where}`;
     const weight = Object.entries(dealConfidenceWeightTenths)
       .map(([key, n]) => " WHEN '" + key + "' THEN " + n)
@@ -83,9 +88,11 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
       .prepare(
         `SELECT ${stageCase} AS stage, coalesce(h.expected_currency,?) AS currency, sum(h.expected_value) amount,
        sum(h.expected_value*(CASE h.confidence ${weight} ELSE 0 END)) AS tenths ${source}
-       AND h.expected_value IS NOT NULL GROUP BY 1,2 ORDER BY 2`,
+       AND h.expected_value > 0 AND l.archived_at IS NULL
+       AND ${stageCase} <> 'NOT_A_FIT' AND NOT (${stageCase}='LATER' AND sh.later_on IS NULL)
+       AND (sh.later_on IS NULL OR sh.later_on<=?) GROUP BY 1,2 ORDER BY 2`,
       )
-      .all(currency, ...params) as {
+      .all(currency, ...params, today) as {
       stage: Stage;
       currency: string;
       amount: number;
@@ -105,19 +112,23 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
       WITH current AS (
         SELECT l.id,l.name,l.assigned_to,l.score,l.updated_at,l.created_at,l.industry,l.came_to_us_at,
           l.status,l.latest_run_id,l.training_version,l.qualified_revision,l.revision,
-          h.expected_value,h.expected_currency,h.expected_close_date,
+          h.id deal_id,h.name deal_name,h.owner_id,h.expected_value,h.expected_currency,h.expected_close_date,
+          ROW_NUMBER() OVER (PARTITION BY l.id ORDER BY h.id) AS company_row,
+          CASE WHEN h.id IS NULL AND e.to_status NOT IN ('WON','LOST') AND EXISTS(
+            SELECT 1 FROM opportunities o WHERE o.project_id=l.project_id AND o.lead_id=l.id
+          ) THEN 0 ELSE 1 END AS show_card,
           ${stageCase} AS stage,COALESCE(e.created_at,l.created_at) AS entered_at ${source}
       ), ranked AS (
-        SELECT l.*, COUNT(*) OVER (PARTITION BY stage) AS total,
-          ROW_NUMBER() OVER (PARTITION BY stage ORDER BY ${leadOrder(filters.sort)}) AS position
+        SELECT l.*, SUM(company_row=1) OVER (PARTITION BY stage) AS companies, SUM(show_card) OVER (PARTITION BY stage) AS total,
+          ROW_NUMBER() OVER (PARTITION BY stage ORDER BY show_card DESC,${leadOrder(filters.sort)},l.deal_id) AS position
         FROM current l WHERE stage IN (${columns.map(() => '?').join(',')})
       )
-      SELECT r.id, r.name, r.stage, r.score, r.entered_at, r.total, r.position, a.name AS assigned_to_name,
+      SELECT r.id, r.name,r.deal_id,r.deal_name,r.companies, r.stage, r.score, r.entered_at, r.total, r.position, a.name AS assigned_to_name,
       r.expected_value, r.expected_currency, r.expected_close_date, r.assigned_to,r.status,r.latest_run_id,
       r.training_version,r.qualified_revision,r.revision,
       CASE WHEN r.stage IN ('CALL_BOOKED','PROPOSAL') THEN ${lastActivitySql}<=julianday(?) ELSE 0 END stalled
-      FROM ranked r JOIN leads l ON l.id=r.id AND l.project_id=? LEFT JOIN accounts a ON a.id=r.assigned_to
-      WHERE r.position BETWEEN ? AND ? OR (r.position=1 AND r.total<=?)
+      FROM ranked r JOIN leads l ON l.id=r.id AND l.project_id=? LEFT JOIN accounts a ON a.id=CASE WHEN r.deal_id IS NULL THEN r.assigned_to ELSE r.owner_id END
+      WHERE (r.show_card AND r.position BETWEEN ? AND ?) OR (r.position=1 AND r.total<=?)
       ORDER BY r.stage, r.position
     `,
       )
@@ -137,12 +148,16 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
           revision: number;
           stage: Stage;
           total: number;
+          companies: number;
           position: number;
         }
     >;
     for (const {
       stage,
       total,
+      companies,
+      deal_id,
+      deal_name,
       position,
       assigned_to,
       status,
@@ -158,9 +173,11 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
     } of rows) {
       const column = columns.find((c) => c.stage === stage)!;
       column.count = total;
-      if (position > offset)
+      column.companies = companies;
+      if (position > offset && position <= total)
         column.cards.push({
           ...card,
+          ...(deal_id ? { deal_id, deal_name } : {}),
           ...(details || expected_value != null || expected_close_date
             ? {
                 expected_value,
@@ -187,7 +204,7 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
     }
     res.json({
       columns,
-      today: calendarDayInTimeZone(now, resolveScorecardTimeZone(db, undefined)),
+      today,
     });
   });
 }

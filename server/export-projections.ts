@@ -22,8 +22,10 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at,superseded_at',
   company_page_snapshots:
     'id,project_id,lead_id,url,category,sentence_hashes,content_hash,fetched_at',
+  opportunities:
+    'id,project_id,lead_id,name,stage,expected_value,expected_currency,expected_close_date,confidence,close_date_pushes,sales_next_step,owner_id,created_at,updated_at,legacy_deal_id,plan,monthly_value,currency,setup_fee,minimum_term_months,lost_reason,reason_code,competitor_name,closed_at',
   deal_field_history:
-    'id,project_id,lead_id,field,previous_value,new_value,changed_by_id,changed_by,changed_at',
+    'id,project_id,lead_id,field,previous_value,new_value,changed_by_id,changed_by,changed_at,deal_id',
   deals:
     'id,project_id,lead_id,outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,reason_code,competitor_name,created_by_id,created_by,created_at,updated_by,updated_at',
   discovery_templates: 'project_id,training_version,templates_json,model,created_at',

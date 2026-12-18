@@ -1,3 +1,4 @@
+import {migrateOpportunities} from '../server/opportunities-schema';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -243,6 +244,7 @@ test('activity filters agree with board, stage dates and monthly totals across p
       ids.slice(skip).reverse(),
     );
   }
+  migrateOpportunities(db);
   const csv = await admin('get', base + '/leads/export?inactive=7').expect(200);
   assert.ok(csv.text.includes('Acme 7'));
   assert.ok(!csv.text.includes('Acme 6'));
