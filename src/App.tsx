@@ -914,7 +914,7 @@ export default function App({
             <span className="crumb-slash">/</span>
             {activeProject && onProjectView && (
               <>
-                <TipButton tip="Choose another project to work in." data-readonly-allow="1" onClick={() => navigate('today')}>
+                <TipButton tip="Open Today for this project." data-readonly-allow="1" onClick={() => navigate('today')}>
                   {activeProject.name}
                 </TipButton>
                 <span className="crumb-slash">/</span>

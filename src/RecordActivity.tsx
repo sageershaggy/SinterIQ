@@ -222,7 +222,7 @@ export function RecordActivity({
             upcoming: true,
             icon: <Phone size={15} />,
             body: (
-              <TipButton tip="See the project call history." className="text-button" onClick={onCall}>
+              <TipButton tip="Open calls for this company." className="text-button" onClick={onCall}>
                 Open calls
               </TipButton>
             ),

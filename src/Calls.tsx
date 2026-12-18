@@ -532,7 +532,7 @@ export default function Calls({
             />
             {(calledFrom || calledTo) && (
               <TipButton
-                tip="Clear the current selection."
+                tip="Clear both call date filters."
                 type="button"
                 className="text-button"
                 onClick={() => {
@@ -562,7 +562,7 @@ export default function Calls({
           <p className="calls-none">
             No calls match.{' '}
             <TipButton
-              tip="Show the full list of calls."
+              tip="Clear the search and focus filter."
               className="text-button"
               onClick={() => {
                 setFocus('ALL');

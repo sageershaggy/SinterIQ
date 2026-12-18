@@ -107,7 +107,7 @@ export function AssignDialog({
           <div className="assign-pick-grid" role="group" aria-label="Choose who gets these companies">
             {many && (
               <TipButton
-                tip="Distribute companies by current workload."
+                tip="Share companies among active BDAs, starting with the fewest waiting for a check."
                 type="button"
                 className="assign-pick-card"
                 aria-pressed={choice === 'even'}

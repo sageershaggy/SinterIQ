@@ -313,7 +313,7 @@ export function AccountMenu({
             </a>
           )}
           <TipButton
-            tip="Manage workspace preferences and team settings."
+            tip="Open your account settings and any workspace controls available to you."
             role="menuitem"
             className={active ? 'is-current' : ''}
             aria-current={active ? 'page' : undefined}

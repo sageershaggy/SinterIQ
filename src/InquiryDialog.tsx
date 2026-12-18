@@ -241,7 +241,7 @@ export function InquiryDialog({
                   </TipButton>
                 )}
                 <TipButton
-                  tip="Leave the inquiry unassigned for now."
+                  tip="Skip manual assignment. Project rules may still assign the company."
                   type="button"
                   className="assign-pick-card"
                   aria-pressed={assignTo === null}
