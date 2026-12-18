@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, FolderOpen, Plus, Search } from 'lucide-react';
 import type { Project } from '../shared/types';
+import { ProjectBadge } from './ProjectBadge';
 import { filterProjects, nextMenuIndex } from '../shared/project-nav';
 import './ProjectSwitcher.css';
 
@@ -205,10 +206,7 @@ export function ProjectSwitcher({
                 onClick={choose(() => onSelect(item))}
               >
                 <span className="project-switcher-item-main">
-                  <span
-                    className={'project-switcher-dot' + (isSelected ? ' is-active' : '')}
-                    aria-hidden="true"
-                  />
+                  <ProjectBadge project={item} />
                   <span className="project-switcher-item-name">{item.name}{item.archived_at ? ' (Archived)' : ''}</span>
                 </span>
                 <span className="project-switcher-item-meta">
@@ -276,10 +274,7 @@ export function ProjectSwitcher({
         aria-label={selected ? `Active project: ${selected.name}. Switch project` : 'Switch project'}
         onClick={() => setOpen((value) => !value)}
       >
-        <span
-          className={'project-switcher-dot' + (selected ? ' is-active' : '')}
-          aria-hidden="true"
-        />
+        {selected ? <ProjectBadge project={selected} /> : <FolderOpen size={16} aria-hidden="true" />}
         <span className="project-switcher-name">{triggerText}</span>
         <ChevronDown size={14} className={open ? 'is-open' : ''} aria-hidden="true" />
       </TipButton>

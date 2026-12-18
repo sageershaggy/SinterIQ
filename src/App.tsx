@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties, type FormEvent } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -84,6 +84,10 @@ import { Notifications } from './Notifications';
 import { MyTasks, TaskDock } from './MyTasks';
 import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
+import { ProjectBadge, ProjectColours } from './ProjectBadge';
+import { ProjectBranding } from './ProjectBranding';
+import './ProjectBranding.css';
+import { applyPalette } from './palette';
 import { CommandPalette } from './CommandPalette';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { AssistantPanel, useAssistantOpen } from './assistant/AssistantPanel';
@@ -334,6 +338,10 @@ export default function App({
     () => viewAs ? projects.filter((p) => viewAs.project_ids.includes(p.id)) : projects,
     [projects, viewAs],
   );
+  const projectColours = useMemo(
+    () => new Map(visibleProjects.map((p) => [p.id, p.brand_colour])),
+    [visibleProjects],
+  );
   const activeProjects = useMemo(
     () => visibleProjects.filter((p) => !p.archived_at),
     [visibleProjects],
@@ -461,6 +469,7 @@ export default function App({
         api<Session>('/auth/me')
           .then((s) => {
             if (cancelled || request !== sessionRequest) return;
+            if (s.workspace_theme) applyPalette(s.workspace_theme);
             if (viewAs) setViewAs(s.view_as ?? null);
             if (s.user?.id === user.id && s.guide_mode) onGuideMode(s.guide_mode, version);
           })
@@ -668,7 +677,7 @@ export default function App({
     }
     return null;
   }
-  if (user.role !== 'admin' && !loading && !error && route.projectId === null && projects.length === 0) {
+  if (user.role !== 'admin' && view !== 'settings' && !loading && !error && route.projectId === null && projects.length === 0) {
     return (
       <NoProject
         user={user}
@@ -696,7 +705,10 @@ export default function App({
     : accountContext;
   return (
     <ViewAsContext.Provider value={accountContext}>
-      <div className={navCollapsed ? 'app-shell nav-collapsed' : 'app-shell'}>
+      <div
+        className={navCollapsed ? 'app-shell nav-collapsed' : 'app-shell'}
+        style={activeProject?.brand_colour ? { '--project-colour': activeProject.brand_colour } as CSSProperties : undefined}
+      >
       {menu && (
         <button
           className="sidebar-scrim"
@@ -948,8 +960,10 @@ export default function App({
             <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </TipButton>
           <div className="topbar-right">
-            {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
-            <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
+            <ProjectColours.Provider value={projectColours}>
+              {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
+              <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
+            </ProjectColours.Provider>
             <ViewAsSwitcher />
             <AccountMenu
               user={effectiveUser}
@@ -959,6 +973,7 @@ export default function App({
             />
           </div>
         </header>
+        {activeProject?.show_stripe && <div className="project-stripe" aria-hidden="true" />}
         <ViewAsContext.Provider value={projectContext}>
         <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
@@ -1061,7 +1076,8 @@ export default function App({
                       <span className="eyebrow">
                         PROJECT / {String(activeProject.id).padStart(2, '0')}
                       </span>
-                      <h1>
+                      <h1 className="project-heading">
+                        <ProjectBadge project={activeProject} />
                         {activeProject.name}
                         <span className="heading-dot">.</span>
                       </h1>
@@ -1519,8 +1535,17 @@ export default function App({
         !viewAs &&
         !deleting && (
         <ProjectForm
+          key={editProject ? project?.id : 'new'}
           project={editProject ? project : undefined}
           canEditWebsiteOpportunity={effectiveUser.role === 'admin'}
+          onBrandingSaved={
+            editProject && project && effectiveUser.role === 'admin' && !readOnly && !project.archived_at
+              ? (updated) => {
+                  setProjects((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+                  reload();
+                }
+              : undefined
+          }
           onArchive={
             editProject && project && effectiveUser.role === 'admin' && !project.archived_at
               ? (archived) => {
@@ -1633,6 +1658,7 @@ function Stat({
 function ProjectForm({
   project,
   canEditWebsiteOpportunity,
+  onBrandingSaved,
   onClose,
   onSaved,
   onArchive,
@@ -1640,6 +1666,7 @@ function ProjectForm({
 }: {
   project?: Project;
   canEditWebsiteOpportunity: boolean;
+  onBrandingSaved?: (project: Project) => void;
   onClose: () => void;
   onSaved: (project: Project) => void;
   /** Administrators only: archives the project so it is hidden and read-only. */
@@ -1648,10 +1675,11 @@ function ProjectForm({
   onDelete?: () => void;
 }) {
   const [busy, setBusy] = useState(false),
+    [brandingBusy, setBrandingBusy] = useState(false),
     [archiving, setArchiving] = useState(false),
     [error, setError] = useState('');
   async function archiveProject() {
-    if (!project || !onArchive || busy || archiving) return;
+    if (!project || !onArchive || busy || archiving || brandingBusy) return;
     setArchiving(true);
     setError('');
     try {
@@ -1667,6 +1695,7 @@ function ProjectForm({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || archiving || brandingBusy) return;
     const { weak_site_opportunity, ...data } = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true);
     setError('');
@@ -1743,11 +1772,22 @@ function ProjectForm({
             Cancel
           </button>
           <ActionWithTip id="project.save">
-            <button className="button primary" disabled={busy}>
+            <button className="button primary" disabled={busy || archiving || brandingBusy}>
               {busy ? <Spinner /> : project ? 'Save project' : 'Create project'}
             </button>
           </ActionWithTip>
         </div>
+      </form>
+      {project && onBrandingSaved && (
+        <ProjectBranding
+          project={project}
+          busy={brandingBusy}
+          setBusy={setBrandingBusy}
+          disabled={busy || archiving}
+          onUpdated={onBrandingSaved}
+        />
+      )}
+      {(onArchive || onDelete) && <div className="form-stack">
         {onArchive && (
           <div className="project-archive-zone">
             <div>
@@ -1758,7 +1798,7 @@ function ProjectForm({
               <button
                 type="button"
                 className="button secondary"
-                disabled={busy || archiving}
+                disabled={busy || archiving || brandingBusy}
                 onClick={() => void archiveProject()}
               >
                 {archiving ? (
@@ -1780,14 +1820,14 @@ function ProjectForm({
               <p>Removes its companies, training, history, campaigns, sequences and mailbox settings.</p>
             </div>
             <ActionWithTip id="project.delete">
-              <button type="button" className="button secondary" onClick={onDelete}>
+              <button type="button" className="button secondary" disabled={brandingBusy} onClick={onDelete}>
                 <Trash2 size={15} aria-hidden="true" />
                 Delete project…
               </button>
             </ActionWithTip>
           </div>
         )}
-      </form>
+      </div>}
     </Modal>
   );
 }

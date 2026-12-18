@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Coins, Plus, Trash2 } from 'lucide-react';
 import {
@@ -233,7 +234,7 @@ export function AiCostSettings({
                   <tbody>
                     {summary.by_project.map((row) => (
                       <tr key={String(row.project_id ?? 'workspace')}>
-                        <td>{row.project_name}</td>
+                        <td><ProjectChip id={row.project_id} name={row.project_name} /></td>
                         <td className="num">{row.units.toLocaleString('en-US')}</td>
                         <td className="num">{formatTokens(row.input_tokens, row.output_tokens)}</td>
                         <td className="num">

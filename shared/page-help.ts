@@ -1001,6 +1001,20 @@ export const pageHelp = {
     ],
     guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
   },
+  'settings:appearance': {
+    title: 'Appearance',
+    short: 'Choose screen brightness and spacing for this browser.',
+    what: 'Your view controls how the workspace looks in this browser. The company theme sets the colours for everyone.',
+    how: [
+      'Choose Light or Dark, or use Match my computer to follow your device settings.',
+      'Choose Compact to fit more rows on screen or Comfortable for more space.',
+      'Your choices take effect immediately. Change them here at any time.',
+    ],
+    roles: {
+      admin: 'Select a company theme to save it for everyone. Change the app name and logo in Workspace.',
+    },
+    guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
+  },
   'settings:guide-book': {
     title: 'Team guide book',
     short: 'Choose whether everyone signed in can open the guide book.',

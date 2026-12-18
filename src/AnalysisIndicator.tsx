@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, CircleStop, LoaderCircle, X } from 'lucide-react';
@@ -365,7 +366,7 @@ export function AnalysisIndicator() {
                   {statusIcon(row.status, 17)}
                   <div>
                     <strong>{row.heading}</strong>
-                    <small>{row.projectName}</small>
+                    <small><ProjectChip id={row.projectId} name={row.projectName} /></small>
                   </div>
                   {row.status !== 'RUNNING' && (
                     <button

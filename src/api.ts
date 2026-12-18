@@ -1,3 +1,4 @@
+import type { ThemeId } from '../shared/appearance';
 import type { GuideMode } from '../shared/guides';
 import type { User } from '../shared/types';
 import {
@@ -9,6 +10,7 @@ let csrfToken = '';
 let viewAsActive = false;
 export interface Session {
   user: User | null;
+  workspace_theme?: ThemeId;
   guide_mode?: GuideMode;
   csrf_token: string;
   setup_required: boolean;

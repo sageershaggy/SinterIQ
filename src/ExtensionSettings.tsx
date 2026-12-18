@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { useEffect, useState } from 'react';
 import { Puzzle } from 'lucide-react';
 import type { ExtensionUsageRow } from '../shared/extension-capture';
@@ -161,7 +162,7 @@ export function ExtensionUsage({ projects }: { projects: Project[] }) {
               {rows.map((row) => (
                 <tr key={row.account_id + ':' + row.project_id}>
                   <th scope="row">{row.name}</th>
-                  <td>{row.project_name ?? 'Unavailable'}</td>
+                  <td>{row.project_name ? <ProjectChip id={row.project_id} name={row.project_name} /> : 'Unavailable'}</td>
                   <td>{row.saved}</td>
                   <td>{row.duplicate}</td>
                   <td>{row.refused}</td>

@@ -1,8 +1,10 @@
 import { CrmSettings } from './CrmSettings';
 import { WorkspaceSettings } from './WorkspaceSettings';
+import { AppearanceSettings } from './AppearanceSettings';
+import { ProjectChip, ProjectColours } from './ProjectBadge';
 import { AuditSettings } from './Audits';
 import { useGuides } from './GuideContext';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   BookOpen,
@@ -161,19 +163,15 @@ export default function Settings({
       cancelled = true;
     };
   }, [user.role, projects]);
-  const teamProjects = [...projects, ...archivedProjects];
+  const allProjects = useMemo(() => [...projects, ...archivedProjects], [projects, archivedProjects]);
+  const colours = useMemo(() => new Map(allProjects.map((p) => [p.id, p.brand_colour])), [allProjects]);
 
   useEffect(() => {
-    const query = window.location.hash.split('?')[1] || '';
     const section = new URLSearchParams(query).get('section');
-    if (section === 'mailboxes') {
-      document.getElementById('settings-mailboxes')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (section === 'audit') {
-      document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (section === 'assistant-quality') {
-      document.getElementById('settings-assistant-quality')?.scrollIntoView({ behavior: 'smooth' });
+    if (section && ['workspace', 'appearance', 'mailboxes', 'audit', 'assistant-quality'].includes(section)) {
+      document.getElementById('settings-' + section)?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [user.role]);
+  }, [user.role, query]);
 
   const waiting = accounts.filter(
     (account) =>
@@ -201,10 +199,8 @@ export default function Settings({
     }
   }
 
-  const allProjects = [...projects, ...archivedProjects];
-
   return (
-    <>
+    <ProjectColours.Provider value={colours}>
       <div className="page-heading">
         <div>
           <span className="eyebrow">WORKSPACE CONTROLS</span>
@@ -218,6 +214,27 @@ export default function Settings({
         <Badge value="ready">{roleLabels[user.role]}</Badge>
       </div>
       <PageHelp id="settings" role={user.role} />
+      <nav className="appearance-menu" aria-label="Settings">
+        {user.role === 'admin' && (
+          <TipLink
+            className="button secondary"
+            href="#settings?section=workspace"
+            tip={pageHelp['settings:workspace'].short}
+            onClick={() => document.getElementById('settings-workspace')?.scrollIntoView()}
+          >
+            Workspace
+          </TipLink>
+        )}
+        <TipLink
+          className="button secondary"
+          href="#settings?section=appearance"
+          tip={pageHelp['settings:appearance'].short}
+          data-readonly-allow="1"
+          onClick={() => document.getElementById('settings-appearance')?.scrollIntoView()}
+        >
+          Appearance
+        </TipLink>
+      </nav>
       {error && <Alert>{error}</Alert>}
       <CrmSettings projects={projects} manager={user.role === 'admin'} />
       {user.role === 'admin' && (
@@ -291,7 +308,7 @@ export default function Settings({
                     account.status === 'active' &&
                     activeAdminCount <= 1;
                   const badge = statusBadge[account.status];
-                  const assignedProjects = teamProjects.filter((p) => account.project_ids.includes(p.id));
+                  const assignedProjects = allProjects.filter((p) => account.project_ids.includes(p.id));
                   const activityRow = activity30d?.find((row) => row.account_id === account.id);
                   const created30d = activityRow ? totalCreated(activityRow.created) : null;
                   const createdTitle = activityRow
@@ -340,7 +357,7 @@ export default function Settings({
                         ) : assignedProjects.length ? (
                           assignedProjects.map((p, index) => (
                             <span key={p.id}>
-                              {index > 0 && ', '}{p.name}{p.archived_at && <Badge value="draft">Archived</Badge>}
+                              {index > 0 && ' '}<ProjectChip id={p.id} name={p.name} />{p.archived_at && <Badge value="draft">Archived</Badge>}
                             </span>
                           ))
                         ) : (
@@ -580,6 +597,7 @@ export default function Settings({
       )}
       {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
       {user.role === 'admin' && <WorkspaceSettings notify={notify} readOnly={readOnly} />}
+      <AppearanceSettings role={user.role} readOnly={readOnly} notify={notify} />
       {user.role === 'admin' && !readOnly && (
         <>
           <TipLink className="button secondary" href="#welcome" tip={pageHelp.welcome.short}>
@@ -648,7 +666,7 @@ export default function Settings({
                     {archivedProjects.map((archived) => (
                       <li className="archived-projects-item" key={archived.id}>
                         <div>
-                          <strong>{archived.name}</strong>
+                          <ProjectChip id={archived.id} name={archived.name} />
                           <small>
                             Archived {archived.archived_at ? date(archived.archived_at) : ''}
                             {archived.archived_by ? ` · by ${archived.archived_by}` : ''}
@@ -877,7 +895,7 @@ export default function Settings({
       {inviting && (
         <Modal title="Invite a team member" onClose={() => setInviting(false)}>
           <InviteUser
-            projects={teamProjects}
+            projects={allProjects}
             onClose={() => setInviting(false)}
             onInvited={(email, emailed) => {
               setInviting(false);
@@ -895,7 +913,7 @@ export default function Settings({
         <Modal title={'Projects for ' + assigning.name} onClose={() => setAssigning(null)}>
           <AssignProjects
             account={assigning}
-            projects={teamProjects}
+            projects={allProjects}
             onClose={() => setAssigning(null)}
             onSaved={(count) => {
               setAssigning(null);
@@ -962,7 +980,7 @@ export default function Settings({
           </div>
         </Modal>
       )}
-    </>
+    </ProjectColours.Provider>
   );
 }
 

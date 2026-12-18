@@ -114,7 +114,7 @@ export function WorkspaceSettings({
     }
   }
   return (
-    <section className="panel workspace-profile" aria-label="Workspace">
+    <section id="settings-workspace" className="panel workspace-profile" aria-label="Workspace">
       <div className="section-title">
         <h2>
           <Building2 size={19} />

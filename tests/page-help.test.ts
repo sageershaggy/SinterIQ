@@ -24,6 +24,8 @@ const hooks = registerHooks({
   },
 });
 const { PageHelp } = await import('../src/ui/PageHelp');
+const { AppearanceSettings } = await import('../src/AppearanceSettings');
+const { ProjectBadge, ProjectChip, ProjectColours } = await import('../src/ProjectBadge');
 const { default: Leads } = await import('../src/Leads');
 const { default: Pipeline } = await import('../src/Pipeline');
 const { default: SalesLeads } = await import('../src/SalesLeads');
@@ -107,6 +109,7 @@ test('every main nav, project nav, and key sub-nav route has a page-help entry',
     'settings:account',
     'settings:team',
     'settings:workspace',
+    'settings:appearance',
     'settings:guide-book',
     'settings:mailboxes',
     'settings:ai',
@@ -246,6 +249,41 @@ test('PageHelp role notes render only for the active role', () => {
       );
     }
   }
+});
+
+test('Appearance keeps browser preferences available and limits company themes to Managers', () => {
+  const render = (role: Role, readOnly = false) =>
+    renderToStaticMarkup(h(AppearanceSettings, { role, readOnly, notify: noop }));
+  const manager = render('admin');
+  assert.match(manager, /Company theme/);
+  assert.equal(manager.match(/class="appearance-preview"/g)?.length, 6);
+  assert.match(manager, /aria-pressed="true"[^>]*><span class="appearance-preview"/);
+  for (const html of [render('sales'), render('researcher'), render('admin', true)]) {
+    assert.doesNotMatch(html, /Company theme|settings\.company_theme/);
+    assert.match(html, /Match my computer/);
+    assert.match(html, /Compact/);
+    assert.match(html, /data-page-help="settings:appearance"/);
+    assert.match(html, /How this page works/);
+    assert.match(html, /aria-expanded="false"/);
+  }
+});
+
+test('project badges and chips use the project colour, logo version and theme fallback', () => {
+  const branded = { ...project, brand_colour: '#123456', logo_version: 'v 2', has_logo: false };
+  const initials = renderToStaticMarkup(h(ProjectBadge, { project: branded }));
+  assert.match(initials, /background-color:#123456/);
+  assert.match(initials, />DP<\/span>/);
+  const logo = renderToStaticMarkup(h(ProjectBadge, { project: { ...branded, has_logo: true } }));
+  assert.match(logo, /<img [^>]*src="\/api\/projects\/12\/logo\?v=v%202"/);
+  assert.doesNotMatch(renderToStaticMarkup(h(ProjectBadge, { project })), /style=/);
+  const chips = renderToStaticMarkup(
+    h(ProjectColours.Provider, { value: new Map([[12, branded.brand_colour]]) },
+      h(ProjectChip, { id: 12, name: 'A' }),
+      h(ProjectChip, { id: 99, name: 'B' }),
+    ),
+  );
+  assert.match(chips, /--chip-colour:#123456">A/);
+  assert.match(chips, /--chip-colour:var\(--action\)">B/);
 });
 
 test('representative pages render PageHelp collapsed by default', () => {
