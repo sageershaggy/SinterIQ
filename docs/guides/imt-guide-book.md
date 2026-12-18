@@ -129,6 +129,23 @@ Click **Assistant** in the bottom-right corner on any active project page.
 - **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
 - **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. It uses the **Assistant chat** model chosen under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
+### Settings menu
+
+Open **Workspace → Settings** to view settings in a left-hand menu of grouped sections. Choosing a section shows only its cards on the right and updates the URL (`#settings?section=<id>`).
+
+- **Groups and sections:**
+  - **Your account:** **Password and sign-in**, **Appearance**
+  - **Workspace:** **Company profile** (with **Open setup guide**), **Appearance**, **Projects**, **Team**, **Team guide book**
+  - **Sales process:** **CRM fields and pipeline**, **Qualification**, **Contact rhythm**, **Company DNA**, **Lists**, **Working hours**, **Targets**, **Alerts**
+  - **Email and outreach:** **Mailboxes**, **Brands**, **System email**, **Video replies**, **WhatsApp**, **Website status**
+  - **AI:** **AI provider** (with **Models by task**), **Assistant**, **Assistant quality**, **AI cost**, **Jev**
+  - **Lead sources:** **Google Places**, **Hybrid discovery**, **Upwork**, **Chrome extension**
+  - **Integrations:** **Calendar**, **Slack**
+  - **Security and audit:** **Sign-up domains**, **Audit history**
+- **Find a setting:** Type a section name or keyword (such as `logo`, `model`, or `smtp`) in **Find a setting** at the top of the menu to filter the list.
+- **Role visibility:** Each role sees only the sections that contain cards available to it (Managers open on **Company profile**; BDAs and Sales see only their own account, view, and personal integration sections).
+- **Phone layout:** On narrow phone screens, the menu moves above the content as a picker or horizontally scrolling list instead of a fixed sidebar.
+
 ### Page help and action info
 
 Every page, tab, and Settings section includes built-in guidance in plain English:
@@ -403,6 +420,35 @@ Managers configure the workspace in **Settings**:
 - **Real-time alert webhooks:** Choose **Bell** and **Webhook** delivery per project for hand-offs waiting (>2 working hours), deals **Won** / **Lost**, and paused mailboxes. (**Booked call starting in 15 minutes** and **BDA callback due now** are always **Bell only**.) Use **Send test** to verify a webhook URL. Webhooks never send contact emails or phone numbers.
 - **DNA questions & Company refresh:** Manage workspace and per-project Company DNA questions (archived projects' questions are locked and hidden from editing).
 
+### Appearance and project branding
+
+#### Company theme and Your view (`Settings → Appearance`)
+
+- **Company theme (Manager only):** Only a Manager outside **View as** can pick the workspace colour theme (**BDA** and **Sales** cannot see or change it, and **View as** hides and blocks it with `403`). Clicking a theme saves immediately, applies to everyone's workspace and the sign-in page, and logs in **Audit history**. Every theme uses a deep sidebar in both light and dark mode:
+  - **Innovista Teal** — The original colours, with a deep sidebar (default)
+  - **Midnight Indigo** — Calm and corporate
+  - **Saffron Sunrise** — Warm and energetic
+  - **Berry** — Bold, for marketing teams
+  - **Harbour Blue** — Clean and familiar
+  - **Forest** — Earthy and quiet
+- **Your view (all roles):** Every person can set **Mode** (**Light**, **Dark**, or **Match my computer**) and **Spacing** (**Comfortable** or **Compact**, which tightens rows and controls to fit more on screen). Changes take effect immediately and are saved in this browser only. People waiting for their first project can open **Appearance** from the waiting screen too.
+- **Company logo and app name:** Changing the company name, product name, or workspace logo stays under **Settings → Company profile**.
+- **Status colours never change:** Theme and project colour choices never alter status colours (good/qualified, warning, or error/not-a-fit indicators stay the same in every theme).
+
+#### Project branding (`More → Overview → Project settings`)
+
+Managers can give each active project its own logo and colour under **Branding** in **Project settings** (hidden for BDAs, Sales, and **View as**):
+
+- **Project logo:** Click **Upload logo** (or **Replace logo**) to add a **PNG or JPEG up to 200 KB and 1,200 px wide**, or click **Remove logo** to show the project's initials instead. Logo changes save immediately. Only people who can open that project can load its logo (unassigned projects return `404`).
+- **Project colour:** Pick one of the ready-made colour swatches, click **Company theme** to follow the workspace theme, or type a hex code (`#RRGGBB`) in **Custom colour**.
+- **Readability check and suggestion:** Every project colour must keep white text readable (`4.5 : 1` contrast or higher; valid colours show `Readable: white text passes <ratio> : 1`). An invalid value shows `Enter a colour like #0F6E6A.`. If a colour is too light, IMT refuses it with a darker suggestion (`Too light for white text. Try <colour>` and a **Use \<colour\>** button; the server returns `400` with `This colour is too light for white text. Try <colour>.`).
+- **Top stripe and saving:** Tick or untick **Show a thin project-colour stripe across the top of every page** (on by default), then click **Save branding**. Saving branding updates the colour and stripe for everyone who can open the project without affecting research settings or the training revision.
+- **Where project colour shows:**
+  - **Project badge** (logo or coloured initials) in the project switcher, **Overview**, **Projects** library, and quick search.
+  - **Top stripe** across the top of every page while the project is open (when the stripe checkbox is ticked).
+  - **Project chips** in **Notifications**, **Analysis running** activity, and cross-project **Settings** tables (such as **Audit history**, **Request history**, **AI cost**, **Mailboxes**, **Company DNA**, **Hybrid discovery**, **Chrome extension**, and **Team** / archived project lists).
+- **Archived projects:** Archived projects cannot be rebranded (`409`). Restore the project first to change its logo, colour, or stripe.
+
 ### Models by task
 
 Open **Workspace → Settings → Models by task** (directly below **AI provider**). Only **Managers** can see or edit this panel; it is hidden for **BDA** and **Sales** (and hidden in **View as**; direct API requests return `403`).
@@ -495,7 +541,7 @@ If you are upgrading an existing IMT workspace that already contains leads from 
 
 For the full 23-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in `docs/guides/README.md` in the repository.)
 
-Before rolling out a release, run this **33-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `.example` companies (such as `pinecrest.example` and `harbor.example`) across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
+Before rolling out a release, run this **35-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `.example` companies (such as `pinecrest.example` and `harbor.example`) across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
 
 | # | Role | Quick check | Expected result | Pass / Fail |
 |---|---|---|---|---|
@@ -532,6 +578,8 @@ Before rolling out a release, run this **33-item quick smoke test** in a sandbox
 | 31 | All roles | Open **Companies**, a company tab, **Pipeline**, and **Settings** (including **View as**); expand **How this page works**, switch tabs/pages, and hover, `Tab`-focus, and tap `i` info icons beside active and disabled actions. | **How this page works** starts collapsed, closes again when switching pages/tabs, shows only the active (or viewed) role's note, and shows **Team Guide Book** links when **Team guide book** is on or on the sandbox (hidden when off on non-sandbox installs). Every `i` info icon shows its tip without running the action and closes on `Escape` or outside tap. | |
 | 32 | Manager, BDA & Sales | Open **Settings → Models by task** as Manager (and confirm BDA/Sales do not see it, `403` on API); test empty **Enter model ID…** and invalid **Test** refusal, save a custom model, click **Use defaults for all**, test a `409` stale save after another tab saves or the provider changes, test changing **Assistant chat** to trigger **Change Assistant chat model?**, confirm changing **Workspace default** while chat inherits it warns in **AI provider**, and confirm switching **AI provider** clears overrides. For OpenAI **Assistant chat**, confirm a compatible tool model (`gpt-6-luna`, `gpt-6-sol`, or `gpt-6.1-terra`) works after passing the Assistant AI test, while `gpt-6.1-sol`, `gpt-6.2-sol`, or an Astra model shows `The selected AI model cannot use Assistant tools. Choose another model for Assistant chat.` | Only Manager sees **Models by task**. Empty manual entry shows **`Enter a model ID or choose Workspace default.`**, invalid **Test** names are refused before sending, stale saves show **`Settings changed, reload`** with **Reload**, changing a tested chat model prompts **Change Assistant chat model?** (**Save model change**), **AI provider** warns when changing an inherited default (**Change workspace default model?**), switching **AI provider** clears saved overrides back to **Workspace default**, and incompatible OpenAI chat models show the tool-support error while chat unlocks only after passing the Assistant AI test. | |
 | 33 | Manager, BDA & Sales | Open **Settings → Team guide book** as a Manager. Confirm the card is hidden for BDA and Sales accounts and both `GET` and `PUT` to `/api/settings/guide-book` return `403` for them. In **View as**, confirm the card is hidden and a direct `PUT` returns `403`. Return to your own view. Toggle **Show the guide book to everyone signed in** **On** and **Off**. Refocus another signed-in window after each change and check the **Account menu** and **How this page works** on both a non-sandbox install and the sandbox. | Default is **Off** on non-sandbox installs (links hidden; `/api/guides` returns `404`). Turning it **On** saves immediately, logs in **Audit history**, and lets every signed-in role open **Guide book**, release notes, and user guides while test guides and test CSVs stay `404`. On the sandbox, all guides remain available as **Testing guides** even when the switch is **Off**. | |
+| 34 | Manager, BDA & Sales | Open **Settings → Appearance** as a Manager and switch **Company theme** (for example to **Midnight Indigo** or **Saffron Sunrise**); test **Your view** (**Light**, **Dark**, **Match my computer**; **Comfortable**, **Compact**). Check BDA and Sales accounts and the sign-in page, and test **View as**. | The chosen **Company theme** applies for all roles and on the sign-in page, logs in **Audit history**, and leaves status colours unchanged. **Your view** saves in that browser only. **BDA** and **Sales** cannot see or change **Company theme** (`403` on `PUT /api/workspace/theme`), and **View as** hides and blocks it (`403`). | |
+| 35 | Manager & BDA | On **Project Alpha**, open **More → Overview → Project settings → Branding** as Manager. Enter a too-light **Custom colour** (such as `#FFFF99`), click **Use \<colour\>**, and click **Save branding**. Click **Upload logo** (valid PNG or JPEG) then **Remove logo**. Untick **Show a thin project-colour stripe across the top of every page** and click **Save branding**. Try rebranding **Project Gamma** (archived), and check as a BDA without access to **Project Beta** requesting `/api/projects/<betaId>/logo`. | Too-light colour is refused with `Too light for white text. Try <colour>` (and server `400`: `This colour is too light for white text. Try <colour>.`); **Use \<colour\>** selects a readable shade and **Save branding** updates the badge, stripe, and chips. **Upload logo** and **Remove logo** save immediately. Unticking the stripe hides the top stripe. Archived **Project Gamma** refuses branding and logo changes (`409`). A BDA without **Project Beta** gets `404` on its logo. | |
 
 ---
 
