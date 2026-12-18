@@ -59,6 +59,7 @@ export interface ScorecardResponse {
   tz: string;
   by: ScorecardBy;
   targets: ScorecardTargets;
+  revenue_targets?: Money[];
   weeks: ScorecardWeek[];
   month?: ScorecardMonthRevenue;
   recurring_now?: Money[];

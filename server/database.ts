@@ -57,6 +57,7 @@ import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
 import { installDnaRefreshSchema } from './dna-refresh-schema';
 import { installScorecardSchema } from './scorecard-schema';
+import { installTasksSchema } from './tasks-schema';
 import { installProjectArchiveSchema } from './project-archive-schema';
 import { installAssistantSchema } from './assistant/schema';
 
@@ -259,6 +260,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);
+    installTasksSchema(db);
     installProjectArchiveSchema(db);
     installAssistantSchema(db);
     runStageMigration(db, dataDir);

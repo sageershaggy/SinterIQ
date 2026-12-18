@@ -27,7 +27,7 @@ import {
   type TrainingSnapshot,
   type User,
 } from '../shared/types';
-import { classifyRole, rolesSought, type FieldCitation, type LeadContact, type QualificationResearch, type ResearchFact, type ResearchProfile, type ResearchRunSummary } from '../shared/research';
+import { BUYING_ROLES, classifyRole, rolesSought, type BuyingRole, type FieldCitation, type LeadContact, type QualificationResearch, type ResearchFact, type ResearchProfile, type ResearchRunSummary } from '../shared/research';
 import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -703,7 +703,7 @@ export function createLeadResearch(deps: {
     return (
       db
         .prepare(
-          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+          'SELECT id,project_id,lead_id,name,role,role_category,buying_role,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
         )
         .all(project.id, leadId) as LeadContact[]
     )
@@ -712,6 +712,9 @@ export function createLeadResearch(deps: {
         const has_phone = Boolean(contact.phone?.trim());
         return {
           ...contact,
+          buying_role: (contact.buying_role ?? null) as BuyingRole | null,
+          added_by_label:
+            contact.source_kind === 'manual' ? 'Added by ' + contact.created_by : '',
           email: locked ? '' : contact.email,
           phone: locked ? '' : contact.phone,
           evidence: locked ? '' : contact.evidence,
@@ -768,6 +771,7 @@ export function createLeadResearch(deps: {
       .object({
         name: z.string().trim().min(2).max(120),
         role: z.string().trim().max(120).optional().default(''),
+        buying_role: z.enum(BUYING_ROLES).nullable().optional().default(null),
         email: z.string().trim().max(200).optional().default(''),
         phone: z.string().trim().max(60).optional().default(''),
         profile_url: z.string().trim().max(500).optional().default(''),
@@ -775,6 +779,29 @@ export function createLeadResearch(deps: {
         source_kind: z.enum(['manual', 'extension']).optional().default('manual'),
       })
       .strict();
+    const editContactSchema = z
+      .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        role: z.string().trim().max(120).optional(),
+        buying_role: z.enum(BUYING_ROLES).nullable().optional(),
+        email: z.string().trim().max(200).optional(),
+        phone: z.string().trim().max(60).optional(),
+        profile_url: z.string().trim().max(500).optional(),
+        source_url: z.string().trim().max(2000).optional(),
+      })
+      .strict();
+    const safeContactHttp = (raw: string, fieldName: string) => {
+      const val = raw.trim();
+      if (!val) return '';
+      try {
+        const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
+        if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
+          throw new Error();
+        return u.href;
+      } catch {
+        throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
+      }
+    };
     app.post('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
       const { project, lead } = scope(req);
       const isChrome = req.get('X-Innovista-Capture') === 'chrome';
@@ -789,20 +816,8 @@ export function createLeadResearch(deps: {
         const checked = checkPhone(cleanPhone);
         if (!checked.ok) throw new HttpError(400, 'Invalid phone number: ' + checked.reason + '.');
       }
-      const safeHttp = (raw: string, fieldName: string) => {
-        const val = raw.trim();
-        if (!val) return '';
-        try {
-          const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
-          if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
-            throw new Error();
-          return u.href;
-        } catch {
-          throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
-        }
-      };
-      const profileUrl = safeHttp(input.profile_url, 'Profile URL');
-      const sourceUrl = safeHttp(input.source_url, 'Source URL');
+      const profileUrl = safeContactHttp(input.profile_url, 'Profile URL');
+      const sourceUrl = safeContactHttp(input.source_url, 'Source URL');
       const sourceKind = isChrome ? 'extension' : input.source_kind;
       const key = nameKey(input.name);
       if (!key) throw new HttpError(400, 'Enter a valid contact name.');
@@ -812,8 +827,8 @@ export function createLeadResearch(deps: {
         const inserted = db
           .prepare(
             `INSERT OR IGNORE INTO lead_contacts
-              (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              (project_id,lead_id,name,name_key,role,role_category,buying_role,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             project.id,
@@ -822,6 +837,7 @@ export function createLeadResearch(deps: {
             key,
             input.role,
             classifyRole(input.role),
+            input.buying_role,
             cleanEmail,
             cleanPhone,
             profileUrl,
@@ -829,7 +845,7 @@ export function createLeadResearch(deps: {
             sourceKind,
             sourceKind === 'extension'
               ? 'Captured via Chrome extension by ' + req.user.name + '.'
-              : 'Added manually by ' + req.user.name + '.',
+              : 'Added by ' + req.user.name,
             now(),
             req.user.name,
           );
@@ -837,18 +853,27 @@ export function createLeadResearch(deps: {
           duplicate = true;
           const existing = db
             .prepare(
-              'SELECT id,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
+              'SELECT id,role,buying_role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
             )
             .get(project.id, lead.id, key) as
-            | { id: number; role: string; email: string; phone: string; profile_url: string }
+            | {
+                id: number;
+                role: string;
+                buying_role: BuyingRole | null;
+                email: string;
+                phone: string;
+                profile_url: string;
+              }
             | undefined;
           if (existing) {
             const nextRole = existing.role || input.role;
+            const nextBuyingRole = input.buying_role ?? existing.buying_role ?? null;
             db.prepare(
-              'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=? WHERE id=?',
+              'UPDATE lead_contacts SET role=?,role_category=?,buying_role=?,email=?,phone=?,profile_url=? WHERE id=?',
             ).run(
               nextRole,
               classifyRole(nextRole),
+              nextBuyingRole,
               existing.email || cleanEmail,
               existing.phone || cleanPhone,
               existing.profile_url || profileUrl,
@@ -877,6 +902,103 @@ export function createLeadResearch(deps: {
       const list = contactsOf(project, lead.id);
       const saved = list.find((c) => nameKey(c.name) === key) ?? null;
       res.status(duplicate ? 200 : 201).json({ contact: saved, duplicate, contacts: list });
+    });
+    app.patch('/api/projects/:projectId/leads/:leadId/contacts/:contactId', (req, res) => {
+      const { project, lead } = scope(req);
+      const contactId = positiveId(req.params.contactId);
+      const input = editContactSchema.parse(req.body ?? {});
+
+      if (input.email !== undefined && input.email.trim()) {
+        const checked = checkEmail(input.email.trim(), lead.website);
+        if (!checked.ok) throw new HttpError(400, 'Invalid email address: ' + checked.reason + '.');
+      }
+      if (input.phone !== undefined && input.phone.trim()) {
+        const checked = checkPhone(input.phone.trim());
+        if (!checked.ok) throw new HttpError(400, 'Invalid phone number: ' + checked.reason + '.');
+      }
+      const nextProfileUrl =
+        input.profile_url !== undefined ? safeContactHttp(input.profile_url, 'Profile URL') : undefined;
+      const nextSourceUrl =
+        input.source_url !== undefined ? safeContactHttp(input.source_url, 'Source URL') : undefined;
+
+      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+
+      db.transaction(() => {
+        const existing = db
+          .prepare(
+            'SELECT id,name,name_key,role,buying_role,email,phone,profile_url,source_url FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?',
+          )
+          .get(contactId, project.id, lead.id) as
+          | {
+              id: number;
+              name: string;
+              name_key: string;
+              role: string;
+              buying_role: BuyingRole | null;
+              email: string;
+              phone: string;
+              profile_url: string;
+              source_url: string;
+            }
+          | undefined;
+        if (!existing) throw new HttpError(404, 'Contact not found on this lead.');
+
+        const nextName = input.name !== undefined ? input.name : existing.name;
+        const nextNameKey = nameKey(nextName);
+        if (!nextNameKey) throw new HttpError(400, 'Enter a valid contact name.');
+        if (nextNameKey !== existing.name_key) {
+          const clash = db
+            .prepare(
+              'SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=? AND id<>?',
+            )
+            .get(project.id, lead.id, nextNameKey, existing.id);
+          if (clash) {
+            throw new HttpError(409, 'Another contact with that name already exists on this company.');
+          }
+        }
+
+        const nextRole = input.role !== undefined ? input.role : existing.role;
+        const nextBuyingRole =
+          input.buying_role !== undefined ? input.buying_role : (existing.buying_role ?? null);
+        // Never erase a hidden email/phone when the company stage is locked.
+        const nextEmail =
+          input.email === undefined
+            ? existing.email
+            : locked && !input.email.trim() && existing.email
+              ? existing.email
+              : input.email.trim();
+        const nextPhone =
+          input.phone === undefined
+            ? existing.phone
+            : locked && !input.phone.trim() && existing.phone
+              ? existing.phone
+              : input.phone.trim();
+
+        db.prepare(
+          `UPDATE lead_contacts
+           SET name=?, name_key=?, role=?, role_category=?, buying_role=?,
+               email=?, phone=?, profile_url=?, source_url=?
+           WHERE id=? AND project_id=? AND lead_id=?`,
+        ).run(
+          nextName,
+          nextNameKey,
+          nextRole,
+          classifyRole(nextRole),
+          nextBuyingRole,
+          nextEmail,
+          nextPhone,
+          nextProfileUrl !== undefined ? nextProfileUrl : existing.profile_url,
+          nextSourceUrl !== undefined ? nextSourceUrl : existing.source_url,
+          existing.id,
+          project.id,
+          lead.id,
+        );
+        audit(db, project.id, req.user.name, 'lead.contact_updated', lead.name);
+      })();
+
+      const list = contactsOf(project, lead.id);
+      const updated = list.find((c) => c.id === contactId) ?? null;
+      res.json({ contact: updated, contacts: list });
     });
     // Erasure. The row holds the quote that names the person, so deleting it deletes the
     // citation too; nothing about them is left behind in the research log. Whatever campaign

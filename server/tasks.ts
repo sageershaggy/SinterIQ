@@ -1,0 +1,502 @@
+import type { Express } from 'express';
+import { z } from 'zod';
+import { audit, type DB } from './database';
+import { tzSchema } from './lead-filters';
+import { readWorkingHours } from './sales';
+import { HttpError, positiveId } from './validation';
+import { savedWorkspaceZone } from './workspace-profile-schema';
+import {
+  calendarDayInTimeZone,
+  dayStartIsoInTimeZone,
+  parseTimeZone,
+  type ParsedTimeZone,
+} from '../shared/lead-filters';
+import type { Role } from '../shared/roles';
+import {
+  taskFilters,
+  type DueTaskSummary,
+  type TaskCounts,
+  type TaskFilter,
+  type TaskItem,
+  type TaskListResponse,
+} from '../shared/tasks';
+import type { Project, User } from '../shared/types';
+
+type GetProject = (db: DB, id: number, user: User) => Project;
+
+const ISO_DATE_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function parseDueAt(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!ISO_DATE_TIME_RE.test(trimmed)) {
+    throw new HttpError(400, 'Enter a valid date and time (ISO format).');
+  }
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) {
+    throw new HttpError(400, 'Enter a valid date and time.');
+  }
+  return new Date(ms).toISOString();
+}
+
+const createTaskSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(1, 'Write a task title.')
+      .max(160, 'Keep the task title to 160 characters or fewer.'),
+    lead_id: z.number().int().positive().nullable().optional(),
+    due_at: z.string().nullable().optional(),
+    owner_id: z.number().int().positive().optional(),
+  })
+  .strict();
+
+const editTaskSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(1, 'Write a task title.')
+      .max(160, 'Keep the task title to 160 characters or fewer.')
+      .optional(),
+    lead_id: z.number().int().positive().nullable().optional(),
+    due_at: z.string().nullable().optional(),
+    owner_id: z.number().int().positive().optional(),
+  })
+  .strict();
+
+interface RawTaskRow {
+  id: number;
+  project_id: number;
+  lead_id: number | null;
+  lead_name: string | null;
+  owner_id: number;
+  owner_name: string | null;
+  title: string;
+  due_at: string | null;
+  done_at: string | null;
+  created_by_id: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const TASK_SELECT = `
+  SELECT t.id, t.project_id, t.lead_id, l.name AS lead_name,
+         t.owner_id, a.name AS owner_name,
+         t.title, t.due_at, t.done_at,
+         t.created_by_id, t.created_by, t.created_at, t.updated_at
+  FROM tasks t
+  LEFT JOIN leads l ON l.id = t.lead_id AND l.project_id = t.project_id
+  LEFT JOIN accounts a ON a.id = t.owner_id
+`;
+
+function serializeTask(row: RawTaskRow): TaskItem {
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    lead_id: row.lead_id ?? null,
+    lead_name: row.lead_name ?? null,
+    owner_id: row.owner_id,
+    owner_name: row.owner_name ?? '',
+    title: row.title,
+    due_at: row.due_at ?? null,
+    done_at: row.done_at ?? null,
+    created_by_id: row.created_by_id,
+    created_by: row.created_by,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function readTask(db: DB, projectId: number, taskId: number): TaskItem | null {
+  const row = db
+    .prepare(`${TASK_SELECT} WHERE t.project_id = ? AND t.id = ?`)
+    .get(projectId, taskId) as RawTaskRow | undefined;
+  return row ? serializeTask(row) : null;
+}
+
+function accountCanReachProject(
+  db: DB,
+  account: { id: number; role: Role },
+  projectId: number,
+): boolean {
+  if (account.role === 'admin') return true;
+  return Boolean(
+    db
+      .prepare('SELECT 1 FROM project_members WHERE project_id = ? AND account_id = ?')
+      .get(projectId, account.id),
+  );
+}
+
+function assertValidOwner(db: DB, projectId: number, ownerId: number) {
+  const account = db
+    .prepare('SELECT id, role, active, removed_at FROM accounts WHERE id = ?')
+    .get(ownerId) as
+    | { id: number; role: Role; active: number; removed_at: string | null }
+    | undefined;
+  if (
+    !account ||
+    !account.active ||
+    account.removed_at !== null ||
+    !accountCanReachProject(db, account, projectId)
+  ) {
+    throw new HttpError(400, 'Choose an active person on this project.');
+  }
+}
+
+function assertLeadInProject(db: DB, projectId: number, leadId: number): { id: number; name: string } {
+  const lead = db
+    .prepare('SELECT id, name FROM leads WHERE id = ? AND project_id = ?')
+    .get(leadId, projectId) as { id: number; name: string } | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  return lead;
+}
+
+function resolveTaskTimeZone(db: DB, rawTz: string | undefined): ParsedTimeZone {
+  if (rawTz === undefined || rawTz === '') {
+    const defaultTzName = savedWorkspaceZone(db) ?? readWorkingHours(db).time_zone;
+    return parseTimeZone(defaultTzName) ?? parseTimeZone('UTC')!;
+  }
+  const parsed = tzSchema.safeParse(rawTz);
+  if (!parsed.success) throw new HttpError(400, 'Unknown timezone.');
+  return parsed.data;
+}
+
+/**
+ * Small exported source for the Start my day brief (owned by W1-C):
+ * returns open tasks owned by `accountId` in `projectId` whose due time is at or before `now`
+ * (excluding tasks linked to archived leads), oldest due first.
+ */
+export function listDueTasks(
+  db: DB,
+  projectId: number,
+  accountId: number,
+  now: number | string | Date = Date.now(),
+): DueTaskSummary[] {
+  const nowMs =
+    typeof now === 'number'
+      ? now
+      : now instanceof Date
+        ? now.getTime()
+        : Date.parse(now);
+  const cutoffIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
+
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.lead_id, l.name AS lead_name, t.title, t.due_at
+       FROM tasks t
+       LEFT JOIN leads l ON l.id = t.lead_id AND l.project_id = t.project_id
+       WHERE t.project_id = ?
+         AND t.owner_id = ?
+         AND t.done_at IS NULL
+         AND t.due_at IS NOT NULL
+         AND julianday(t.due_at) <= julianday(?)
+         AND (t.lead_id IS NULL OR l.archived_at IS NULL)
+       ORDER BY julianday(t.due_at) ASC, t.id ASC
+       LIMIT 50`,
+    )
+    .all(projectId, accountId, cutoffIso) as Array<{
+    id: number;
+    lead_id: number | null;
+    lead_name: string | null;
+    title: string;
+    due_at: string;
+  }>;
+
+  const refMs = Date.parse(cutoffIso);
+  return rows.map((row) => ({
+    id: row.id,
+    lead_id: row.lead_id ?? null,
+    lead_name: row.lead_name ?? null,
+    title: row.title,
+    due_at: row.due_at,
+    overdue: Date.parse(row.due_at) <= refMs,
+  }));
+}
+
+export function installTasks(
+  app: Express,
+  db: DB,
+  getProject: GetProject,
+  clock: () => number = Date.now,
+) {
+  const nowIso = () => new Date(clock()).toISOString();
+
+  function assertCanModifyTask(task: TaskItem, user: User) {
+    if (user.role !== 'admin' && task.owner_id !== user.id) {
+      throw new HttpError(403, 'Only the task owner or a Manager can change this task.');
+    }
+  }
+
+  // 1. GET /api/projects/:projectId/my-tasks (list mine; filters: overdue, today, upcoming, done, open, all)
+  app.get('/api/projects/:projectId/my-tasks', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rawFilter = typeof req.query.filter === 'string' ? req.query.filter.trim() : 'all';
+    if (!(taskFilters as readonly string[]).includes(rawFilter)) {
+      throw new HttpError(400, 'filter must be one of all, open, overdue, today, upcoming, or done.');
+    }
+    const filter = rawFilter as TaskFilter;
+
+    const rawTz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
+    const tz = resolveTaskTimeZone(db, rawTz);
+    const tzName = tz.kind === 'iana' ? tz.zone : tz.raw;
+
+    let targetOwnerId = req.user.id;
+    if (typeof req.query.owner_id === 'string' && req.query.owner_id.trim()) {
+      const requestedId = positiveId(req.query.owner_id.trim());
+      if (requestedId !== req.user.id) {
+        if (req.user.role !== 'admin') {
+          throw new HttpError(403, 'You can only view your own tasks.');
+        }
+        assertValidOwner(db, project.id, requestedId);
+        targetOwnerId = requestedId;
+      }
+    }
+
+    const nowMs = clock();
+    const currentIso = new Date(nowMs).toISOString();
+    const todayYmd = calendarDayInTimeZone(nowMs, tz, 0);
+    const [y, m, d] = todayYmd.split('-').map(Number);
+    const dayStartIso = dayStartIsoInTimeZone(y, m, d, tz, 0);
+    const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
+
+    const rows = db
+      .prepare(
+        `${TASK_SELECT}
+         WHERE t.project_id = ? AND t.owner_id = ?
+         ORDER BY
+           CASE WHEN t.done_at IS NULL THEN 0 ELSE 1 END ASC,
+           CASE WHEN t.done_at IS NULL AND t.due_at IS NULL THEN 1 ELSE 0 END ASC,
+           CASE WHEN t.done_at IS NULL THEN julianday(t.due_at) ELSE -julianday(t.done_at) END ASC,
+           t.id ASC
+         LIMIT 500`,
+      )
+      .all(project.id, targetOwnerId) as RawTaskRow[];
+
+    const allTasks = rows.map(serializeTask);
+    const nowRefMs = Date.parse(currentIso);
+    const dayStartMs = Date.parse(dayStartIso);
+    const dayEndMs = Date.parse(dayEndIso);
+
+    const isOverdue = (t: TaskItem) =>
+      t.done_at === null && t.due_at !== null && Date.parse(t.due_at) < nowRefMs;
+    const isToday = (t: TaskItem) => {
+      if (t.done_at !== null || t.due_at === null) return false;
+      const ms = Date.parse(t.due_at);
+      return ms >= dayStartMs && ms < dayEndMs;
+    };
+    const isUpcoming = (t: TaskItem) =>
+      t.done_at === null && t.due_at !== null && Date.parse(t.due_at) >= dayEndMs;
+    const isDone = (t: TaskItem) => t.done_at !== null;
+    const isOpen = (t: TaskItem) => t.done_at === null;
+
+    const counts: TaskCounts = {
+      overdue: allTasks.filter(isOverdue).length,
+      today: allTasks.filter(isToday).length,
+      upcoming: allTasks.filter(isUpcoming).length,
+      done: allTasks.filter(isDone).length,
+      open: allTasks.filter(isOpen).length,
+    };
+
+    let filtered: TaskItem[];
+    if (filter === 'overdue') filtered = allTasks.filter(isOverdue);
+    else if (filter === 'today') filtered = allTasks.filter(isToday);
+    else if (filter === 'upcoming') filtered = allTasks.filter(isUpcoming);
+    else if (filter === 'done') {
+      filtered = allTasks
+        .filter(isDone)
+        .sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? '') || b.id - a.id);
+    } else if (filter === 'open') filtered = allTasks.filter(isOpen);
+    else filtered = allTasks;
+
+    const body: TaskListResponse = { tasks: filtered, counts, filter, tz: tzName };
+    res.json(body);
+  });
+
+  // 2. GET /api/projects/:projectId/leads/:leadId/tasks (list for a company)
+  app.get('/api/projects/:projectId/leads/:leadId/tasks', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const leadId = positiveId(req.params.leadId);
+    assertLeadInProject(db, project.id, leadId);
+
+    const rows = db
+      .prepare(
+        `${TASK_SELECT}
+         WHERE t.project_id = ? AND t.lead_id = ?
+         ORDER BY
+           CASE WHEN t.done_at IS NULL THEN 0 ELSE 1 END ASC,
+           CASE WHEN t.done_at IS NULL AND t.due_at IS NULL THEN 1 ELSE 0 END ASC,
+           CASE WHEN t.done_at IS NULL THEN julianday(t.due_at) ELSE -julianday(t.done_at) END ASC,
+           t.id ASC
+         LIMIT 200`,
+      )
+      .all(project.id, leadId) as RawTaskRow[];
+
+    res.json(rows.map(serializeTask));
+  });
+
+  // 3. POST /api/projects/:projectId/my-tasks (create)
+  app.post('/api/projects/:projectId/my-tasks', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const input = createTaskSchema.parse(req.body ?? {});
+    const dueAt = parseDueAt(input.due_at) ?? null;
+
+    let ownerId = req.user.id;
+    if (input.owner_id !== undefined && input.owner_id !== req.user.id) {
+      if (req.user.role !== 'admin') {
+        throw new HttpError(403, 'Only a Manager can assign tasks to someone else.');
+      }
+      assertValidOwner(db, project.id, input.owner_id);
+      ownerId = input.owner_id;
+    }
+
+    const created = db.transaction(() => {
+      let leadName: string | null = null;
+      const leadId = input.lead_id ?? null;
+      if (leadId !== null) {
+        leadName = assertLeadInProject(db, project.id, leadId).name;
+      }
+
+      const stamp = nowIso();
+      const id = Number(
+        db
+          .prepare(
+            `INSERT INTO tasks
+              (project_id, lead_id, owner_id, title, due_at, done_at, created_by_id, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+          )
+          .run(project.id, leadId, ownerId, input.title, dueAt, req.user.id, req.user.name, stamp, stamp)
+          .lastInsertRowid,
+      );
+
+      audit(
+        db,
+        project.id,
+        req.user.name,
+        'task.created',
+        leadName ? `Task #${id} on ${leadName}` : `Task #${id}`,
+      );
+      return readTask(db, project.id, id)!;
+    })();
+
+    res.status(201).json(created);
+  });
+
+  // 4. PATCH /api/projects/:projectId/my-tasks/:taskId (edit)
+  app.patch('/api/projects/:projectId/my-tasks/:taskId', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const taskId = positiveId(req.params.taskId);
+    const input = editTaskSchema.parse(req.body ?? {});
+    const parsedDue = parseDueAt(input.due_at);
+
+    const updated = db.transaction(() => {
+      const existing = readTask(db, project.id, taskId);
+      if (!existing) throw new HttpError(404, 'Task not found.');
+      assertCanModifyTask(existing, req.user);
+
+      let nextOwnerId = existing.owner_id;
+      if (input.owner_id !== undefined && input.owner_id !== existing.owner_id) {
+        if (req.user.role !== 'admin') {
+          throw new HttpError(403, 'Only a Manager can reassign tasks.');
+        }
+        assertValidOwner(db, project.id, input.owner_id);
+        nextOwnerId = input.owner_id;
+      }
+
+      let nextLeadId = existing.lead_id;
+      if (input.lead_id !== undefined) {
+        if (input.lead_id !== null) {
+          assertLeadInProject(db, project.id, input.lead_id);
+        }
+        nextLeadId = input.lead_id;
+      }
+
+      const nextTitle = input.title !== undefined ? input.title : existing.title;
+      const nextDueAt = parsedDue !== undefined ? parsedDue : existing.due_at;
+      const stamp = nowIso();
+
+      db.prepare(
+        `UPDATE tasks
+         SET title = ?, lead_id = ?, owner_id = ?, due_at = ?, updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      ).run(nextTitle, nextLeadId, nextOwnerId, nextDueAt, stamp, existing.id, project.id);
+
+      audit(db, project.id, req.user.name, 'task.updated', `Task #${existing.id}`);
+      return readTask(db, project.id, existing.id)!;
+    })();
+
+    res.json(updated);
+  });
+
+  // 5. POST /api/projects/:projectId/my-tasks/:taskId/complete
+  app.post('/api/projects/:projectId/my-tasks/:taskId/complete', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const taskId = positiveId(req.params.taskId);
+
+    const updated = db.transaction(() => {
+      const existing = readTask(db, project.id, taskId);
+      if (!existing) throw new HttpError(404, 'Task not found.');
+      assertCanModifyTask(existing, req.user);
+
+      if (existing.done_at === null) {
+        const stamp = nowIso();
+        db.prepare('UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?').run(
+          stamp,
+          stamp,
+          existing.id,
+          project.id,
+        );
+        audit(db, project.id, req.user.name, 'task.completed', `Task #${existing.id}`);
+      }
+      return readTask(db, project.id, existing.id)!;
+    })();
+
+    res.json(updated);
+  });
+
+  // 6. POST /api/projects/:projectId/my-tasks/:taskId/reopen
+  app.post('/api/projects/:projectId/my-tasks/:taskId/reopen', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const taskId = positiveId(req.params.taskId);
+
+    const updated = db.transaction(() => {
+      const existing = readTask(db, project.id, taskId);
+      if (!existing) throw new HttpError(404, 'Task not found.');
+      assertCanModifyTask(existing, req.user);
+
+      if (existing.done_at !== null) {
+        const stamp = nowIso();
+        db.prepare('UPDATE tasks SET done_at = NULL, updated_at = ? WHERE id = ? AND project_id = ?').run(
+          stamp,
+          existing.id,
+          project.id,
+        );
+        audit(db, project.id, req.user.name, 'task.reopened', `Task #${existing.id}`);
+      }
+      return readTask(db, project.id, existing.id)!;
+    })();
+
+    res.json(updated);
+  });
+
+  // 7. DELETE /api/projects/:projectId/my-tasks/:taskId
+  app.delete('/api/projects/:projectId/my-tasks/:taskId', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const taskId = positiveId(req.params.taskId);
+
+    db.transaction(() => {
+      const existing = readTask(db, project.id, taskId);
+      if (!existing) throw new HttpError(404, 'Task not found.');
+      assertCanModifyTask(existing, req.user);
+
+      db.prepare('DELETE FROM tasks WHERE id = ? AND project_id = ?').run(existing.id, project.id);
+      audit(db, project.id, req.user.name, 'task.deleted', `Task #${existing.id}`);
+    })();
+
+    res.json({ deleted: true, id: taskId });
+  });
+}

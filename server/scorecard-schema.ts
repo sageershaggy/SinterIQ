@@ -18,5 +18,15 @@ export function installScorecardSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS sales_calls_created ON sales_calls(project_id, created_at);
     CREATE INDEX IF NOT EXISTS sales_calls_closed ON sales_calls(project_id, closed_at) WHERE status='DONE';
     CREATE INDEX IF NOT EXISTS handoffs_given ON sales_handoffs(project_id, given_at);
+    CREATE INDEX IF NOT EXISTS handoffs_expected_close
+      ON sales_handoffs(project_id, expected_close_date) WHERE expected_value IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS project_revenue_targets (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      currency TEXT NOT NULL,
+      monthly_target INTEGER NOT NULL CHECK(monthly_target >= 0),
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, currency)
+    );
   `);
 }

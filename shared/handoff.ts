@@ -1,3 +1,5 @@
+import type { DealConfidence } from './deal-fields';
+
 export const handoffSources = ['REPLY', 'CALL', 'NOTE', 'BEFORE_V2'] as const;
 export type HandoffSource = (typeof handoffSources)[number];
 
@@ -17,6 +19,11 @@ export interface SalesHandoff {
   owner: HandoffPerson | null;
   given_by: string;
   given_at: string;
+  expected_value?: number | null;
+  expected_currency?: string | null;
+  expected_close_date?: string | null;
+  confidence?: DealConfidence | null;
+  close_date_pushes?: number;
 }
 
 /** One active Sales member on a project with their open hand-off load. */

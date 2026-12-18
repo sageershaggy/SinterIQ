@@ -63,4 +63,8 @@ export function installIntelSchema(db: DB) {
     db.exec(
       "ALTER TABLE lead_contacts ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'website' CHECK(source_kind IN ('website','import','manual','extension'))",
     );
+  if (!has('lead_contacts', 'buying_role'))
+    db.exec(
+      "ALTER TABLE lead_contacts ADD COLUMN buying_role TEXT CHECK(buying_role IS NULL OR buying_role IN ('Decision maker','Champion','Technical','Finance','Gatekeeper','Other'))",
+    );
 }

@@ -14,6 +14,13 @@ export interface RevenueSummary {
 export interface ScorecardMonthRevenue extends RevenueSummary {
   start: string;
   end: string;
+  expected_weighted?: Money[];
+  expected_unweighted?: Money[];
+}
+
+export interface RevenueTargetsResponse {
+  targets: Money[];
+  currencies: string[];
 }
 
 export interface RevenueDealRow {
@@ -25,6 +32,8 @@ export interface RevenueDealRow {
   currency: string;
   closed_at: string;
   lost_reason: string;
+  reason_code?: string | null;
+  competitor_name?: string;
   archived: boolean;
 }
 

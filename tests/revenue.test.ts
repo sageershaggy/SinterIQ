@@ -614,10 +614,10 @@ test('10. another project deals are never included across scorecard, recurring_n
   }
 });
 
-test('11. roles: BDA gets 403 on /revenue/deals and no revenue keys on scorecard; Sales 200 assigned / 404 unassigned; Admin 200', async () => {
+test('11. roles: BDA, Sales and Admin get 200 on assigned project for /revenue/deals and scorecard revenue; unassigned gets 404; unauth gets 401', async () => {
   const fx = await createFixture();
   try {
-    const leadId = insertLead(fx.db, fx.projectId, { name: 'Confidential Deal Co' });
+    const leadId = insertLead(fx.db, fx.projectId, { name: 'Shared Revenue Deal Co' });
     insertStageEvent(fx.db, fx.projectId, leadId, 'WON', '2026-12-09T10:00:00.000Z');
     insertDeal(fx.db, fx.projectId, leadId, fx.adminId, {
       outcome: 'WON',
@@ -625,36 +625,29 @@ test('11. roles: BDA gets 403 on /revenue/deals and no revenue keys on scorecard
       currency: 'USD',
     });
 
-    // BDA -> 403 on /revenue/deals (assigned and unassigned projects alike, before project read).
+    // BDA -> 200 on assigned project for /revenue/deals and scorecard revenue; 404 on unassigned project.
     const bdaDeals = await fx.bda.call(
       'get',
       `/projects/${fx.projectId}/revenue/deals?from=2026-12-07&to=2026-12-13&outcome=WON&tz=UTC`,
     );
-    assert.equal(bdaDeals.status, 403, bdaDeals.text);
+    assert.equal(bdaDeals.status, 200, bdaDeals.text);
+    assert.equal(bdaDeals.body.deals.length, 1);
+    assert.deepEqual(bdaDeals.body.totals, [{ currency: 'USD', amount: 4500 }]);
 
     const bdaOtherDeals = await fx.bda.call(
       'get',
       `/projects/${fx.otherProjectId}/revenue/deals?from=2026-12-07&to=2026-12-13&outcome=WON&tz=UTC`,
     );
-    assert.equal(bdaOtherDeals.status, 403, bdaOtherDeals.text);
+    assert.equal(bdaOtherDeals.status, 404, bdaOtherDeals.text);
 
-    // BDA -> 200 on scorecard, but ZERO revenue keys or values anywhere in the response.
     const bdaSc = await fx.bda.call(
       'get',
       `/projects/${fx.projectId}/scorecard?week=2026-12-09&weeks=2&tz=UTC`,
     );
     assert.equal(bdaSc.status, 200, bdaSc.text);
-    assert.equal('month' in bdaSc.body, false);
-    assert.equal('recurring_now' in bdaSc.body, false);
-    assert.equal('revenue' in bdaSc.body, false);
-    for (const w of bdaSc.body.weeks) {
-      assert.equal('revenue_added' in w, false);
-      assert.equal('revenue_lost' in w, false);
-      assert.equal('lost_without_value' in w, false);
-    }
-    const bdaJson = JSON.stringify(bdaSc.body);
-    assert.ok(!bdaJson.includes('revenue'), 'BDA scorecard must not contain any revenue key');
-    assert.ok(!bdaJson.includes('4500'), 'BDA scorecard must not contain deal amount');
+    assert.deepEqual(bdaSc.body.weeks[0].revenue_added, [{ currency: 'USD', amount: 4500 }]);
+    assert.deepEqual(bdaSc.body.month?.revenue_added, [{ currency: 'USD', amount: 4500 }]);
+    assert.deepEqual(bdaSc.body.recurring_now, [{ currency: 'USD', amount: 4500 }]);
 
     // Sales -> 200 on assigned project (both routes), 404 on unassigned project.
     const salesSc = await fx.sales.call(
@@ -805,12 +798,11 @@ test('13. query count: scorecard adds exactly one revenue query per call, not on
       );
       const withoutRevTotal = prepared.length;
       const withoutRevDealsPrepares = prepared.filter((s) => /\bdeals\b/i.test(s)).length;
-      assert.equal(withoutRevDealsPrepares, 0, 'BDA scorecard must run 0 deals queries');
+      assert.equal(withoutRevDealsPrepares, 0, 'Scorecard with includeRevenue=false must run 0 deals queries');
       assert.equal(dealExecutions, 0);
-      assert.equal(
-        withRevTotal - withoutRevTotal,
-        1,
-        'Scorecard with revenue must add exactly 1 db.prepare call over BDA scorecard',
+      assert.ok(
+        withRevTotal - withoutRevTotal <= 4,
+        `Scorecard with revenue + expected + targets must run constant queries, got diff ${withRevTotal - withoutRevTotal}`,
       );
 
       // Over HTTP as admin for 6 weeks -> still 1 deals query.
@@ -899,7 +891,7 @@ test('14. drill-down /revenue/deals returns rows matching totals, setup_fee in d
   }
 });
 
-test('15. UI render: Manager/Sales see dark revenue cell, multi-currency lines, columns, unvalued lost count, drawer; BDA sees none', () => {
+test('15. UI render: showRevenue=true renders dark revenue cell, multi-currency lines, columns, unvalued lost count, drawer; showRevenue=false hides them', () => {
   const sampleData: ScorecardResponse = {
     tz: 'Asia/Dubai',
     by: 'none',
@@ -982,7 +974,7 @@ test('15. UI render: Manager/Sales see dark revenue cell, multi-currency lines, 
     assert.ok(managerTable.includes(text), `Manager table must show "${text}"`);
   }
 
-  // BDA sees none of the revenue UI even if rendered.
+  // When showRevenue is false, revenue UI stays hidden.
   const bdaStrip = renderToStaticMarkup(
     React.createElement(ScorecardStrip, {
       week: sampleData.weeks[0],

@@ -122,6 +122,8 @@ import {
   stageSql,
 } from './stages';
 import { countSalesNew, installSales, readWorkingHours } from './sales';
+import { installDealFields } from './deal-fields';
+import { installTasks } from './tasks';
 import { stageOpen } from './gate';
 import { settledStages, type Stage } from '../shared/stages';
 import {
@@ -603,6 +605,8 @@ export function createApp(options: {
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
   installSales(app, db, getProject, options.clock);
+  installDealFields(app, db, getProject, options.clock);
+  installTasks(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   installRuleSuggestions(app, {
     db,

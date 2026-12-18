@@ -1096,7 +1096,19 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'DELETE /assistant/threads/:id',
       'POST /assistant/messages',
       'GET /scorecard',
+      'GET /scorecard/revenue-targets',
       'GET /revenue/deals',
+      'GET /sales/reasons-summary',
+      'GET /leads/:leadId/deal-fields',
+      'PATCH /leads/:leadId/deal-fields',
+      'PATCH /leads/:leadId/next-step',
+      'GET /my-tasks',
+      'GET /leads/:leadId/tasks',
+      'POST /my-tasks',
+      'PATCH /my-tasks/:taskId',
+      'POST /my-tasks/:taskId/complete',
+      'POST /my-tasks/:taskId/reopen',
+      'DELETE /my-tasks/:taskId',
     ]);
 
     type StackLayer = {

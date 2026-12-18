@@ -5,13 +5,16 @@ import { serializeBrandRow } from './brand-schema';
 import { recordCall } from './calls';
 import { audit, type DB } from './database';
 import { stageOpen } from './gate';
+import { tzSchema } from './lead-filters';
 import { salesOrAdmin } from './roles';
 import { currentStage, moveSalesStage, stageSql } from './stages';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
+import { savedWorkspaceZone } from './workspace-profile-schema';
 import { suggestedBrand, type Brand } from '../shared/brands';
+import type { DealConfidence } from '../shared/deal-fields';
 import type { HandoffSource } from '../shared/handoff';
-import { parseTimeZone } from '../shared/lead-filters';
+import { dayStartIsoInTimeZone, parseTimeZone, type ParsedTimeZone } from '../shared/lead-filters';
 import {
   calendarDayInWorkingHours,
   DEFAULT_DEAL_CURRENCIES,
@@ -19,6 +22,7 @@ import {
   formatMoney,
   formatWorkingHoursMessage,
   inWorkingHours,
+  LOST_REASON_OPTIONS,
   parseClockMinutes,
   salesCallChannels,
   salesCallResultLabels,
@@ -26,10 +30,15 @@ import {
   salesStep,
   salesSteps,
   waitState,
+  WON_REASON_OPTIONS,
   workingMinutesBetween,
+  type CompetitorCount,
   type Deal,
   type DealOutcome,
+  type DealReasonCode,
+  type DealReasonsSummary,
   type LeadSales,
+  type ReasonCount,
   type SalesCall,
   type SalesCallChannel,
   type SalesCallResult,
@@ -96,6 +105,8 @@ const dealSubSchema = z
     minimum_term_months: z.number().nullable().optional(),
     currency: z.string().max(10).optional(),
     lost_reason: z.string().max(300).optional(),
+    reason_code: z.string().max(60).nullable().optional(),
+    competitor_name: z.string().max(80).nullable().optional(),
   })
   .strict();
 
@@ -118,6 +129,8 @@ const dealBodySchema = z
     minimum_term_months: z.number().nullable().optional(),
     currency: z.string().max(10).optional(),
     lost_reason: z.string().max(300).optional().default(''),
+    reason_code: z.string().max(60).nullable().optional(),
+    competitor_name: z.string().max(80).nullable().optional(),
     updated_at: z.string().nullable().optional(),
   })
   .strict();
@@ -339,6 +352,8 @@ interface ValidatedDeal {
   minimum_term_months: number | null;
   currency: string;
   lost_reason: string;
+  reason_code: DealReasonCode | null;
+  competitor_name: string;
 }
 
 function validateWholeMoney(value: number | null | undefined, label: string): number | null {
@@ -358,6 +373,8 @@ function validateDealInput(
     minimum_term_months?: number | null;
     currency?: string;
     lost_reason?: string;
+    reason_code?: string | null;
+    competitor_name?: string | null;
   },
   currencies: readonly string[],
 ): ValidatedDeal {
@@ -389,6 +406,25 @@ function validateDealInput(
     throw new HttpError(400, 'Keep the lost reason to 300 characters or fewer.');
   }
 
+  const competitorName = (input.competitor_name ?? '').trim();
+  if (competitorName.length > 80) {
+    throw new HttpError(400, 'Keep the competitor name to 80 characters or fewer.');
+  }
+
+  const rawReasonCode = (input.reason_code ?? '').trim();
+  let reason_code: DealReasonCode | null = null;
+  if (rawReasonCode) {
+    const allowed: readonly string[] =
+      input.outcome === 'WON' ? WON_REASON_OPTIONS : LOST_REASON_OPTIONS;
+    if (!allowed.includes(rawReasonCode)) {
+      throw new HttpError(
+        400,
+        `Choose a valid ${input.outcome === 'WON' ? 'won' : 'lost'} reason: ${allowed.join(', ')}.`,
+      );
+    }
+    reason_code = rawReasonCode as DealReasonCode;
+  }
+
   if (input.outcome === 'WON') {
     if (!plan) throw new HttpError(400, 'Choose or write a plan.');
     if (monthly_value === null) throw new HttpError(400, 'Enter the monthly value.');
@@ -399,11 +435,13 @@ function validateDealInput(
       monthly_value,
       minimum_term_months,
       currency,
-      lost_reason: '',
+      lost_reason: lostReasonRaw,
+      reason_code,
+      competitor_name: competitorName,
     };
   }
 
-  if (!lostReasonRaw) {
+  if (!lostReasonRaw && !reason_code) {
     throw new HttpError(400, 'Write why it was lost.');
   }
   return {
@@ -414,6 +452,8 @@ function validateDealInput(
     minimum_term_months,
     currency,
     lost_reason: lostReasonRaw,
+    reason_code,
+    competitor_name: competitorName,
   };
 }
 
@@ -458,6 +498,8 @@ interface RawDealRow {
   minimum_term_months: number | null;
   currency: string;
   lost_reason: string;
+  reason_code: DealReasonCode | null;
+  competitor_name: string;
   created_by: string;
   created_at: string;
   updated_by: string | null;
@@ -474,6 +516,8 @@ function serializeDeal(row: RawDealRow): Deal {
     minimum_term_months: row.minimum_term_months ?? null,
     currency: row.currency,
     lost_reason: row.lost_reason,
+    reason_code: row.reason_code ?? null,
+    competitor_name: row.competitor_name ?? '',
     created_by: row.created_by,
     created_at: row.created_at,
     updated_by: row.updated_by ?? null,
@@ -529,7 +573,14 @@ function readLeadSales(
          h.given_at,
          h.taken_at,
          h.later_on,
-         h.updated_at
+         h.updated_at,
+         h.expected_value,
+         h.expected_currency,
+         h.expected_close_date,
+         h.confidence,
+         h.close_date_pushes,
+         l.next_step_text,
+         l.next_step_at
        FROM sales_handoffs h
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
        LEFT JOIN incoming_messages m
@@ -558,6 +609,13 @@ function readLeadSales(
         taken_at: string | null;
         later_on: string | null;
         updated_at: string | null;
+        expected_value: number | null;
+        expected_currency: string | null;
+        expected_close_date: string | null;
+        confidence: DealConfidence | null;
+        close_date_pushes: number;
+        next_step_text: string;
+        next_step_at: string | null;
       }
     | undefined;
   if (!row) return null;
@@ -586,7 +644,7 @@ function readLeadSales(
   const dealRow = db
     .prepare(
       `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-              currency, lost_reason, created_by, created_at, updated_by, updated_at
+              currency, lost_reason, reason_code, competitor_name, created_by, created_at, updated_by, updated_at
        FROM deals
        WHERE project_id = ? AND lead_id = ?`,
     )
@@ -630,6 +688,13 @@ function readLeadSales(
     taken_at: row.taken_at ?? null,
     later_on: row.later_on ?? null,
     updated_at: row.updated_at ?? null,
+    expected_value: row.expected_value ?? null,
+    expected_currency: row.expected_currency ?? null,
+    expected_close_date: row.expected_close_date ?? null,
+    confidence: row.confidence ?? null,
+    close_date_pushes: row.close_date_pushes ?? 0,
+    next_step_text: row.next_step_text ?? '',
+    next_step_at: row.next_step_at ?? null,
     waiting_minutes,
     wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
     open_call,
@@ -704,7 +769,14 @@ export function listSalesLeads(
          h.given_at,
          h.taken_at,
          h.later_on,
-         h.updated_at
+         h.updated_at,
+         h.expected_value,
+         h.expected_currency,
+         h.expected_close_date,
+         h.confidence,
+         h.close_date_pushes,
+         l.next_step_text,
+         l.next_step_at
        FROM sales_handoffs h
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
        LEFT JOIN accounts req_acc ON req_acc.id = h.requested_owner_id
@@ -735,6 +807,13 @@ export function listSalesLeads(
     taken_at: string | null;
     later_on: string | null;
     updated_at: string | null;
+    expected_value: number | null;
+    expected_currency: string | null;
+    expected_close_date: string | null;
+    confidence: DealConfidence | null;
+    close_date_pushes: number;
+    next_step_text: string;
+    next_step_at: string | null;
   }>;
 
   const openCalls = new Map<number, SalesCall>();
@@ -753,7 +832,7 @@ export function listSalesLeads(
   const dealRows = db
     .prepare(
       `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-              currency, lost_reason, created_by, created_at, updated_by, updated_at
+              currency, lost_reason, reason_code, competitor_name, created_by, created_at, updated_by, updated_at
        FROM deals
        WHERE project_id = ?`,
     )
@@ -832,6 +911,13 @@ export function listSalesLeads(
       taken_at: raw.taken_at ?? null,
       later_on: raw.later_on ?? null,
       updated_at: raw.updated_at ?? null,
+      expected_value: raw.expected_value ?? null,
+      expected_currency: raw.expected_currency ?? null,
+      expected_close_date: raw.expected_close_date ?? null,
+      confidence: raw.confidence ?? null,
+      close_date_pushes: raw.close_date_pushes ?? 0,
+      next_step_text: raw.next_step_text ?? '',
+      next_step_at: raw.next_step_at ?? null,
       waiting_minutes,
       wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
       open_call,
@@ -925,6 +1011,13 @@ function loadLeadAndHandoff(db: DB, projectId: number, leadId: number) {
         taken_at: string | null;
         later_on: string | null;
         updated_at: string | null;
+        expected_value: number | null;
+        expected_currency: string | null;
+        expected_close_date: string | null;
+        confidence: DealConfidence | null;
+        close_date_pushes: number;
+        next_step_text: string;
+        next_step_at: string | null;
       }
     | undefined;
   if (!handoff) throw new HttpError(409, 'Give this company to Sales first.');
@@ -1032,7 +1125,7 @@ export function installSales(
       db.prepare(
         `UPDATE deals
          SET outcome=?, plan=?, setup_fee=?, monthly_value=?, minimum_term_months=?,
-             currency=?, lost_reason=?, updated_by=?, updated_at=?
+             currency=?, lost_reason=?, reason_code=?, competitor_name=?, updated_by=?, updated_at=?
          WHERE id=? AND project_id=?`,
       ).run(
         deal.outcome,
@@ -1042,6 +1135,8 @@ export function installSales(
         deal.minimum_term_months,
         deal.currency,
         deal.lost_reason,
+        deal.reason_code,
+        deal.competitor_name,
         user.name,
         stamp,
         existing.id,
@@ -1051,8 +1146,8 @@ export function installSales(
       db.prepare(
         `INSERT INTO deals
           (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-           currency, lost_reason, created_by_id, created_by, created_at, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           currency, lost_reason, reason_code, competitor_name, created_by_id, created_by, created_at, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         projectId,
         leadId,
@@ -1063,6 +1158,8 @@ export function installSales(
         deal.minimum_term_months,
         deal.currency,
         deal.lost_reason,
+        deal.reason_code,
+        deal.competitor_name,
         user.id,
         user.name,
         stamp,
@@ -1318,7 +1415,7 @@ export function installSales(
           validatedDeal = validateDealInput({ ...input.deal, outcome: 'WON' }, currencies);
           callLogOutcome = 'INTERESTED';
         } else if (input.result === 'LOST') {
-          if (!input.deal?.lost_reason?.trim()) {
+          if (!input.deal?.lost_reason?.trim() && !input.deal?.reason_code?.trim()) {
             throw new HttpError(400, 'Write why it was lost.');
           }
           validatedDeal = validateDealInput({ ...input.deal, outcome: 'LOST' }, currencies);
@@ -1407,7 +1504,7 @@ export function installSales(
               leadId: lead.id,
               to: 'LOST',
               from: stage,
-              reason: validatedDeal.lost_reason,
+              reason: validatedDeal.lost_reason || validatedDeal.reason_code || '',
               user: req.user,
               at: stamp,
             });
@@ -1520,7 +1617,10 @@ export function installSales(
           leadId: lead.id,
           to: validated.outcome,
           from: stage,
-          reason: validated.outcome === 'LOST' ? validated.lost_reason : '',
+          reason:
+            validated.outcome === 'LOST'
+              ? validated.lost_reason || validated.reason_code || ''
+              : '',
           user: req.user,
           at: stamp,
         });
@@ -1604,6 +1704,132 @@ export function installSales(
       return readLeadSales(db, project.id, lead.id, clock)!;
     })();
     res.json(updated);
+  });
+
+  // -------------------------------------------------------------------------
+  // 8b. GET /api/projects/:projectId/sales/reasons-summary
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:projectId/sales/reasons-summary', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const raw = req.query as Record<string, unknown>;
+    const rawFrom = typeof raw.from === 'string' ? raw.from.trim() : '';
+    const rawTo = typeof raw.to === 'string' ? raw.to.trim() : '';
+    const rawTz = typeof raw.tz === 'string' ? raw.tz.trim() : undefined;
+
+    let tz: ParsedTimeZone;
+    if (!rawTz) {
+      const defaultZone = savedWorkspaceZone(db) ?? readWorkingHours(db).time_zone;
+      tz = parseTimeZone(defaultZone) ?? parseTimeZone('UTC')!;
+    } else {
+      const parsedTz = tzSchema.safeParse(rawTz);
+      if (!parsedTz.success) throw new HttpError(400, 'Unknown timezone.');
+      tz = parsedTz.data;
+    }
+    const tzName = tz.kind === 'iana' ? tz.zone : tz.raw;
+
+    let fromDay: string | null = null;
+    let toDay: string | null = null;
+    let fromIso: string | null = null;
+    let toIso: string | null = null;
+
+    if (rawFrom || rawTo) {
+      if (!rawFrom || !rawTo) {
+        throw new HttpError(400, 'Provide both from and to dates.');
+      }
+      const parsedFrom = calendarDay.safeParse(rawFrom);
+      if (!parsedFrom.success) throw new HttpError(400, 'Use a valid YYYY-MM-DD date for from.');
+      const parsedTo = calendarDay.safeParse(rawTo);
+      if (!parsedTo.success) throw new HttpError(400, 'Use a valid YYYY-MM-DD date for to.');
+      fromDay = parsedFrom.data;
+      toDay = parsedTo.data;
+      if (fromDay > toDay) {
+        throw new HttpError(400, 'The end date cannot be earlier than the start date.');
+      }
+      const [fy, fm, fd] = fromDay.split('-').map(Number);
+      const [ty, tm, td] = toDay.split('-').map(Number);
+      const spanDays =
+        Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000) + 1;
+      if (spanDays > 370) {
+        throw new HttpError(400, 'Choose a date range of 370 days or fewer.');
+      }
+      fromIso = dayStartIsoInTimeZone(fy, fm, fd, tz, 0);
+      toIso = dayStartIsoInTimeZone(ty, tm, td, tz, 1);
+    }
+
+    const whereDate =
+      fromIso && toIso
+        ? 'AND julianday(e.created_at) >= julianday(?) AND julianday(e.created_at) < julianday(?)'
+        : '';
+    const params: unknown[] = fromIso && toIso ? [project.id, fromIso, toIso] : [project.id];
+
+    const dealRows = db
+      .prepare(
+        `SELECT d.outcome, d.reason_code, d.competitor_name
+         FROM deals d
+         JOIN lead_status_events e
+           ON e.id = (
+             SELECT MAX(s.id) FROM lead_status_events s
+             WHERE s.project_id = d.project_id AND s.lead_id = d.lead_id AND s.to_status = d.outcome
+           )
+         WHERE d.project_id = ?
+           AND d.outcome IN ('WON', 'LOST')
+           ${whereDate}
+           AND (
+             SELECT s2.to_status FROM lead_status_events s2
+             WHERE s2.project_id = d.project_id AND s2.lead_id = d.lead_id
+             ORDER BY s2.id DESC LIMIT 1
+           ) = d.outcome`,
+      )
+      .all(...params) as Array<{
+      outcome: DealOutcome;
+      reason_code: string | null;
+      competitor_name: string;
+    }>;
+
+    const wonCounts = new Map<string, number>();
+    const lostCounts = new Map<string, number>();
+    const compCounts = new Map<string, { label: string; count: number }>();
+    let wonTotal = 0;
+    let lostTotal = 0;
+
+    for (const row of dealRows) {
+      const reason = row.reason_code?.trim() || 'Unspecified';
+      if (row.outcome === 'WON') {
+        wonTotal++;
+        wonCounts.set(reason, (wonCounts.get(reason) ?? 0) + 1);
+      } else {
+        lostTotal++;
+        lostCounts.set(reason, (lostCounts.get(reason) ?? 0) + 1);
+      }
+      const comp = (row.competitor_name ?? '').trim();
+      if (comp) {
+        const key = comp.toLowerCase();
+        const prev = compCounts.get(key);
+        if (prev) prev.count += 1;
+        else compCounts.set(key, { label: comp, count: 1 });
+      }
+    }
+
+    const sortReasons = (map: Map<string, number>): ReasonCount[] =>
+      [...map.entries()]
+        .sort(([ra, ca], [rb, cb]) => cb - ca || ra.localeCompare(rb))
+        .map(([reason, count]) => ({ reason, count }));
+
+    const competitors: CompetitorCount[] = [...compCounts.values()]
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .map((entry) => ({ competitor: entry.label, count: entry.count }));
+
+    const body: DealReasonsSummary = {
+      from: fromDay,
+      to: toDay,
+      tz: tzName,
+      won: sortReasons(wonCounts),
+      lost: sortReasons(lostCounts),
+      won_total: wonTotal,
+      lost_total: lostTotal,
+      competitors,
+    };
+    res.json(body);
   });
 
   // -------------------------------------------------------------------------

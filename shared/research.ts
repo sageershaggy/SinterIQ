@@ -77,6 +77,16 @@ export function rolesSought(texts: string[]): { categories: RoleCategory[]; phra
 
 export type ContactSourceKind = 'website' | 'import' | 'manual' | 'extension';
 
+export const BUYING_ROLES = [
+  'Decision maker',
+  'Champion',
+  'Technical',
+  'Finance',
+  'Gatekeeper',
+  'Other',
+] as const;
+export type BuyingRole = (typeof BUYING_ROLES)[number];
+
 /** A person associated with a company (from its website, imported list, manual entry, or Chrome capture). */
 export interface LeadContact {
   id: number;
@@ -85,6 +95,7 @@ export interface LeadContact {
   name: string;
   role: string;
   role_category: RoleCategory;
+  buying_role?: BuyingRole | null;
   email: string;
   phone: string;
   /** The person's own profile page (e.g., LinkedIn or company bio). '' otherwise. */
@@ -93,6 +104,8 @@ export interface LeadContact {
   /** Where this contact came from: website research, CSV/Apollo import, manual form, or Chrome capture. */
   source_kind?: ContactSourceKind;
   evidence: string;
+  /** Plain-English label for manual contacts ("Added by <person>"). */
+  added_by_label?: string;
   created_at: string;
   created_by: string;
   /** Whether the role is one the project's training asks for. Computed when read. */

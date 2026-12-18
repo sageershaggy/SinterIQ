@@ -1,3 +1,4 @@
+import type { DealConfidence } from './deal-fields';
 import type { HandoffPerson, HandoffSource } from './handoff';
 import { calendarDayInTimeZone, parseTimeZone } from './lead-filters';
 import type { Stage } from './stages';
@@ -42,6 +43,49 @@ export const salesCallResultLabels: Record<SalesCallResult, string> = {
 
 export const dealOutcomes = ['WON', 'LOST'] as const;
 export type DealOutcome = (typeof dealOutcomes)[number];
+
+export const LOST_REASON_OPTIONS = [
+  'Price',
+  'Timing',
+  'Chose a competitor',
+  'No budget',
+  'No reply',
+  'Not a fit',
+  'Other',
+] as const;
+export type LostReasonCode = (typeof LOST_REASON_OPTIONS)[number];
+
+export const WON_REASON_OPTIONS = [
+  'Price',
+  'Speed',
+  'Quality of proof',
+  'Relationship',
+  'Other',
+] as const;
+export type WonReasonCode = (typeof WON_REASON_OPTIONS)[number];
+
+export type DealReasonCode = LostReasonCode | WonReasonCode;
+
+export interface ReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface CompetitorCount {
+  competitor: string;
+  count: number;
+}
+
+export interface DealReasonsSummary {
+  from: string | null;
+  to: string | null;
+  tz: string;
+  won: ReasonCount[];
+  lost: ReasonCount[];
+  won_total: number;
+  lost_total: number;
+  competitors: CompetitorCount[];
+}
 
 export type WaitState = 'ok' | 'nearly' | 'overdue';
 
@@ -91,6 +135,8 @@ export interface Deal {
   minimum_term_months: number | null;
   currency: string;
   lost_reason: string;
+  reason_code?: DealReasonCode | null;
+  competitor_name?: string;
   created_by: string;
   created_at: string;
   updated_by: string | null;
@@ -114,6 +160,13 @@ export interface LeadSales {
   taken_at: string | null;
   later_on: string | null;
   updated_at: string | null;
+  expected_value?: number | null;
+  expected_currency?: string | null;
+  expected_close_date?: string | null;
+  confidence?: DealConfidence | null;
+  close_date_pushes?: number;
+  next_step_text?: string;
+  next_step_at?: string | null;
   waiting_minutes: number;
   wait_state: WaitState;
   open_call: SalesCall | null;
@@ -140,6 +193,13 @@ export interface SalesLeadRow {
   taken_at: string | null;
   later_on: string | null;
   updated_at: string | null;
+  expected_value?: number | null;
+  expected_currency?: string | null;
+  expected_close_date?: string | null;
+  confidence?: DealConfidence | null;
+  close_date_pushes?: number;
+  next_step_text?: string;
+  next_step_at?: string | null;
   waiting_minutes: number;
   wait_state: WaitState;
   open_call: SalesCall | null;

@@ -217,7 +217,47 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'POST', path: '/assistant/messages', pattern: /^\/assistant\/messages$/i },
   { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
+  {
+    method: 'GET',
+    path: '/scorecard/revenue-targets',
+    pattern: /^\/scorecard\/revenue-targets$/i,
+  },
   { method: 'GET', path: '/revenue/deals', pattern: /^\/revenue\/deals$/i },
+  { method: 'GET', path: '/sales/reasons-summary', pattern: /^\/sales\/reasons-summary$/i },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/deal-fields',
+    pattern: new RegExp(`^/leads/${id}/deal-fields$`, 'i'),
+  },
+  {
+    method: 'PATCH',
+    path: '/leads/:leadId/deal-fields',
+    pattern: new RegExp(`^/leads/${id}/deal-fields$`, 'i'),
+  },
+  {
+    method: 'PATCH',
+    path: '/leads/:leadId/next-step',
+    pattern: new RegExp(`^/leads/${id}/next-step$`, 'i'),
+  },
+  { method: 'GET', path: '/my-tasks', pattern: /^\/my-tasks$/i },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/tasks',
+    pattern: new RegExp(`^/leads/${id}/tasks$`, 'i'),
+  },
+  { method: 'POST', path: '/my-tasks', pattern: /^\/my-tasks$/i },
+  { method: 'PATCH', path: '/my-tasks/:taskId', pattern: new RegExp(`^/my-tasks/${id}$`, 'i') },
+  {
+    method: 'POST',
+    path: '/my-tasks/:taskId/complete',
+    pattern: new RegExp(`^/my-tasks/${id}/complete$`, 'i'),
+  },
+  {
+    method: 'POST',
+    path: '/my-tasks/:taskId/reopen',
+    pattern: new RegExp(`^/my-tasks/${id}/reopen$`, 'i'),
+  },
+  { method: 'DELETE', path: '/my-tasks/:taskId', pattern: new RegExp(`^/my-tasks/${id}$`, 'i') },
 ];
 
 /**
