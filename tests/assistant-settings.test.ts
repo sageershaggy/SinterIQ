@@ -129,3 +129,102 @@ test('BDA and Sales cannot read or save settings and View as blocks saving', asy
   await manager('put', url, 403, input);
   assert.equal(readAssistantSettings(db).revision, 1);
 });
+
+test('injected Assistant task model overrides workspace default for readiness and locks mid-turn changes before save', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-assistant-midturn-'));
+  const current: AiConfig = { ...config, model: 'assistant-task-model' };
+  let changeMidTurn = false;
+  let converseCalls = 0;
+  const { db, app } = createApp({
+    dataDir: dir,
+    runJobs: false,
+    assistantConfig: () => current,
+    converse: async (candidate) => {
+      converseCalls++;
+      assert.equal(candidate.model, 'assistant-task-model');
+      if (changeMidTurn) {
+        current.model = 'different-assistant-model';
+        process.env.IMT_ASSISTANT_TESTED = configKey(current);
+      }
+      return {
+        content: 'Answer that must not be persisted after model change.',
+        tool_calls: [],
+        usage: { input_tokens: 120, output_tokens: 40 },
+      };
+    },
+    clock: () => now,
+  });
+  t.after(() => {
+    delete process.env.IMT_ASSISTANT_CHAT;
+    delete process.env.IMT_ASSISTANT_TESTED;
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Save a different workspace default model in DB settings to verify Assistant ignores it
+  // and relies solely on the injected effective Assistant config.
+  db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(
+    'model',
+    'workspace-default-model',
+  );
+  process.env.IMT_ASSISTANT_CHAT = '1';
+  process.env.IMT_ASSISTANT_TESTED = configKey(current);
+
+  const agent = request.agent(app);
+  let csrf = '';
+  const call = async (method: 'get' | 'post' | 'put', route: string, status: number, body?: object) => {
+    const req = agent[method](route)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', csrf);
+    const res = await (body ? req.send(body) : req).expect(status);
+    if (res.body.csrf_token) csrf = res.body.csrf_token;
+    return res.body;
+  };
+  await call('post', '/api/auth/setup', 201, {
+    name: 'Manager',
+    username: 'manager',
+    password: 'Disposable-manager-2026',
+  });
+  const project = await call('post', '/api/projects', 201, { name: 'Demo' });
+  await call('put', url, 200, { enabled: true, monthly_tokens: 5_000_000, revision: 1 });
+
+  const shown = await call('get', url, 200);
+  assert.equal(shown.model, 'assistant-task-model');
+  assert.equal(shown.reason, null);
+  const statusRes = await call('get', `/api/projects/${project.id}/assistant/status`, 200);
+  assert.deepEqual(statusRes, { ready: true, reason: null });
+
+  // Changing the workspace default model does not lock Assistant while its injected override stays the same.
+  db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(
+    'model',
+    'another-workspace-default',
+  );
+  assert.equal((await call('get', url, 200)).reason, null);
+
+  // If the Assistant model changes mid-turn (after converse returns, before save commits),
+  // refuse the stale reply with 409, settle usage, and save no thread or messages.
+  changeMidTurn = true;
+  const blocked = await call('post', `/api/projects/${project.id}/assistant/messages`, 409, {
+    thread_id: null,
+    text: 'What should I work on today?',
+    context: { view: 'today', company_id: null },
+    tz: 'UTC',
+  });
+  assert.equal(blocked.error, 'The assistant is not switched on yet.');
+  assert.equal(converseCalls, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM assistant_threads').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM assistant_messages').pluck().get(), 0);
+  const unsettled = db
+    .prepare('SELECT COUNT(*) FROM assistant_budget WHERE settled_at IS NULL')
+    .pluck()
+    .get();
+  assert.equal(unsettled, 0);
+  const usageRow = db
+    .prepare('SELECT model, input_tokens, output_tokens FROM ai_usage_events ORDER BY id DESC LIMIT 1')
+    .get() as { model: string; input_tokens: number; output_tokens: number } | undefined;
+  assert.deepEqual(usageRow, {
+    model: 'assistant-task-model',
+    input_tokens: 120,
+    output_tokens: 40,
+  });
+});

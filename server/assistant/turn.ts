@@ -108,20 +108,23 @@ export function createTurns(deps: AssistantDeps) {
       function checkTime() {
         if (clock() >= deadline) throw new AiFailure('timeout');
       }
+      function checkLiveConfig() {
+        const live = getConfig();
+        if (
+          !assistantReady(db, live).ready ||
+          configKey(live) !== key ||
+          live.api_key !== config.api_key ||
+          live.source !== config.source
+        )
+          throw new HttpError(409, locked);
+      }
       const send = meteredConverse(db, base, {
         projectId,
         actor: user.name,
         clock,
         beforeSend() {
           access();
-          const live = getConfig();
-          if (
-            !assistantReady(db, live).ready ||
-            configKey(live) !== key ||
-            live.api_key !== config.api_key ||
-            live.source !== config.source
-          )
-            throw new HttpError(409, locked);
+          checkLiveConfig();
           return { monthlyTokens: readAssistantSettings(db).monthly_tokens };
         },
       });
@@ -302,6 +305,7 @@ export function createTurns(deps: AssistantDeps) {
         .transaction(() => {
           checkTime();
           const { user: owner } = access();
+          checkLiveConfig();
           const id = thread_id ?? randomUUID();
           const at = new Date(clock()).toISOString();
           if (thread_id) {

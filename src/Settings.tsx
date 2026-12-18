@@ -26,6 +26,8 @@ import { api, date, json, setSession, type Session } from './api';
 import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner, TipLink } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
+import { AiTaskModels } from './AiTaskModels';
+import './AiTaskModels.css';
 import { AssistantSettings } from './AssistantSettings';
 import './AssistantSettings.css';
 import { AssistantQuality } from './AssistantQuality';
@@ -109,6 +111,9 @@ export default function Settings({
   const [busy, setBusy] = useState(''),
     [error, setError] = useState('');
   const [providerSaves, setProviderSaves] = useState(0);
+  const [taskModelSaves, setTaskModelSaves] = useState(0);
+  const [priceSaves, setPriceSaves] = useState(0);
+  const [hasTaskOverrides, setHasTaskOverrides] = useState(false);
   const loadUsers = () =>
     Promise.all([
       api<Account[]>('/users').then(setAccounts),
@@ -691,19 +696,37 @@ export default function Settings({
           {user.role === 'admin' && (
             <AiProviderSettings
               notify={notify}
+              hasTaskOverrides={hasTaskOverrides}
               onSaved={() => setProviderSaves((count) => count + 1)}
+            />
+          )}
+          {user.role === 'admin' && (
+            <AiTaskModels
+              providerSaves={providerSaves}
+              priceSaves={priceSaves}
+              notify={notify}
+              readOnly={readOnly}
+              readOnlyTip={readOnlyTip}
+              onSaved={() => setTaskModelSaves((count) => count + 1)}
+              onOverridesChange={setHasTaskOverrides}
             />
           )}
           {user.role === 'admin' && (
             <AssistantSettings
               providerSaves={providerSaves}
+              taskModelSaves={taskModelSaves}
               notify={notify}
               readOnly={readOnly}
               readOnlyTip={readOnlyTip}
             />
           )}
           {user.role === 'admin' && <AssistantQuality />}
-          {user.role === 'admin' && <AiCostSettings notify={notify} />}
+          {user.role === 'admin' && (
+            <AiCostSettings
+              notify={notify}
+              onPricesSaved={() => setPriceSaves((count) => count + 1)}
+            />
+          )}
           {user.role === 'admin' && !readOnly && <RequestHistory projects={allProjects} />}
           {user.role === 'admin' && !readOnly && <AuditLog projects={allProjects} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}

@@ -1,0 +1,259 @@
+/* Settings -> AI -> Models by task (Manager only) */
+
+.ai-task-models-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ai-task-models-error > .alert {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.ai-task-default-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+
+.ai-task-default-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-task-default-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ai-task-default-model {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.ai-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-task-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+
+.ai-task-row-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 1.15fr);
+  gap: 10px 14px;
+  align-items: start;
+}
+
+.ai-task-row-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-task-row-title label {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.ai-task-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ai-task-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-task-controls select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.ai-task-manual-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ai-task-manual-row input {
+  width: 100%;
+}
+
+.ai-task-resolved-line {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ai-task-resolved code {
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.ai-task-resolved.is-custom {
+  color: var(--ink-2);
+}
+
+.ai-task-resolved.is-warn {
+  color: var(--warn-ink);
+}
+
+.ai-task-test-note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ai-task-test-note > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ai-task-test-note.is-ok {
+  color: var(--ok-ink);
+}
+
+.ai-task-test-note.is-error {
+  color: var(--bad-ink);
+}
+
+.ai-task-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ai-task-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-task-metric-label {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ai-task-metric-value {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-task-chat-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tag);
+  background: var(--panel);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.ai-task-chat-status.is-ok {
+  border-color: var(--line);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.ai-task-chat-status.is-warn {
+  border-color: var(--line);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.ai-task-chat-status-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-task-assistant-help {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tag);
+  background: var(--panel);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.ai-task-assistant-help code {
+  word-break: break-all;
+}
+
+.ai-task-lock-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ai-task-lock-warning > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ai-task-actions {
+  justify-content: space-between;
+}
+
+@media (max-width: 640px) {
+  .ai-task-row-top {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-task-meta {
+    grid-template-columns: 1fr;
+  }
+}

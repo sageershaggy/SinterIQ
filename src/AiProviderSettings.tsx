@@ -47,9 +47,11 @@ type Connection =
 export function AiProviderSettings({
   notify,
   onSaved,
+  hasTaskOverrides = false,
 }: {
   notify: (message: string) => void;
   onSaved?: () => void;
+  hasTaskOverrides?: boolean;
 }) {
   const [settings, setSettings] = useState<AiSettings | null>(null),
     [preset, setPreset] = useState<ProviderPreset>('gemini'),
@@ -240,6 +242,11 @@ export function AiProviderSettings({
   const guessed = typed ? presetsForKey(typed) : [];
   const keyForOtherProvider =
     !!settings?.has_api_key && !typed && !clearKey && settings.preset !== preset;
+  const switchingProvider = Boolean(
+    settings &&
+      (settings.preset !== preset ||
+        (preset === 'custom' && baseUrl.trim() !== settings.base_url.trim())),
+  );
   const status =
     connection.state === 'done' ? connection.status : null;
   const badge =
@@ -432,6 +439,12 @@ export function AiProviderSettings({
             <p className="fine-print ai-warning">
               The saved key belongs to {presetInfo(settings.preset).label}. Paste a{' '}
               {info.label} key to switch; a saved key is never sent to another provider.
+            </p>
+          )}
+          {hasTaskOverrides && switchingProvider && (
+            <p className="fine-print ai-warning" role="status">
+              Switching the AI provider clears your saved Models by task overrides so every task
+              returns to the workspace default.
             </p>
           )}
           {settings.source === 'database' && (
