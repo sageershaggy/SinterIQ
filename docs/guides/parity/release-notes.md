@@ -4,6 +4,15 @@ This update brings a cleaner workspace, full deal and forecast tracking, safer e
 
 The core IMT rule has not changed: **no email or call goes out before a person checks and qualifies the company.**
 
+## Latest changes
+
+- Open **How this page works** on any screen or subpage. It starts collapsed and includes role notes where relevant. Hover over, focus or tap an info icon for an action tip.
+- The Companies screen and back links now say **companies** consistently. Validation messages explain what to correct, including when a check is out of date.
+- A reply cannot unlock an unchecked company. Archived companies block outreach changes, and unsubscribe requests still take effect.
+- Sales can book calls only at **Replied**, **Audit sent**, **Call booked** or **Later**, subject to the usual ownership and working hours checks.
+- Privacy screening now catches more personal details in URLs and reply signatures, including names with accents or titles such as Dr. Booking links remain usable.
+- After a database upgrade, new companies no longer reuse retired company IDs. Old links stay separate from new records.
+
 ---
 
 ## 1. In one minute: the 10 biggest changes

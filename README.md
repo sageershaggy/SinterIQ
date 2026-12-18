@@ -2,6 +2,8 @@
 
 A project-based workspace for lead generation, company DNA and evidence-led qualification, branded outreach, Sales hand-offs and deals across three roles (Manager, BDA, Sales).
 
+Every screen has a collapsed **How this page works** panel. Expand it for guidance and role notes where available. Hover over, focus or tap an action’s info icon for a short tip.
+
 ## Start locally
 
 Requires Node.js 22.16+ and npm. Node.js 24 is also supported.
@@ -135,8 +137,10 @@ Restore into a copy, verify the copy, and only then point the app at it.
 
 ## Operations
 
+### Read-only smoke check
+
 After deployment, set `SMOKE_ORIGIN` to the site origin and supply a Manager’s `SMOKE_USERNAME` and `SMOKE_PASSWORD` through the environment. Run `npm run smoke`.
-The check signs in once and uses GET requests for the site, settings and first active project. It exits with 1 if a check fails or no active project exists.
+The check verifies the page and security headers, signs in once and reads settings, the first active project and Assistant status. A successful run exits with 0. It exits with 1 if a check fails or no active project exists.
 Assistant lock reasons and mailbox configuration counts are informational. The check never contacts providers or sends mail.
 
 ## Security and deployment

@@ -2,12 +2,11 @@
 
 Last updated: 2026-12-18
 
-## Branch state
+## Release readiness
 
-- **Active merge branch:** `merge/final` at `ebf1e03` (`Merge branch 'fix/final-small' into merge/final`), with an in-progress merge of `docs/guide-draft` (`88be2c0`) resolved in the working tree (ready to review and commit).
-- **Integration branch:** `feat/imt-assistant` (also at `ebf1e03`).
-- **Guides source branch:** `docs/guide-draft` (`88be2c0`).
-- **Sandbox remote:** `origin/sandbox` (not pushed yet; awaiting final checks and deploy approval).
+The code is ready pending the last round of fixes now being merged, the final full suite and the Chrome pass. The owner’s go-ahead is still needed for the paid AI test, push and sandbox deployment.
+
+- This update covers changes through `c4d22ec` on `merge/final`, including the guide merge.
 - Earlier phase history lives in [docs/plans/imt-v2/STATUS.md](docs/plans/imt-v2/STATUS.md) and [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Done today (2026-12-18)
@@ -18,12 +17,15 @@ Last updated: 2026-12-18
   - `fix/final-review1` and `fix/final-review2` (`testVersion` 10, shared send-time gates, privacy and access-matrix hardening, Manager-only campaign membership)
   - `fix/agents-audit` (privacy in research logs and AI inputs, concurrent review guard, Manager-only Not-a-fit reopen, export redaction, `AGENTS.md` sync)
   - `fix/qa-codex`, `fix/small-ui`, `fix/qa-agy-server`, `fix/qa-agy-ui`, `fix/delta-review`, and `fix/final-small` (archived projects read-only, owner-only private saved view delete, Sequences vs Campaigns naming, My tasks Manager teammate filter / reopen / delete, View as write blocking, company ID stability, reopened deal reconciliation, mobile layout & plain wording)
-- **Docs merge resolved:** Merged `docs/guide-draft` into `merge/final` across `docs/guides/imt-guide-book.md`, `docs/guides/parity/release-notes.md`, `docs/guides/parity/test-guide.md`, and `docs/guides/parity/user-guide.md`, keeping all sections and aligning every screen, button, and rule with current `src/`, `server/`, and `AGENTS.md` behaviour.
+- Every screen now has page help and action tips. Company labels and validation messages use plain language.
+- Replies preserve the qualification lock. Archived companies block outreach changes while opt-outs still take effect. Sales call booking checks the stage.
+- Privacy screening now covers more URL, accented name, signature and honorific cases. Upgraded databases keep retired company IDs out of use.
+- The read-only deployment check is available through `npm run smoke`.
 
 ## What remains
 
-1. Finish **Codex final review fixes** currently in progress (and commit the resolved docs merge).
-2. Run the **full verification suite** (`npm run lint`, `npm test`, `npm run build`).
-3. Complete the **final Chrome pass** across roles and viewports.
-4. Get **user go-ahead for the paid AI test** (unlocks Assistant chat once the configured OpenAI-compatible model passes).
-5. **Push and deploy to sandbox** once approved.
+1. Finish merging the last fixes.
+2. Run the full suite with `npm run check` (lint, tests and build).
+3. Complete the Chrome pass across roles and screen sizes.
+4. Get the owner’s approval for the paid AI test, push and sandbox deployment.
+5. Run the approved AI test, then push and deploy to the sandbox if it passes. Run `npm run smoke` against the deployed site.

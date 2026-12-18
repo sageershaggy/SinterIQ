@@ -22,6 +22,14 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 ---
 
+## Quick checks after deployment
+
+1. **Smoke check.** With an active sandbox project, follow [README setup](../../../README.md#read-only-smoke-check) and run `npm run smoke` against the deployed sandbox. Expect the page and headers, sign-in, settings and project reads to pass and the command to exit with 0. Assistant lock reasons and mailbox counts are informational. The check leaves business data unchanged and sends no mail.
+2. **Page help.** As each role, open **Companies** and a company tab. Confirm **How this page works** starts collapsed. Expand it and check that the guidance matches the screen and any role note matches the signed-in role.
+3. **Action tips.** On **Companies**, hover over an info icon, reach it with Tab, then tap it on a touch screen. Each method should show the tip without running the action.
+4. **Outreach.** Match a test reply to an unchecked company. Confirm contact details stay locked and outreach stays blocked. On an archived company, verify outreach edits are blocked and a test unsubscribe still takes effect.
+5. **Sales calls.** As the Sales owner, try booking during working hours at **Replied**, then try on a company at **Proposal**. The first booking should succeed and the second should be blocked.
+
 ## 1. Workspace layout, saved views, and Kanban board
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
