@@ -4,7 +4,7 @@ Welcome to **Innovista Marketing Tool (IMT)**. This book is your day-to-day manu
 
 It is written for all three roles in the sales team — **Manager**, **BDA**, and **Sales** — using exact IMT button and screen names. All company and people names used in examples (**Pinecrest Machinery**, **Harbor Valley Dental**, **Redwood Tooling**, **Maya Patel**, **Samir Khan**, `pinecrest.example`, `harbor.example`) are fictional.
 
-> **Companion guides:** For full step-by-step instructions on every parity feature by role, see the [Parity Team Guide](parity/user-guide.md). For a quick summary of what changed, see the [Release Notes](parity/release-notes.md). For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md) and the [Assistant guides](assistant/user-guide.md).
+> **Companion guides:** For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md). From **Testing guides**, you can also open the **Parity Team Guide** (**Parity → Team guide**) for full step-by-step instructions by role, **Release Notes** (**Parity → Release notes**) for a quick summary of what changed, and the **Assistant guides** (**Assistant → Team guide** and **Test guide**).
 
 ---
 
@@ -133,14 +133,14 @@ Click **Assistant** in the bottom-right corner on any active project page.
 
 Every page, tab, and Settings section includes built-in guidance in plain English:
 - **Navigation hints:** Hover over or `Tab` to any sidebar item, sub-page tab, or Settings jump button (**Open setup guide**, **Audit history**, **Assistant quality**) to see a one-line description of what it does. Moving the pointer away, tabbing away, or pressing `Escape` closes it.
-- **How this page works:** Directly under each page, sub-tab, or Settings section heading, click **How this page works** (which shows a one-line preview beside it) to expand **What it does**, **How to use it** (3–6 short steps), a role note for your active role (**Manager note:**, **BDA note:**, or **Sales note:**), and a **Team Guide Book** section link. It starts collapsed by default and closes again whenever you switch to another page or tab. Press `Escape` on the button to close it. It also works while a Manager is in **View as** (showing the viewed role's note).
+- **How this page works:** Directly under each page, sub-tab, or Settings section heading, click **How this page works** (which shows a one-line preview beside it) to expand **What it does**, **How to use it** (3–6 short steps), a role note for your active role (**Manager note:**, **BDA note:**, or **Sales note:**), and — on the sandbox, where guides are served — a **Team Guide Book** section link (`Team Guide Book: <section>`) that opens in a new tab (hidden where guides are not served). It starts collapsed by default and closes again whenever you switch to another page or tab. Press `Escape` on the button to close it. It also works while a Manager is in **View as** (showing the viewed role's note).
 - **Action info icons (`i`):** Look for the small info button (`i`) beside action buttons and dropdown menu items — including disabled actions and read-only **View as** controls. It sits outside the action button so reading a tip never triggers the action. Hover with a mouse, focus with `Tab`, or tap on a phone or tablet to read the tip. Tapping pins the tip open until you tap it again, tap outside, or press `Escape`.
 
 ---
 
 ## 3. Manager chapter
 
-As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations. For full step-by-step Manager instructions on every parity feature, see [Chapter 1 of the Parity Team Guide](parity/user-guide.md#chapter-1-manager).
+As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations. For full step-by-step Manager instructions on every parity feature, see **Chapter 1: Manager** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
 
 ### Projects, team, and targets
 
@@ -191,7 +191,7 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 ## 4. BDA chapter
 
-As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales. For full step-by-step BDA instructions on every parity feature, see [Chapter 2 of the Parity Team Guide](parity/user-guide.md#chapter-2-bda).
+As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales. For full step-by-step BDA instructions on every parity feature, see **Chapter 2: BDA** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
 
 ### Your daily routine
 
@@ -241,7 +241,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ## 5. Sales chapter
 
-As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**. For full step-by-step Sales instructions on every parity feature, see [Chapter 3 of the Parity Team Guide](parity/user-guide.md#chapter-3-sales).
+As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**. For full step-by-step Sales instructions on every parity feature, see **Chapter 3: Sales** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
 
 ### Taking hand-offs and booking calls
 
@@ -291,7 +291,7 @@ Click **Assistant** in the bottom-right corner on any active project page.
 ### Start my day vs Ask IMT
 
 - **Start my day** needs no AI and works whenever a project is active. It shows role-specific priorities plus your overdue and due-today tasks (`Show` links to **My tasks**).
-- **Ask IMT** uses your workspace's OpenAI-compatible AI provider and the model set for **Assistant chat** under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. See [Models by task](#models-by-task) and the [Assistant Team Guide](assistant/user-guide.md) for the exact unlock steps.
+- **Ask IMT** uses your workspace's OpenAI-compatible AI provider and the model set for **Assistant chat** under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. See [Models by task](#models-by-task) and the **Assistant Team Guide** (open **Assistant → Team guide** from **Testing guides**) for the exact unlock steps.
 
 ### What Ask IMT can do
 
@@ -420,27 +420,29 @@ Every task uses the **same AI provider, endpoint, and encrypted API key** saved 
 #### Choosing, testing, and resetting models
 
 - **Workspace default:** Every row starts on **Workspace default**, following the main model saved under **AI provider**. The header badge reads **All default** until you save an override, then shows **`<N> custom`**.
-- **Choosing a model:** Pick a model from your provider's list, or select **Enter model ID…** to type a model ID (letters, digits, and `. _ : / -` only; API keys and URLs are refused).
-- **Testing connectivity:** Click **Test** beside any row to check that the chosen model responds (`Responded · <model> · <ms>` or `Test failed: …`). This connectivity test never unlocks Assistant chat.
-- **Saving and resetting:** Click **Save models** to save (`Models by task saved.`). Click **Use defaults for all** then **Save models** to put every task back on **Workspace default**. If another Manager saves at the same time, IMT rejects the stale save (`409`) and shows **`Settings changed, reload`** with a **Reload** button.
+- **Choosing a model:** Pick a model from your provider's list, or select **Enter model ID…** to type a model ID (starts with a letter or digit; letters, digits, and `. _ : / -` only; up to **120 characters**; API keys, URLs, and Decisions models are refused). Leaving an **Enter model ID…** box empty shows **`Enter a model ID or choose Workspace default.`**, disables **Test**, hides that row's cost figures, and will not save until you enter a valid model ID or choose **Workspace default**.
+- **Testing connectivity:** Click **Test** beside any row to check that the chosen model responds (`Responded · <model> · <ms> ms` or `Test failed: …`). **Test** validates the model ID and refuses invalid or API-key-like names before sending any request (and ignores stale results if you change the row or reload). This connectivity test never unlocks Assistant chat.
+- **Saving and resetting:** Click **Save models** to save (`Models by task saved.`). Click **Use defaults for all** then **Save models** to put every task back on **Workspace default**. If another Manager saved or the workspace AI provider or endpoint changed before you save, IMT refuses the stale save (`409`) and shows **`Settings changed, reload`** with a **Reload** button.
 
 #### Month spend and cost estimates
 
-- Each task row shows **Estimated cost** per 100 typical units (based on your monthly average once at least 5 completed items exist this month, or a standard assumption before then — such as 100 candidate assessments or replies sorted, 100 company checks, 100 email drafts, 100 DNA checks, or 100 chat turns) and **Spent this month** (recorded calendar-month spend for that task).
+- Each task row shows **Estimated cost** per 100 typical units (based on your monthly average once at least 5 completed items exist this month, or a standard assumption before then — such as 100 candidate assessments or replies sorted, 100 company checks, 100 email drafts or drafting requests including funnels, 100 DNA checks or DNA requests including website refreshes, or 100 chat turns) and **Spent this month** (recorded calendar-month spend for that task).
+- **Spent this month** includes failed AI calls that were charged (reported token usage), while failed calls without tokens never blank out a month's spend.
 - After picking a new model in the dropdown, **Estimated cost** shows **`Save to estimate`** until you click **Save models**.
-- Models without saved input and output prices show **`Not priced`** (never `$0.00`). Click **Model prices** at the top of the panel to jump to **AI cost** and add prices; saving prices refreshes estimates automatically.
+- Models without saved input and output prices show **`Not priced`** (never `$0.00`). Click **Model prices** at the top of the panel to jump to **AI cost** and add prices; saving prices refreshes estimates automatically, and usage recorded earlier this month before prices were saved is priced from your current saved prices (while already-recorded charges keep their stored cost).
 
 #### Changing the AI provider
 
 - Rotating your API key or changing the workspace default model on the **same** provider keeps your saved **Models by task** overrides intact.
-- Switching to a **different AI provider** (or changing the base URL under **Other**) shows a warning in **AI provider** and automatically clears all saved **Models by task** overrides back to **Workspace default** when saved (recorded in **Audit history**).
+- When **Assistant chat** inherits **Workspace default**, changing the workspace default model in **AI provider** shows a warning (`Assistant chat inherits the workspace default model. Changing it may lock Assistant chat until this model passes the AI test.`) and opens **`Change workspace default model?`** (**Cancel** / **Save and connect**). (If **Assistant chat** has its own custom model override, changing **Workspace default** on the same provider does not warn or affect chat.)
+- Switching to a **different AI provider** (or changing the base URL under **Other**) shows warnings in **AI provider** (that saved **Models by task** overrides will be cleared, and that `Switching the AI provider affects Assistant chat. Assistant chat may stay locked until this model passes the AI test.`), prompts **`Change AI provider?`** when Assistant chat is affected, and automatically clears all saved **Models by task** overrides back to **Workspace default** when saved (recorded in **Audit history**).
 
 #### Assistant chat model rule
 
 - **Assistant chat** uses whatever model is active on the **Assistant chat** row in **Models by task** (either its custom override or **Workspace default**). Changing any of the other four tasks does not affect chat, and changing the workspace default model does not lock chat while **Assistant chat** has its own custom override.
 - Chat stays locked until that **exact** provider, endpoint, and **Assistant chat** model passes the server-side Assistant AI test (`scripts/assistant-eval.ts`) and an administrator sets `IMT_ASSISTANT_TESTED` to the printed key and restarts the server.
-- The **Assistant chat** row shows live **Chat status** (such as `Chat is on (passed AI test)`, `Passed AI test (chat is off)`, `Needs AI test`, or `Will need AI test after saving`) and a **How to test** button explaining the exact server step.
-- If you change a tested **Assistant chat** model to a different model, IMT displays a warning banner and opens a **`Lock Assistant chat?`** confirmation dialog (**Cancel** / **Save and lock chat**) before saving.
+- The **Assistant chat** row shows live **Chat status** (such as `Chat is on (passed AI test)`, `Passed AI test (chat is off)`, `Needs AI test`, or `May need AI test after saving`) and a **How to test** button explaining the exact server step. Saving changes in **Settings → Assistant** refreshes this status automatically without clearing unsaved task edits.
+- If you change the **Assistant chat** model when chat is ready, tested-off, or enabled, IMT displays a neutral warning banner (`Changing Assistant chat from <current> to <next>: Assistant chat may stay locked until this model passes the AI test.`) and opens a **`Change Assistant chat model?`** confirmation dialog (**Cancel** / **Save model change**) before saving (`Assistant chat may stay locked until this model passes the AI test and the server is updated with its test key.`).
 - If the **Assistant chat** model changes while a chat turn is already running, IMT refuses the stale answer (`409`) without saving it.
 
 #### Practical advice on picking models
@@ -487,7 +489,7 @@ If you are upgrading an existing IMT workspace that already contains leads from 
 
 ## 9. Sandbox test checklist
 
-For the full 23-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in [`docs/guides/README.md`](README.md).)
+For the full 23-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in `docs/guides/README.md` in the repository.)
 
 Before rolling out a release, run this **32-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `.example` companies (such as `pinecrest.example` and `harbor.example`) across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
 
@@ -523,8 +525,8 @@ Before rolling out a release, run this **32-item quick smoke test** in a sandbox
 | 28 | Sales & Manager | Click **Add to calendar** on a booked call; verify **Settings → Calendar**, **Slack** (`/imt`), **Company status in Chrome**, and **Real-time alert webhooks**. | `.ics` downloads with no contact email/phone; Manager configures workspace apps while BDA/Sales see only personal **Connect** / opt-in toggles; **Booked call starting in 15 minutes** and **BDA callback due now** stay **Bell only**. | |
 | 29 | Manager | Turn on **View as** (as BDA or Sales) and try editing, sending, confirming an Assistant card, submitting feedback, downloading `.ics`, or opening **Audit history**. | Every write, Assistant message/confirm/feedback, `.ics` download, and **Audit history** (`GET /api/admin/audit`) is hidden or blocked (`403`). | |
 | 30 | All roles | Open **Project Beta** (unassigned, as BDA/Sales) and **Project Gamma** (archived, as all roles); test DNA question edits on **Project Gamma** and Manager inviting a user onto **Project Gamma**. | Unassigned project answers `404` everywhere. Archived project is read-only (`409` on writes and DNA question changes), hides utility bar and **Add to calendar**, while Manager can still invite users and set project membership for **Project Gamma**. | |
-| 31 | All roles | Open **Companies**, a company tab, **Pipeline**, and **Settings** (including **View as**); expand **How this page works**, switch tabs/pages, and hover, `Tab`-focus, and tap `i` info icons beside active and disabled actions. | **How this page works** starts collapsed, closes again when switching pages/tabs, and shows only the active (or viewed) role's note. Every `i` info icon shows its tip without running the action and closes on `Escape` or outside tap. | |
-| 32 | Manager, BDA & Sales | Open **Settings → Models by task** as Manager (and confirm BDA/Sales do not see it, `403` on API); save a custom model, click **Use defaults for all**, test a `409` stale save in two tabs, test changing **Assistant chat** to trigger **Lock Assistant chat?**, and confirm switching **AI provider** clears overrides. | Only Manager sees **Models by task**. Save/reset work, stale tab shows **`Settings changed, reload`** with **Reload**, changing a tested chat model prompts **Lock Assistant chat?**, and switching **AI provider** clears saved overrides back to **Workspace default**. | |
+| 31 | All roles | Open **Companies**, a company tab, **Pipeline**, and **Settings** (including **View as**); expand **How this page works**, switch tabs/pages, and hover, `Tab`-focus, and tap `i` info icons beside active and disabled actions. | **How this page works** starts collapsed, closes again when switching pages/tabs, shows only the active (or viewed) role's note, and opens **Team Guide Book** in a new tab on the sandbox (hidden where guides are not served). Every `i` info icon shows its tip without running the action and closes on `Escape` or outside tap. | |
+| 32 | Manager, BDA & Sales | Open **Settings → Models by task** as Manager (and confirm BDA/Sales do not see it, `403` on API); test empty **Enter model ID…** and invalid **Test** refusal, save a custom model, click **Use defaults for all**, test a `409` stale save after another tab saves or the provider changes, test changing **Assistant chat** to trigger **Change Assistant chat model?**, confirm changing **Workspace default** while chat inherits it warns in **AI provider**, and confirm switching **AI provider** clears overrides. | Only Manager sees **Models by task**. Empty manual entry shows **`Enter a model ID or choose Workspace default.`**, invalid **Test** names are refused before sending, stale saves show **`Settings changed, reload`** with **Reload**, changing a tested chat model prompts **Change Assistant chat model?** (**Save model change**), **AI provider** warns when changing an inherited default (**Change workspace default model?**), and switching **AI provider** clears saved overrides back to **Workspace default**. | |
 
 ---
 
@@ -543,7 +545,7 @@ Before rolling out a release, run this **32-item quick smoke test** in a sandbox
 - **Fit score:** A 0–100 score from evaluating a company against the project's published training rules. It guides human qualification (default threshold 60) but never marks a company **Qualified** automatically.
 - **Forecast weights:** The confidence multipliers used in **Pipeline → Forecast**: `Likely` = 70%, `Possible` = 40%, `Long shot` = 10%. Deals with `No confidence` count only toward **Expected** (unweighted).
 - **Hand-off (Give to Sales):** Passing a qualified company from a BDA or Manager to Sales with a required **Note for Sales**. Queued outreach sequences stop automatically; **Qualified** or **Contacted** companies move to **Replied** (companies already at **Replied** or **Audit sent** keep their stage).
-- **How this page works:** The collapsible plain-English help panel under every IMT page, sub-tab, and Settings section (starts closed by default, collapses again on page switch, includes a role note for your active role and a Team Guide Book link), paired with `i` action info icons beside buttons and menu items.
+- **How this page works:** The collapsible plain-English help panel under every IMT page, sub-tab, and Settings section (starts closed by default, collapses again on page switch, includes a role note for your active role and, on the sandbox, a Team Guide Book link), paired with `i` action info icons beside buttons and menu items.
 - **If no reply step:** A sequence step (Steps 2–4) that sends a follow-up email, creates a call task, creates a follow-up task, or stops the sequence — and never runs once a reply arrives.
 - **Inquiry (`They came to us`):** An inbound company from a manual inquiry, hosted campaign form (`/c/:token`), or **Website form**. Sorts ahead of outbound companies and escalates to Managers if untouched after 4 working hours.
 - **Models by task:** Manager-only setting (**Settings → Models by task**) for choosing separate AI models across five task groups (**Sorting and screening**, **Research and qualification**, **Writing and replies**, **Company DNA and training**, and **Assistant chat**) on the same workspace AI provider and key, or leaving tasks on **Workspace default**.
