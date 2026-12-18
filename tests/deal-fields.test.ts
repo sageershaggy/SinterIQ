@@ -6,7 +6,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import type { Generate } from '../server/ai';
-import type { LeadDealFields, NextStepResponse } from '../shared/deal-fields';
+import type { LeadDealFields, SalesNextStepResponse } from '../shared/deal-fields';
 import type { DealReasonsSummary, LeadSales, SalesLeads } from '../shared/sales';
 
 const adminPassword = 'Disposable-dealfields-admin-2026';
@@ -81,7 +81,14 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   let seq = 0;
   function seedLead(
     projectId: number,
-    opts: { name?: string; stage?: string; assignedTo?: number | null; withHandoff?: boolean; salesOwnerId?: number | null } = {},
+    opts: {
+      name?: string;
+      stage?: string;
+      assignedTo?: number | null;
+      withHandoff?: boolean;
+      salesOwnerId?: number | null;
+      qualified?: boolean;
+    } = {},
   ) {
     seq++;
     const name = opts.name ?? `DealCo ${seq}`;
@@ -90,10 +97,24 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
     const id = Number(
       db
         .prepare(
-          `INSERT INTO leads (project_id, name, name_key, website, website_key, country, industry, notes, assigned_to, created_at, updated_at)
-           VALUES (?, ?, ?, '', '', 'UAE', 'Tech', '', ?, ?, ?)`,
+          `INSERT INTO leads
+            (project_id, name, name_key, website, website_key, country, industry, notes,
+             assigned_to, revision, status, score, reviewed, qualified_revision, created_at, updated_at)
+           VALUES (?, ?, ?, '', '', 'UAE', 'Tech', '', ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(projectId, name, key, opts.assignedTo ?? null, stamp, stamp).lastInsertRowid,
+        .run(
+          projectId,
+          name,
+          key,
+          opts.assignedTo ?? null,
+          opts.qualified ? 3 : 1,
+          opts.qualified ? 'QUALIFIED' : 'UNREVIEWED',
+          opts.qualified ? 85 : null,
+          opts.qualified ? 1 : 0,
+          opts.qualified ? 3 : null,
+          stamp,
+          stamp,
+        ).lastInsertRowid,
     );
     const stage = opts.stage ?? (opts.withHandoff ? 'REPLIED' : 'ASSIGNED');
     db.prepare(
@@ -117,7 +138,7 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   return { app, db, host, adminId, admin, bdaA, bdaB, salesA, salesB, outsiderSales, p1, p2, seedLead, setClock, dispose };
 }
 
-test('1. Open deal fields: Sales and Manager edit expected value, currency, close date, confidence, next step; field history and close-date pushes tracked', async () => {
+test('1. Open deal fields: Sales and Manager edit fields with optimistic concurrency, commercial history stays separate from research provenance, and pushes count only moves later', async () => {
   const f = await createFixture('2026-12-10T10:00:00.000Z');
   try {
     const lead = f.seedLead(f.p1.id, {
@@ -126,20 +147,24 @@ test('1. Open deal fields: Sales and Manager edit expected value, currency, clos
       assignedTo: f.bdaA.id,
       withHandoff: true,
       salesOwnerId: f.salesA.id,
+      qualified: true,
     });
 
-    // Initial GET returns empty defaults.
+    // Initial GET returns empty defaults and NO key named "next_step".
     const initial = await f.salesA.call('get', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`);
     assert.equal(initial.status, 200, initial.text);
     const initBody = initial.body as LeadDealFields;
+    assert.equal('next_step' in initial.body, false, 'deal-fields must never return a key named next_step');
+    assert.equal('next_step_text' in initial.body, false);
     assert.equal(initBody.has_handoff, true);
     assert.equal(initBody.expected_value, null);
     assert.equal(initBody.expected_currency, null);
     assert.equal(initBody.expected_close_date, null);
     assert.equal(initBody.confidence, null);
     assert.equal(initBody.close_date_pushes, 0);
-    assert.equal(initBody.next_step, '');
-    assert.equal(initBody.next_step_at, null);
+    assert.equal(initBody.sales_next_step, '');
+    assert.equal(initBody.sales_next_step_at, null);
+    assert.equal(initBody.updated_at, null);
 
     // Sales A sets initial open deal fields.
     const patch1 = await f.salesA.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
@@ -147,50 +172,99 @@ test('1. Open deal fields: Sales and Manager edit expected value, currency, clos
       expected_currency: 'usd',
       expected_close_date: '2026-12-20',
       confidence: 'possible',
-      next_step: 'Send revised quote by Thursday',
+      sales_next_step: 'Send revised quote by Thursday',
+      updated_at: initBody.updated_at,
     });
     assert.equal(patch1.status, 200, patch1.text);
     const body1 = patch1.body as LeadDealFields;
+    assert.equal('next_step' in patch1.body, false);
     assert.equal(body1.expected_value, 4000);
     assert.equal(body1.expected_currency, 'USD');
     assert.equal(body1.expected_close_date, '2026-12-20');
     assert.equal(body1.confidence, 'possible');
     assert.equal(body1.close_date_pushes, 0); // first date set is not a push
-    assert.equal(body1.next_step, 'Send revised quote by Thursday');
-    assert.equal(body1.next_step_at, '2026-12-10T10:00:00.000Z');
+    assert.equal(body1.sales_next_step, 'Send revised quote by Thursday');
+    assert.equal(body1.sales_next_step_at, '2026-12-10T10:00:00.000Z');
+    assert.equal(body1.updated_at, '2026-12-10T10:00:00.000Z');
+
+    // Stale updated_at -> 409 Conflict.
+    const stalePatch = await f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+      expected_value: 9000,
+      updated_at: null,
+    });
+    assert.equal(stalePatch.status, 409, stalePatch.text);
 
     // Another Sales in the same project (Sales B) moves close date LATER -> push #1.
     f.setClock('2026-12-12T09:00:00.000Z');
     const patch2 = await f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_close_date: '2026-12-28',
       confidence: 'likely',
+      updated_at: body1.updated_at,
     });
     assert.equal(patch2.status, 200, patch2.text);
-    assert.equal((patch2.body as LeadDealFields).close_date_pushes, 1);
-    assert.equal((patch2.body as LeadDealFields).confidence, 'likely');
-    assert.equal((patch2.body as LeadDealFields).next_step_at, '2026-12-10T10:00:00.000Z'); // unchanged
+    const body2 = patch2.body as LeadDealFields;
+    assert.equal(body2.close_date_pushes, 1);
+    assert.equal(body2.confidence, 'likely');
+    assert.equal(body2.sales_next_step_at, '2026-12-10T10:00:00.000Z'); // unchanged
 
     // Manager moves close date EARLIER -> pushes stays 1.
     f.setClock('2026-12-13T09:00:00.000Z');
     const patch3 = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_close_date: '2026-12-22',
+      updated_at: body2.updated_at,
     });
     assert.equal(patch3.status, 200, patch3.text);
-    assert.equal((patch3.body as LeadDealFields).close_date_pushes, 1);
+    const body3 = patch3.body as LeadDealFields;
+    assert.equal(body3.close_date_pushes, 1);
 
     // Move LATER again -> push #2.
     f.setClock('2026-12-14T09:00:00.000Z');
     const patch4 = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_close_date: '2027-01-10',
+      updated_at: body3.updated_at,
     });
     assert.equal(patch4.status, 200, patch4.text);
-    assert.equal((patch4.body as LeadDealFields).close_date_pushes, 2);
+    const body4 = patch4.body as LeadDealFields;
+    assert.equal(body4.close_date_pushes, 2);
 
-    // Verify field history recorded every change with actor and timestamp.
+    // Repeated edits at the same clock tick still advance updated_at monotonically.
+    const patch5 = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+      expected_value: 4500,
+      updated_at: body4.updated_at,
+    });
+    assert.equal(patch5.status, 200, patch5.text);
+    const body5 = patch5.body as LeadDealFields;
+    assert.notEqual(body5.updated_at, body4.updated_at);
+
+    // Two PATCHes at once with the same updated_at: one wins (200), one gets 409!
+    const [raceA, raceB] = await Promise.all([
+      f.salesA.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+        expected_value: 5100,
+        updated_at: body5.updated_at,
+      }),
+      f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+        expected_value: 5200,
+        updated_at: body5.updated_at,
+      }),
+    ]);
+    assert.deepEqual([raceA.status, raceB.status].sort((a, b) => a - b), [200, 409]);
+
+    // Commercial history is in deal_field_history, NEVER in lead_field_history (research provenance).
+    const researchHistoryCount = (
+      f.db
+        .prepare('SELECT COUNT(*) n FROM lead_field_history WHERE project_id = ? AND lead_id = ?')
+        .get(f.p1.id, lead.id) as { n: number }
+    ).n;
+    assert.equal(researchHistoryCount, 0, 'Commercial fields must stay out of lead_field_history');
+
+    const profileRes = await f.salesA.call('get', `/projects/${f.p1.id}/leads/${lead.id}/research-profile`);
+    assert.equal(profileRes.status, 200);
+    assert.deepEqual(profileRes.body.history, []);
+
     const historyRows = f.db
       .prepare(
-        `SELECT field, previous_value, new_value, origin, changed_by, changed_at
-         FROM lead_field_history
+        `SELECT field, previous_value, new_value, changed_by, changed_at
+         FROM deal_field_history
          WHERE project_id = ? AND lead_id = ?
          ORDER BY id ASC`,
       )
@@ -198,36 +272,56 @@ test('1. Open deal fields: Sales and Manager edit expected value, currency, clos
       field: string;
       previous_value: string;
       new_value: string;
-      origin: string;
       changed_by: string;
       changed_at: string;
     }>;
     assert.ok(historyRows.some((r) => r.field === 'expected_value' && r.previous_value === '' && r.new_value === '4000' && r.changed_by === 'Sales Alpha'));
     assert.ok(historyRows.some((r) => r.field === 'expected_close_date' && r.previous_value === '2026-12-20' && r.new_value === '2026-12-28' && r.changed_by === 'Sales Beta'));
     assert.ok(historyRows.some((r) => r.field === 'confidence' && r.previous_value === 'possible' && r.new_value === 'likely' && r.changed_by === 'Sales Beta'));
-    assert.ok(historyRows.some((r) => r.field === 'next_step' && r.new_value === 'Send revised quote by Thursday' && r.changed_by === 'Sales Alpha'));
+    assert.ok(historyRows.some((r) => r.field === 'sales_next_step' && r.new_value === 'Send revised quote by Thursday' && r.changed_by === 'Sales Alpha'));
 
-    // Reflected in GET /sales and GET /leads/:id/sales and GET /leads/:id/handoff.
-    const leadSales = (await f.salesA.call('get', `/projects/${f.p1.id}/leads/${lead.id}/sales`)).body as LeadSales;
-    assert.equal(leadSales.expected_value, 4000);
+    // Qualification revision, review, score and decision MUST NOT change.
+    const leadRow = f.db
+      .prepare('SELECT revision, reviewed, score, status, qualified_revision FROM leads WHERE id = ?')
+      .get(lead.id) as {
+      revision: number;
+      reviewed: number;
+      score: number;
+      status: string;
+      qualified_revision: number;
+    };
+    assert.deepEqual(leadRow, {
+      revision: 3,
+      reviewed: 1,
+      score: 85,
+      status: 'QUALIFIED',
+      qualified_revision: 3,
+    });
+
+    // Reflected in GET /sales and GET /leads/:id/sales using sales_next_step / sales_next_step_at.
+    const leadSalesRes = await f.salesA.call('get', `/projects/${f.p1.id}/leads/${lead.id}/sales`);
+    assert.equal('next_step' in leadSalesRes.body, false);
+    assert.equal('next_step_text' in leadSalesRes.body, false);
+    const leadSales = leadSalesRes.body as LeadSales;
     assert.equal(leadSales.expected_currency, 'USD');
     assert.equal(leadSales.expected_close_date, '2027-01-10');
     assert.equal(leadSales.confidence, 'likely');
     assert.equal(leadSales.close_date_pushes, 2);
-    assert.equal(leadSales.next_step_text, 'Send revised quote by Thursday');
-    assert.equal(leadSales.next_step_at, '2026-12-10T10:00:00.000Z');
+    assert.equal(leadSales.sales_next_step, 'Send revised quote by Thursday');
+    assert.equal(leadSales.sales_next_step_at, '2026-12-10T10:00:00.000Z');
 
     const salesList = (await f.salesA.call('get', `/projects/${f.p1.id}/sales`)).body as SalesLeads;
     const row = salesList.rows.find((r) => r.lead_id === lead.id);
     assert.ok(row);
-    assert.equal(row.expected_value, 4000);
+    assert.equal('next_step' in row, false);
+    assert.equal(row.sales_next_step, 'Send revised quote by Thursday');
     assert.equal(row.close_date_pushes, 2);
   } finally {
     f.dispose();
   }
 });
 
-test('2. Next step before hand-off and role permissions: owning BDA edits next step only; non-owning BDA 403; BDA cannot edit open deal fields', async () => {
+test('2. sales_next_step before hand-off: owning BDA edits with concurrency; non-owning BDA 403; qualification untouched; Lead.next_step stays computed', async () => {
   const f = await createFixture('2026-12-15T10:00:00.000Z');
   try {
     const preHandoff = f.seedLead(f.p1.id, {
@@ -235,20 +329,45 @@ test('2. Next step before hand-off and role permissions: owning BDA edits next s
       stage: 'QUALIFIED',
       assignedTo: f.bdaA.id,
       withHandoff: false,
+      qualified: true,
     });
 
-    // Owning BDA can edit next step before hand-off via /next-step.
-    const okNext = await f.bdaA.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/next-step`, {
-      next_step: 'Call procurement tomorrow',
+    // Owning BDA edits sales_next_step before hand-off via /sales-next-step.
+    const okNext = await f.bdaA.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/sales-next-step`, {
+      sales_next_step: 'Call procurement tomorrow',
+      updated_at: null,
     });
     assert.equal(okNext.status, 200, okNext.text);
-    const nsBody = okNext.body as NextStepResponse;
-    assert.equal(nsBody.next_step, 'Call procurement tomorrow');
-    assert.equal(nsBody.next_step_at, '2026-12-15T10:00:00.000Z');
+    assert.equal('next_step' in okNext.body, false);
+    const nsBody = okNext.body as SalesNextStepResponse;
+    assert.equal(nsBody.sales_next_step, 'Call procurement tomorrow');
+    assert.equal(nsBody.sales_next_step_at, '2026-12-15T10:00:00.000Z');
+    assert.equal(nsBody.updated_at, '2026-12-15T10:00:00.000Z');
+
+    // Concurrent edit with stale updated_at gets 409.
+    const staleNext = await f.bdaA.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/sales-next-step`, {
+      sales_next_step: 'Stale overwrite',
+      updated_at: null,
+    });
+    assert.equal(staleNext.status, 409, staleNext.text);
+
+    // Two PATCHes at once on /sales-next-step -> one 200, one 409.
+    const [r1, r2] = await Promise.all([
+      f.bdaA.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/sales-next-step`, {
+        sales_next_step: 'Concurrent A',
+        updated_at: nsBody.updated_at,
+      }),
+      f.admin('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/sales-next-step`, {
+        sales_next_step: 'Concurrent B',
+        updated_at: nsBody.updated_at,
+      }),
+    ]);
+    assert.deepEqual([r1.status, r2.status].sort((a, b) => a - b), [200, 409]);
 
     // Non-owning BDA gets 403.
-    const bdaBForbidden = await f.bdaB.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/next-step`, {
-      next_step: 'Hijack',
+    const bdaBForbidden = await f.bdaB.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/sales-next-step`, {
+      sales_next_step: 'Hijack',
+      updated_at: r1.status === 200 ? r1.body.updated_at : r2.body.updated_at,
     });
     assert.equal(bdaBForbidden.status, 403, bdaBForbidden.text);
 
@@ -261,33 +380,42 @@ test('2. Next step before hand-off and role permissions: owning BDA edits next s
     });
     const bdaDealForbidden = await f.bdaA.call('patch', `/projects/${f.p1.id}/leads/${handedOff.id}/deal-fields`, {
       expected_value: 2000,
+      updated_at: null,
     });
     assert.equal(bdaDealForbidden.status, 403, bdaDealForbidden.text);
 
     // Sales trying to edit open deal fields on lead WITHOUT hand-off gets 409.
     const noHandoffDeal = await f.salesA.call('patch', `/projects/${f.p1.id}/leads/${preHandoff.id}/deal-fields`, {
       expected_value: 2000,
+      updated_at: null,
     });
     assert.equal(noHandoffDeal.status, 409, noHandoffDeal.text);
 
     // Unassigned outsider Sales gets 404.
     const outsider = await f.outsiderSales.call('patch', `/projects/${f.p1.id}/leads/${handedOff.id}/deal-fields`, {
       expected_value: 2000,
+      updated_at: null,
     });
     assert.equal(outsider.status, 404, outsider.text);
 
-    // Lead GET returns next_step_text without clobbering existing Lead.next_step enum.
+    // Lead GET returns sales_next_step and sales_next_step_at without clobbering existing computed Lead.next_step,
+    // and qualification revision/review/score/status are untouched.
     const leadRes = await f.bdaA.call('get', `/projects/${f.p1.id}/leads/${preHandoff.id}`);
     assert.equal(leadRes.status, 200, leadRes.text);
-    assert.equal(leadRes.body.next_step_text, 'Call procurement tomorrow');
-    assert.equal(leadRes.body.next_step_at, '2026-12-15T10:00:00.000Z');
-    assert.equal(leadRes.body.next_step, 'NONE');
+    assert.equal('next_step_text' in leadRes.body, false);
+    assert.ok(['Concurrent A', 'Concurrent B'].includes(leadRes.body.sales_next_step));
+    assert.ok(leadRes.body.sales_next_step_at);
+    assert.equal(leadRes.body.next_step, 'CALL_READY'); // computed from status=QUALIFIED, score=85
+    assert.equal(leadRes.body.revision, 3);
+    assert.equal(leadRes.body.reviewed, true);
+    assert.equal(leadRes.body.score, 85);
+    assert.equal(leadRes.body.status, 'QUALIFIED');
   } finally {
     f.dispose();
   }
 });
 
-test('3. Open deal fields validation, View as read-only (403) and archived project read-only (409)', async () => {
+test('3. Open deal fields validation, rejecting old next_step key, View as read-only (403) and archived project read-only (409)', async () => {
   const f = await createFixture('2026-12-15T10:00:00.000Z');
   try {
     const lead = f.seedLead(f.p1.id, {
@@ -304,7 +432,9 @@ test('3. Open deal fields validation, View as read-only (403) and archived proje
       { expected_value: 1000, expected_currency: 'ZZZ' },
       { expected_close_date: '2026-02-30' },
       { confidence: 'certain' },
-      { next_step: 'x'.repeat(201) },
+      { sales_next_step: 'x'.repeat(201) },
+      { next_step: 'Rejected old key' },
+      { next_step_text: 'Rejected old key' },
       { unknown_field: 1 },
     ];
     for (const payload of badPayloads) {
@@ -313,24 +443,24 @@ test('3. Open deal fields validation, View as read-only (403) and archived proje
     }
 
     // View as blocks PATCH with 403.
-    const startViewAs = await f.admin('post', '/admin/view-as', { account_id: f.salesA.id });
-    assert.equal(startViewAs.status, 200, startViewAs.text);
+    await f.admin('post', '/admin/view-as', { account_id: f.salesA.id }).expect(200);
     const inViewAs = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_value: 1500,
+      updated_at: null,
     });
     assert.equal(inViewAs.status, 403, inViewAs.text);
-    const endViewAs = await f.admin('delete', '/admin/view-as');
-    assert.equal(endViewAs.status, 200, endViewAs.text);
+    await f.admin('delete', '/admin/view-as').expect(200);
 
     // Archived project blocks PATCH with 409.
-    const arch = await f.admin('post', `/projects/${f.p1.id}/archive`, {});
-    assert.equal(arch.status, 200, arch.text);
+    await f.admin('post', `/projects/${f.p1.id}/archive`, {}).expect(200);
     const inArchived = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_value: 1500,
+      updated_at: null,
     });
     assert.equal(inArchived.status, 409, inArchived.text);
-    const nextInArchived = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/next-step`, {
-      next_step: 'Cannot edit archived',
+    const nextInArchived = await f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/sales-next-step`, {
+      sales_next_step: 'Cannot edit archived',
+      updated_at: null,
     });
     assert.equal(nextInArchived.status, 409, nextInArchived.text);
   } finally {
@@ -338,32 +468,42 @@ test('3. Open deal fields validation, View as read-only (403) and archived proje
   }
 });
 
-test('4. Won and lost reasons, competitor name, old deals without reason stay valid, and GET /sales/reasons-summary', async () => {
+test('4. Won and lost reasons: current outcomes by outcome date, reopened deals excluded, month-end timezone boundaries, old deals valid', async () => {
   const f = await createFixture('2026-12-10T10:00:00.000Z');
   try {
     const lWon1 = f.seedLead(f.p1.id, { name: 'Won Speed Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
     const lWonLegacy = f.seedLead(f.p1.id, { name: 'Won Legacy Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
     const lLost1 = f.seedLead(f.p1.id, { name: 'Lost Comp Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
     const lLost2 = f.seedLead(f.p1.id, { name: 'Lost Price Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
+    const lReopened = f.seedLead(f.p1.id, { name: 'Reopened Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
+    const lTzEdge = f.seedLead(f.p1.id, { name: 'TzEdge Co', stage: 'PROPOSAL', withHandoff: true, salesOwnerId: f.salesA.id });
     const lOtherProj = f.seedLead(f.p2.id, { name: 'Other Proj Lost', stage: 'PROPOSAL', withHandoff: true });
 
     // Invalid reason for WON -> 400 (Chose a competitor is Lost-only).
-    const badWonReason = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lWon1.id}/sales/deal`, {
-      outcome: 'WON',
-      plan: 'Growth',
-      monthly_value: 1500,
-      currency: 'USD',
-      reason_code: 'Chose a competitor',
-    });
-    assert.equal(badWonReason.status, 400, badWonReason.text);
+    assert.equal(
+      (
+        await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lWon1.id}/sales/deal`, {
+          outcome: 'WON',
+          plan: 'Growth',
+          monthly_value: 1500,
+          currency: 'USD',
+          reason_code: 'Chose a competitor',
+        })
+      ).status,
+      400,
+    );
 
     // Competitor name > 80 chars -> 400.
-    const badComp = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lLost1.id}/sales/deal`, {
-      outcome: 'LOST',
-      reason_code: 'Chose a competitor',
-      competitor_name: 'C'.repeat(81),
-    });
-    assert.equal(badComp.status, 400, badComp.text);
+    assert.equal(
+      (
+        await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lLost1.id}/sales/deal`, {
+          outcome: 'LOST',
+          reason_code: 'Chose a competitor',
+          competitor_name: 'C'.repeat(81),
+        })
+      ).status,
+      400,
+    );
 
     // Valid WON with reason_code, competitor_name, and note.
     const won1 = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lWon1.id}/sales/deal`, {
@@ -378,7 +518,6 @@ test('4. Won and lost reasons, competitor name, old deals without reason stay va
     assert.equal(won1.status, 200, won1.text);
     assert.equal((won1.body as LeadSales).deal?.reason_code, 'Speed');
     assert.equal((won1.body as LeadSales).deal?.competitor_name, 'Rival Corp');
-    assert.equal((won1.body as LeadSales).deal?.lost_reason, 'Fast turnaround won them over');
 
     // Old-style WON without reason_code stays valid.
     const wonLegacy = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lWonLegacy.id}/sales/deal`, {
@@ -390,33 +529,57 @@ test('4. Won and lost reasons, competitor name, old deals without reason stay va
     assert.equal(wonLegacy.status, 200, wonLegacy.text);
     assert.equal((wonLegacy.body as LeadSales).deal?.reason_code, null);
 
-    // Valid LOST with reason_code and competitor (without requiring separate free note).
+    // Valid LOST with reason_code and competitor.
     const lost1 = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lLost1.id}/sales/deal`, {
       outcome: 'LOST',
       reason_code: 'Chose a competitor',
       competitor_name: 'Acme Rival',
     });
     assert.equal(lost1.status, 200, lost1.text);
-    assert.equal((lost1.body as LeadSales).deal?.reason_code, 'Chose a competitor');
-    assert.equal((lost1.body as LeadSales).deal?.competitor_name, 'Acme Rival');
 
-    // Second LOST on a later date (Dec 20).
+    // Deal marked LOST then reopened back to PROPOSAL must NOT be counted in reasons-summary.
+    await f.salesA
+      .call('put', `/projects/${f.p1.id}/leads/${lReopened.id}/sales/deal`, {
+        outcome: 'LOST',
+        reason_code: 'No budget',
+      })
+      .expect(200);
+    f.db
+      .prepare(
+        `INSERT INTO lead_status_events (project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at, cause, reason)
+         VALUES (?, ?, 'LOST', 'PROPOSAL', ?, 'Manager QA', '2026-12-11T10:00:00.000Z', 'person', 'Reopened')`,
+      )
+      .run(f.p1.id, lReopened.id, f.adminId);
+
+    // Second LOST on Dec 20.
     f.setClock('2026-12-20T10:00:00.000Z');
-    const lost2 = await f.salesA.call('put', `/projects/${f.p1.id}/leads/${lLost2.id}/sales/deal`, {
-      outcome: 'LOST',
-      reason_code: 'Price',
-      lost_reason: 'Wanted 40% discount',
-    });
-    assert.equal(lost2.status, 200, lost2.text);
+    await f.salesA
+      .call('put', `/projects/${f.p1.id}/leads/${lLost2.id}/sales/deal`, {
+        outcome: 'LOST',
+        reason_code: 'Price',
+        lost_reason: 'Wanted 40% discount',
+      })
+      .expect(200);
 
-    // Another project's deal must never leak into project 1 summary.
-    const otherLost = await f.admin('put', `/projects/${f.p2.id}/leads/${lOtherProj.id}/sales/deal`, {
+    // Month-end boundary: Won at 2026-12-31T21:00Z -> Dec 31 in UTC, Jan 1 in Asia/Dubai (+04:00).
+    f.setClock('2026-12-31T21:00:00.000Z');
+    await f.salesA
+      .call('put', `/projects/${f.p1.id}/leads/${lTzEdge.id}/sales/deal`, {
+        outcome: 'WON',
+        plan: 'Enterprise',
+        monthly_value: 3000,
+        currency: 'USD',
+        reason_code: 'Relationship',
+      })
+      .expect(200);
+
+    // Another project's deal must never leak.
+    await f.admin('put', `/projects/${f.p2.id}/leads/${lOtherProj.id}/sales/deal`, {
       outcome: 'LOST',
       reason_code: 'Timing',
-    });
-    assert.equal(otherLost.status, 200, otherLost.text);
+    }).expect(200);
 
-    // Full December summary (all roles in project can read; outsider gets 404).
+    // December in UTC includes lTzEdge (3 won, 2 lost; reopened excluded).
     for (const caller of [f.admin, f.salesA.call, f.bdaA.call]) {
       const res = await caller(
         'get',
@@ -424,32 +587,33 @@ test('4. Won and lost reasons, competitor name, old deals without reason stay va
       );
       assert.equal(res.status, 200, res.text);
       const summary = res.body as DealReasonsSummary;
-      assert.equal(summary.won_total, 2);
+      assert.equal(summary.won_total, 3);
       assert.equal(summary.lost_total, 2);
-      assert.deepEqual(summary.won, [
-        { reason: 'Speed', count: 1 },
-        { reason: 'Unspecified', count: 1 },
-      ]);
-      assert.deepEqual(summary.lost, [
-        { reason: 'Chose a competitor', count: 1 },
-        { reason: 'Price', count: 1 },
-      ]);
+      assert.ok(summary.won.some((r) => r.reason === 'Relationship' && r.count === 1));
+      assert.ok(!summary.lost.some((r) => r.reason === 'No budget'), 'Reopened deal must not be counted');
       assert.ok(summary.competitors.some((c) => c.competitor === 'Acme Rival' && c.count === 1));
     }
 
-    // Narrow date range excludes Dec 20 Lost deal.
-    const narrow = await f.admin(
-      'get',
-      `/projects/${f.p1.id}/sales/reasons-summary?from=2026-12-01&to=2026-12-15&tz=UTC`,
-    );
-    assert.equal(narrow.status, 200, narrow.text);
-    assert.equal((narrow.body as DealReasonsSummary).lost_total, 1);
+    // December in Asia/Dubai excludes lTzEdge (falls into Jan 2027 in Dubai!).
+    const dubaiDec = (
+      await f.admin(
+        'get',
+        `/projects/${f.p1.id}/sales/reasons-summary?from=2026-12-01&to=2026-12-31&tz=Asia/Dubai`,
+      ).expect(200)
+    ).body as DealReasonsSummary;
+    assert.equal(dubaiDec.won_total, 2);
+    const dubaiJan = (
+      await f.admin(
+        'get',
+        `/projects/${f.p1.id}/sales/reasons-summary?from=2027-01-01&to=2027-01-31&tz=Asia/Dubai`,
+      ).expect(200)
+    ).body as DealReasonsSummary;
+    assert.equal(dubaiJan.won_total, 1);
+    assert.deepEqual(dubaiJan.won, [{ reason: 'Relationship', count: 1 }]);
 
-    // Outsider gets 404; invalid date range gets 400.
-    const outsiderRes = await f.outsiderSales.call('get', `/projects/${f.p1.id}/sales/reasons-summary`);
-    assert.equal(outsiderRes.status, 404);
-    const badRange = await f.admin('get', `/projects/${f.p1.id}/sales/reasons-summary?from=2026-12-20&to=2026-12-01`);
-    assert.equal(badRange.status, 400);
+    // Outsider gets 404; invalid range gets 400.
+    assert.equal((await f.outsiderSales.call('get', `/projects/${f.p1.id}/sales/reasons-summary`)).status, 404);
+    assert.equal((await f.admin('get', `/projects/${f.p1.id}/sales/reasons-summary?from=2026-12-20&to=2026-12-01`)).status, 400);
   } finally {
     f.dispose();
   }

@@ -8,6 +8,7 @@ import { createApp } from '../server/app';
 import type { Generate } from '../server/ai';
 import { listDueTasks } from '../server/tasks';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
+import type { TrainingSnapshot } from '../shared/types';
 
 const adminPassword = 'Disposable-tasks-admin-2026';
 const bdaPassword = 'Disposable-tasks-bda-2026';
@@ -30,7 +31,7 @@ function makeCaller(agent: ReturnType<typeof request.agent>, csrf: string, host:
   };
 }
 
-async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
+async function createFixture(initialIso = '2026-12-15T10:00:00.000Z', generate: Generate = noAi) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-tasks-'));
   const origin = 'https://tasks.example.com';
   const host = new URL(origin).host;
@@ -39,7 +40,17 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   const setClock = (iso: string) => {
     nowMs = Date.parse(iso);
   };
-  const { app, db } = createApp({ dataDir: dir, origin, generate: noAi, clock });
+  const { app, db } = createApp({
+    dataDir: dir,
+    origin,
+    generate,
+    fetchWebsite: async (url) => ({
+      url,
+      content: 'TaskCo manufactures industrial valves in Munich.',
+      truncated: false,
+    }),
+    clock,
+  });
 
   const adminAgent = request.agent(app);
   const setup = await makeCaller(adminAgent, '', host)('post', '/auth/setup', {
@@ -63,7 +74,13 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   const sales = await createUser('Sales One', 'sales-one', salesPassword, 'sales');
   const outsider = await createUser('Sales Out', 'sales-out', salesPassword, 'sales');
 
-  const p1 = (await admin('post', '/projects', { name: 'Tasks Project 1', description: 'One' })).body;
+  const p1 = (
+    await admin('post', '/projects', {
+      name: 'Tasks Project 1',
+      description: 'One',
+      website: 'https://example.org',
+    })
+  ).body;
   const p2 = (await admin('post', '/projects', { name: 'Tasks Project 2', description: 'Two' })).body;
 
   for (const member of [bda, sales]) {
@@ -71,7 +88,7 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   }
 
   let seq = 0;
-  function seedLead(projectId: number, archivedAt: string | null = null) {
+  function seedLead(projectId: number, archivedAt: string | null = null, website = 'https://taskco.example.com') {
     seq++;
     const name = `TaskCo ${seq}`;
     const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -80,9 +97,9 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
       db
         .prepare(
           `INSERT INTO leads (project_id, name, name_key, website, website_key, country, industry, notes, archived_at, created_at, updated_at)
-           VALUES (?, ?, ?, '', '', 'UAE', 'Tech', '', ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, 'taskco.example.com', 'UAE', 'Tech', '', ?, ?, ?)`,
         )
-        .run(projectId, name, key, archivedAt, stamp, stamp).lastInsertRowid,
+        .run(projectId, name, key, website, archivedAt, stamp, stamp).lastInsertRowid,
     );
     return { id, name };
   }
@@ -95,24 +112,38 @@ async function createFixture(initialIso = '2026-12-15T10:00:00.000Z') {
   return { app, db, admin, bda, sales, outsider, p1, p2, seedLead, setClock, dispose };
 }
 
-test('1. Tasks CRUD: create, edit, complete, reopen, delete, filters (overdue, today, upcoming, done), and company list', async () => {
-  // Now = 2026-12-15 10:00 UTC
+test('1. Tasks CRUD: UTC storage, workspace timezone display, undated as "No date", filters, complete/reopen/delete, and company list', async () => {
+  // Now = 2026-12-15 10:00 UTC (14:00 Asia/Dubai)
   const f = await createFixture('2026-12-15T10:00:00.000Z');
   try {
     const lead = f.seedLead(f.p1.id);
 
-    // Sales creates 3 tasks: overdue, due later today, upcoming.
+    // Passing +04:00 offset stores normalized UTC ISO and displays in workspace time zone (Asia/Dubai default).
     const tOverdue = (
       await f.sales.call('post', `/projects/${f.p1.id}/my-tasks`, {
         lead_id: lead.id,
         title: 'Send pricing deck',
-        due_at: '2026-12-15T08:00:00.000Z',
+        due_at: '2026-12-15T12:00:00+04:00', // 08:00:00Z
       }).expect(201)
     ).body as TaskItem;
+    assert.equal(tOverdue.due_at, '2026-12-15T08:00:00.000Z');
+    assert.equal(tOverdue.due_label, '15 Dec 12:00'); // Asia/Dubai (+04:00)
     assert.equal(tOverdue.lead_id, lead.id);
     assert.equal(tOverdue.lead_name, lead.name);
     assert.equal(tOverdue.owner_id, f.sales.id);
+    assert.equal(tOverdue.owner_removed, false);
+    assert.equal(tOverdue.owner_label, 'Sales One');
     assert.equal(tOverdue.done_at, null);
+
+    // Undated task lists as "No date".
+    const tNoDate = (
+      await f.sales.call('post', `/projects/${f.p1.id}/my-tasks`, {
+        lead_id: lead.id,
+        title: 'Prepare case study',
+      }).expect(201)
+    ).body as TaskItem;
+    assert.equal(tNoDate.due_at, null);
+    assert.equal(tNoDate.due_label, 'No date');
 
     const tToday = (
       await f.sales.call('post', `/projects/${f.p1.id}/my-tasks`, {
@@ -130,13 +161,20 @@ test('1. Tasks CRUD: create, edit, complete, reopen, delete, filters (overdue, t
       }).expect(201)
     ).body as TaskItem;
 
-    // Filter checks for Sales.
+    // Filter checks for Sales (in UTC, due_label renders in UTC).
     const overdueRes = (await f.sales.call('get', `/projects/${f.p1.id}/my-tasks?filter=overdue&tz=UTC`).expect(200)).body as TaskListResponse;
     assert.deepEqual(overdueRes.tasks.map((t) => t.id), [tOverdue.id]);
+    assert.equal(overdueRes.tasks[0].due_label, '15 Dec 08:00');
     assert.equal(overdueRes.counts.overdue, 1);
-    assert.equal(overdueRes.counts.today, 2); // both 08:00 and 15:00 fall on 2026-12-15 UTC
+    assert.equal(overdueRes.counts.today, 2);
     assert.equal(overdueRes.counts.upcoming, 1);
+    assert.equal(overdueRes.counts.no_date, 1);
     assert.equal(overdueRes.counts.done, 0);
+
+    // Open filter puts undated task after dated tasks with due_label "No date".
+    const openRes = (await f.sales.call('get', `/projects/${f.p1.id}/my-tasks?filter=open&tz=UTC`).expect(200)).body as TaskListResponse;
+    assert.equal(openRes.tasks[openRes.tasks.length - 1].id, tNoDate.id);
+    assert.equal(openRes.tasks[openRes.tasks.length - 1].due_label, 'No date');
 
     const todayRes = (await f.sales.call('get', `/projects/${f.p1.id}/my-tasks?filter=today&tz=UTC`).expect(200)).body as TaskListResponse;
     assert.deepEqual(todayRes.tasks.map((t) => t.id), [tOverdue.id, tToday.id]);
@@ -144,9 +182,12 @@ test('1. Tasks CRUD: create, edit, complete, reopen, delete, filters (overdue, t
     const upcomingRes = (await f.sales.call('get', `/projects/${f.p1.id}/my-tasks?filter=upcoming&tz=UTC`).expect(200)).body as TaskListResponse;
     assert.deepEqual(upcomingRes.tasks.map((t) => t.id), [tUpcoming.id]);
 
-    // List for company returns the 2 company-linked tasks.
-    const companyTasks = (await f.bda.call('get', `/projects/${f.p1.id}/leads/${lead.id}/tasks`).expect(200)).body as TaskItem[];
-    assert.deepEqual(companyTasks.map((t) => t.id), [tOverdue.id, tUpcoming.id]);
+    // Everyone in the project can see company's tasks.
+    for (const caller of [f.admin, f.bda.call, f.sales.call]) {
+      const companyTasks = (await caller('get', `/projects/${f.p1.id}/leads/${lead.id}/tasks`).expect(200)).body as TaskItem[];
+      assert.deepEqual(companyTasks.map((t) => t.id), [tOverdue.id, tUpcoming.id, tNoDate.id]);
+      assert.equal(companyTasks[2].due_label, 'No date');
+    }
 
     // Edit title and due_at.
     const edited = (
@@ -171,7 +212,7 @@ test('1. Tasks CRUD: create, edit, complete, reopen, delete, filters (overdue, t
     // Delete.
     await f.sales.call('delete', `/projects/${f.p1.id}/my-tasks/${tUpcoming.id}`).expect(200);
     const afterDelete = (await f.sales.call('get', `/projects/${f.p1.id}/leads/${lead.id}/tasks`).expect(200)).body as TaskItem[];
-    assert.deepEqual(afterDelete.map((t) => t.id), [tOverdue.id]);
+    assert.deepEqual(afterDelete.map((t) => t.id), [tOverdue.id, tNoDate.id]);
   } finally {
     f.dispose();
   }
@@ -184,7 +225,6 @@ test('2. listDueTasks(db, projectId, accountId, now) returns open overdue tasks 
     const archivedLead = f.seedLead(f.p1.id, '2026-12-14T00:00:00.000Z');
     const otherProjLead = f.seedLead(f.p2.id);
 
-    // 1. Overdue open task on active lead -> included.
     const t1 = (
       await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
         lead_id: activeLead.id,
@@ -193,7 +233,6 @@ test('2. listDueTasks(db, projectId, accountId, now) returns open overdue tasks 
       }).expect(201)
     ).body as TaskItem;
 
-    // 2. Overdue open standalone task (no lead) -> included.
     const t2 = (
       await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
         title: 'Clean pipeline notes',
@@ -201,13 +240,12 @@ test('2. listDueTasks(db, projectId, accountId, now) returns open overdue tasks 
       }).expect(201)
     ).body as TaskItem;
 
-    // 3. Future task -> excluded.
+    // Future, completed, archived-lead, other-user, and other-project tasks all excluded.
     await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
       title: 'Next week review',
       due_at: '2026-12-20T09:00:00.000Z',
     }).expect(201);
 
-    // 4. Completed overdue task -> excluded.
     const tDone = (
       await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
         title: 'Already done',
@@ -216,20 +254,17 @@ test('2. listDueTasks(db, projectId, accountId, now) returns open overdue tasks 
     ).body as TaskItem;
     await f.bda.call('post', `/projects/${f.p1.id}/my-tasks/${tDone.id}/complete`, {}).expect(200);
 
-    // 5. Overdue task on archived lead -> excluded.
     await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
       lead_id: archivedLead.id,
       title: 'Archived company task',
       due_at: '2026-12-12T09:00:00.000Z',
     }).expect(201);
 
-    // 6. Overdue task for another user -> excluded.
     await f.sales.call('post', `/projects/${f.p1.id}/my-tasks`, {
       title: 'Sales overdue task',
       due_at: '2026-12-12T09:00:00.000Z',
     }).expect(201);
 
-    // 7. Overdue task in another project -> excluded.
     await f.admin('post', `/projects/${f.p2.id}/my-tasks`, {
       lead_id: otherProjLead.id,
       title: 'Other project task',
@@ -249,17 +284,142 @@ test('2. listDueTasks(db, projectId, accountId, now) returns open overdue tasks 
   }
 });
 
-test('3. Tasks access control, validation, View as (403) and archived project (409)', async () => {
+test('3. Removed member: open tasks stay and show to the Manager as "Owner removed"; Manager can reassign them', async () => {
   const f = await createFixture('2026-12-15T10:00:00.000Z');
   try {
+    const lead = f.seedLead(f.p1.id);
+
+    // Manager creates an open task and a completed task for BDA.
+    const openTask = (
+      await f.admin('post', `/projects/${f.p1.id}/my-tasks`, {
+        lead_id: lead.id,
+        owner_id: f.bda.id,
+        title: 'Call departing BDA account',
+        due_at: '2026-12-16T09:00:00.000Z',
+      }).expect(201)
+    ).body as TaskItem;
+
+    const doneTask = (
+      await f.admin('post', `/projects/${f.p1.id}/my-tasks`, {
+        owner_id: f.bda.id,
+        title: 'Completed before leaving',
+      }).expect(201)
+    ).body as TaskItem;
+    await f.admin('post', `/projects/${f.p1.id}/my-tasks/${doneTask.id}/complete`, {}).expect(200);
+
+    // Remove the BDA account.
+    await f.admin('delete', `/users/${f.bda.id}`).expect(200);
+
+    // Open task stays and shows to the Manager in default GET /my-tasks as "Owner removed".
+    const mgrList = (await f.admin('get', `/projects/${f.p1.id}/my-tasks`).expect(200)).body as TaskListResponse;
+    const orphan = mgrList.tasks.find((t) => t.id === openTask.id);
+    assert.ok(orphan, 'Open task of removed member must appear to Manager');
+    assert.equal(orphan.owner_removed, true);
+    assert.equal(orphan.owner_label, 'Owner removed');
+    // Completed task of removed member does not clutter Manager's default list.
+    assert.ok(!mgrList.tasks.some((t) => t.id === doneTask.id));
+
+    // Manager can also query ?owner_id=removed explicitly; Sales gets 403.
+    const removedOnly = (await f.admin('get', `/projects/${f.p1.id}/my-tasks?owner_id=removed`).expect(200)).body as TaskListResponse;
+    assert.deepEqual(removedOnly.tasks.map((t) => t.id), [openTask.id]);
+    assert.equal((await f.sales.call('get', `/projects/${f.p1.id}/my-tasks?owner_id=removed`)).status, 403);
+
+    // Company task list also flags owner_removed / "Owner removed".
+    const companyTasks = (await f.sales.call('get', `/projects/${f.p1.id}/leads/${lead.id}/tasks`).expect(200)).body as TaskItem[];
+    assert.equal(companyTasks[0].owner_removed, true);
+    assert.equal(companyTasks[0].owner_label, 'Owner removed');
+
+    // Manager reassigns the orphaned task to Sales.
+    const reassigned = (
+      await f.admin('patch', `/projects/${f.p1.id}/my-tasks/${openTask.id}`, {
+        owner_id: f.sales.id,
+      }).expect(200)
+    ).body as TaskItem;
+    assert.equal(reassigned.owner_id, f.sales.id);
+    assert.equal(reassigned.owner_removed, false);
+    assert.equal(reassigned.owner_label, 'Sales One');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('4. Task titles never go to AI; access control, validation, View as (403) and archived project (409)', async () => {
+  const aiPrompts: unknown[] = [];
+  const captureAi: Generate = async (_config, system, input) => {
+    aiPrompts.push({ system, input });
+    if (system.includes('candidate official website domains')) return { domains: [] };
+    if (system.includes('extract company facts')) return { fields: [], notes: [] };
+    const snapshot = (input as { approved_training?: TrainingSnapshot }).approved_training;
+    if (!snapshot) return {};
+    return {
+      decision: 'QUALIFIED',
+      score: 100,
+      confidence: 95,
+      summary: 'Manufactures industrial valves.',
+      criteria: snapshot.rubric.criteria.map((criterion) => ({
+        criterion,
+        outcome: 'MATCH',
+        evidence: 'TaskCo manufactures industrial valves in Munich.',
+        source_ids: ['E2'],
+      })),
+      exclusions: snapshot.rubric.exclusions.map((criterion) => ({
+        criterion,
+        outcome: 'NO_MATCH',
+        evidence: 'TaskCo manufactures industrial valves in Munich.',
+        source_ids: ['E2'],
+      })),
+      gaps: [],
+      next_steps: ['Call them.'],
+    };
+  };
+
+  const f = await createFixture('2026-12-15T10:00:00.000Z', captureAi);
+  try {
+    // Publish training on p1 and create a lead with a confidential task title.
+    let proj = (await f.admin('get', `/projects/${f.p1.id}`).expect(200)).body.project;
+    await f.admin('post', `/projects/${f.p1.id}/sources`, {
+      revision: proj.revision,
+      title: 'Training brief',
+      content: 'Target industrial valve manufacturers with in-house engineering teams. Exclude software-only firms.',
+    }).expect(201);
+    proj = (await f.admin('get', `/projects/${f.p1.id}`).expect(200)).body.project;
+    await f.admin('post', `/projects/${f.p1.id}/sources/website`, {
+      revision: proj.revision,
+      url: 'https://example.org',
+    }).expect(201);
+    proj = (await f.admin('get', `/projects/${f.p1.id}`).expect(200)).body.project;
+    const rub = await f.admin('put', `/projects/${f.p1.id}/training/rubric`, {
+      revision: proj.revision,
+      rubric: {
+        summary: 'Industrial valve manufacturers with engineering teams.',
+        criteria: ['Manufactures industrial valves'],
+        exclusions: ['Software only'],
+        questions: [],
+      },
+    }).expect(200);
+    await f.admin('post', `/projects/${f.p1.id}/training/publish`, { revision: rub.body.revision }).expect(200);
+
+    const leadP1 = f.seedLead(f.p1.id);
     const leadP2 = f.seedLead(f.p2.id);
 
+    const secretTaskTitle = 'CONFIDENTIAL_DISCOUNT_OFFER_42_PERCENT_DO_NOT_SHARE';
+    const bdaTask = (
+      await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
+        lead_id: leadP1.id,
+        title: secretTaskTitle,
+      }).expect(201)
+    ).body as TaskItem;
+
+    // Qualify leadP1 and assert the task title NEVER appears in AI inputs.
+    await f.bda.call('post', `/projects/${f.p1.id}/leads/${leadP1.id}/qualify`, {}).expect(200);
+    assert.ok(aiPrompts.length > 0);
+    assert.ok(!JSON.stringify(aiPrompts).includes(secretTaskTitle), 'Task title must never go to AI');
+
     // Cross-project lead_id -> 404.
-    const crossLead = await f.admin('post', `/projects/${f.p1.id}/my-tasks`, {
-      lead_id: leadP2.id,
-      title: 'Wrong project lead',
-    });
-    assert.equal(crossLead.status, 404, crossLead.text);
+    assert.equal(
+      (await f.admin('post', `/projects/${f.p1.id}/my-tasks`, { lead_id: leadP2.id, title: 'Wrong project' })).status,
+      404,
+    );
 
     // Validation: empty title, > 160 chars, bad due_at -> 400.
     assert.equal((await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, { title: '   ' })).status, 400);
@@ -270,16 +430,12 @@ test('3. Tasks access control, validation, View as (403) and archived project (4
     );
 
     // Non-manager cannot assign task to someone else -> 403.
-    const assignOther = await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, {
-      title: 'Delegate',
-      owner_id: f.sales.id,
-    });
-    assert.equal(assignOther.status, 403, assignOther.text);
+    assert.equal(
+      (await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, { title: 'Delegate', owner_id: f.sales.id })).status,
+      403,
+    );
 
-    // Create task owned by BDA; Sales cannot edit/complete/delete it -> 403; Manager can -> 200.
-    const bdaTask = (
-      await f.bda.call('post', `/projects/${f.p1.id}/my-tasks`, { title: 'BDA own task' }).expect(201)
-    ).body as TaskItem;
+    // Sales cannot edit/complete/delete BDA's task -> 403; Manager can -> 200.
     assert.equal((await f.sales.call('patch', `/projects/${f.p1.id}/my-tasks/${bdaTask.id}`, { title: 'Nope' })).status, 403);
     assert.equal((await f.sales.call('post', `/projects/${f.p1.id}/my-tasks/${bdaTask.id}/complete`, {})).status, 403);
     assert.equal((await f.sales.call('delete', `/projects/${f.p1.id}/my-tasks/${bdaTask.id}`)).status, 403);

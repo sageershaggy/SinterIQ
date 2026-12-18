@@ -1077,3 +1077,162 @@ test('16. lead_status_events_to index is installed and idempotent', () => {
     cleanup(dir, db);
   }
 });
+
+test('17. All three roles (Manager, BDA, Sales) see revenue drawer, totals, single deals, archived companies, and several currencies; BDA stays read-only on targets and deals', async () => {
+  const fx = await createFixture();
+  try {
+    const lUsd = insertLead(fx.db, fx.projectId, { name: 'Multi USD Co' });
+    const lAed = insertLead(fx.db, fx.projectId, { name: 'Multi AED Co' });
+    const lArchivedEur = insertLead(fx.db, fx.projectId, {
+      name: 'Archived EUR Co',
+      archivedAt: '2026-12-12T00:00:00.000Z',
+    });
+
+    insertStageEvent(fx.db, fx.projectId, lUsd, 'WON', '2026-12-08T10:00:00.000Z');
+    insertDeal(fx.db, fx.projectId, lUsd, fx.adminId, {
+      outcome: 'WON',
+      plan: 'Pro',
+      monthlyValue: 2000,
+      setupFee: 500,
+      currency: 'USD',
+    });
+
+    insertStageEvent(fx.db, fx.projectId, lAed, 'WON', '2026-12-09T10:00:00.000Z');
+    insertDeal(fx.db, fx.projectId, lAed, fx.adminId, {
+      outcome: 'WON',
+      plan: 'Scale',
+      monthlyValue: 7500,
+      currency: 'AED',
+    });
+
+    insertStageEvent(fx.db, fx.projectId, lArchivedEur, 'WON', '2026-12-10T10:00:00.000Z');
+    insertDeal(fx.db, fx.projectId, lArchivedEur, fx.adminId, {
+      outcome: 'WON',
+      plan: 'Legacy',
+      monthlyValue: 1800,
+      currency: 'EUR',
+    });
+
+    // Also add hand-off on lUsd so GET /leads/:id/sales returns the single deal to all three roles.
+    fx.db
+      .prepare(
+        `INSERT INTO sales_handoffs (project_id, lead_id, note, source, given_by_id, given_by, given_at)
+         VALUES (?, ?, 'Enterprise hand-off', 'NOTE', ?, 'Manager QA', '2026-12-08T09:00:00.000Z')`,
+      )
+      .run(fx.projectId, lUsd, fx.adminId);
+
+    const expectedTotals = [
+      { currency: 'USD', amount: 2000 },
+      { currency: 'AED', amount: 7500 },
+      { currency: 'EUR', amount: 1800 },
+    ];
+
+    for (const caller of [fx.admin, fx.bda.call, fx.sales.call]) {
+      // 1. Scorecard totals across several currencies including archived company.
+      const sc = await caller('get', `/projects/${fx.projectId}/scorecard?week=2026-12-09&weeks=1&tz=UTC`);
+      assert.equal(sc.status, 200, sc.text);
+      const scBody = sc.body as ScorecardResponse;
+      assert.deepEqual(scBody.weeks[0].revenue_added, expectedTotals);
+      assert.deepEqual(scBody.month?.revenue_added, expectedTotals);
+      assert.deepEqual(scBody.recurring_now, expectedTotals);
+
+      // 2. Revenue drawer (/revenue/deals) with single deals, archived flag, and totals.
+      const drawer = await caller(
+        'get',
+        `/projects/${fx.projectId}/revenue/deals?from=2026-12-07&to=2026-12-13&outcome=WON&tz=UTC`,
+      );
+      assert.equal(drawer.status, 200, drawer.text);
+      const drawerBody = drawer.body as RevenueDealsResponse;
+      assert.deepEqual(drawerBody.totals, expectedTotals);
+      assert.equal(drawerBody.deals.length, 3);
+      const arch = drawerBody.deals.find((d) => d.lead_id === lArchivedEur);
+      assert.ok(arch);
+      assert.equal(arch.archived, true);
+      assert.equal(arch.currency, 'EUR');
+      assert.equal(arch.monthly_value, 1800);
+
+      // 3. Single deal on company Sales endpoint.
+      const single = await caller('get', `/projects/${fx.projectId}/leads/${lUsd}/sales`);
+      assert.equal(single.status, 200, single.text);
+      assert.equal(single.body.deal.monthly_value, 2000);
+      assert.equal(single.body.deal.currency, 'USD');
+    }
+
+    // BDA still cannot edit targets or deals (403).
+    assert.equal(
+      (
+        await fx.bda.call('put', `/projects/${fx.projectId}/scorecard/revenue-targets`, {
+          month: '2026-12',
+          targets: [{ currency: 'USD', amount: 10000 }],
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await fx.bda.call('put', `/projects/${fx.projectId}/leads/${lUsd}/sales/deal`, {
+          outcome: 'WON',
+          plan: 'Hacked',
+          monthly_value: 9999,
+          currency: 'USD',
+        })
+      ).status,
+      403,
+    );
+
+    // Frontend ScorecardTable for BDA: showRevenue=true renders revenue while isAdmin=false hides Edit targets!
+    const bdaTableHtml = renderToStaticMarkup(
+      React.createElement(ScorecardTable, {
+        data: {
+          tz: 'UTC',
+          by: 'none',
+          targets: DEFAULT_SCORECARD_TARGETS,
+          month: {
+            start: '2026-12-01',
+            end: '2026-12-31',
+            revenue_added: expectedTotals,
+            revenue_lost: [],
+            lost_without_value: 0,
+          },
+          recurring_now: expectedTotals,
+          weeks: [
+            {
+              start: '2026-12-07',
+              end: '2026-12-14',
+              total: {
+                contacts: 10,
+                emails: 10,
+                emailed: 10,
+                replied: 2,
+                reply_rate: 20,
+                positive: 1,
+                audits: 1,
+                calls_booked: 1,
+                calls_held: 1,
+                proposals: 1,
+                wins: 3,
+                bounced: 0,
+                bounce_rate: 0,
+              },
+              rows: [],
+              revenue_added: expectedTotals,
+              revenue_lost: [],
+              lost_without_value: 0,
+            },
+          ],
+        },
+        by: 'none',
+        onChangeBy: () => {},
+        isAdmin: false,
+        showRevenue: true,
+      }),
+    );
+    assert.ok(bdaTableHtml.includes('Revenue added'));
+    assert.ok(bdaTableHtml.includes('USD 2,000'));
+    assert.ok(bdaTableHtml.includes('AED 7,500'));
+    assert.ok(bdaTableHtml.includes('EUR 1,800'));
+    assert.ok(!bdaTableHtml.includes('Edit targets'), 'BDA must not see Edit targets');
+  } finally {
+    cleanup(fx.dir, fx.db);
+  }
+});

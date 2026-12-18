@@ -236,8 +236,8 @@ export const salesAllowlist: ReadonlyArray<{
   },
   {
     method: 'PATCH',
-    path: '/leads/:leadId/next-step',
-    pattern: new RegExp(`^/leads/${id}/next-step$`, 'i'),
+    path: '/leads/:leadId/sales-next-step',
+    pattern: new RegExp(`^/leads/${id}/sales-next-step$`, 'i'),
   },
   { method: 'GET', path: '/my-tasks', pattern: /^\/my-tasks$/i },
   {

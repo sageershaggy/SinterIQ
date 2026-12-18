@@ -1,9 +1,8 @@
 import type { Express } from 'express';
 import type { DB } from './database';
+import { expectedRevenueForMonth } from './deal-fields';
 import { readDealCurrencies } from './sales';
-import { stageSql } from './stages';
 import { calendarDay, HttpError, positiveId } from './validation';
-import { dealConfidenceWeights, type DealConfidence } from '../shared/deal-fields';
 import { dayStartIsoInTimeZone, type ParsedTimeZone } from '../shared/lead-filters';
 import type {
   Money,
@@ -13,6 +12,8 @@ import type {
 } from '../shared/revenue';
 import { DEFAULT_DEAL_CURRENCIES, type DealOutcome } from '../shared/sales';
 import type { Project, User } from '../shared/types';
+
+export { expectedRevenueForMonth };
 
 type GetProject = (db: DB, id: number, user: User) => Project;
 
@@ -327,71 +328,6 @@ export function scorecardRevenue(
       lost_without_value: monthLostWithoutValue,
     },
     recurring_now: mapToMoneyList(recurring, currencyOrder),
-  };
-}
-
-/**
- * Computes weighted (`likely` 0.7, `possible` 0.4, `long_shot` 0.1) and unweighted expected
- * revenue per currency for open Sales hand-offs with `expected_close_date` inside
- * `[monthStart, monthEnd]` (inclusive YYYY-MM-DD calendar days). Excludes archived leads and
- * settled stages (`WON`, `LOST`, `NOT_A_FIT`).
- */
-export function expectedRevenueForMonth(
-  db: DB,
-  projectId: number,
-  monthStart: string,
-  monthEnd: string,
-): { weighted: Money[]; unweighted: Money[] } {
-  const rows = db
-    .prepare(
-      `SELECT h.expected_value,
-              h.expected_currency,
-              h.confidence,
-              (SELECT value FROM settings WHERE key = 'deal_currencies') AS currencies_json
-       FROM sales_handoffs h
-       JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
-       WHERE h.project_id = ?
-         AND l.archived_at IS NULL
-         AND h.expected_value IS NOT NULL
-         AND h.expected_value > 0
-         AND h.expected_close_date IS NOT NULL
-         AND h.expected_close_date >= ?
-         AND h.expected_close_date <= ?
-         AND (${stageSql}) NOT IN ('WON', 'LOST', 'NOT_A_FIT')`,
-    )
-    .all(projectId, monthStart, monthEnd) as Array<{
-    expected_value: number;
-    expected_currency: string | null;
-    confidence: DealConfidence | null;
-    currencies_json: string | null;
-  }>;
-
-  const currencyOrder = parseCurrencyOrder(rows[0]?.currencies_json);
-  const defaultCurrency = currencyOrder[0] || 'USD';
-  const weightedRaw = new Map<string, number>();
-  const unweightedRaw = new Map<string, number>();
-
-  for (const row of rows) {
-    const code = (row.expected_currency?.trim() || defaultCurrency).toUpperCase();
-    unweightedRaw.set(code, (unweightedRaw.get(code) ?? 0) + row.expected_value);
-    const weight =
-      row.confidence && Object.hasOwn(dealConfidenceWeights, row.confidence)
-        ? dealConfidenceWeights[row.confidence]
-        : 0;
-    if (weight > 0) {
-      weightedRaw.set(code, (weightedRaw.get(code) ?? 0) + row.expected_value * weight);
-    }
-  }
-
-  const weightedRounded = new Map<string, number>();
-  for (const [code, sum] of weightedRaw.entries()) {
-    const rounded = Math.round(sum);
-    if (rounded > 0) weightedRounded.set(code, rounded);
-  }
-
-  return {
-    weighted: mapToMoneyList(weightedRounded, currencyOrder),
-    unweighted: mapToMoneyList(unweightedRaw, currencyOrder),
   };
 }
 

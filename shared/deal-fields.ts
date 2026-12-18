@@ -13,12 +13,19 @@ export const dealConfidenceWeights: Record<DealConfidence, number> = {
   long_shot: 0.1,
 };
 
+/** Exact integer tenths for lossless summation before final whole-unit rounding. */
+export const dealConfidenceWeightTenths: Record<DealConfidence, number> = {
+  likely: 7,
+  possible: 4,
+  long_shot: 1,
+};
+
 export const dealTrackedFields = [
   'expected_value',
   'expected_currency',
   'expected_close_date',
   'confidence',
-  'next_step',
+  'sales_next_step',
 ] as const;
 export type DealTrackedField = (typeof dealTrackedFields)[number];
 
@@ -39,14 +46,17 @@ export interface LeadDealFields {
   expected_close_date: string | null;
   confidence: DealConfidence | null;
   close_date_pushes: number;
-  next_step: string;
-  next_step_at: string | null;
+  sales_next_step: string;
+  sales_next_step_at: string | null;
+  /** Optimistic concurrency token: pass back on PATCH to detect concurrent edits. */
+  updated_at: string | null;
   history: DealFieldChange[];
 }
 
-export interface NextStepResponse {
+export interface SalesNextStepResponse {
   lead_id: number;
-  next_step: string;
-  next_step_at: string | null;
+  sales_next_step: string;
+  sales_next_step_at: string | null;
+  updated_at: string | null;
   history: DealFieldChange[];
 }

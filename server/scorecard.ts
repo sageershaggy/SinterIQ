@@ -5,7 +5,8 @@ import { listActiveBrands } from './brand-schema';
 import { audit, type DB } from './database';
 import { savedWorkspaceZone } from './workspace-profile-schema';
 import { tzSchema } from './lead-filters';
-import { expectedRevenueForMonth, installRevenueRoutes, scorecardRevenue } from './revenue';
+import { expectedRevenueForMonth } from './deal-fields';
+import { installRevenueRoutes, scorecardRevenue } from './revenue';
 import { readDealCurrencies, readWorkingHours } from './sales';
 import { STAGES_LIVE_AT_META_KEY } from './stage-migration';
 import { calendarDay, HttpError, positiveId } from './validation';
@@ -96,8 +97,22 @@ export function saveScorecardTargets(db: DB, raw: unknown, actor: string): Score
   return next;
 }
 
+const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function parseMonthParam(raw: unknown): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (typeof raw !== 'string') throw new HttpError(400, 'Use a valid YYYY-MM month.');
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!YEAR_MONTH_RE.test(trimmed)) {
+    throw new HttpError(400, 'Use a valid YYYY-MM month.');
+  }
+  return trimmed;
+}
+
 const projectRevenueTargetsPutSchema = z
   .object({
+    month: z.string().trim().optional(),
     targets: z
       .array(
         z
@@ -111,15 +126,15 @@ const projectRevenueTargetsPutSchema = z
   })
   .strict();
 
-export function readProjectRevenueTargets(db: DB, projectId: number): Money[] {
+export function readProjectRevenueTargets(db: DB, projectId: number, month: string): Money[] {
   const rows = db
     .prepare(
       `SELECT currency, monthly_target,
               (SELECT value FROM settings WHERE key = 'deal_currencies') AS currencies_json
        FROM project_revenue_targets
-       WHERE project_id = ? AND monthly_target > 0`,
+       WHERE project_id = ? AND month = ? AND monthly_target > 0`,
     )
-    .all(projectId) as Array<{
+    .all(projectId, month) as Array<{
     currency: string;
     monthly_target: number;
     currencies_json: string | null;
@@ -155,6 +170,9 @@ export function saveProjectRevenueTargets(
   clock: () => number = Date.now,
 ): RevenueTargetsResponse {
   const parsed = projectRevenueTargetsPutSchema.parse(raw ?? {});
+  const defaultTz = resolveScorecardTimeZone(db, undefined);
+  const month =
+    parseMonthParam(parsed.month) ?? calendarDayInTimeZone(clock(), defaultTz, 0).slice(0, 7);
   const currencies = readDealCurrencies(db);
   const seen = new Set<string>();
   const cleaned: Money[] = [];
@@ -178,22 +196,32 @@ export function saveProjectRevenueTargets(
 
   const stamp = new Date(clock()).toISOString();
   db.transaction(() => {
-    db.prepare('DELETE FROM project_revenue_targets WHERE project_id = ?').run(projectId);
+    db.prepare('DELETE FROM project_revenue_targets WHERE project_id = ? AND month = ?').run(
+      projectId,
+      month,
+    );
     const insert = db.prepare(
-      `INSERT INTO project_revenue_targets (project_id, currency, monthly_target, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO project_revenue_targets (project_id, month, currency, monthly_target, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     );
     for (const item of cleaned) {
-      insert.run(projectId, item.currency, item.amount, actor, stamp);
+      insert.run(projectId, month, item.currency, item.amount, actor, stamp);
     }
     const summary = cleaned.length
       ? cleaned.map((c) => `${c.currency} ${c.amount}`).join(', ')
       : 'cleared';
-    audit(db, projectId, actor, 'scorecard.revenue_targets_updated', `Monthly revenue target: ${summary}`);
+    audit(
+      db,
+      projectId,
+      actor,
+      'scorecard.revenue_targets_updated',
+      `Monthly revenue target (${month}): ${summary}`,
+    );
   })();
 
   return {
-    targets: readProjectRevenueTargets(db, projectId),
+    month,
+    targets: readProjectRevenueTargets(db, projectId, month),
     currencies,
   };
 }
@@ -623,11 +651,14 @@ export function computeScorecard(
 
   const revenue =
     includeRevenue && monthWin ? scorecardRevenue(db, projectId, windows, monthWin) : null;
+  const todayInZone = calendarDayInTimeZone(clock(), tz, 0);
+  const monthYm = monthWin ? monthWin.start.slice(0, 7) : null;
   const expected =
     includeRevenue && monthWin
-      ? expectedRevenueForMonth(db, projectId, monthWin.start, monthWin.end)
+      ? expectedRevenueForMonth(db, projectId, monthWin.start, monthWin.end, todayInZone)
       : null;
-  const revenueTargets = includeRevenue ? readProjectRevenueTargets(db, projectId) : null;
+  const revenueTargets =
+    includeRevenue && monthYm ? readProjectRevenueTargets(db, projectId, monthYm) : null;
 
   const weeks: ScorecardWeek[] = windows.map((win, idx) => {
     // Total is always computed by its own query, never by adding rows.
@@ -688,12 +719,13 @@ export function computeScorecard(
     };
   });
 
-  if (revenue && monthWin) {
+  if (revenue && monthWin && monthYm) {
     return {
       tz: tzName,
       by,
       targets,
       revenue_targets: revenueTargets ?? [],
+      revenue_targets_month: monthYm,
       weeks,
       month: {
         start: monthWin.start,
@@ -703,7 +735,11 @@ export function computeScorecard(
         lost_without_value: revenue.month.lost_without_value,
         expected_weighted: expected?.weighted ?? [],
         expected_unweighted: expected?.unweighted ?? [],
+        expected_no_confidence: expected?.no_confidence ?? [],
+        expected_no_confidence_count: expected?.no_confidence_count ?? 0,
       },
+      expected_no_date: expected?.no_date ?? [],
+      expected_no_date_count: expected?.no_date_count ?? 0,
       recurring_now: revenue.recurring_now,
     };
   }
@@ -733,8 +769,13 @@ export function installScorecard(
 
   app.get('/api/projects/:projectId/scorecard/revenue-targets', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rawMonth = parseSingleQueryParam(req.query.month, 'month');
+    const rawTz = parseSingleQueryParam(req.query.tz, 'tz');
+    const tz = resolveScorecardTimeZone(db, rawTz);
+    const month = parseMonthParam(rawMonth) ?? calendarDayInTimeZone(clock(), tz, 0).slice(0, 7);
     const body: RevenueTargetsResponse = {
-      targets: readProjectRevenueTargets(db, project.id),
+      month,
+      targets: readProjectRevenueTargets(db, project.id, month),
       currencies: readDealCurrencies(db),
     };
     res.json(body);

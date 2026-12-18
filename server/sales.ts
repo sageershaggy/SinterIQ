@@ -579,8 +579,8 @@ function readLeadSales(
          h.expected_close_date,
          h.confidence,
          h.close_date_pushes,
-         l.next_step_text,
-         l.next_step_at
+         l.sales_next_step,
+         l.sales_next_step_at
        FROM sales_handoffs h
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
        LEFT JOIN incoming_messages m
@@ -614,8 +614,8 @@ function readLeadSales(
         expected_close_date: string | null;
         confidence: DealConfidence | null;
         close_date_pushes: number;
-        next_step_text: string;
-        next_step_at: string | null;
+        sales_next_step: string;
+        sales_next_step_at: string | null;
       }
     | undefined;
   if (!row) return null;
@@ -693,8 +693,8 @@ function readLeadSales(
     expected_close_date: row.expected_close_date ?? null,
     confidence: row.confidence ?? null,
     close_date_pushes: row.close_date_pushes ?? 0,
-    next_step_text: row.next_step_text ?? '',
-    next_step_at: row.next_step_at ?? null,
+    sales_next_step: row.sales_next_step ?? '',
+    sales_next_step_at: row.sales_next_step_at ?? null,
     waiting_minutes,
     wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
     open_call,
@@ -775,8 +775,8 @@ export function listSalesLeads(
          h.expected_close_date,
          h.confidence,
          h.close_date_pushes,
-         l.next_step_text,
-         l.next_step_at
+         l.sales_next_step,
+         l.sales_next_step_at
        FROM sales_handoffs h
        JOIN leads l ON l.id = h.lead_id AND l.project_id = h.project_id
        LEFT JOIN accounts req_acc ON req_acc.id = h.requested_owner_id
@@ -812,8 +812,8 @@ export function listSalesLeads(
     expected_close_date: string | null;
     confidence: DealConfidence | null;
     close_date_pushes: number;
-    next_step_text: string;
-    next_step_at: string | null;
+    sales_next_step: string;
+    sales_next_step_at: string | null;
   }>;
 
   const openCalls = new Map<number, SalesCall>();
@@ -916,8 +916,8 @@ export function listSalesLeads(
       expected_close_date: raw.expected_close_date ?? null,
       confidence: raw.confidence ?? null,
       close_date_pushes: raw.close_date_pushes ?? 0,
-      next_step_text: raw.next_step_text ?? '',
-      next_step_at: raw.next_step_at ?? null,
+      sales_next_step: raw.sales_next_step ?? '',
+      sales_next_step_at: raw.sales_next_step_at ?? null,
       waiting_minutes,
       wait_state: waitState(waiting_minutes, hours.answer_within_minutes),
       open_call,
@@ -1016,8 +1016,8 @@ function loadLeadAndHandoff(db: DB, projectId: number, leadId: number) {
         expected_close_date: string | null;
         confidence: DealConfidence | null;
         close_date_pushes: number;
-        next_step_text: string;
-        next_step_at: string | null;
+        sales_next_step: string;
+        sales_next_step_at: string | null;
       }
     | undefined;
   if (!handoff) throw new HttpError(409, 'Give this company to Sales first.');

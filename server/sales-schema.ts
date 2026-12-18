@@ -16,26 +16,9 @@ export function installSalesSchema(db: DB) {
     ['taken_at', 'TEXT'],
     ['later_on', 'TEXT'],
     ['updated_at', 'TEXT'],
-    ['expected_value', 'INTEGER'],
-    ['expected_currency', 'TEXT'],
-    ['expected_close_date', 'TEXT'],
-    ['confidence', 'TEXT'],
-    ['close_date_pushes', 'INTEGER NOT NULL DEFAULT 0'],
   ] as const) {
     if (!handoffCols.some((c) => c.name === column)) {
       db.exec(`ALTER TABLE sales_handoffs ADD COLUMN ${column} ${definition}`);
-    }
-  }
-
-  const leadCols = db
-    .prepare("SELECT name FROM pragma_table_info('leads')")
-    .all() as Array<{ name: string }>;
-  for (const [column, definition] of [
-    ['next_step_text', "TEXT NOT NULL DEFAULT ''"],
-    ['next_step_at', 'TEXT'],
-  ] as const) {
-    if (!leadCols.some((c) => c.name === column)) {
-      db.exec(`ALTER TABLE leads ADD COLUMN ${column} ${definition}`);
     }
   }
 

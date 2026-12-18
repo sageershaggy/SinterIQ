@@ -16,9 +16,12 @@ export interface ScorecardMonthRevenue extends RevenueSummary {
   end: string;
   expected_weighted?: Money[];
   expected_unweighted?: Money[];
+  expected_no_confidence?: Money[];
+  expected_no_confidence_count?: number;
 }
 
 export interface RevenueTargetsResponse {
+  month: string;
   targets: Money[];
   currencies: string[];
 }

@@ -165,8 +165,8 @@ export interface LeadSales {
   expected_close_date?: string | null;
   confidence?: DealConfidence | null;
   close_date_pushes?: number;
-  next_step_text?: string;
-  next_step_at?: string | null;
+  sales_next_step?: string;
+  sales_next_step_at?: string | null;
   waiting_minutes: number;
   wait_state: WaitState;
   open_call: SalesCall | null;
@@ -198,8 +198,8 @@ export interface SalesLeadRow {
   expected_close_date?: string | null;
   confidence?: DealConfidence | null;
   close_date_pushes?: number;
-  next_step_text?: string;
-  next_step_at?: string | null;
+  sales_next_step?: string;
+  sales_next_step_at?: string | null;
   waiting_minutes: number;
   wait_state: WaitState;
   open_call: SalesCall | null;

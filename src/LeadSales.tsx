@@ -396,6 +396,22 @@ export function LeadSales({
         </div>
       )}
 
+      {!sales.deal && sales.expected_value !== null && sales.expected_value !== undefined && (
+        <div className="lead-sales-summary">
+          <span>
+            Expected:{' '}
+            <strong>
+              {formatMoney(sales.expected_value, sales.expected_currency || 'USD')}/mo
+            </strong>
+          </span>
+          {sales.expected_close_date && (
+            <span>
+              Close: <strong>{formatShortDay(sales.expected_close_date)}</strong>
+            </span>
+          )}
+        </div>
+      )}
+
       {(sales.deal || sales.lost_reason) && (
         <div className="lead-sales-summary">
           {sales.deal?.outcome === 'WON' ? (
@@ -421,10 +437,17 @@ export function LeadSales({
                   Term: <strong>{sales.deal.minimum_term_months} months</strong>
                 </span>
               )}
+              {sales.deal.reason_code && (
+                <span>
+                  Reason: <strong>{sales.deal.reason_code}</strong>
+                </span>
+              )}
             </>
           ) : (
             <span>
               <strong>Lost</strong>
+              {sales.deal?.reason_code ? ' · ' + sales.deal.reason_code : ''}
+              {sales.deal?.competitor_name ? ' (' + sales.deal.competitor_name + ')' : ''}
               {sales.lost_reason ? ' · ' + sales.lost_reason : ''}
             </span>
           )}

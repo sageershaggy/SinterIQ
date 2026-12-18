@@ -60,8 +60,11 @@ export interface ScorecardResponse {
   by: ScorecardBy;
   targets: ScorecardTargets;
   revenue_targets?: Money[];
+  revenue_targets_month?: string;
   weeks: ScorecardWeek[];
   month?: ScorecardMonthRevenue;
+  expected_no_date?: Money[];
+  expected_no_date_count?: number;
   recurring_now?: Money[];
 }
 

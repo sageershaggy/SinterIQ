@@ -21,7 +21,7 @@ import {
   type ImportReadOptions,
 } from './import';
 import { checkEmail, checkPhone } from '../shared/contact-check';
-import { classifyRole } from '../shared/research';
+import { buildContactFieldSources, classifyRole, parseContactFieldSources } from '../shared/research';
 import { matchApolloForLead } from './apollo-index';
 import { screenFingerprint, screenRows, type ScreenResult } from './import-screen';
 import { titleCase, titleCasedFields } from '../shared/text-format';
@@ -245,11 +245,17 @@ function upsertImportedContacts(
     const profileUrl = (raw.profile_url || '').trim().slice(0, 500);
     const roleCategory = classifyRole(role);
 
+    const fieldSourcesJson = JSON.stringify(
+      buildContactFieldSources(
+        { name: cleanName, role, email, phone, profile_url: profileUrl },
+        'import',
+      ),
+    );
     const inserted = db
       .prepare(
         `INSERT OR IGNORE INTO lead_contacts
-          (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,'import',?,?,?)`,
+          (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,field_sources_json,evidence,created_at,created_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,'import',?,?,?,?)`,
       )
       .run(
         projectId,
@@ -262,6 +268,7 @@ function upsertImportedContacts(
         phone,
         profileUrl,
         '',
+        fieldSourcesJson,
         'Imported from lead list.',
         now(),
         actor,
@@ -273,10 +280,20 @@ function upsertImportedContacts(
     // Fill any blank fields on an existing imported contact without overwriting website-researched data.
     const existing = db
       .prepare(
-        "SELECT id,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=? AND source_kind='import'",
+        "SELECT id,name,role,buying_role,email,phone,profile_url,source_url,field_sources_json FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=? AND source_kind='import'",
       )
       .get(projectId, leadId, key) as
-      | { id: number; role: string; email: string; phone: string; profile_url: string }
+      | {
+          id: number;
+          name: string;
+          role: string;
+          buying_role: string | null;
+          email: string;
+          phone: string;
+          profile_url: string;
+          source_url: string;
+          field_sources_json: string;
+        }
       | undefined;
     if (existing) {
       const nextRole = existing.role || role;
@@ -289,9 +306,24 @@ function upsertImportedContacts(
         nextPhone !== existing.phone ||
         nextProfile !== existing.profile_url
       ) {
+        const sources = parseContactFieldSources(existing.field_sources_json, existing, 'import');
+        if (!existing.role && nextRole) sources.role = 'import';
+        if (!existing.email && nextEmail) sources.email = 'import';
+        if (!existing.phone && nextPhone) sources.phone = 'import';
+        if (!existing.profile_url && nextProfile) sources.profile_url = 'import';
         db.prepare(
-          'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=? WHERE id=?',
-        ).run(nextRole, classifyRole(nextRole), nextEmail, nextPhone, nextProfile, existing.id);
+          'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=?,field_sources_json=? WHERE id=? AND project_id=? AND lead_id=?',
+        ).run(
+          nextRole,
+          classifyRole(nextRole),
+          nextEmail,
+          nextPhone,
+          nextProfile,
+          JSON.stringify(sources),
+          existing.id,
+          projectId,
+          leadId,
+        );
       }
     }
   }

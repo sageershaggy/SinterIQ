@@ -8,7 +8,7 @@ import type {
   ApolloMatchResult,
 } from '../shared/apollo-index';
 import { checkEmail, checkPhone } from '../shared/contact-check';
-import { classifyRole } from '../shared/research';
+import { buildContactFieldSources, classifyRole } from '../shared/research';
 import { titleCase } from '../shared/text-format';
 import type { Project, User } from '../shared/types';
 import { adminOnly } from './auth';
@@ -325,11 +325,17 @@ export function matchApolloForLead(
   const stamp = now();
   const insertContact = db.prepare(
     `INSERT OR IGNORE INTO lead_contacts
-      (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,'import',?,?,?)`,
+      (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,field_sources_json,evidence,created_at,created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,'import',?,?,?,?)`,
   );
 
   for (const m of matches) {
+    const fieldSourcesJson = JSON.stringify(
+      buildContactFieldSources(
+        { name: m.contact_name, role: m.role, email: m.email, phone: m.phone, profile_url: m.profile_url },
+        'import',
+      ),
+    );
     const res = insertContact.run(
       projectId,
       leadId,
@@ -341,6 +347,7 @@ export function matchApolloForLead(
       m.phone,
       m.profile_url,
       '',
+      fieldSourcesJson,
       'Matched from local Apollo database' + (m.source_file ? ` (${m.source_file})` : '') + '.',
       stamp,
       actor,

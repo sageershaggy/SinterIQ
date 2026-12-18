@@ -885,6 +885,13 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       [`/leads/${lead1.id}/incoming`, 200],
       ['/sales', 200],
       [`/leads/${lead1.id}/sales`, 200],
+      ['/scorecard', 200],
+      ['/scorecard/revenue-targets', 200],
+      ['/revenue/deals?from=2026-12-01&to=2026-12-31&outcome=WON', 200],
+      ['/sales/reasons-summary', 200],
+      [`/leads/${lead1.id}/deal-fields`, 200],
+      ['/my-tasks', 200],
+      [`/leads/${lead1.id}/tasks`, 200],
       ['/assignees', 200],
       ['/today', 200],
       ['/assistant/brief', 200],
@@ -1025,6 +1032,131 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ).status,
       404,
     );
+
+    // W1-D Sales-allowed write routes: assigned project succeeds, unassigned 404, View as 403, archived 409.
+    f.db
+      .prepare(
+        `INSERT INTO sales_handoffs (project_id, lead_id, note, source, owner_id, given_by_id, given_by, given_at)
+         VALUES (?, ?, 'Handoff note', 'NOTE', ?, ?, 'Manager QA', ?)`,
+      )
+      .run(p1.id, lead1.id, sales.id, f.adminId, new Date().toISOString());
+
+    const dfOk = await sales.call('patch', `/projects/${p1.id}/leads/${lead1.id}/deal-fields`, {
+      expected_value: 2500,
+      expected_currency: 'USD',
+      expected_close_date: '2026-12-28',
+      confidence: 'likely',
+      updated_at: null,
+    });
+    assert.equal(dfOk.status, 200, dfOk.text);
+    assert.equal(
+      (
+        await sales.call('patch', `/projects/${p2.id}/leads/${lead2.id}/deal-fields`, {
+          expected_value: 1000,
+          updated_at: null,
+        })
+      ).status,
+      404,
+    );
+
+    const nsOk = await sales.call('patch', `/projects/${p1.id}/leads/${lead1.id}/sales-next-step`, {
+      sales_next_step: 'Follow up with CFO',
+      updated_at: null,
+    });
+    assert.equal(nsOk.status, 200, nsOk.text);
+    assert.equal(
+      (
+        await sales.call('patch', `/projects/${p2.id}/leads/${lead2.id}/sales-next-step`, {
+          sales_next_step: 'Hidden',
+          updated_at: null,
+        })
+      ).status,
+      404,
+    );
+
+    const taskCreate = await sales.call('post', `/projects/${p1.id}/my-tasks`, {
+      lead_id: lead1.id,
+      title: 'Send contract',
+    });
+    assert.equal(taskCreate.status, 201, taskCreate.text);
+    const taskId = taskCreate.body.id as number;
+    assert.equal(
+      (await sales.call('post', `/projects/${p2.id}/my-tasks`, { title: 'Hidden' })).status,
+      404,
+    );
+    assert.equal(
+      (await sales.call('patch', `/projects/${p1.id}/my-tasks/${taskId}`, { title: 'Send revised contract' })).status,
+      200,
+    );
+    assert.equal(
+      (await sales.call('patch', `/projects/${p2.id}/my-tasks/${taskId}`, { title: 'Hidden' })).status,
+      404,
+    );
+    assert.equal(
+      (await sales.call('post', `/projects/${p1.id}/my-tasks/${taskId}/complete`, {})).status,
+      200,
+    );
+    assert.equal(
+      (await sales.call('post', `/projects/${p2.id}/my-tasks/${taskId}/complete`, {})).status,
+      404,
+    );
+    assert.equal(
+      (await sales.call('post', `/projects/${p1.id}/my-tasks/${taskId}/reopen`, {})).status,
+      200,
+    );
+    assert.equal(
+      (await sales.call('post', `/projects/${p2.id}/my-tasks/${taskId}/reopen`, {})).status,
+      404,
+    );
+    assert.equal(
+      (await sales.call('delete', `/projects/${p2.id}/my-tasks/${taskId}`)).status,
+      404,
+    );
+    assert.equal(
+      (await sales.call('delete', `/projects/${p1.id}/my-tasks/${taskId}`)).status,
+      200,
+    );
+
+    // View as blocks writes with 403.
+    await f.admin('post', '/admin/view-as', { account_id: sales.id }).expect(200);
+    assert.equal(
+      (
+        await f.admin('patch', `/projects/${p1.id}/leads/${lead1.id}/sales-next-step`, {
+          sales_next_step: 'Blocked in view-as',
+          updated_at: nsOk.body.updated_at,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await f.admin('post', `/projects/${p1.id}/my-tasks`, { title: 'Blocked' })).status,
+      403,
+    );
+    await f.admin('delete', '/admin/view-as').expect(200);
+
+    // Archived project blocks writes with 409 while reads remain 200.
+    await f.admin('post', `/projects/${p1.id}/archive`, {}).expect(200);
+    assert.equal(
+      (await sales.call('get', `/projects/${p1.id}/leads/${lead1.id}/deal-fields`)).status,
+      200,
+    );
+    assert.equal(
+      (await sales.call('get', `/projects/${p1.id}/my-tasks`)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await sales.call('patch', `/projects/${p1.id}/leads/${lead1.id}/deal-fields`, {
+          expected_value: 3000,
+          updated_at: dfOk.body.updated_at,
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (await sales.call('post', `/projects/${p1.id}/my-tasks`, { title: 'Archived' })).status,
+      409,
+    );
   } finally {
     f.dispose();
   }
@@ -1101,7 +1233,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /sales/reasons-summary',
       'GET /leads/:leadId/deal-fields',
       'PATCH /leads/:leadId/deal-fields',
-      'PATCH /leads/:leadId/next-step',
+      'PATCH /leads/:leadId/sales-next-step',
       'GET /my-tasks',
       'GET /leads/:leadId/tasks',
       'POST /my-tasks',

@@ -21,6 +21,7 @@ import { installQuickDecisionSchema } from './quick-decision-schema';
 import { installCrmSchema, installStageSchema } from './crm-schema';
 import { installHandoffSchema } from './handoff-schema';
 import { installSalesSchema } from './sales-schema';
+import { installDealFieldsSchema } from './deal-fields-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
@@ -215,6 +216,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installCrmSchema(db);
   installHandoffSchema(db);
   installSalesSchema(db);
+  installDealFieldsSchema(db);
   installActivitySchema(db);
   installIntelSchema(db);
   installEmailSchema(db);
