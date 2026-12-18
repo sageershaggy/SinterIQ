@@ -10,19 +10,26 @@ Plan: [salesforce-parity/README.md](salesforce-parity/README.md). The user appro
 Rule from the user: no coder is ever idle until everything is finished; reassign the moment one finishes.
 Reports go to the session scratchpad as `report-<stream>.md`; launch notes are `launch-<stream>.md` beside them.
 
-Merged into `feat/imt-assistant`: W1-A, W1-B, W1-C, W1-D, W2-B, W2-C (18 Dec, about 07:00 IST).
-Last full suite (after W1-B): 1472 / 1474 pass; the 2 failures are W2-B tests written against guessed W1-D columns.
+State at about 09:30 IST, 18 Dec. Every planned feature stream is built; the work is now fixes, merges and QA.
 
-Running (18 Dec, about 07:15 IST):
-- W2-A CRM screens: Codex in `-a` (resumed session `01a286a6-9cca-7802-81f8-7343bc7f3b0a` after the terminal closed).
-- W3-A campaigns and email: agy in `-g` (branch `feat/imt-assistant-w3a`).
-- W3-B assistant Confirm cards and email help (+ Start my day due tasks): Codex in `-c` (branch `feat/imt-assistant-w3b`).
-- W4-A2 calendar, Slack, extension: Codex in `-h`. W4-D assistant quality: agy in `-i`.
-- `fix/c3-tests` in `-b`: agy fixed the two tests and found two real merge bugs (sales_next_step and hand-off forecast fields
-  are lost when two companies merge); agy is now fixing `server/duplicates.ts`.
+Merged into `feat/imt-assistant`: W1-A..D, W2-A (+ nits), W2-B, W2-C, W3-B, W4-A1, W4-D, W5 UX pass, W4-A2 (+ 9 review fixes),
+and the stage-history rebuild fix `4ddab55` (deal triggers blocked the legacy upgrade). Last full suite before the last
+three merges: 1522 / 1524; both failures were that rebuild bug, now fixed.
 
-Next, as each finishes: Claude reviews the diff, merges, runs the full suite, then starts W4-A1 (after W2-A), W4-B and W4-C
-(after W3-B). Then Wave 5 (finish) and the final independent QA by Claude, Codex and agy after the sandbox merge.
+Committed on their own branches, waiting to merge:
+- `fix/wiring` (`-n`, 31cc72a): W2-B screens in navigation, contacted-again, UTM, Sales call brief button, deal forecast in
+  the call brief, calendar invite on company page and Calls. Codex review running (`report-review-wiring.md`).
+- `feat/imt-assistant-w4bc` (`-p`): W4-B + W4-C combined (testVersion 8) + W4-B fixes `bd99b8e` (10 findings). agy is
+  fixing 5 W4-C findings there (uncommitted); agy also verifying the W4-B fixes read-only (`verify-w4b-fixes-agy.md`).
+- `feat/imt-assistant-w3a` (`-g`, 4fdb33d): Codex is fixing 16 review findings (7 high: send-later race, send-time gates,
+  legacy templates, server-side AI approval, voice-kit privacy, outbox contact data, no-reply branches).
+- `fix/integration-review` (`-q`, from 2510c83): Codex is fixing 15 findings from the integration bug hunt, including
+  the release blocker: compose files must forward IMT_STAGE_MIGRATION (set it once on deploy, never hard-coded).
+- `docs/guide-draft` (`-b`): user and test guide drafts updated for everything; `<!-- verify after fixes -->` markers.
+
+Next: merge wiring, integration fixes, W3-A, W4-BC; full suite; independent full reviews by Codex (fresh) and Claude;
+Chrome checks of every role at 1440/1024/390 (Claude only, persistent profile); final guide book. Then ask the user once:
+paid AI eval, push, sandbox deploy. After the sandbox merge: Claude, Codex and agy each test independently.
 Local test IMT runs from `SinterIQ-assistant-d` (frozen at the tested build, port 3100). Do not merge into `-d`.
 
 ## Assistant Release 2 (17 Dec 2026)
