@@ -75,6 +75,17 @@ function serializeQuestion(row: {
   };
 }
 
+const archivedQuestionError = 'This project is archived. Restore it first.';
+
+function assertQuestionProjectWritable(db: DB, projectId: number | null) {
+  if (projectId === null) return;
+  const project = db.prepare('SELECT archived_at FROM projects WHERE id = ?').get(projectId) as
+    | { archived_at: string | null }
+    | undefined;
+  if (!project) throw new HttpError(404, 'Project not found.');
+  if (project.archived_at) throw new HttpError(409, archivedQuestionError);
+}
+
 function assertActiveQuestionLimit(
   db: DB,
   targetProjectId: number | null,
@@ -989,13 +1000,9 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
   app.post('/api/dna-questions', adminOnly, (req, res) => {
     const input = createQuestionSchema.parse(req.body ?? {});
     const projectId = input.project_id ?? null;
-    if (projectId !== null) {
-      if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(projectId)) {
-        throw new HttpError(404, 'Project not found.');
-      }
-    }
     const active = input.active ?? true;
     const question = db.transaction(() => {
+      assertQuestionProjectWritable(db, projectId);
       if (active) assertActiveQuestionLimit(db, projectId);
       const nextPos =
         ((
@@ -1037,25 +1044,32 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
   // Must be registered BEFORE /api/dna-questions/:id
   app.put('/api/dna-questions/order', adminOnly, (req, res) => {
     const { ids } = reorderQuestionsSchema.parse(req.body ?? {});
-    const unique = [...new Set(ids)];
-    if (unique.length !== ids.length) {
+    const requested = new Set(ids);
+    if (requested.size !== ids.length) {
       throw new HttpError(400, 'Question IDs must be unique.');
     }
     const questions = db.transaction(() => {
       const existing = db
-        .prepare('SELECT id FROM dna_questions ORDER BY position ASC, id ASC')
-        .all() as Array<{ id: number }>;
-      const existingSet = new Set(existing.map((r) => r.id));
-      for (const id of unique) {
-        if (!existingSet.has(id)) throw new HttpError(404, 'DNA question not found.');
+        .prepare(
+          `SELECT q.id, q.position, p.archived_at FROM dna_questions q
+           LEFT JOIN projects p ON p.id = q.project_id ORDER BY q.position, q.id`,
+        )
+        .all() as Array<{ id: number; position: number; archived_at: string | null }>;
+      const byId = new Map(existing.map((row) => [row.id, row]));
+      for (const id of ids) {
+        const question = byId.get(id);
+        if (!question) throw new HttpError(404, 'DNA question not found.');
+        if (question.archived_at) throw new HttpError(409, archivedQuestionError);
       }
-      const remaining = existing.map((r) => r.id).filter((id) => !unique.includes(id));
-      const fullOrder = [...unique, ...remaining];
+      // Reuse only writable positions so a partial reorder never touches an archived row.
+      const writable = existing.filter((row) => !row.archived_at);
+      const remaining = writable.map((row) => row.id).filter((id) => !requested.has(id));
+      const fullOrder = [...ids, ...remaining];
       const update = db.prepare(
         'UPDATE dna_questions SET position = ?, updated_at = ? WHERE id = ?',
       );
       const stamp = now();
-      fullOrder.forEach((id, idx) => update.run(idx + 1, stamp, id));
+      fullOrder.forEach((id, idx) => update.run(writable[idx].position, stamp, id));
       audit(db, null, req.user.name, 'dna_question.reordered', 'Updated DNA question order.');
       const rows = db
         .prepare(
@@ -1084,16 +1098,13 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
     if (existing.built_in && nextProjectId !== null) {
       throw new HttpError(400, 'Built-in DNA questions apply to every project.');
     }
-    if (nextProjectId !== null) {
-      if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(nextProjectId)) {
-        throw new HttpError(404, 'Project not found.');
-      }
-    }
     const nextActive = input.active !== undefined ? input.active : Boolean(existing.active);
     const nextQuestion = input.question ?? existing.question;
     const nextGuidance = input.guidance ?? existing.guidance;
 
     const updated = db.transaction(() => {
+      assertQuestionProjectWritable(db, existing.project_id);
+      if (nextProjectId !== existing.project_id) assertQuestionProjectWritable(db, nextProjectId);
       if (nextActive) assertActiveQuestionLimit(db, nextProjectId, id);
       db.prepare(
         `UPDATE dna_questions
@@ -1124,6 +1135,7 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
       throw new HttpError(400, 'Built-in DNA questions cannot be deleted. Turn them off instead.');
     }
     db.transaction(() => {
+      assertQuestionProjectWritable(db, existing.project_id);
       db.prepare('DELETE FROM dna_questions WHERE id = ?').run(id);
       audit(db, existing.project_id, req.user.name, 'dna_question.deleted', existing.question);
     })();
