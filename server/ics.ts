@@ -1,4 +1,5 @@
 import type { Express, Request } from 'express';
+import { companyName } from './extension-status';
 import type { DB } from './database';
 import { HttpError, positiveId } from './validation';
 import type { Project, User } from '../shared/types';
@@ -174,7 +175,7 @@ export function installCallInvite(
     const row = db
       .prepare(
         `SELECT c.id, c.project_id, c.lead_id, c.scheduled_at, c.channel, c.caller_id, c.status,
-                l.name AS company_name, l.assigned_to AS lead_owner_id,
+                l.assigned_to AS lead_owner_id,
                 h.owner_id AS sales_owner_id
          FROM sales_calls c
          JOIN leads l ON l.id = c.lead_id AND l.project_id = c.project_id
@@ -190,7 +191,6 @@ export function installCallInvite(
           channel: string;
           caller_id: number;
           status: string;
-          company_name: string;
           lead_owner_id: number | null;
           sales_owner_id: number | null;
         }
@@ -228,7 +228,7 @@ export function installCallInvite(
       startMs,
       endMs: startMs + DEFAULT_CALL_DURATION_MS,
       stampMs: clock(),
-      companyName: row.company_name,
+      companyName: companyName(db, project.id, row.lead_id),
       channel: row.channel,
       companyLink,
     });

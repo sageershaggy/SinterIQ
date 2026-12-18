@@ -679,10 +679,10 @@ export default function Leads({
           }
           meta={
             queue ? (
-              'This queue is only for reviewing: open a lead, check its findings and its email, and record your decision. Nothing here sends email or changes a lead by itself.'
+              'This queue is only for reviewing: open a company, check its findings and its email, and record your decision. Nothing here sends email or changes a company by itself.'
             ) : (
               <>
-                {total.toLocaleString()} {total === 1 ? 'item' : 'items'} · Sorted by{' '}
+                {total.toLocaleString()} {total === 1 ? 'company' : 'companies'} · Sorted by{' '}
                 {leadSorts.find((s) => s.value === facets.sort)?.label}
               </>
             )
@@ -785,7 +785,7 @@ export default function Leads({
                           ' filter' +
                           (activeFacetCount(facets) === 1 ? '' : 's')
                         : ''}{' '}
-                      · {total} lead{total === 1 ? '' : 's'}
+                      · {total} {total === 1 ? 'company' : 'companies'}
                     </small>
                   </a>
                   <div className="export-divider" />
@@ -1483,10 +1483,10 @@ export default function Leads({
           <div className="table-footer">
             <span>
               {total ? Math.min((page - 1) * 30 + 1, total) : 0}–{Math.min(page * 30, total)} of{' '}
-              {total} leads
+              {total} {total === 1 ? 'company' : 'companies'}
             </span>
             {!isSales && (
-              <span className="fine-print">Select up to 20 leads for a qualification batch.</span>
+              <span className="fine-print">Select up to 20 companies for a qualification batch.</span>
             )}
             <Pager page={page} pages={pages} disabled={loading || !!busy} onPage={setPage} />
           </div>
@@ -2208,7 +2208,7 @@ function LeadDetail({
           </button>
         )}
       </LeadHeader>
-      {lead && !lead.archived_at && <CompanyAudit key={base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
+      {lead && !lead.archived_at && <CompanyAudit key={'audit:' + base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
         {researchNext && (

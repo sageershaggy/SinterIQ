@@ -56,6 +56,10 @@
   padding: 4px 10px;
   font-size: 13px;
 }
+/* Keep absolute screen-reader labels in offscreen cells inside the table scroller. */
+.ui-table.company-grid {
+  position: relative;
+}
 .company-grid .lead-company {
   min-width: 155px;
   gap: 7px;

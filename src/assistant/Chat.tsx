@@ -143,7 +143,8 @@ export function Composer({
         AI can be wrong. Check before you act. What you type, and website quotes that may include
         names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
         call note. Reply help uses the latest reply with quotes, signatures and known contact
-        details removed. Your day includes due task titles. Practice uses only this company’s
+        details removed. The AI receives only the number of tasks due. Task titles appear only
+        in the panel. Practice uses only this company’s
         website quotes and the current practice conversation. Answer lookup uses approved questions,
         brands and tags.
       </p>

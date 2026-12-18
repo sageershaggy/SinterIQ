@@ -186,6 +186,13 @@ test('invite.ics returns valid iCalendar with escaped text, UTC times, no PII, e
     assert.ok(!raw.includes('+971509998877'));
     assert.ok(!raw.includes('Private Person'));
 
+    f.db.prepare('UPDATE leads SET name = contact_name WHERE project_id = ? AND id = ?')
+      .run(f.project.id, f.lead.id);
+    const masked = unfoldIcs((await f.salesAssigned.req('get', url)).text);
+    assert.ok(masked.includes('SUMMARY:Call with Company'));
+    assert.ok(masked.includes('call with Company.'));
+    assert.ok(!masked.includes('Private Person'));
+
     // Access checks: Manager 200, owner BDA 200, other BDA 403, unassigned Sales 404
     assert.equal((await f.admin('get', url)).status, 200);
     assert.equal((await f.ownerBda.req('get', url)).status, 200);
