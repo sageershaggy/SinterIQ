@@ -41,7 +41,9 @@ export function installAssistantSchema(db: DB) {
       project_id INTEGER NOT NULL, thread_id TEXT NOT NULL,
       message_id INTEGER NOT NULL UNIQUE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
-      kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline')),
+      kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline',
+        'training'
+      )),
       plan_json TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('waiting','done','cancelled')),
       expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
@@ -52,7 +54,7 @@ export function installAssistantSchema(db: DB) {
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_actions'")
       .pluck()
       .get();
-    if (typeof sql === 'string' && !sql.includes("'call'")) {
+    if (typeof sql === 'string' && !sql.includes("'training'")) {
       db.exec('ALTER TABLE assistant_actions RENAME TO assistant_actions_v1');
       db.exec(actions);
       db.exec(

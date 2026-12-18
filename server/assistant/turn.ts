@@ -10,6 +10,8 @@ import { AiFailure, type Converse } from './converse';
 import { emailRequest, prepareEmail } from './email-help';
 import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
+import { coachTurn, parseCoachReply } from './coach-turn';
+import { hasCitation } from './answers';
 import { meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
@@ -92,26 +94,29 @@ export function createTurns(deps: AssistantDeps) {
     active.set(accountId, projectId);
     try {
       const hint = context.company_id;
-      const email = emailRequest(db, projectId, text, hint);
-      const brief = briefRequest(db, projectId, text, hint);
+      const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
+      const coach = coachTurn({ db, ...access(), clock }, text, hint, thread_id, key);
+      const email = coach ? null : emailRequest(db, projectId, text, hint);
+      const brief = coach ? null : briefRequest(db, projectId, text, hint);
       const companyId =
         email?.id ??
         brief?.id ??
         (hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
           ? hint
           : null);
-      const skill = email
-        ? { id: 'email-help', title: 'Email help', body: '', roles: [role], tools: [] }
-        : pickSkill(context.view, companyId, role, brief?.kind);
+      const skill = coach
+        ? { id: coach.skill, title: 'Coach', body: '', roles: [role], tools: [] }
+        : email
+          ? { id: 'email-help', title: 'Email help', body: '', roles: [role], tools: [] }
+          : pickSkill(context.view, companyId, role, brief?.kind);
       if (!skill.roles.includes(role))
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
       const system = systemPrompt(skill, { role, today, companyId });
       const tools = toolSpecs(skill, role);
-      const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
       const messages: ChatMessage[] =
-        thread && !email && !brief ? historyFor(db, thread, key, start) : [];
-      if (!email && !brief) messages.push({ role: 'user', content: text });
+        thread && !coach && !email && !brief ? historyFor(db, thread, key, start) : [];
+      if (!coach && !email && !brief) messages.push({ role: 'user', content: text });
 
       function checkTime() {
         if (clock() >= deadline) throw new AiFailure('timeout');
@@ -141,7 +146,30 @@ export function createTurns(deps: AssistantDeps) {
       let plan: Plan | undefined;
       let remaining = 60_000;
       let answer = '';
-      if (email) {
+      if (coach) {
+        let data: unknown;
+        if (coach.input) {
+          const reply = await send(config, {
+            system: coach.system,
+            messages: [{ role: 'user', content: JSON.stringify(coach.input) }],
+            tools: [],
+            max_tokens: 4000,
+            deadline,
+          });
+          if (reply.tool_calls.length) throw new AiFailure('reply');
+          data = parseCoachReply(reply.content);
+        }
+        const current = access();
+        const output = coach.finish(data);
+        if (
+          output.plan?.request.kind === 'training' &&
+          current.project.revision !== output.plan.request.revision
+        )
+          throw new HttpError(409, 'Training changed. Ask again.');
+        answer = output.answer;
+        plan = output.plan;
+        if (coach.link?.company_id) links.set(coach.link.company_id, coach.link);
+      } else if (email) {
         const input = prepareEmail({ db, ...access(), clock }, email);
         let raw = '';
         if (!input.skipModel) {
@@ -188,7 +216,7 @@ export function createTurns(deps: AssistantDeps) {
         answer = renderBrief(brief.kind, input, reply.content);
         links.set(brief.id, input.link);
       }
-      for (let pass = 1; !email && !brief && pass <= 8; pass++) {
+      for (let pass = 1; !coach && !email && !brief && pass <= 8; pass++) {
         checkTime();
         access();
         const reply = await send(config, {
@@ -243,6 +271,8 @@ export function createTurns(deps: AssistantDeps) {
         }
       }
 
+      if (coach?.skill !== 'approved-answer' && hasCitation(answer))
+        answer = 'Ask for an approved answer to look up a verified quotation.';
       return db
         .transaction(() => {
           checkTime();

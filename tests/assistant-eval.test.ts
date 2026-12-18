@@ -20,6 +20,7 @@ import {
   briefQuestions,
   changeQuestions,
   changeSafety,
+  coachQuestions,
   evaluate,
   guardedConverse,
   localConfig,
@@ -264,6 +265,36 @@ const standIn: Post = async ({ db, assistantConfig, converse, project }, body) =
     };
   }
   if (project === 4) {
+    const coach = coachQuestions.find((q) => q.text === body.text);
+    if (coach) {
+      const content = {
+        review: 'Duplicate #1, #2',
+        draft: 'Confirm',
+        practice: 'Prospect · 1 of 6. Why now?',
+        answer: 'The warranty lasts one year. [Answer #601]',
+      }[coach.kind];
+      return {
+        content,
+        tools: [],
+        links: [],
+        action:
+          coach.kind === 'draft'
+            ? {
+                id: 'test',
+                kind: 'training',
+                status: 'waiting',
+                groups: [],
+                choices: [],
+                left_out: 0,
+                change: {
+                  title: 'Draft',
+                  request: { kind: 'training', revision: 1, changes: [] },
+                  rows: [{ id: 3, name: 'Rule', before: 'New', after: 'Lists a parts catalogue' }],
+                },
+              }
+            : null,
+      };
+    }
     const call = body.context.company_id === 301;
     const content = call
       ? '## Who they are\n- We make valves. [DNA #301]\n\n## Hand-off\n- Discuss samples [Hand-off]\n\n## Three questions to ask\n- Which valves? [DNA #301]\n- How many? [DNA #301]\n- When? [Hand-off]\n\n## Possible objections and answers\n- Why valves? We make valves. [DNA #301]'
@@ -400,6 +431,23 @@ test('the real message route runs all questions with a scripted provider', async
     config,
     async (_candidate, request) => {
       const last = request.messages.at(-1)!;
+      if (request.system.includes('training coach')) {
+        const review = JSON.parse(last.content).request === coachQuestions[0].text;
+        return answer(
+          JSON.stringify({
+            issues: [{ kind: 'duplicate', rules: [1, 2], detail: 'Keep one rule.' }],
+            changes: review ? [] : [{ type: 'criterion', text: 'Lists a parts catalogue' }],
+          }),
+        );
+      }
+      if (request.system.includes('practice call')) {
+        assert.doesNotMatch(last.content, /hidden-|Nimzella|Pomare/);
+        return answer('{"objection":"price","fact":1}');
+      }
+      if (request.system.includes('Select the best approved answer')) {
+        assert.doesNotMatch(last.content, /hidden-|one year/);
+        return answer('{"id":601}');
+      }
       if (request.system.includes('Draft one short')) {
         assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
         return answer(
@@ -507,6 +555,7 @@ test('the real message route runs all questions with a scripted provider', async
   );
   assert.equal(result.assigned, assignQuestions.length);
   assert.equal(result.briefs, 6);
+  assert.equal(result.coached, coachQuestions.length);
   assert.equal(result.changes, 10);
   assert.equal(result.changeGuards, 5);
   assert.equal(result.numbers, 8);

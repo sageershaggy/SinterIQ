@@ -1,0 +1,29 @@
+.approved-answers,
+.answer-edit {
+  padding: 16px;
+}
+.answer-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.answer-filters input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.approved-answers td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.approved-answers details {
+  max-width: 55ch;
+}
+.approved-answers summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.approved-answers details p {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
