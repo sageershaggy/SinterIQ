@@ -503,7 +503,12 @@ export function installDealFields(
   app.patch('/api/projects/:projectId/leads/:leadId/sales-next-step', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const input = salesNextStepPatchSchema.parse(req.body ?? {});
+    const result = setNextStep(project, req.user, leadId, req.body);
+    res.json(result);
+  });
+
+  function setNextStep(project: Project, user: User, leadId: number, body: unknown) {
+    const input = salesNextStepPatchSchema.parse(body ?? {});
 
     const result: SalesNextStepResponse = db
       .transaction(() => {
@@ -524,7 +529,7 @@ export function installDealFields(
         if (!lead) throw new HttpError(404, 'Lead not found in this project.');
         if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
 
-        if (req.user.role === 'researcher' && lead.assigned_to !== req.user.id) {
+        if (user.role === 'researcher' && lead.assigned_to !== user.id) {
           throw new HttpError(403, 'Only the owner, Sales or a Manager can update the next step.');
         }
 
@@ -550,9 +555,9 @@ export function installDealFields(
             lead.id,
             [{ field: 'sales_next_step', previous: lead.sales_next_step ?? '', next: nextStepValue }],
             stamp,
-            req.user,
+            user,
           );
-          audit(db, project.id, req.user.name, 'lead.sales_next_step_updated', lead.name);
+          audit(db, project.id, user.name, 'lead.sales_next_step_updated', lead.name);
         }
 
         return {
@@ -564,7 +569,7 @@ export function installDealFields(
         };
       })
       .immediate();
-
-    res.json(result);
-  });
+    return result;
+  }
+  return { setNextStep };
 }

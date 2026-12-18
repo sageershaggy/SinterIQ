@@ -251,7 +251,13 @@ export function installInbox(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
     const messageId = positiveId(req.params.messageId);
-    const input = categorySchema.parse(req.body);
+    const updated = classifyIncoming(project, req.user, leadId, messageId, req.body);
+    res.json(updated);
+  });
+
+  function classifyIncoming(project: Project, user: User, leadId: number, messageId: number, body: unknown) {
+    if (user.role === 'sales') throw new HttpError(403, 'You cannot make this change.');
+    const input = categorySchema.parse(body);
 
     const lead = db
       .prepare('SELECT id, name, assigned_to, contact_email FROM leads WHERE project_id=? AND id=?')
@@ -269,7 +275,7 @@ export function installInbox(
       | undefined;
     if (!msg) throw new HttpError(404, 'Incoming reply not found for this lead.');
 
-    if (req.user.role !== 'admin' && lead.assigned_to !== req.user.id) {
+    if (user.role !== 'admin' && lead.assigned_to !== user.id) {
       throw new HttpError(
         403,
         'Only the person who has this company, or a Manager, can classify its replies.',
@@ -292,13 +298,13 @@ export function installInbox(
           `UPDATE incoming_messages
            SET reply_category=?, reply_category_by=?, handled_at=COALESCE(handled_at,?)
            WHERE id=? AND project_id=? AND lead_id=?`,
-        ).run(input.reply_category, req.user.id, stamp, msg.id, project.id, lead.id);
+        ).run(input.reply_category, user.id, stamp, msg.id, project.id, lead.id);
       } else {
         db.prepare(
           `UPDATE incoming_messages
            SET reply_category=?, reply_category_by=?
            WHERE id=? AND project_id=? AND lead_id=?`,
-        ).run(input.reply_category, req.user.id, msg.id, project.id, lead.id);
+        ).run(input.reply_category, user.id, msg.id, project.id, lead.id);
       }
 
       if (input.reply_category === 'UNSUBSCRIBE') {
@@ -308,7 +314,7 @@ export function installInbox(
           fromEmail: msg.from_email,
           notes: 'Unsubscribe request recorded from a reply.',
           reason: 'Unsubscribe recorded by the team.',
-          actor: req.user.name,
+          actor: user.name,
           source: 'person',
           incomingMessageId: msg.id,
           notifyKind: 'outcome',
@@ -320,7 +326,7 @@ export function installInbox(
       audit(
         db,
         project.id,
-        req.user.name,
+        user.name,
         'mailbox.reply_classified',
         `Lead #${lead.id}, message #${msg.id}: ${input.reply_category}`,
       );
@@ -333,9 +339,8 @@ export function installInbox(
         )
         .get(msg.id, project.id, lead.id) as IncomingMessage;
     })();
-
-    res.json(updated);
-  });
+    return updated;
+  }
 
   app.post('/api/projects/:projectId/inbox/:messageId/handled', (req, res) => {
     if (req.user.role === 'sales') throw new HttpError(403, 'Sales cannot do this.');
@@ -406,4 +411,5 @@ export function installInbox(
       res.json(result);
     },
   );
+  return { classifyIncoming };
 }

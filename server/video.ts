@@ -191,7 +191,7 @@ function editable(db: DB, lead: Lead) {
     throw new HttpError(409, 'The brand changed. Draft a new script.');
   return row;
 }
-function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPrefill {
+export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPrefill {
   check(db, lead, user);
   const row = current(db, lead);
   if (

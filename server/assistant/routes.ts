@@ -5,7 +5,8 @@ import type { DB } from '../database';
 import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { liveAccess } from './access';
-import { settleAction } from './actions';
+import type { ChangeContext } from './changes';
+import { listActions, settleAction } from './actions';
 import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
@@ -18,6 +19,8 @@ export interface AssistantDeps {
   getConfig: () => AiConfig;
   converse: Converse;
   clock: () => number;
+  operations: () => import('./changes').Operations;
+  funnels?: ChangeContext['funnels'];
   listDueTasks?: ListDueTasks;
 }
 
@@ -55,6 +58,24 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     const project = assistantProject(req);
     res.json(readThread(db, project.id, req.user, req.params.id, req.query.before, clock));
   });
+  app.get('/api/projects/:projectId/assistant/actions', (req, res) => {
+    const project = assistantProject(req);
+    const current = liveAccess(db, {
+      projectId: project.id,
+      accountId: req.user.id,
+      role: req.user.role,
+      sessionHash: req.sessionHash,
+    })();
+    res.json(
+      listActions(
+        db,
+        project.id,
+        current.user,
+        clock(),
+        req.query.before === undefined ? undefined : positiveId(req.query.before),
+      ),
+    );
+  });
   for (const verb of ['confirm', 'cancel'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, (req, res) => {
       const { id: projectId } = assistantProject(req);
@@ -67,7 +88,17 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       const action = db
         .transaction(() => {
           const { project, user } = access();
-          return settleAction(db, project, user, req.params.id, verb, req.body, clock);
+          return settleAction(
+            db,
+            project,
+            user,
+            req.params.id,
+            verb,
+            req.body,
+            clock,
+            deps.operations(),
+            deps.funnels,
+          );
         })
         .immediate();
       res.json({ action });

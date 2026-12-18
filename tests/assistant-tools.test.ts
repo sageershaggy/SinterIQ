@@ -77,9 +77,22 @@ test('every view and role gets exactly its tools, with an open company taking pr
         const specs = toolSpecs(skill, role);
         assert.deepEqual(
           specs.map((s) => s.name),
-          [...tools[expected], ...(role === 'admin' ? ['propose_assignment'] : []),
-            'get_pipeline', 'get_scorecard',
-            ...(role === 'sales' ? [] : ['get_campaign_results', 'get_sequence_results']), 'get_revenue'],
+          [
+            ...tools[expected],
+            ...(role === 'admin' ? ['propose_assignment'] : []),
+            'get_pipeline',
+            'get_scorecard',
+            ...(role === 'sales' ? [] : ['get_campaign_results', 'get_sequence_results']),
+            'get_revenue',
+            'propose_call',
+            'propose_next_step',
+            'propose_stage',
+            ...(role === 'researcher' ? [] : ['propose_later']),
+            ...(role === 'sales' ? [] : ['propose_handoff']),
+            ...(role === 'admin' ? ['propose_reopen'] : []),
+            ...(role === 'sales' ? [] : ['propose_sequence']),
+            ...(role === 'admin' ? ['propose_campaign'] : []),
+          ],
         );
         for (const spec of specs) assert.equal(spec.parameters.additionalProperties, false);
       }
@@ -262,14 +275,21 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
     assert.doesNotMatch(message, /PrivateMate|Seller|Ada/);
     return message;
   };
-  for (const user of [bda, sales]) assert.equal(error(run({ to: 'bda' }, '', 3, user)), 'Tool not allowed.');
+  for (const user of [bda, sales])
+    assert.equal(error(run({ to: 'bda' }, '', 3, user)), 'Tool not allowed.');
   const open = run({ to: 'bda' }, 'give it to whoever is free', 3);
   assert.deepEqual(JSON.parse(open.content), { ready: true, companies: 1, left_out: 0 });
-  assert.deepEqual(open.plan?.steps.map((s) => [s.lead_id, s.account_id]), [[3, 2]]);
+  assert.ok(open.plan && 'steps' in open.plan);
+  assert.deepEqual(
+    open.plan.steps.map((s) => [s.lead_id, s.account_id]),
+    [[3, 2]],
+  );
   // Models often fill unused fields with false or an empty list.
   assert.ok(run({ to: 'bda', company_ids: [3], all_unassigned: false, person: '' }).plan);
   assert.ok(run({ to: 'bda', company_ids: [], all_unassigned: true }, '', 1).plan);
-  assert.ok(run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan);
+  assert.ok(
+    run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan,
+  );
   db.exec("UPDATE accounts SET name='Ann' WHERE id=2");
   error(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to Annette'));
   assert.ok(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to ann, please.').plan);
@@ -289,6 +309,9 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
     { to: 'other', company_ids: [3] },
   ])
     error(run(args));
-  assert.equal(db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=3').pluck().get(), null);
+  assert.equal(
+    db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=3').pluck().get(),
+    null,
+  );
   assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
 });

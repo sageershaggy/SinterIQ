@@ -1,3 +1,5 @@
+import { callOutcomes } from '../../shared/calls';
+import { planChange, type ChangeContext } from './changes';
 import { z } from 'zod';
 import {
   calendarDayInTimeZone,
@@ -13,8 +15,8 @@ import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { HttpError } from '../validation';
-import { proposeAssign, type AssignPlan } from './actions';
-import { rankDay } from './brief';
+import { proposeAssign, type Plan } from './actions';
+import { addDueTasks, rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
 import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './metrics';
 import { readDayQueues, type QueueHead } from './queues';
@@ -30,13 +32,14 @@ export interface ToolContext {
   text: string;
   tz: string;
   clock: () => number;
+  funnels?: ChangeContext['funnels'];
   ownerLabels?: Map<number, string>;
 }
 
 interface Result {
   content: string;
   links: LinkTarget[];
-  plan?: AssignPlan;
+  plan?: Plan;
 }
 
 function refuse(error: string): Result {
@@ -127,6 +130,7 @@ function myDay(ctx: ToolContext): Result {
     project.id,
     window.zone,
   );
+  addDueTasks(ranked, db, project.id, user.id, window.now, undefined, false);
   const items = [...ranked.top, ...ranked.more].map(({ id, title, reason, count }) => {
     const lead = firsts.get(id);
     return {
@@ -338,7 +342,92 @@ function tool<T extends z.ZodType>(
   };
 }
 
+const one = { company_id: z.int().positive().optional() };
+const many = { company_ids: z.array(z.int().positive()).min(1).max(50) };
+function proposal(
+  ctx: ToolContext,
+  request: Parameters<typeof planChange>[1],
+  ids: number[] = [],
+): Result {
+  try {
+    const plan = planChange(ctx, request, ids);
+    return {
+      plan,
+      links: [],
+      content: JSON.stringify({
+        confirmation_required: true,
+        changes: plan.rows.filter((row) => !row.skip).length,
+        skipped: plan.rows.filter((row) => row.skip).length,
+      }),
+    };
+  } catch (error) {
+    if (error instanceof HttpError)
+      return refuse(
+        'This change is not allowed or the record is unavailable. Check the company, ownership and stage.',
+      );
+    throw error;
+  }
+}
+function target(ctx: ToolContext, id?: number) {
+  return [id ?? ctx.companyId ?? 0];
+}
 const tools = {
+  propose_call: tool(
+    'Prepare a call log entry. Optional next_action_at is a date for CALLBACK or FOLLOW_UP only.',
+    z.strictObject({
+      ...one,
+      outcome: z.enum(callOutcomes),
+      notes: z.string().max(4000).optional(),
+      next_action_at: z.iso.date().optional(),
+    }),
+    (ctx, { company_id, ...args }) =>
+      proposal(ctx, { kind: 'call', ...args }, target(ctx, company_id)),
+  ),
+  propose_next_step: tool(
+    'Set the commercial next step.',
+    z.strictObject({ ...one, step: z.string().trim().min(1).max(200) }),
+    (ctx, { company_id, step }) =>
+      proposal(ctx, { kind: 'next_step', step }, target(ctx, company_id)),
+  ),
+  propose_stage: tool(
+    'Prepare an allowed stage move. Use Sales leads for booked calls, Won or Lost. Use propose_later for Later.',
+    z.strictObject({ ...one, to: z.enum(stages), reason: z.string().max(200).optional() }),
+    (ctx, { company_id, ...args }) =>
+      proposal(ctx, { kind: 'stage', ...args }, target(ctx, company_id)),
+  ),
+  propose_later: tool(
+    'Set Later for a Sales hand-off. The person can choose a future date on the card.',
+    z.strictObject({ ...one, later_on: z.iso.date().optional() }),
+    (ctx, { company_id, later_on }) =>
+      proposal(ctx, { kind: 'later', later_on }, target(ctx, company_id)),
+    ['sales', 'admin'],
+  ),
+  propose_handoff: tool(
+    'Give a company to Sales with an editable note based only on known facts.',
+    z.strictObject({ ...one, note: z.string().trim().min(1).max(4000) }),
+    (ctx, { company_id, note }) =>
+      proposal(ctx, { kind: 'handoff', note }, target(ctx, company_id)),
+    ['admin', 'researcher'],
+  ),
+  propose_reopen: tool(
+    'Reopen companies marked Not a fit.',
+    z.strictObject(many),
+    (ctx, args) => proposal(ctx, { kind: 'reopen' }, args.company_ids),
+    ['admin'],
+  ),
+  propose_sequence: tool(
+    'Prepare enrollment in a sequence. The card explains skips.',
+    z.strictObject({ ...many, sequence_id: z.int().positive() }),
+    (ctx, args) =>
+      proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids),
+    ['admin', 'researcher'],
+  ),
+  propose_campaign: tool(
+    'Pause or resume a campaign.',
+    z.strictObject({ campaign_id: z.int().positive(), status: z.enum(['LIVE', 'PAUSED']) }),
+    (ctx, args) => proposal(ctx, { kind: 'campaign', ...args }),
+    ['admin'],
+  ),
   get_pipeline: tool(
     'Active company counts by stage and optional group (omitted stages within a group are zero). Sales sees only hand-offs. Filter by person only for a name typed in this message. Use only the returned aliases. Stalled offers have had no activity for seven days.',
     grouping,

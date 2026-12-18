@@ -268,7 +268,13 @@ export function installCheckDecision(
       throw new HttpError(403, 'Only the person who has this company, or a Manager, can decide.');
     }
 
-    const input = checkDecisionSchema.parse(req.body);
+    decideCompany(project, req.user, leadId, req.body);
+    res.json(getLead(db, project, leadId));
+  });
+
+  function decideCompany(project: Project, user: User, leadId: number, body: unknown) {
+    if (user.role === 'sales') throw new HttpError(403, 'You cannot make this change.');
+    const input = checkDecisionSchema.parse(body);
     if (input.decision === 'NOT_A_FIT') {
       if (!input.reason) {
         throw new HttpError(400, 'Choose why this company is not a fit.');
@@ -303,7 +309,7 @@ export function installCheckDecision(
           }
         | undefined;
       if (!freshProject || !fresh) throw new HttpError(404, 'Lead not found in this project.');
-      if (req.user.role !== 'admin' && fresh.assigned_to !== req.user.id) {
+      if (user.role !== 'admin' && fresh.assigned_to !== user.id) {
         throw new HttpError(403, 'Only the person who has this company, or a Manager, can decide.');
       }
       if (fresh.archived_at) {
@@ -323,7 +329,7 @@ export function installCheckDecision(
 
       // Rule 2: allowed source stages.
       if (input.decision === 'QUALIFIED') {
-        const allowed = current === 'ASSIGNED' || (current === 'NEW' && req.user.role === 'admin');
+        const allowed = current === 'ASSIGNED' || (current === 'NEW' && user.role === 'admin');
         if (!allowed) {
           throw new HttpError(409, 'This company is already ' + stageLabels[current] + '.');
         }
@@ -358,14 +364,14 @@ export function installCheckDecision(
       if (currentRun && (input.run_id || detail)) {
         db.prepare(
           'INSERT INTO reviews (run_id,decision,notes,created_by,created_at) VALUES (?,?,?,?,?)',
-        ).run(currentRun, choice, detail, req.user.name, now());
+        ).run(currentRun, choice, detail, user.name, now());
       }
       if (input.decision === 'NEEDS_REVIEW') {
         db.prepare(
           "UPDATE leads SET status='NEEDS_REVIEW',reviewed=1,updated_at=? WHERE id=? AND project_id=?",
         ).run(now(), fresh.id, project.id);
-        audit(db, project.id, req.user.name, 'lead.reviewed', fresh.name + ' needs research');
-        if (fresh.assigned_to && fresh.assigned_to !== req.user.id)
+        audit(db, project.id, user.name, 'lead.reviewed', fresh.name + ' needs research');
+        if (fresh.assigned_to && fresh.assigned_to !== user.id)
           notifyLead(
             db,
             project.id,
@@ -383,14 +389,14 @@ export function installCheckDecision(
       ).run(nextStatus, stamp, fresh.id, project.id);
 
       if (input.decision === 'QUALIFIED') {
-        markQualified(db, { projectId: project.id, leadId: fresh.id, user: req.user });
+        markQualified(db, { projectId: project.id, leadId: fresh.id, user: user });
         const threshold = getQualifyThreshold(db);
         const below = !meetsThreshold(fresh.score, threshold);
         const scoreText = fresh.score ?? 0;
         audit(
           db,
           project.id,
-          req.user.name,
+          user.name,
           'lead.checked',
           fresh.name +
             ': ' +
@@ -406,7 +412,7 @@ export function installCheckDecision(
         markNotAFit(db, {
           projectId: project.id,
           leadId: fresh.id,
-          user: req.user,
+          user,
           reason: eventReason,
         });
         // Safety net: stop any queued or blocked campaign enrollments.
@@ -419,7 +425,7 @@ export function installCheckDecision(
         audit(
           db,
           project.id,
-          req.user.name,
+          user.name,
           'lead.checked',
           fresh.name + ': Not a fit (' + input.reason + ')',
         );
@@ -427,16 +433,16 @@ export function installCheckDecision(
 
       // Notify the owner only when a Manager decides for them.
       if (
-        req.user.role === 'admin' &&
+        user.role === 'admin' &&
         fresh.assigned_to !== null &&
-        fresh.assigned_to !== req.user.id
+        fresh.assigned_to !== user.id
       ) {
         notifyLead(
           db,
           project.id,
           fresh.id,
           'qualification',
-          req.user.name +
+          user.name +
             ' marked ' +
             fresh.name +
             (input.decision === 'QUALIFIED' ? ' qualified.' : ' not a fit.'),
@@ -444,9 +450,7 @@ export function installCheckDecision(
         );
       }
     })();
-
-    res.json(getLead(db, project, leadId));
-  });
+  }
 
   app.get('/api/projects/:projectId/decision-insights', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -500,7 +504,13 @@ export function installCheckDecision(
       throw new HttpError(403, 'Only a Manager can reopen a company.');
     }
     const leadId = positiveId(req.params.leadId);
-    const input = reopenSchema.parse(req.body);
+    reopenCompany(project, req.user, leadId, req.body);
+    res.json(getLead(db, project, leadId));
+  });
+
+  function reopenCompany(project: Project, user: User, leadId: number, body: unknown) {
+    if (user.role !== 'admin') throw new HttpError(403, 'You cannot make this change.');
+    const input = reopenSchema.parse(body);
 
     db.transaction(() => {
       const fresh = db
@@ -548,10 +558,9 @@ export function installCheckDecision(
         from: 'NOT_A_FIT',
         to: nextStage,
         reason: 'Reopened',
-        user: req.user,
+        user,
       });
     })();
-
-    res.json(getLead(db, project, leadId));
-  });
+  }
+  return { reopenCompany, decideCompany };
 }

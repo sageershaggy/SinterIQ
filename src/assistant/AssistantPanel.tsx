@@ -176,7 +176,11 @@ function PanelDialog({
       className="assistant-panel"
       aria-label="Assistant"
       onKeyDown={(event) => {
-        if (!event.currentTarget.matches(':modal')) return;
+        if (
+          !event.currentTarget.matches(':modal') ||
+          (event.target as Element).closest('dialog') !== event.currentTarget
+        )
+          return;
         event.stopPropagation();
         if (event.key !== 'Tab') return;
         const controls = event.currentTarget.querySelectorAll<HTMLElement>(
@@ -232,6 +236,7 @@ function PanelDialog({
         context={context}
         accountId={realUser.id}
         viewing={!!viewAs}
+        sales={realUser.role === 'sales'}
         canAssign={realUser.role === 'admin' && !viewAs}
         onChanged={onChanged}
         draft={draft}

@@ -372,7 +372,13 @@ export function installCampaigns(
   app.post('/api/projects/:projectId/campaigns/:id/status', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const campaignId = positiveId(req.params.id);
-    const input = statusSchema.parse(req.body);
+    const updated = setCampaignStatus(project, req.user, campaignId, req.body);
+    res.json(updated);
+  });
+
+  function setCampaignStatus(project: Project, user: User, campaignId: number, body: unknown) {
+    if (user.role !== 'admin') throw new HttpError(403, 'You cannot make this change.');
+    const input = statusSchema.parse(body);
     const updated = db.transaction(() => {
       const row = db
         .prepare(
@@ -419,14 +425,14 @@ export function installCampaigns(
       audit(
         db,
         project.id,
-        req.user.name,
+        user.name,
         input.status === 'LIVE' ? 'campaign.started' : 'campaign.paused',
         row.name,
       );
       return getCampaignRow(db, project.id, campaignId);
     })();
-    res.json(updated);
-  });
+    return updated;
+  }
 
   app.get('/api/projects/:projectId/campaigns/:id/link', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -731,4 +737,5 @@ export function installCampaigns(
 
     res.json(getLead(db, project, leadId));
   });
+  return { setCampaignStatus };
 }

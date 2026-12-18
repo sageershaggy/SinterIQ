@@ -1669,77 +1669,96 @@ export function createFunnels(options: {
         return void res
           .status(201)
           .json(enrollContact(p, f, input.lead_ids[0], input.contact_id, req.user));
+      res.status(201).json(enrollPrimary(p, f, input.lead_ids, req.user));
+    });
+
+    function checkPrimary(p: Project, f: Funnel, leadId: number, user: User, pending?: Set<string>) {
+      const lead = eligible(p, leadId);
+      const { config } = tryPickMailboxForPreview(db, secrets, {
+        projectId: p.id,
+        brandId: leadEffectiveBrandId(db, lead),
+        accountId: user.id,
+        accountRole: user.role,
+        kind: 'outreach',
+        nowMs: clock(),
+      });
+      // The primary contact joins a campaign once per lead; a researched contact already
+      // enrolled at the same address counts as that too.
+      if (
+        db
+          .prepare(
+            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=lower(trim(?)))',
+          )
+          .get(p.id, f.id, lead.id, lead.contact_email)
+      ) {
+        return null;
+      }
+      // Enrollment is keyed to the lead contact for identity checks, but each step may
+      // merge to a different address — assert and de-conflict every address that will
+      // actually be mailed, not only contact_email.
+      const recipient = recipientKey(lead.contact_email);
+      if (
+        db
+          .prepare(
+            "SELECT 1 FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND contact_id IS NULL AND status IN ('QUEUED','SENDING')",
+          )
+          .get(p.id, lead.id)
+      )
+        throw new HttpError(
+          409,
+          lead.name + ' already has an active sequence for this recipient.',
+        );
+      const stepRecipients = new Set<string>();
+      for (const step of f.steps) {
+        if (isCallStep(step)) continue;
+        const built = compose(step, lead, config, config.from_name || user.name, 'check');
+        const stepTo = stepRecipient(built, lead.contact_email);
+        assertCanContact(db, stepTo);
+        stepRecipients.add(stepTo);
+        if (stepHasVariantB(step)) {
+          compose(
+            stepForVariant(step, 'B'),
+            lead,
+            config,
+            config.from_name || user.name,
+            'check',
+          );
+        }
+      }
+      assertCanContact(db, recipient);
+      for (const stepTo of stepRecipients) {
+        if (pending?.has(stepTo)) throw new HttpError(409, 'This recipient is already in this selection.');
+        if (
+          db
+            .prepare(
+              "SELECT 1 FROM funnel_enrollments WHERE recipient=? AND status IN ('QUEUED','SENDING')",
+            )
+            .get(stepTo)
+        )
+          throw new HttpError(
+            409,
+            lead.name + ' already has an active sequence for this recipient.',
+          );
+      }
+      pending?.add(recipient);
+      return { lead, recipient };
+    }
+
+    function previewEnrollment(p: Project, f:Funnel, leadId: number, user: User, pending: Set<string>) {
+      return !!checkPrimary(p, f, leadId, user, pending);
+    }
+
+    function enrollPrimary(p: Project, f: Funnel, ids: number[], user: User) {
       let skipped = 0;
       const enrolled = db.transaction(() => {
         let count = 0;
-        for (const leadId of new Set(input.lead_ids)) {
-          const lead = eligible(p, leadId);
-          const { config } = tryPickMailboxForPreview(db, secrets, {
-            projectId: p.id,
-            brandId: leadEffectiveBrandId(db, lead),
-            accountId: req.user.id,
-            accountRole: req.user.role,
-            kind: 'outreach',
-            nowMs: clock(),
-          });
-          // The primary contact joins a campaign once per lead; a researched contact already
-          // enrolled at the same address counts as that too.
-          if (
-            db
-              .prepare(
-                'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=lower(trim(?)))',
-              )
-              .get(p.id, f.id, lead.id, lead.contact_email)
-          ) {
+        for (const leadId of new Set(ids)) {
+          const checked = checkPrimary(p, f, leadId, user);
+          if (!checked) {
             skipped++;
             continue;
           }
-          // Enrollment is keyed to the lead contact for identity checks, but each step may
-          // merge to a different address — assert and de-conflict every address that will
-          // actually be mailed, not only contact_email.
-          const recipient = recipientKey(lead.contact_email);
-          if (
-            db
-              .prepare(
-                "SELECT 1 FROM funnel_enrollments WHERE lead_id=? AND contact_id IS NULL AND status IN ('QUEUED','SENDING')",
-              )
-              .get(lead.id)
-          )
-            throw new HttpError(
-              409,
-              lead.name + ' already has an active sequence for this recipient.',
-            );
-          const stepRecipients = new Set<string>();
-          for (const step of f.steps) {
-            if (isCallStep(step)) continue;
-            const built = compose(step, lead, config, config.from_name || req.user.name, 'check');
-            const stepTo = stepRecipient(built, lead.contact_email);
-            assertCanContact(db, stepTo);
-            stepRecipients.add(stepTo);
-            if (stepHasVariantB(step)) {
-              compose(
-                stepForVariant(step, 'B'),
-                lead,
-                config,
-                config.from_name || req.user.name,
-                'check',
-              );
-            }
-          }
-          assertCanContact(db, recipient);
-          for (const stepTo of stepRecipients) {
-            if (
-              db
-                .prepare(
-                  "SELECT 1 FROM funnel_enrollments WHERE recipient=? AND status IN ('QUEUED','SENDING')",
-                )
-                .get(stepTo)
-            )
-              throw new HttpError(
-                409,
-                lead.name + ' already has an active sequence for this recipient.',
-              );
-          }
+          const {lead,recipient} = checked;
           const variant = nextVariant(p.id, f);
           db.prepare(
             `INSERT INTO funnel_enrollments
@@ -1752,8 +1771,8 @@ export function createFunnels(options: {
             recipient,
             lead.revision,
             p.active_version,
-            req.user.id,
-            req.user.name,
+            user.id,
+            user.name,
             scheduleNextSend(clock(), f.steps[0].delay_days, f.steps[0].send_time, {
               skipWeekends: f.skip_weekends,
               country: lead.country,
@@ -1768,14 +1787,15 @@ export function createFunnels(options: {
         audit(
           db,
           p.id,
-          req.user.name,
+          user.name,
           'funnel.enrolled',
           count + ' leads added to ' + f.name + '.',
         );
         return count;
       })();
-      res.status(201).json({ enrolled, skipped });
-    });
+      return { enrolled, skipped };
+    }
+
     app.post(base + '/:funnelId/preview', (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
@@ -1828,6 +1848,7 @@ export function createFunnels(options: {
         contactCampaignOptions(p, positiveId(req.params.leadId), positiveId(req.params.contactId)),
       );
     });
+    return {getFunnel, previewEnrollment, enrollPrimary};
   }
 
   let running = false;

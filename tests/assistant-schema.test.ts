@@ -106,3 +106,28 @@ test('workspace exports cover the schema but omit private conversations and coun
     assert.equal(Object.hasOwn(exportedTables, name), false);
   }
 });
+
+test('the assignment-only schema upgrades without losing a saved card', (t) => {
+  const { db, reopen } = fixture(t);
+  const sql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE name='assistant_actions'")
+    .pluck()
+    .get() as string;
+  db.exec('DROP TABLE assistant_actions');
+  db.exec(sql.replace(/kind IN \([^)]+\)/, "kind IN ('sales','bda')"));
+  const id = thread(db, 1);
+  message(db, 1, id, 'assistant');
+  db.prepare(
+    "INSERT INTO assistant_actions(id,project_id,thread_id,message_id,account_id,kind,plan_json,status,expires_at,created_at) VALUES('existing',1,?,1,1,'bda','{}','waiting',123,?)",
+  ).run(id, at);
+  const upgraded = reopen();
+  assert.equal(
+    upgraded
+      .prepare("SELECT kind FROM assistant_actions WHERE project_id=1 AND id='existing'")
+      .pluck()
+      .get(),
+    'bda',
+  );
+  upgraded.exec("UPDATE assistant_actions SET kind='handoff' WHERE project_id=1 AND id='existing'");
+  assert.deepEqual(upgraded.pragma('foreign_key_check'), []);
+});

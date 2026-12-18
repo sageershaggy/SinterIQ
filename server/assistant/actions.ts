@@ -17,6 +17,8 @@ import { stageSql } from '../stages';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
+import { applyChange, type ChangeContext, type ChangePlan } from './changes';
+export type Plan = AssignPlan | ChangePlan;
 type Kind = 'sales' | 'bda';
 type Person = { account_id: number; name: string; open_count: number };
 type Company = { lead_id: number; lead_created_at: string; expected: string | null };
@@ -29,7 +31,8 @@ export type AssignPlan = {
 
 export type Action = {
   id: string;
-  kind: Kind;
+  kind: Plan['kind'];
+  change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
   status: 'waiting' | 'expired' | 'done' | 'cancelled';
   groups: (Person & { companies: { id: number; name: string }[] })[];
   choices: Person[];
@@ -116,9 +119,14 @@ export function proposeAssign(
   if (person !== undefined) {
     // A full name wins. Otherwise every typed word must be a word of one person's name.
     const words = person.toLowerCase().split(/\s+/).filter(Boolean);
-    const named = people.map((p) => ({ p, parts: p.name.toLowerCase().split(/\s+/).filter(Boolean) }));
+    const named = people.map((p) => ({
+      p,
+      parts: p.name.toLowerCase().split(/\s+/).filter(Boolean),
+    }));
     const full = named.filter(({ parts }) => parts.join(' ') === words.join(' '));
-    const partial = named.filter(({ parts }) => words.length && words.every((w) => parts.includes(w)));
+    const partial = named.filter(
+      ({ parts }) => words.length && words.every((w) => parts.includes(w)),
+    );
     people = (full.length ? full : partial).map(({ p }) => p);
     if (people.length !== 1)
       return { error: 'Choose a name that matches exactly one eligible person.' };
@@ -140,10 +148,10 @@ export function proposeAssign(
 export function saveAction(
   db: DB,
   ids: { projectId: number; threadId: string; messageId: number; accountId: number },
-  plan: AssignPlan,
+  plan: Plan,
   clock: () => number,
 ): void {
-  if (!validSelection(plan.steps.map((step) => step.lead_id)))
+  if ('steps' in plan && !validSelection(plan.steps.map((step) => step.lead_id)))
     throw new HttpError(400, selectionError);
   const now = clock();
   const result = db
@@ -153,7 +161,7 @@ export function saveAction(
     SELECT ?,m.project_id,m.thread_id,m.id,t.account_id,?,?,'waiting',?,?
     FROM assistant_messages m JOIN assistant_threads t ON t.project_id=m.project_id AND t.id=m.thread_id
     WHERE m.project_id=? AND m.thread_id=? AND m.id=? AND m.author='assistant'
-      AND t.account_id=? AND t.role='admin'`,
+      AND t.account_id=? AND t.role=?`,
     )
     .run(
       randomUUID(),
@@ -165,6 +173,7 @@ export function saveAction(
       ids.threadId,
       ids.messageId,
       ids.accountId,
+      'role' in plan ? plan.role : 'admin',
     );
   if (!result.changes) throw new HttpError(404, 'Answer not found.');
 }
@@ -182,7 +191,20 @@ export function statusOf(row: Pick<Saved, 'status' | 'expires_at'>, now: number)
 
 // Resolve display names only for the screen. The plan stores IDs and versions.
 function card(db: DB, projectId: number, row: Saved, now: number, people: Person[]): Action {
-  const { kind, steps, left_out } = JSON.parse(row.plan_json) as AssignPlan;
+  const plan = JSON.parse(row.plan_json) as Plan;
+  if ('request' in plan) {
+    const { kind, title, rows, request } = plan;
+    return {
+      id: row.id,
+      kind,
+      status: statusOf(row, now),
+      groups: [],
+      choices: [],
+      left_out: 0,
+      change: { title, rows, request },
+    };
+  }
+  const { kind, steps, left_out } = plan;
   const status = statusOf(row, now);
   const shown = people.map((p) => {
     const same = people.some((q) => q !== p && q.name.toLowerCase() === p.name.toLowerCase());
@@ -222,18 +244,22 @@ export function threadActions(
   now: number,
 ) {
   const actions = new Map<number, Action>();
-  if (user.role !== 'admin' || !messageIds.length) return actions;
+  if (!messageIds.length) return actions;
   const rows = db
     .prepare(
       `SELECT id,message_id,kind,status,expires_at,plan_json FROM assistant_actions
     WHERE project_id=? AND account_id=? AND thread_id=? AND message_id IN (${messageIds.map(() => '?').join(',')})`,
     )
     .all(projectId, user.id, threadId, ...messageIds) as (Saved & {
-    kind: Kind;
+    kind: Plan['kind'];
     message_id: number;
   })[];
   const pool = new Map<Kind, Person[]>();
   for (const row of rows) {
+    if (row.kind !== 'sales' && row.kind !== 'bda') {
+      actions.set(row.message_id, card(db, projectId, row, now, []));
+      continue;
+    }
     const people = pool.get(row.kind) ?? eligiblePeople(db, projectId, row.kind);
     pool.set(row.kind, people);
     actions.set(row.message_id, card(db, projectId, row, now, people));
@@ -241,6 +267,28 @@ export function threadActions(
   return actions;
 }
 
+export function listActions(db: DB, projectId: number, user: User, now: number, before?: number) {
+  const rows = db
+    .prepare(
+      `SELECT a.id,a.message_id,a.kind,a.status,a.expires_at,a.plan_json
+ FROM assistant_actions a JOIN assistant_threads t
+ ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
+ WHERE a.project_id=? AND a.account_id=? AND t.role=? AND (? IS NULL OR a.message_id<?)
+ ORDER BY a.message_id DESC LIMIT 26`,
+    )
+    .all(projectId, user.id, user.role, before ?? null, before ?? null) as (Saved & {
+    message_id: number;
+    kind: Plan['kind'];
+  })[];
+  const pool = new Map<Kind, Person[]>();
+  const actions = rows.slice(0, 25).map((row) => {
+    const { kind } = row;
+    if (kind !== 'sales' && kind !== 'bda') return card(db, projectId, row, now, []);
+    if (!pool.has(kind)) pool.set(kind, eligiblePeople(db, projectId, kind));
+    return card(db, projectId, row, now, pool.get(kind)!);
+  });
+  return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
+}
 const confirmBody = z.strictObject({ account_id: z.int().positive().optional() });
 
 function confirm(
@@ -305,26 +353,41 @@ export function settleAction(
   verb: 'confirm' | 'cancel',
   body: unknown,
   clock: () => number,
+  ops: import('./changes').Operations,
+  funnels?: ChangeContext['funnels'],
 ): Action {
-  if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
   const row = db
     .prepare(
       `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
     FROM assistant_actions a JOIN assistant_threads t
       ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
-    WHERE a.project_id=? AND a.account_id=? AND t.role='admin' AND a.id=?`,
+    WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
     )
-    .get(project.id, user.id, id) as (Saved & { kind: Kind }) | undefined;
-  if (!row) throw new HttpError(404, 'Assignment not found.');
+    .get(project.id, user.id, user.role, id) as (Saved & { kind: Plan['kind'] }) | undefined;
+  if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
 
   const now = clock();
   const status = statusOf(row, now);
-  if (status === 'expired') throw new HttpError(409, 'This assignment expired. Ask again.');
-  if (status === 'cancelled') throw new HttpError(409, 'This assignment was cancelled.');
+  if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
+  if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
+  if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
+    if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');
+    applyChange(
+      { db, project, user, clock: () => now, funnels },
+      JSON.parse(row.plan_json),
+      body,
+      ops,
+    );
+  }
   if (status === 'waiting') {
     if (verb === 'confirm') {
-      const plan = JSON.parse(row.plan_json) as AssignPlan;
-      confirm(db, project, user, plan, body, () => now);
+      const plan = JSON.parse(row.plan_json) as Plan;
+      if ('request' in plan)
+        applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
+      else {
+        if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
+        confirm(db, project, user, plan, body, () => now);
+      }
       row.plan_json = JSON.stringify(plan);
       row.status = 'done';
     } else {
@@ -335,5 +398,11 @@ export function settleAction(
       WHERE project_id=? AND account_id=? AND id=?`,
     ).run(row.status, row.plan_json, new Date(now).toISOString(), project.id, user.id, id);
   }
-  return card(db, project.id, row, now, eligiblePeople(db, project.id, row.kind));
+  return card(
+    db,
+    project.id,
+    row,
+    now,
+    row.kind === 'sales' || row.kind === 'bda' ? eligiblePeople(db, project.id, row.kind) : [],
+  );
 }

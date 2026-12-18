@@ -140,7 +140,8 @@ export function Composer({
       <p id="assistant-privacy" className="assistant-note">
         AI can be wrong. Check before you act. What you type, and website quotes that may include
         names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
-        call note.
+        call note. Reply help uses the latest reply with quotes, signatures and known contact
+        details removed. Your day includes due task titles.
       </p>
     </form>
   );
@@ -152,6 +153,7 @@ interface Page {
   context: PageContext;
   accountId: number;
   canAssign: boolean;
+  sales?: boolean;
   onChanged: () => void;
   children: ReactNode;
 }
@@ -162,6 +164,7 @@ function Conversation({
   context,
   accountId,
   canAssign,
+  sales,
   onChanged,
   children,
   draft,
@@ -171,6 +174,9 @@ function Conversation({
   const base = `/projects/${context.project_id}/assistant`;
   const [threadId, setThreadId] = useState<string | null>(null);
   const [history, setHistory] = useState<History>({ messages: [], next_before: null });
+  const [changes, setChanges] = useState<{ actions: Action[]; next_before: number | null } | null>(
+    null,
+  );
   const [list, setList] = useState<Threads | null>(null);
   const [busy, setBusy] = useState<'sending' | 'loading' | null>(null);
   const [error, setError] = useState('');
@@ -200,6 +206,7 @@ function Conversation({
   }
 
   function show(id: string | null, page: History) {
+    setChanges(null);
     setThreadId(id);
     setHistory(page);
     setList(null);
@@ -241,6 +248,17 @@ function Conversation({
     return () => clearTimeout(timer);
   }, [brief, busy, notice]);
 
+  function proposals(before?: number) {
+    void run<NonNullable<typeof changes>>(
+      '/actions' + (before ? '?before=' + before : ''),
+      {},
+      (page) =>
+        setChanges({
+          ...page,
+          actions: [...(before ? (changes?.actions ?? []) : []), ...page.actions],
+        }),
+    );
+  }
   function listThreads(before?: string) {
     const query = before ? '?before=' + encodeURIComponent(before) : '';
     void run<Threads>('/threads' + query, {}, (page) => {
@@ -298,10 +316,41 @@ function Conversation({
           </button>
         </div>
         {busy === 'loading' && <Spinner />}
+        <button
+          type="button"
+          className="text-button"
+          disabled={!!busy}
+          aria-expanded={!!changes}
+          onClick={() => {
+            if (!changes) proposals();
+            else if (threadId) read(threadId);
+            else setChanges(null);
+          }}
+        >
+          Proposed changes
+        </button>
+        {changes && (
+          <section aria-label="Proposed changes">
+            {!changes.actions.length && <p>No proposed changes yet.</p>}
+            {changes.actions.map((action) => (
+              <ActionCard key={action.id} action={action} base={base} onChanged={onChanged} />
+            ))}
+            {changes.next_before && (
+              <button
+                type="button"
+                className="text-button"
+                disabled={!!busy}
+                onClick={() => proposals(changes.next_before!)}
+              >
+                Older changes
+              </button>
+            )}
+          </section>
+        )}
         {list && (
           <ThreadList {...list} busy={!!busy} open={read} older={listThreads} remove={remove} />
         )}
-        {threadId && next_before && (
+        {!changes && threadId && next_before && (
           <button
             type="button"
             className="text-button"
@@ -311,22 +360,49 @@ function Conversation({
             Older messages
           </button>
         )}
-        <div role="log" aria-label="Messages">
-          {messages.map((message, i) =>
-            message.author === 'person' ? (
-              <p key={i} className="assistant-question">
-                {message.content}
-              </p>
-            ) : (
-              <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
-                <Answer {...message} />
-                {canAssign && message.action && (
-                  <ActionCard action={message.action} base={base} onChanged={onChanged} />
-                )}
-              </div>
-            ),
-          )}
-        </div>
+        {!changes && (
+          <div role="log" aria-label="Messages">
+            {messages.map((message, i) =>
+              message.author === 'person' ? (
+                <p key={i} className="assistant-question">
+                  {message.content}
+                </p>
+              ) : (
+                <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
+                  <Answer {...message} />
+                  {message.action && (canAssign || message.action.change) && (
+                    <ActionCard action={message.action} base={base} onChanged={onChanged} />
+                  )}
+                </div>
+              ),
+            )}
+          </div>
+        )}
+        {context.company_id && !changes && (
+          <details className="assistant-email">
+            <summary>Email help</summary>
+            {(sales
+              ? ['Draft a reply', 'Triage the latest reply']
+              : [
+                  'Draft a first email',
+                  'Draft a reply',
+                  'Draft a follow-up after a call',
+                  'Triage the latest reply',
+                ]
+            ).map((text) => (
+              <button
+                key={text}
+                type="button"
+                className="text-button"
+                disabled={!!busy}
+                onClick={() => send({ company_id: context.company_id!, text })}
+              >
+                {text}
+              </button>
+            ))}
+            {sales && <p>Sales can only use a prepared video reply.</p>}
+          </details>
+        )}
         <Composer
           draft={draft}
           setDraft={setDraft}
@@ -361,11 +437,5 @@ export function Chat({ viewing, ...page }: Page & Draft & { viewing: boolean }) 
 
   const notice =
     status === 'ready' ? null : <ChatNotice state={status} retry={() => setStatus('loading')} />;
-  return (
-    <Conversation
-      key={page.context.company_id}
-      notice={notice}
-      {...page}
-    />
-  );
+  return <Conversation key={page.context.company_id} notice={notice} {...page} />;
 }

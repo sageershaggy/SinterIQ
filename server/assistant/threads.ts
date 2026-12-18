@@ -143,7 +143,7 @@ export function historyFor(
 ): ChatMessage[] {
   const rows = db
     .prepare(
-      `SELECT m.author,m.content,m.config_key,m.skill,a.status,a.expires_at FROM assistant_messages m
+      `SELECT m.author,m.content,m.config_key,m.skill,a.kind,a.status,a.expires_at FROM assistant_messages m
        LEFT JOIN assistant_actions a ON a.project_id=m.project_id AND a.message_id=m.id
        WHERE m.project_id=? AND m.thread_id=? ORDER BY m.id DESC LIMIT 12`,
     )
@@ -152,6 +152,7 @@ export function historyFor(
     skill: string;
     content: string;
     config_key: string;
+    kind: string | null;
     status: Saved['status'] | null;
     expires_at: number;
   }[];
@@ -159,12 +160,17 @@ export function historyFor(
   let remaining = 24_000;
   for (const row of rows) {
     // A brief is authorised for its own turn only, including the person's request.
-    if (row.config_key !== configKey || row.skill === 'prepare-call' || row.skill === 'why-now')
+    if (
+      row.config_key !== configKey ||
+      row.skill === 'prepare-call' ||
+      row.skill === 'why-now' ||
+      row.skill === 'email-help'
+    )
       break;
     let content = row.author === 'assistant' ? safeText(row.content) : row.content;
     // Written by code, so the AI knows what the person did with the card.
     if (row.status)
-      content += `\n[Assignment: ${outcomes[statusOf({ status: row.status, expires_at: row.expires_at }, now)]}]`;
+      content += `\n[${row.kind === 'bda' || row.kind === 'sales' ? 'Assignment' : 'Change'}: ${outcomes[statusOf({ status: row.status, expires_at: row.expires_at }, now)]}]`;
     if (content.length > remaining) break;
     remaining -= content.length;
     history.push(

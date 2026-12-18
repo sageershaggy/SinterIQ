@@ -572,7 +572,7 @@ export function createApp(options: {
   });
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
-  funnels.install(app);
+  const { getFunnel, previewEnrollment, enrollPrimary } = funnels.install(app);
   app.post(
     '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
     (req, _res, next) => {
@@ -606,7 +606,7 @@ export function createApp(options: {
     },
   );
   mailbox.install(app);
-  installInbox(app, { db, getProject, clock });
+  const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
   installContactRhythm(app, { db, getProject });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
@@ -618,7 +618,7 @@ export function createApp(options: {
     clock,
   });
   installCrm(app, db, getProject);
-  installCampaigns(app, {
+  const { setCampaignStatus } = installCampaigns(app, {
     db,
     secrets,
     getProject,
@@ -628,16 +628,16 @@ export function createApp(options: {
     clock: options.clock,
   });
   installWebsiteFormRoutes(app, { db, secrets, getProject, origin });
-  installHandoff(app, db, getProject);
+  const { giveToSales } = installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
-  installSales(app, db, getProject, options.clock, {
+  const { setLater } = installSales(app, db, getProject, options.clock, {
     onCallBooked: (callId) => {
       reminders.alertCallIfSoon(callId);
     },
   });
   installCallInvite(app, { db, getProject, origin, clock });
-  installDealFields(app, db, getProject, options.clock);
+  const { setNextStep } = installDealFields(app, db, getProject, options.clock);
   installTasks(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   installRuleSuggestions(app, {
@@ -852,6 +852,11 @@ export function createApp(options: {
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
+    operations: () => ({
+      setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
+      classifyIncoming, giveToSales, enrollPrimary,
+    }),
+    funnels: { getFunnel, previewEnrollment },
     db,
     getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
     converse: observeAssistantConverse(options.converse ?? createConverse()),
@@ -2913,7 +2918,7 @@ export function createApp(options: {
     timerIntervalMs: options.dnaRefreshIntervalMs,
   });
   dnaRefresh.install(app);
-  installCheckDecision(app, {
+  const { reopenCompany, decideCompany } = installCheckDecision(app, {
     db,
     getProject,
     getLead,

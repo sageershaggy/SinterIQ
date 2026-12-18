@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import type { Action as ServerAction } from '../../server/assistant/actions';
+import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
 
@@ -8,14 +10,7 @@ interface Person {
   open_count: number;
 }
 
-export interface Action {
-  id: string;
-  kind: 'sales' | 'bda';
-  status: 'waiting' | 'expired' | 'done' | 'cancelled';
-  groups: (Person & { companies: { id: number; name: string }[] })[];
-  choices: Person[];
-  left_out: number;
-}
+export type Action = ServerAction;
 
 export interface CardState {
   action: Action;
@@ -84,7 +79,11 @@ export async function saveAction(
   }
 }
 
-export function ActionCard({
+export function ActionCard(props: { action: Action; base: string; onChanged: () => void }) {
+  return props.action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
+}
+
+function AssignmentCard({
   action,
   base,
   onChanged,
@@ -217,7 +216,8 @@ export function ActionView({
         </p>
       )}
       {next === null && <p>Nothing else is waiting.</p>}
-      {next && (
+      {next && !next.href && <p>Next &middot; {next.title}</p>}
+      {next && next.href && (
         <p>
           <strong>Next</strong> <a href={next.href}>{next.title}</a>
         </p>

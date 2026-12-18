@@ -442,8 +442,24 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
   assert.match(inputs[0].system, /Open company ID: none/);
   assert.deepEqual(
     inputs[0].tools.map((tool) => tool.name),
-    ['get_my_day', 'find_companies', 'propose_assignment', 'get_pipeline', 'get_scorecard',
-      'get_campaign_results', 'get_sequence_results', 'get_revenue'],
+    [
+      'get_my_day',
+      'find_companies',
+      'propose_assignment',
+      'get_pipeline',
+      'get_scorecard',
+      'get_campaign_results',
+      'get_sequence_results',
+      'get_revenue',
+      'propose_call',
+      'propose_next_step',
+      'propose_stage',
+      'propose_later',
+      'propose_handoff',
+      'propose_reopen',
+      'propose_sequence',
+      'propose_campaign',
+    ],
   );
   assert.equal(JSON.parse(results(inputs[1])[0].content).error, 'Tool not allowed.');
 });
@@ -716,10 +732,13 @@ test('links follow the companies the answer names, with a short fallback', () =>
 
 test('a proposal is saved with its answer, names stay out of every request, and history follows Confirm', async (t) => {
   const { app, db, script, inputs, send, headers } = fixture(t);
-  db.exec("UPDATE accounts SET name='Hidden Helper' WHERE id=2; UPDATE accounts SET name='Hidden Seller' WHERE id=3");
+  db.exec(
+    "UPDATE accounts SET name='Hidden Helper' WHERE id=2; UPDATE accounts SET name='Hidden Seller' WHERE id=3",
+  );
   const propose = (args = {}) => call('propose_assignment', { to: 'bda', ...args });
   const context = { view: 'leads', company_id: 1 };
-  const owner = () => db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=1').pluck().get();
+  const owner = () =>
+    db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=1').pluck().get();
   let replies: Awaited<ReturnType<Converse>>[] = [];
   script.reply = async () => replies.shift() ?? answer;
 
@@ -733,12 +752,17 @@ test('a proposal is saved with its answer, names stay out of every request, and 
   const outputs = results(inputs[3]).map((m) => JSON.parse(m.content));
   assert.match(outputs[0].error, /cannot be assigned/);
   assert.deepEqual(outputs[1], { ready: true, companies: 1, left_out: 0 });
-  for (const output of outputs.slice(2)) assert.deepEqual(output, { error: 'One assignment at a time.' });
+  for (const output of outputs.slice(2))
+    assert.deepEqual(output, { error: 'One assignment at a time.' });
   assert.equal(message.action.status, 'waiting');
   assert.equal(message.action.groups[0].name, 'Hidden Helper');
   assert.equal(owner(), null);
 
-  const last = () => inputs.at(-1)!.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+  const last = () =>
+    inputs
+      .at(-1)!
+      .messages.filter((m) => m.role === 'assistant')
+      .map((m) => m.content);
   await send({ thread_id, context }).expect(200);
   assert.match(last()[0], /\[Assignment: waiting for Confirm\]$/);
   await request(app)
@@ -765,8 +789,23 @@ test('a BDA is never offered the tool, and a forced call makes no card', async (
     inputs.length === 1 ? ask(call('propose_assignment', { to: 'bda', company_ids: [1] })) : answer;
   const { message } = (await send({}, 2).expect(200)).body;
   assert.equal(message.action, null);
-  assert.deepEqual(inputs[0].tools.map((tool) => tool.name), ['get_my_day', 'find_companies',
-    'get_pipeline', 'get_scorecard', 'get_campaign_results', 'get_sequence_results', 'get_revenue']);
+  assert.deepEqual(
+    inputs[0].tools.map((tool) => tool.name),
+    [
+      'get_my_day',
+      'find_companies',
+      'get_pipeline',
+      'get_scorecard',
+      'get_campaign_results',
+      'get_sequence_results',
+      'get_revenue',
+      'propose_call',
+      'propose_next_step',
+      'propose_stage',
+      'propose_handoff',
+      'propose_sequence',
+    ],
+  );
   assert.match(results(inputs[1])[0].content, /Tool not allowed/);
   assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
 });
@@ -829,3 +868,282 @@ for (const change of [
     assert.equal(inputs.length, 2);
     empty();
   });
+
+function changes(t: TestContext) {
+  const f = fixture(t);
+  f.db
+    .exec(`UPDATE leads SET assigned_to=2,contact_name='Nora Sykes',contact_email='person@example.org' WHERE project_id=1;
+ INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+ VALUES(1,1,'NEW','QUALIFIED','manager','${at}');`);
+  const propose = async (name: string, args: object, user = 2) => {
+    f.script.reply = async (_, input) =>
+      results(input).length ? answer : ask(call('propose_' + name, args));
+    const r = await f
+      .send({ text: 'Please prepare the change', context: prep.context }, user)
+      .expect(200);
+    return r.body.message.action;
+  };
+  const settle = (id: string, user = 2, body = {}, verb = 'confirm') =>
+    request(f.app)
+      .post(base + '/actions/' + id + '/' + verb)
+      .set(f.headers(user))
+      .send(body);
+  const list = (id: number) =>
+    request(f.app)
+      .get(base + '/actions')
+      .set(f.headers(id));
+  return { ...f, propose, settle, list };
+}
+test('owner changes require a private live card, expire and settle exactly once', async (t) => {
+  const { db, propose, settle, list, script, inputs } = changes(t);
+  const a = await propose('call', { outcome: 'CONNECTED' });
+  const calls = () => db.prepare('SELECT count(*) FROM call_logs WHERE project_id=1').pluck().get();
+  assert.equal(calls(), 0);
+  await settle(a.id, 1).expect(404);
+  await settle(a.id).expect(200);
+  await settle(a.id).expect(200);
+  assert.equal(calls(), 1);
+  const b = await propose('next_step', { step: 'Arrange a demo' });
+  await settle(b.id).expect(200);
+  assert.equal(
+    db.prepare('SELECT sales_next_step FROM leads WHERE project_id=1').pluck().get(),
+    'Arrange a demo',
+  );
+  const c = await propose('next_step', { step: 'Reschedule' });
+  db.exec("UPDATE leads SET sales_next_step='hidden-step' WHERE project_id=1");
+  await settle(c.id).expect(409);
+  await settle(c.id, 2, {}, 'cancel').expect(200);
+  const d = await propose('stage', { to: 'REPLIED' });
+  script.now += 900000;
+  await settle(d.id).expect(409);
+  assert.deepEqual(
+    (await list(2).expect(200)).body.actions.map((a: { status: string }) => a.status),
+    ['expired', 'cancelled', 'done', 'done'],
+  );
+  assert.deepEqual((await list(1)).body.actions, []);
+  assert.doesNotMatch(JSON.stringify(inputs), /Nora|person@example|hidden-step|private-note/);
+});
+test('editable hand-off, sales ownership and Later use the normal records', async (t) => {
+  const { db, propose, settle } = changes(t);
+  assert.equal(await propose('stage', { to: 'WON' }), null);
+  assert.equal(await propose('reopen', { company_ids: [1] }), null);
+  const a = await propose('handoff', { note: 'Suggested' });
+  await settle(a.id, 2, { note: 'Discuss samples' }).expect(200);
+  assert.equal(
+    db.prepare('SELECT note FROM sales_handoffs WHERE project_id=1').pluck().get(),
+    'Discuss samples',
+  );
+  assert.equal(await propose('later', { later_on: '2026-12-24' }, 3), null);
+  db.exec('UPDATE sales_handoffs SET owner_id=3 WHERE project_id=1');
+  const b = await propose('later', { later_on: '2026-12-24' }, 3);
+  await settle(b.id, 3).expect(200);
+  assert.equal(
+    db.prepare('SELECT later_on FROM sales_handoffs WHERE project_id=1').pluck().get(),
+    '2026-12-24',
+  );
+});
+test('stage forms require a reason for Not a fit and Manager reopening restores the owner', async (t) => {
+  const { db, propose, settle } = changes(t);
+  const a = await propose('stage', { to: 'NOT_A_FIT' });
+  await settle(a.id).expect(400);
+  await settle(a.id, 2, { reason: 'Outside our market' }).expect(200);
+  assert.equal(await propose('stage', { to: 'NEW' }), null);
+  const b = await propose('reopen', { company_ids: [1] }, 1);
+  await settle(b.id, 1).expect(200);
+  assert.equal(
+    db
+      .prepare(
+        'SELECT to_status FROM lead_status_events WHERE project_id=1 ORDER BY id DESC LIMIT 1',
+      )
+      .pluck()
+      .get(),
+    'ASSIGNED',
+  );
+});
+test('Start my day shows my due task titles in the panel and sends only the count to the AI', async (t) => {
+  const { db, app, send, script, inputs, headers } = changes(t);
+  for (const [owner, title, due] of [
+    [2, 'Order samples Nora Sykes person@example.org', at],
+    [1, 'hidden-owner', at],
+    [2, 'hidden-future', '2027-01-01'],
+    [2, 'Pay invoice', '2026-01-01'],
+  ] as const)
+    db.prepare(
+      "INSERT INTO tasks(project_id,lead_id,owner_id,title,due_at,created_by_id,created_by,created_at,updated_at) VALUES(1,1,?,?,?,1,'Manager',?,?)",
+    ).run(owner, title, due, at, at);
+  const brief = (
+    await request(app)
+      .get(base + '/brief')
+      .set(headers(2))
+      .expect(200)
+  ).body;
+  script.reply = async () => (inputs.length === 1 ? ask(call('get_my_day')) : answer);
+  await send({ text: 'Start my day' }, 2).expect(200);
+  // The panel shows masked titles; the AI provider gets only the count.
+  const shown = JSON.stringify(brief);
+  assert.match(shown, /Order samples/);
+  assert.match(shown, /Pay invoice/);
+  assert.doesNotMatch(shown, /hidden-|Nora|Sykes|person@example|2026-01-01/);
+  const sent = JSON.stringify(results(inputs[1]));
+  assert.match(sent, /2 tasks are due/);
+  assert.doesNotMatch(sent, /Order samples|Pay invoice|hidden-|Nora|Sykes|person@example|2026-01-01/);
+});
+test('reply draft uses only the latest cleaned body and never sends or replays it', async (t) => {
+  const { send, db, script, inputs, config } = briefFixture(t);
+  db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2 WHERE project_id=1;
+ INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+ VALUES(1,1,'NEW','REPLIED','manager','${at}');
+ INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
+ VALUES('a','a',2,'m2','[]','x@example.org','Nora','b@example.org','hidden-subject','New pumps? Nora Sykes x@example.org +44 7777 123456
+Best regards,
+hidden-signature
+> hidden-quote','${at}',1,1,'${at}');`);
+  script.reply = async () => ({
+    ...answer,
+    content: JSON.stringify({ subject: 'Pumps', body: 'We can discuss pumps.' }),
+  });
+  const { message, thread_id } = (
+    await send(
+      { text: 'Draft a reply: ask about Nora Sykes at x@example.org', context: prep.context },
+      2,
+    ).expect(200)
+  ).body;
+  assert.equal(message.action.kind, 'draft');
+  assert.equal(inputs[0].tools.length, 0);
+  const wire = requestBody(config, inputs[0]);
+  assert.match(wire, /New pumps/);
+  assert.doesNotMatch(
+    wire,
+    /hidden-|Nora|Sykes|123456|@|tooling|samples|private-note|Other company/i,
+  );
+  await send({ thread_id, text: 'next' }, 2).expect(200);
+  assert.doesNotMatch(requestBody(config, inputs[1]), /discuss pumps|New pumps|Nora|x@example/);
+  assert.equal(
+    db.prepare('SELECT count(*) FROM email_messages WHERE project_id=1').pluck().get(),
+    1,
+  );
+});
+
+test('campaign and sequence cards share enrollment checks, show skips and recheck suppression', async (t) => {
+  const { db, propose, settle, inputs } = changes(t);
+  db.exec(`
+ INSERT INTO campaigns(id,project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at,status)
+ VALUES(1,1,'Spring','Database',1,'Service','Lane','','fixture','private',1,'Manager','${at}','${at}','LIVE');
+ INSERT INTO funnels(id,project_id,name,steps_json,created_at,created_by) VALUES(1,1,'Spring mail','[{"delay_days":0,"subject":"Hello","body":"Would a discussion about samples be useful?"}]','${at}','Manager');
+ UPDATE projects SET active_version=1,trained_revision=revision WHERE id=1;
+ INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(1,1,1,'{}','${at}','Manager');
+ INSERT INTO qualification_runs(id,project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES(1,1,1,1,1,'{"decision":"QUALIFIED","score":80}','[]','test','test','${at}','Manager');
+ UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1 WHERE project_id=1;
+ INSERT INTO leads(id,project_id,name,name_key,assigned_to,created_at,updated_at) VALUES(3,1,'Not checked','no',2,'${at}','${at}');
+`);
+  const args = { campaign_id: 1, status: 'PAUSED' };
+  assert.equal(await propose('campaign', args), null);
+  const pause = await propose('campaign', args, 1);
+  await settle(pause.id, 1).expect(200);
+  assert.equal(
+    db.prepare('SELECT status FROM campaigns WHERE project_id=1').pluck().get(),
+    'PAUSED',
+  );
+  const batch = { sequence_id: 1, company_ids: [1, 3] };
+  const a = await propose('sequence', batch);
+  assert.match(a.change.rows[1].skip, /qualify/);
+  assert.doesNotMatch(JSON.stringify(inputs), /Not checked|person@example|Nora/);
+  db.exec(
+    `INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('person@example.org','Opted out','${at}')`,
+  );
+  await settle(a.id).expect(409);
+  assert.equal(
+    db.prepare('SELECT count(*) FROM funnel_enrollments WHERE project_id=1').pluck().get(),
+    0,
+  );
+  db.exec("DELETE FROM email_suppressions WHERE recipient='person@example.org'");
+  const b = await propose('sequence', batch);
+  await settle(b.id).expect(200);
+  assert.deepEqual(
+    db.prepare('SELECT lead_id FROM funnel_enrollments WHERE project_id=1').pluck().all(),
+    [1],
+  );
+});
+
+test('reply triage produces one scoped card and classifies a decline only on confirmation', async (t) => {
+  const { db, script, send, inputs, settle } = changes(t);
+  db.exec(`INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
+ VALUES('a','a',1,'m','[]','person@example.org','Kate Alden','team@example.org','hidden-subject','No thanks. Kate Alden. person@example.org','${at}',1,1,'${at}')`);
+  const triage = async (category: string) => {
+    script.reply = async () => ({
+      ...answer,
+      content: JSON.stringify({
+        category,
+        note: 'Discuss samples',
+        subject: 'Samples',
+        body: 'Could we discuss this?',
+      }),
+    });
+    return (await send({ text: 'Triage the latest reply', context: prep.context }, 2).expect(200))
+      .body.message.action;
+  };
+  assert.equal((await triage('INTERESTED')).kind, 'handoff');
+  assert.equal((await triage('QUESTION')).kind, 'draft');
+  const card = await triage('NOT_INTERESTED');
+  assert.equal(card.kind, 'decline');
+  assert.doesNotMatch(JSON.stringify(inputs), /hidden-subject|Kate|Alden|@|private-note/);
+  const category = () =>
+    db.prepare('SELECT reply_category FROM incoming_messages WHERE project_id=1').pluck().get();
+  assert.equal(category(), '');
+  await settle(card.id).expect(200);
+  assert.equal(category(), 'NOT_INTERESTED');
+  assert.equal(db.prepare('SELECT COUNT(*) FROM call_logs WHERE project_id=1').pluck().get(), 0);
+});
+test('draft gates, owner changes, View as and suppression are checked before applying a change', async (t) => {
+  const { db, send, script, inputs, settle, propose } = changes(t);
+  const a = await propose('call', { outcome: 'CONNECTED' });
+  db.exec('UPDATE leads SET assigned_to=NULL WHERE project_id=1');
+  await settle(a.id).expect(403);
+  db.exec('UPDATE leads SET assigned_to=2 WHERE project_id=1');
+  script.reply = async () => ({
+    ...answer,
+    content: JSON.stringify({ subject: 'Our call', body: 'Thank you for your time.' }),
+  });
+  const body = { text: 'Draft a follow-up after a call', context: prep.context };
+  await send(body, 3).expect(403);
+  const draft = (await send(body, 1).expect(200)).body.message.action;
+  db.exec('UPDATE sessions SET view_as_account_id=3 WHERE account_id=1');
+  await settle(draft.id, 1).expect(403);
+  db.exec(
+    `UPDATE sessions SET view_as_account_id=NULL WHERE account_id=1; INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('person@example.org','Opted out','${at}')`,
+  );
+  await settle(draft.id, 1).expect(409);
+  const count = inputs.length;
+  await send(body, 2).expect(409);
+  assert.equal(inputs.length, count);
+});
+
+test('a long due queue keeps its total while only the oldest 50 titles are shown', async (t) => {
+  const { db, app, headers } = changes(t);
+  const add = db.prepare(
+    "INSERT INTO tasks(project_id,owner_id,title,due_at,created_by_id,created_by,created_at,updated_at) VALUES(1,2,?,?,1,'Manager',?,?)",
+  );
+  for (let n = 1; n <= 52; n++) add.run('Due task ' + n, at, at, at);
+  const brief = (
+    await request(app)
+      .get(base + '/brief')
+      .set(headers(2))
+      .expect(200)
+  ).body;
+  const tasks = [...brief.top, ...brief.more].find((row) => row.id === 'due_tasks');
+  assert.equal(tasks.count, 52);
+  assert.match(tasks.reason, /Due task 50/);
+  assert.doesNotMatch(tasks.reason, /Due task 51/);
+});
+
+test('the day tool sends only the due task count to the AI, never task titles', async (t) => {
+  const { db, send, inputs, script } = fixture(t);
+  db.prepare(
+    "INSERT INTO tasks(project_id,owner_id,title,due_at,created_by_id,created_by,created_at,updated_at) VALUES(1,1,?,?,1,'Manager',?,?)",
+  ).run('Call Priya Shah on +44 7700 900123 about the secret offer', at, at, at);
+  script.reply = async () => (inputs.length === 1 ? ask(call('get_my_day')) : answer);
+  await send().expect(200);
+  const sent = JSON.stringify(inputs);
+  assert.match(sent, /1 task is due/);
+  assert.doesNotMatch(sent, /Priya|7700|secret offer/);
+});
