@@ -5,6 +5,7 @@ import type { Send } from './email';
 import { sendSystemEmail, getSystemEmail } from './system-email';
 import { resolveScorecardTimeZone } from './scorecard';
 import { calendarDayInTimeZone, dayStartIsoInTimeZone } from '../shared/lead-filters';
+import { escapeHtml } from '../shared/email-html';
 
 export function installMondayPreferences(app: Express, db: DB) {
   const path = '/api/account/monday-summary';
@@ -69,34 +70,41 @@ WHERE a.id=? AND a.active=1 AND a.password_set=1 AND a.removed_at IS NULL AND co
     if (!email) continue;
     const projects = db
       .prepare(
-        `SELECT p.id,
+        `SELECT p.id, p.name,
 (SELECT count(*) FROM tasks t WHERE t.project_id=p.id AND t.owner_id=@id AND done_at IS NULL) tasks,
 (SELECT count(*) FROM leads l WHERE l.project_id=p.id AND l.created_at>=@start AND l.created_at<@end AND l.archived_at IS NULL) added
 FROM projects p JOIN accounts a ON a.id=@id WHERE p.archived_at IS NULL AND
 (a.role='admin' OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.account_id=a.id AND pm.project_id=p.id)) ORDER BY p.id`,
       )
-      .all({ id, start, end }) as { id: number; tasks: number; added: number }[];
+      .all({ id, start, end }) as { id: number; name: string; tasks: number; added: number }[];
     if (!projects.length) continue;
-    const links = projects.flatMap((p) => {
+    const sections = projects.map((p) => {
       const link = origin + '/#projects/' + p.id + '/';
-      return [
-        { label: p.added + ' new companies last week', url: link + 'pipeline' },
-        { label: p.tasks + ' open tasks', url: link + 'tasks' },
-      ];
+      return {
+        name: p.name,
+        links: [
+          { label: p.added + ' new companies last week', url: link + 'pipeline' },
+          { label: p.tasks + ' open tasks', url: link + 'tasks' },
+        ],
+      };
     });
-    const body = links.map(({ label, url }) => label + ' ' + url).join('\n');
-    const html = links
+    const body = sections
+      .map(({ name, links }) =>
+        [name, ...links.map(({ label, url }) => label + ' ' + url)].join('\n'),
+      )
+      .join('\n\n');
+    const html = sections
       .map(
-        ({ label, url }) =>
-          '<p><a href="' +
-          url
-            .replaceAll('&', '&amp;')
-            .replaceAll('"', '&quot;')
-            .replaceAll('<', '&lt;')
-            .replaceAll('>', '&gt;') +
-          '">' +
-          label +
-          '</a></p>',
+        ({ name, links }) =>
+          '<h3>' +
+          escapeHtml(name) +
+          '</h3>' +
+          links
+            .map(
+              ({ label, url }) =>
+                '<p><a href="' + escapeHtml(url) + '">' + escapeHtml(label) + '</a></p>',
+            )
+            .join(''),
       )
       .join('');
     if (

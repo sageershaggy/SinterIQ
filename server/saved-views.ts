@@ -70,16 +70,14 @@ export function installSavedViews(app: Express, db: DB, clock: () => number) {
   const path = '/api/projects/:projectId/saved-views';
   const project = (req: Request) => getProject(db, positiveId(req.params.projectId), req.user).id;
   const read = `SELECT v.*, EXISTS(SELECT 1 FROM saved_view_pins p WHERE p.project_id=v.project_id AND p.view_id=v.id AND p.account_id=?) pinned FROM saved_views v WHERE v.project_id=?`;
-  function find(req: Request, editing: boolean) {
+  function find(req: Request, mode: 'pin' | 'patch' | 'delete') {
     const pid = project(req),
       id = positiveId(req.params.viewId);
     const row = db.prepare(read + ' AND v.id=?').get(req.user.id, pid, id) as Row | undefined;
-    if (
-      !row ||
-      (!row.shared && row.owner_id !== req.user.id && (!editing || req.user.role !== 'admin'))
-    )
+    const canDeletePrivate = mode === 'delete' && req.user.role === 'admin';
+    if (!row || (!row.shared && row.owner_id !== req.user.id && !canDeletePrivate))
       throw new HttpError(404, 'View not found.');
-    if (editing && row.owner_id !== req.user.id && req.user.role !== 'admin')
+    if (mode !== 'pin' && row.owner_id !== req.user.id && req.user.role !== 'admin')
       throw new HttpError(403, 'Only the owner or a Manager can change this view.');
     return { pid, id, row };
   }
@@ -132,7 +130,7 @@ export function installSavedViews(app: Express, db: DB, clock: () => number) {
       );
   });
   app.patch(path + '/:viewId', (req, res) => {
-    const { pid, id, row } = find(req, true);
+    const { pid, id, row } = find(req, 'patch');
     const patch = fields.partial().parse(req.body);
     if (row.owner_id !== req.user.id && Object.keys(patch).some((k) => k !== 'shared'))
       throw new HttpError(403, 'Only the owner can change the name, filters or columns.');
@@ -159,12 +157,12 @@ export function installSavedViews(app: Express, db: DB, clock: () => number) {
     res.json(input);
   });
   app.delete(path + '/:viewId', (req, res) => {
-    const { pid, id } = find(req, true);
+    const { pid, id } = find(req, 'delete');
     db.prepare('DELETE FROM saved_views WHERE project_id=? AND id=?').run(pid, id);
     res.sendStatus(204);
   });
   app.put(path + '/:viewId/pin', (req, res) => {
-    const { pid, id } = find(req, false);
+    const { pid, id } = find(req, 'pin');
     const { pinned } = z.object({ pinned: z.boolean() }).strict().parse(req.body);
     db.prepare(
       pinned

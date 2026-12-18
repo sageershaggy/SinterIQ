@@ -304,9 +304,24 @@ test('Monday 08:00 workspace digest is opt-out, scoped, counts and links only, d
   await Promise.all([run(now), run(now)]);
   await run(now + 60000);
   assert.equal(sent.length, 2);
-  assert.doesNotMatch(sent.join(' '), /Private note|bda-one|sales-out|Tasks Project/);
+  assert.doesNotMatch(sent.join(' '), /Private note|bda-one|sales-out/);
   assert.ok(
-    sent.some((s) => s.includes('sales-one') && s.includes('/' + id + '/') && s.includes('1 open')),
+    sent.some(
+      (s) =>
+        s.includes('sales-one') &&
+        s.includes('Tasks Project 1') &&
+        !s.includes('Tasks Project 2') &&
+        s.includes('/' + id + '/') &&
+        s.includes('1 open'),
+    ),
+  );
+  assert.ok(
+    sent.some(
+      (s) =>
+        s.includes('manager-qa') &&
+        s.includes('Tasks Project 1') &&
+        s.includes('Tasks Project 2'),
+    ),
   );
   await bda.call('put', path, { enabled: true }).expect(200);
   await run(now + 7 * 86400000);
