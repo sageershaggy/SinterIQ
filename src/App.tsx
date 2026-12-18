@@ -1084,7 +1084,7 @@ export default function App({
                       value={activeProject.qualified_count}
                       detail={
                         effectiveUser.role === 'sales'
-                          ? 'Ready for outreach'
+                          ? 'Current qualification results'
                           : 'Against current training'
                       }
                       icon={<Check />}

@@ -100,7 +100,7 @@ export function useLeadFacetOptions(base: string, version: number) {
 type Option = { value: string; label: string; hint?: string; count?: number };
 const blankLabel = 'Not set';
 const assigneeWords: Option[] = [
-  { value: ASSIGNED_TO_ME, label: 'Me', hint: 'Leads assigned to you for calling' },
+  { value: ASSIGNED_TO_ME, label: 'Me', hint: 'Companies assigned to you for calling' },
   { value: ASSIGNED_TO_ANYONE, label: 'Anyone (assigned)', hint: 'Assigned to any person' },
 ];
 // Next step and research status are no longer offered in the bar, but a list can still carry
@@ -360,7 +360,7 @@ export function LeadFilterBar({
       className="lead-filter-bar"
       id={id}
       role="group"
-      aria-label="Filter leads"
+      aria-label="Filter companies"
       // A range picked back to front is swapped on Apply rather than refused.
       noValidate
       onSubmit={apply}
@@ -581,7 +581,7 @@ export function LeadCounts({
   }> = [
     {
       key: 'total',
-      label: 'Total leads',
+      label: 'Total companies',
       detail: 'Everything in this project',
       count: summary?.total,
       icon: <Users size={16} />,
@@ -598,7 +598,7 @@ export function LeadCounts({
       label: 'Qualified',
       // The published training the counts are measured against.
       detail: hideTraining
-        ? 'Ready for outreach'
+        ? 'Current qualification results'
         : trainingVersion
           ? 'On training v' + trainingVersion
           : 'On the current training',
@@ -616,7 +616,7 @@ export function LeadCounts({
     {
       key: 'REQUALIFY',
       label: 'Requalification needed',
-      detail: hideTraining ? 'Company details changed' : 'Training or lead changed',
+      detail: hideTraining ? 'Previous check is out of date.' : 'Training or company details changed',
       count: summary?.requalify,
       icon: <RefreshCw size={16} />,
       attention: true,
@@ -631,7 +631,7 @@ export function LeadCounts({
   ];
   return (
     <div className="lead-counts-row">
-      <div className="lead-counts" role="group" aria-label="Lead counts">
+      <div className="lead-counts" role="group" aria-label="Company counts">
         {tiles.map((tile) => (
           <button
             key={tile.key}
@@ -643,7 +643,7 @@ export function LeadCounts({
             }
             aria-pressed={active === tile.key}
             title={
-              tile.key === 'total' ? 'Show all leads' : 'Show only ' + tile.label.toLowerCase()
+              tile.key === 'total' ? 'Show all companies' : 'Show only ' + tile.label.toLowerCase()
             }
             onClick={() => onPick(tile.key === 'total' ? null : tile.key)}
           >
@@ -749,7 +749,7 @@ export function Pager({
     </button>
   );
   return (
-    <nav className="lead-pager" aria-label="Lead pages">
+    <nav className="lead-pager" aria-label="Company pages">
       {step(
         1,
         'First',
