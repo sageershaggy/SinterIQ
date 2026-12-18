@@ -130,7 +130,7 @@ function myDay(ctx: ToolContext): Result {
     project.id,
     window.zone,
   );
-  addDueTasks(ranked, db, project.id, user.id, window.now);
+  addDueTasks(ranked, db, project.id, user.id, window.now, undefined, false);
   const items = [...ranked.top, ...ranked.more].map(({ id, title, reason, count }) => {
     const lead = firsts.get(id);
     return {

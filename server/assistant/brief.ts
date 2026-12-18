@@ -238,12 +238,28 @@ export function addDueTasks(
   accountId: number,
   now: number,
   list: ListDueTasks = due,
+  // Task titles are free text a person typed. They are shown in the panel only and
+  // never sent to the AI provider: model-facing callers pass false and get the count.
+  withTitles = true,
 ) {
   let total: number | undefined;
   const tasks = list(db, projectId, accountId, now, (n) => {
     total = n;
   });
   if (!tasks.length) return;
+  const count = total ?? tasks.length;
+  if (!withTitles) {
+    (brief.top.length < 3 ? brief.top : brief.more).push({
+      id: 'due_tasks',
+      count,
+      title: count === 1 ? '1 task is due' : count + ' tasks are due',
+      reason: 'These tasks are assigned to you.',
+      href: '',
+      action: '',
+    });
+    brief.empty = null;
+    return;
+  }
   const contacts = db
     .prepare(
       `SELECT contact_name FROM leads WHERE project_id=? AND contact_name<>''
@@ -260,7 +276,6 @@ export function addDueTasks(
     titles = titles.map(clean);
   }
   titles = titles.map((value) => value.slice(0, 160));
-  const count = total ?? tasks.length;
   if (count > tasks.length) titles.push('and ' + (count - tasks.length) + ' more');
   (brief.top.length < 3 ? brief.top : brief.more).push({
     id: 'due_tasks',

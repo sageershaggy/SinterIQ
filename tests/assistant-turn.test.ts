@@ -960,7 +960,7 @@ test('stage forms require a reason for Not a fit and Manager reopening restores 
     'ASSIGNED',
   );
 });
-test('Start my day projects only my due task titles and counts', async (t) => {
+test('Start my day shows my due task titles in the panel and sends only the count to the AI', async (t) => {
   const { db, app, send, script, inputs, headers } = changes(t);
   for (const [owner, title, due] of [
     [2, 'Order samples Nora Sykes person@example.org', at],
@@ -979,12 +979,14 @@ test('Start my day projects only my due task titles and counts', async (t) => {
   ).body;
   script.reply = async () => (inputs.length === 1 ? ask(call('get_my_day')) : answer);
   await send({ text: 'Start my day' }, 2).expect(200);
-  for (const data of [brief, results(inputs[1])]) {
-    const raw = JSON.stringify(data);
-    assert.match(raw, /Order samples/);
-    assert.match(raw, /Pay invoice/);
-    assert.doesNotMatch(raw, /hidden-|Nora|Sykes|person@example|2026-01-01/);
-  }
+  // The panel shows masked titles; the AI provider gets only the count.
+  const shown = JSON.stringify(brief);
+  assert.match(shown, /Order samples/);
+  assert.match(shown, /Pay invoice/);
+  assert.doesNotMatch(shown, /hidden-|Nora|Sykes|person@example|2026-01-01/);
+  const sent = JSON.stringify(results(inputs[1]));
+  assert.match(sent, /2 tasks are due/);
+  assert.doesNotMatch(sent, /Order samples|Pay invoice|hidden-|Nora|Sykes|person@example|2026-01-01/);
 });
 test('reply draft uses only the latest cleaned body and never sends or replays it', async (t) => {
   const { send, db, script, inputs, config } = briefFixture(t);
@@ -1132,4 +1134,16 @@ test('a long due queue keeps its total while only the oldest 50 titles are shown
   assert.equal(tasks.count, 52);
   assert.match(tasks.reason, /Due task 50/);
   assert.doesNotMatch(tasks.reason, /Due task 51/);
+});
+
+test('the day tool sends only the due task count to the AI, never task titles', async (t) => {
+  const { db, send, inputs, script } = fixture(t);
+  db.prepare(
+    "INSERT INTO tasks(project_id,owner_id,title,due_at,created_by_id,created_by,created_at,updated_at) VALUES(1,1,?,?,1,'Manager',?,?)",
+  ).run('Call Priya Shah on +44 7700 900123 about the secret offer', at, at, at);
+  script.reply = async () => (inputs.length === 1 ? ask(call('get_my_day')) : answer);
+  await send().expect(200);
+  const sent = JSON.stringify(inputs);
+  assert.match(sent, /1 task is due/);
+  assert.doesNotMatch(sent, /Priya|7700|secret offer/);
 });
