@@ -31,6 +31,59 @@ export type CompanyPlan = {
   executionId?: string;
   failure?: { status: number; message: string };
 };
+
+export const interruptedCompanyRun = 'This run stopped before it finished. ' + closedCompanyRun;
+
+/** Settle any in-flight company runs left behind by a server crash or restart. */
+export function recoverCompanyActions(db: DB, clock: () => number): number {
+  return db
+    .transaction(() => {
+      const rows = db
+        .prepare(
+          "SELECT id,project_id,account_id,plan_json FROM assistant_actions WHERE status='processing'",
+        )
+        .all() as { id: string; project_id: number; account_id: number; plan_json: string }[];
+      if (!rows.length) return 0;
+      const at = new Date(clock()).toISOString();
+      const updateAction = db.prepare(
+        "UPDATE assistant_actions SET status='failed',plan_json=?,settled_at=? WHERE project_id=? AND account_id=? AND id=? AND status='processing'",
+      );
+      const settleApi = db.prepare(
+        'UPDATE api_usage_events SET pending=0 WHERE pending=1 AND execution_id=?',
+      );
+      const settleBudget = db.prepare(
+        'UPDATE assistant_budget SET settled_at=? WHERE settled_at IS NULL AND substr(id, 1, ?)=?',
+      );
+      let count = 0;
+      for (const row of rows) {
+        let plan: CompanyPlan | Record<string, unknown>;
+        try {
+          plan = JSON.parse(row.plan_json) as CompanyPlan;
+        } catch {
+          plan = {};
+        }
+        const executionId =
+          typeof (plan as CompanyPlan).executionId === 'string'
+            ? (plan as CompanyPlan).executionId
+            : undefined;
+        (plan as CompanyPlan).failure = { status: 409, message: interruptedCompanyRun };
+        count += updateAction.run(
+          JSON.stringify(plan),
+          at,
+          row.project_id,
+          row.account_id,
+          row.id,
+        ).changes;
+        if (executionId) {
+          const prefix = executionId + '/';
+          settleApi.run(executionId);
+          settleBudget.run(at, prefix.length, prefix);
+        }
+      }
+      return count;
+    })
+    .immediate();
+}
 const registry = {
   find_companies: {
     input: searchInput,

@@ -4,10 +4,10 @@ import { adminOnly } from '../auth';
 import type { DB } from '../database';
 import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
-import { confirmCompany } from './company-actions';
+import { confirmCompany, recoverCompanyActions } from './company-actions';
 import { liveAccess } from './access';
 import type { ChangeContext } from './changes';
-import { listActions, settleAction } from './actions';
+import { listActions, readAction, settleAction } from './actions';
 import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
@@ -31,6 +31,7 @@ export interface AssistantDeps {
 
 export function installAssistant(app: Express, deps: AssistantDeps) {
   const { db, getConfig, clock } = deps;
+  recoverCompanyActions(db, clock);
   const turns = createTurns(deps);
   installAnswers(app, db);
   app.get('/api/projects/:projectId/training/must-have', (req, res) => {
@@ -89,6 +90,16 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         req.query.before === undefined ? undefined : positiveId(req.query.before),
       ),
     );
+  });
+  app.get('/api/projects/:projectId/assistant/actions/:id', (req, res) => {
+    const project = assistantProject(req);
+    const current = liveAccess(db, {
+      projectId: project.id,
+      accountId: req.user.id,
+      role: req.user.role,
+      sessionHash: req.sessionHash,
+    })();
+    res.json({ action: readAction(db, project.id, current.user, req.params.id, clock()) });
   });
   for (const verb of ['confirm', 'cancel'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {

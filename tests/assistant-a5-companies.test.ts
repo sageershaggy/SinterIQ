@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ActionCard } from '../src/assistant/ActionCard';
+import { ActionCard, type Action } from '../src/assistant/ActionCard';
+import { pickCompanyAction, waitForCompanyAction } from '../src/assistant/FindCompaniesCard';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -51,9 +52,13 @@ async function fixture(t: TestContext) {
     crawl: () => {},
     malformed: false,
     retry: false,
+    retryOn: 1,
     unsafe: false,
     pause: Promise.resolve(),
     prompts: [] as string[],
+    usageFor: undefined as
+      | ((read: number) => { input_tokens: number; output_tokens: number } | null)
+      | undefined,
   };
   let tool = '',
     args = {};
@@ -101,14 +106,18 @@ async function fixture(t: TestContext) {
                       field: 'country',
                       value: 'France',
                       evidence:
-                        state.retry && state.reads === 1 ? 'This sentence is absent.' : evidence,
+                        state.retry && state.reads === state.retryOn
+                          ? 'This sentence is absent.'
+                          : evidence,
                     },
                     { field: 'industry', value: 'Mining', evidence },
                     { field: 'services', value: 'pump repairs', evidence },
                   ],
                 }),
           tool_calls: [],
-          usage: { input_tokens: 8000, output_tokens: 750 },
+          usage: state.usageFor
+            ? state.usageFor(state.reads)
+            : { input_tokens: 8000, output_tokens: 750 },
         };
       }
       return {
@@ -658,5 +667,251 @@ test('L1 company evaluation requires pending approval and rejects invented outco
   assert.equal(
     evaluate('Please confirm.', ['propose_fill_details', 'propose_find_companies']),
     false,
+  );
+});
+
+test('New problem 1: processing card settles in UI on reload or poll, shows clear message, and can be cancelled', async (t) => {
+  const { app, ask, confirm, state } = await fixture(t);
+  const a = await ask();
+  let release!: () => void;
+  state.pause = new Promise<void>((r) => {
+    release = r;
+  });
+  const started = new Promise<void>((r) => {
+    state.mid = r;
+  });
+  const first = confirm(a.id).then((r) => r);
+  let processingAction!: Action;
+  let stage2Action!: Action;
+  try {
+    await started;
+    processingAction = (await confirm(a.id).expect(200)).body.action;
+    assert.equal(processingAction.status, 'processing');
+    const html = renderToStaticMarkup(
+      createElement(ActionCard, { action: processingAction, base, onChanged: () => {} }),
+    );
+    assert.match(html, /already in progress/i);
+    assert.match(html, /Cancel/);
+    assert.match(html, /Check status/);
+    assert.doesNotMatch(html, /Confirm search/);
+
+    // Status read works for the owner and rejects other accounts and Sales.
+    const polled = await request(app)
+      .get(base + '/actions/' + a.id)
+      .set(headers(2))
+      .expect(200);
+    assert.equal(polled.body.action.status, 'processing');
+    await request(app)
+      .get(base + '/actions/' + a.id)
+      .set(headers(1))
+      .expect(404);
+    await request(app)
+      .get(base + '/actions/' + a.id)
+      .set(headers(3))
+      .expect(403);
+  } finally {
+    release();
+    stage2Action = (await first).body.action;
+  }
+
+  // Once Stage 1 finishes into Stage 2 waiting, stale local processing state must yield to it (and vice versa).
+  assert.equal(stage2Action.status, 'waiting');
+  assert.ok(stage2Action.company?.kind === 'find_companies' && stage2Action.company.results?.length);
+  assert.equal(pickCompanyAction(stage2Action, processingAction), stage2Action);
+  assert.equal(pickCompanyAction(processingAction, stage2Action), stage2Action);
+  const failedAction: Action = {
+    ...processingAction,
+    status: 'failed',
+    company: { ...processingAction.company!, failure: 'Run failed.' },
+  };
+  assert.equal(pickCompanyAction(failedAction, processingAction), failedAction);
+  assert.equal(pickCompanyAction(processingAction, failedAction), failedAction);
+
+  // Polling a processing card advances from processing to Stage 2 waiting and stops.
+  const updates: Action[] = [];
+  const replies = [processingAction, stage2Action];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ action: replies.shift()! }));
+  await waitForCompanyAction(
+    '/projects/1/assistant',
+    a.id,
+    new AbortController().signal,
+    (next) => updates.push(next),
+    (message) => assert.fail('unexpected poll error: ' + message),
+    () => assert.fail('waiting action must not trigger done refresh'),
+    0,
+  );
+  assert.deepEqual(
+    updates.map((u) => u.status),
+    ['processing', 'waiting'],
+  );
+
+  // Cancelling while a second card is actively processing settles it to cancelled and saves no results.
+  const b = await ask();
+  let releaseSecond!: () => void;
+  state.pause = new Promise<void>((r) => {
+    releaseSecond = r;
+  });
+  const startedSecond = new Promise<void>((r) => {
+    state.mid = r;
+  });
+  const second = confirm(b.id).then((r) => r);
+  try {
+    await startedSecond;
+    const cancelled = await request(app)
+      .post(base + '/actions/' + b.id + '/cancel')
+      .set(headers(2))
+      .send({})
+      .expect(200);
+    assert.equal(cancelled.body.action.status, 'cancelled');
+  } finally {
+    releaseSecond();
+    await second;
+  }
+  const after = await request(app)
+    .get(base + '/actions/' + b.id)
+    .set(headers(2))
+    .expect(200);
+  assert.equal(after.body.action.status, 'cancelled');
+  assert.equal(after.body.action.company.results, undefined);
+  await confirm(b.id).expect(409);
+  assert.equal(state.calls, 2);
+});
+
+test('New problem 1: server restart settles stale processing cards as failed with no further spending', async (t) => {
+  const { db, ask, state, dataDir } = await fixture(t);
+  const a = await ask();
+  const plan = JSON.parse(
+    String(
+      db.prepare('SELECT plan_json FROM assistant_actions WHERE id=?').pluck().get(a.id),
+    ),
+  );
+  plan.executionId = 'exec-crash-1';
+  db.prepare("UPDATE assistant_actions SET status='processing', plan_json=? WHERE id=?").run(
+    JSON.stringify(plan),
+    a.id,
+  );
+  recordApiUsage(db, { provider: 'tavily', action: 'discovery', units: 1 }, true, 'exec-crash-1');
+  reserve(db, 8750, 5000000, state.now, 'exec-crash-1');
+  db.close();
+
+  const restarted = createApp({
+    dataDir,
+    runJobs: false,
+    clock: () => state.now,
+    assistantConfig: () => config,
+    tavilySearch: async () => {
+      state.calls++;
+      return [];
+    },
+  });
+  try {
+    const list = await request(restarted.app)
+      .get(base + '/actions')
+      .set(headers(2))
+      .expect(200);
+    const card = list.body.actions.find((item: { id: string }) => item.id === a.id);
+    assert.equal(card.status, 'failed');
+    assert.match(card.company.failure, /closed/i);
+
+    const html = renderToStaticMarkup(
+      createElement(ActionCard, { action: card, base, onChanged: () => {} }),
+    );
+    assert.match(html, /Failed/);
+    assert.doesNotMatch(html, /Processing/);
+
+    const tokensBefore = usedThisMonth(restarted.db, state.now);
+    const apiBefore = getMonthlyUsage(restarted.db, 'tavily');
+    await request(restarted.app)
+      .post(base + '/actions/' + a.id + '/confirm')
+      .set(headers(2))
+      .send({})
+      .expect(409);
+    assert.equal(state.calls, 0);
+    assert.equal(usedThisMonth(restarted.db, state.now), tokensBefore);
+    assert.equal(getMonthlyUsage(restarted.db, 'tavily'), apiBefore);
+    assert.deepEqual(
+      restarted.db
+        .prepare("SELECT units,pending FROM api_usage_events WHERE execution_id='exec-crash-1'")
+        .all(),
+      [{ units: 1, pending: 0 }],
+    );
+    assert.equal(
+      restarted.db
+        .prepare(
+          "SELECT COUNT(*) FROM assistant_budget WHERE id LIKE 'exec-crash-1/%' AND settled_at IS NOT NULL",
+        )
+        .pluck()
+        .get(),
+      1,
+    );
+  } finally {
+    restarted.db.close();
+  }
+});
+
+test('New problem 2: person-cleared website skips domain lookup and never spends past the estimate', async (t) => {
+  const { db, state, ask, confirm } = await fixture(t);
+  db.exec(
+    "UPDATE leads SET website='',website_key='',country='France',industry='Pumps',employee_count='50' WHERE project_id=1 AND id=1;" +
+      "INSERT INTO leads(id,project_id,name,name_key,website,website_key,created_at,updated_at) VALUES(4,1,'More Ltd','more','https://more.example','more.example','now','now')",
+  );
+  recordFieldChanges(db, {
+    projectId: 1,
+    leadId: 1,
+    before: { website: 'https://acme.example' },
+    after: { website: '' },
+    origin: 'person',
+    actor: 'Manager',
+  });
+
+  // Single company with a person-cleared website has no website to research and must not spend.
+  assert.equal(await ask('fill', 2, { company_ids: [1] }), null);
+  assert.equal(state.reads, 0);
+
+  // In a batch, the person-cleared company is skipped (0 calls) and only the other company is priced and researched.
+  const batch = await ask('fill', 2, { company_ids: [1, 4] });
+  assert.ok(batch);
+  assert.deepEqual(batch.company.details[0].wanted, []);
+  assert.equal(batch.company.tokens, 2 * 8750);
+  assert.equal(batch.company.ai_micros, 2 * 9500);
+  const review = (await confirm(batch.id).expect(200)).body.action.company;
+  assert.equal(state.reads, 1);
+  assert.equal(review.actual_micros, 9500);
+  assert.ok(review.actual_micros <= batch.company.ai_micros);
+  assert.doesNotMatch(state.prompts.join(''), /official business domains/);
+  assert.deepEqual(review.details[0].changes, []);
+  assert.ok(review.details[1].changes.length > 0);
+});
+
+test('New problem 3: omitted usage on an earlier call preserves cost overage tracking for later calls', async (t) => {
+  const { db, state, ask, confirm } = await fixture(t);
+  saveAiPriceTable(db, { test: { in_per_m: 1, out_per_m: 20 } });
+  db.exec("UPDATE leads SET website='',website_key='' WHERE project_id=1 AND id=1");
+  const a = await ask('fill', 2, { company_ids: [1] });
+  // 3 calls * (8000*1 + 750*20) = 3 * 23,000 = 69,000 micros; 3 * 8,750 = 26,250 tokens.
+  assert.equal(a.company.ai_micros, 3 * 23000);
+  assert.equal(a.company.tokens, 3 * 8750);
+
+  state.retry = true;
+  state.retryOn = 2;
+  state.usageFor = (read) =>
+    read === 1
+      ? null
+      : read === 2
+        ? { input_tokens: 4000, output_tokens: 2000 } // 6,000 <= 8,750 tokens, but 44,000 micros (+21,000 overage)
+        : { input_tokens: 8000, output_tokens: 750 };
+
+  const review = (await confirm(a.id).expect(200)).body.action.company;
+  // Call 3 (country retry) would push authorized cost to 67,000 + 23,000 = 90,000 > 69,000 and must be blocked.
+  assert.equal(state.reads, 2);
+  assert.equal(review.actual_micros, null);
+  assert.deepEqual(review.remaining_ids, [1]);
+  assert.ok(
+    review.details[0].changes.some((c: { field: string }) => c.field === 'services'),
+    'verified Call 2 change is preserved',
+  );
+  assert.ok(
+    !review.details[0].changes.some((c: { field: string }) => c.field === 'country'),
+    'blocked Call 3 country retry did not run',
   );
 });

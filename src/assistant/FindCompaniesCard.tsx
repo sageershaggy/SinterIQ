@@ -1,10 +1,74 @@
 import { closedCompanyRun } from '../../shared/assistant';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
 import { Alert } from '../ui';
 import type { Action } from './ActionCard';
+
+export function companyStageRank(action: Action): number {
+  if (action.status === 'processing') return 1;
+  if (action.status !== 'waiting') return 3;
+  const c = action.company;
+  const review = c ? (c.kind === 'find_companies' ? !!c.results : !!c.review) : false;
+  return review ? 2 : 0;
+}
+
+export function pickCompanyAction(action: Action, saved?: Action): Action {
+  if (!saved || saved.id !== action.id) return action;
+  return companyStageRank(saved) > companyStageRank(action) ? saved : action;
+}
+
+export async function refreshCompanyAction(
+  base: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<Action> {
+  const result = await api<{ action: Action }>(base + '/actions/' + encodeURIComponent(id), {
+    signal,
+  });
+  return result.action;
+}
+
+export async function waitForCompanyAction(
+  base: string,
+  id: string,
+  signal: AbortSignal,
+  onUpdate: (action: Action) => void,
+  onError: (message: string) => void,
+  onDone: () => void,
+  delayMs = 1500,
+): Promise<void> {
+  const pause = () =>
+    delayMs <= 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delayMs);
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+  while (!signal.aborted) {
+    await pause();
+    if (signal.aborted) return;
+    try {
+      const next = await refreshCompanyAction(base, id, signal);
+      if (signal.aborted) return;
+      onUpdate(next);
+      if (next.status === 'done') onDone();
+      if (next.status !== 'processing') return;
+    } catch (e) {
+      if (signal.aborted) return;
+      onError(e instanceof Error ? e.message : 'Could not check this run.');
+      return;
+    }
+  }
+}
 
 const labels = {
   website: 'Website',
@@ -36,13 +100,19 @@ export function FindCompaniesCard({
   onChanged: () => void;
 }) {
   const [saved, setSaved] = useState<Action>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ rank: number; message: string } | null>(null);
+  const [pollError, setPollError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [changes, setChanges] = useState<string[]>([]);
-  const current = action.status === 'waiting' ? (saved ?? action) : action;
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  const current = pickCompanyAction(action, saved);
+  const rank = companyStageRank(current);
   const c = current.company!;
   const waiting = current.status === 'waiting';
+  const processing = current.status === 'processing';
+  const visibleError = error && error.rank === rank ? error.message : '';
   const search = c.kind === 'find_companies';
   const review = search ? !!c.results : c.review;
   const title = search
@@ -52,14 +122,50 @@ export function FindCompaniesCard({
     : 'Fill in missing details';
   const chosen = search ? [] : (c.selected ?? changes);
   const count = search ? selected.length : new Set(chosen.map((key) => key.split('/')[0])).size;
+  useEffect(() => {
+    if (!processing || busy || pollError) return;
+    const controller = new AbortController();
+    void waitForCompanyAction(
+      base,
+      action.id,
+      controller.signal,
+      (next) => {
+        setSaved(next);
+        if (next.status !== 'processing') setError(null);
+      },
+      (message) => {
+        setPollError(true);
+        setError({ rank: 1, message });
+      },
+      () => onChangedRef.current(),
+    );
+    return () => controller.abort();
+  }, [processing, busy, pollError, base, action.id]);
   function toggle(keys: string[], checked: boolean) {
     setChanges((prev) =>
       checked ? [...new Set([...prev, ...keys])] : prev.filter((key) => !keys.includes(key)),
     );
   }
+  async function checkStatus() {
+    if (busy) return;
+    setError(null);
+    setPollError(false);
+    setBusy(true);
+    try {
+      const next = await refreshCompanyAction(base, action.id);
+      setSaved(next);
+      if (next.status === 'done') onChangedRef.current();
+    } catch (e) {
+      setPollError(true);
+      setError({ rank, message: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
   async function settle(verb: 'confirm' | 'cancel') {
     if (busy) return;
-    setError('');
+    setError(null);
+    setPollError(false);
     setBusy(true);
     try {
       const body =
@@ -69,11 +175,29 @@ export function FindCompaniesCard({
         body: json(body),
       });
       setSaved(result.action);
-      if (result.action.status === 'done') onChanged();
+      if (result.action.status === 'done') onChangedRef.current();
     } catch (e) {
       const message = (e as Error).message;
-      setError(message);
-      if (message.endsWith(closedCompanyRun)) setSaved({ ...current, status: 'failed' });
+      if (message.endsWith(closedCompanyRun)) {
+        setSaved({
+          ...current,
+          status: 'failed',
+          company: current.company ? { ...current.company, failure: message } : current.company,
+        });
+      } else {
+        setError({ rank, message });
+        if (processing) {
+          try {
+            const latest = await refreshCompanyAction(base, action.id);
+            if (latest.status !== 'processing') {
+              setSaved(latest);
+              if (latest.status === 'done') onChangedRef.current();
+            }
+          } catch {
+            // Keep the error above so the person can check status or cancel.
+          }
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -204,23 +328,41 @@ export function FindCompaniesCard({
       </p>
       {!search && c.actual_micros !== undefined && <p>Recorded AI cost · {usd(c.actual_micros)}</p>}
       <p>{c.tokens_left.toLocaleString()} assistant tokens left this month</p>
-      {(error || c.failure) && <Alert>{error || c.failure}</Alert>}
-      {waiting && (
+      {(visibleError || c.failure) && <Alert>{visibleError || c.failure}</Alert>}
+      {processing && !visibleError && !c.failure && (
+        <Alert>
+          This run is already in progress. Waiting for results — or cancel it to stop any further
+          steps.
+        </Alert>
+      )}
+      {(waiting || processing) && (
         <div className="assistant-row">
-          <button
-            className="button primary small"
-            type="button"
-            disabled={busy || (!!review && !count)}
-            onClick={() => void settle('confirm')}
-          >
-            {review
-              ? search
-                ? 'Confirm import (' + count + ')'
-                : 'Confirm updates (' + count + ' companies, ' + chosen.length + ' changes)'
-              : search
-                ? 'Confirm search'
-                : 'Confirm research'}
-          </button>
+          {waiting && (
+            <button
+              className="button primary small"
+              type="button"
+              disabled={busy || (!!review && !count)}
+              onClick={() => void settle('confirm')}
+            >
+              {review
+                ? search
+                  ? 'Confirm import (' + count + ')'
+                  : 'Confirm updates (' + count + ' companies, ' + chosen.length + ' changes)'
+                : search
+                  ? 'Confirm search'
+                  : 'Confirm research'}
+            </button>
+          )}
+          {processing && (
+            <button
+              type="button"
+              className="button secondary small"
+              disabled={busy}
+              onClick={() => void checkStatus()}
+            >
+              Check status
+            </button>
+          )}
           <button
             type="button"
             className="button secondary small"
@@ -234,8 +376,8 @@ export function FindCompaniesCard({
       <p role="status">
         {busy
           ? 'Working…'
-          : current.status === 'processing'
-            ? 'Processing'
+          : processing
+            ? 'Processing… Checking for results.'
             : current.status === 'failed'
               ? 'Failed'
               : waiting
