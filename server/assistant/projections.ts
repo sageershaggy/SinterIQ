@@ -5,7 +5,7 @@ import { flowGuide } from '../../shared/flow';
 import type { Lead, Project, User } from '../../shared/types';
 import type { DB } from '../database';
 import { scrubContactDetails } from '../dna-sources';
-import { looksLikePerson } from '../enrich';
+import { contactNames, nameKey, namesPerson } from '../person-record';
 import { researchSummaryTitle } from '../lead-research';
 import { omission } from '../rule-search';
 import { currentStage } from '../stages';
@@ -79,42 +79,6 @@ const ordinaryWords = new Set(
     'weaver west white will win wise wolf wood woods young admin manager example'
   ).split(' '),
 );
-
-function nameKey(value: string) {
-  return value
-    .normalize('NFKD')
-    .toUpperCase()
-    .replace(/[^\p{L}\p{N}]/gu, '');
-}
-
-function contactNames(db: DB, lead: Lead) {
-  // Research can fill the employer website and defeat looksLikePerson on later reads.
-  // The first rename after a person pass records the name that pass saw.
-  return [
-    lead.contact_name,
-    ...(db
-      .prepare(
-        `SELECT name FROM lead_contacts WHERE project_id=@project AND lead_id=@lead
-         UNION SELECT value FROM lead_research_citations
-           WHERE project_id=@project AND lead_id=@lead AND field='contact_name'
-         UNION SELECT COALESCE((
-           SELECT previous_value FROM lead_field_history
-           WHERE project_id=@project AND lead_id=@lead AND field='name' AND changed_at>r.created_at
-           ORDER BY id LIMIT 1
-         ), @name) FROM lead_research_runs r
-           WHERE r.project_id=@project AND r.lead_id=@lead AND json_extract(r.summary_json,'$.person_record')=1`,
-      )
-      .pluck()
-      .all({ project: lead.project_id, lead: lead.id, name: lead.name }) as string[]),
-  ];
-}
-
-function namesPerson(lead: Lead, names: string[]) {
-  const key = nameKey(lead.name);
-  return (
-    looksLikePerson(lead) || Boolean(key && names.some((name) => name && nameKey(name) === key))
-  );
-}
 
 export function isPersonRecord(db: DB, lead: Lead): boolean {
   return namesPerson(lead, contactNames(db, lead));

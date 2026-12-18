@@ -19,6 +19,7 @@ import {
   DealDialog,
   LaterDialog,
   ScheduleCallDialog,
+  scheduleCallTip,
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { CallInviteButton } from './CallInviteButton';
@@ -137,6 +138,12 @@ export function LeadSales({
       ? `${sales.owner!.name} has this company.`
       : undefined;
 
+  const scheduleTip = scheduleCallTip(
+    archived || Boolean(lead.archived_at),
+    sales.later_on,
+    sales.today,
+  );
+
   async function takeLead() {
     setBusy(true);
     setError('');
@@ -193,8 +200,8 @@ export function LeadSales({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule' })}
             >
               Schedule call
@@ -227,8 +234,8 @@ export function LeadSales({
             <button
               type="button"
               className="button primary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule' })}
             >
               Schedule call
@@ -241,8 +248,8 @@ export function LeadSales({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule' })}
             >
               Move call
@@ -297,8 +304,8 @@ export function LeadSales({
           <button
             type="button"
             className="button secondary small"
-            disabled={disabled}
-            title={disabledReason}
+            disabled={disabled || Boolean(scheduleTip)}
+            title={disabledReason ?? scheduleTip}
             onClick={() => setDialog({ kind: 'schedule' })}
           >
             Schedule call
@@ -503,7 +510,7 @@ export function LeadSales({
 
       {canAct && <div className="lead-sales-actions">{renderActions()}</div>}
 
-      {dialog?.kind === 'schedule' && (
+      {dialog?.kind === 'schedule' && !readOnly && !scheduleTip && (
         <ScheduleCallDialog
           projectId={projectId}
           target={target}

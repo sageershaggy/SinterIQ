@@ -1,3 +1,5 @@
+import { looksLikePerson } from './person-record';
+export { looksLikePerson } from './person-record';
 import { canonicalHostname } from '../shared/public-url';
 import { providerScreen, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
@@ -535,30 +537,6 @@ export function domainGuesses(name: string, country: string) {
   return labels.flatMap((label) => endings.map((end) => label + '.' + end)).slice(0, 4);
 }
 
-/** Words that make a name a business, not a person. */
-const businessWords =
-  /\b(gmbh|mbh|ltd|llc|l\.l\.c|inc|corp|co|company|group|holdings?|systems?|solutions?|technolog(y|ies)|tech|industr(y|ies|ial)|engineering|consult(ing|ants?)|services?|partners|labs?|studios?|media|digital|global|international|ventures?|capital|bank|hotels?|schools?|universit(y|ies)|college|hospital|clinic|foundation|association|trading|pumps?|works|manufactur\w*|enterprises?|agency|store|shop|restaurant|cent(er|re)|software|logistics|energy|motors?|electric\w*|chemicals?|foods?|pharma\w*|construction|est|sa|ag|bv|plc|pvt|pte|wll|fz\w*|contracting|projects?|products?|machinery|equipment|steel|plastics?|textiles?|furniture|design|marketing|insurance|realty|properties|investments?|automation|electronics|metals?|water|oil|gas|power|marine|aviation|transport|travel|events?|security|health|care|dental|medical|labs?)\b/i;
-/**
- * Does the record name a person rather than a company? A sparse import is often a contact list:
- * "Hannah Weber, Germany". Then the useful search is for the person's employer, not for a
- * website called "Hannah Weber". Deliberately conservative: two to four capitalised words, no
- * business word, no digits or symbols, and no website or industry — or the contact's own name
- * entered as the company.
- */
-export function looksLikePerson(lead: Pick<Lead, 'name' | 'website' | 'industry' | 'contact_name'>) {
-  const name = lead.name.replace(/\s+/g, ' ').trim();
-  if (!name || lead.website) return false;
-  if (lead.contact_name && flatten(lead.contact_name) === flatten(name)) return true;
-  if (lead.industry || /[0-9@&/()+,]/.test(name) || businessWords.test(name)) return false;
-  const words = name.split(' ');
-  return (
-    words.length >= 2 &&
-    words.length <= 4 &&
-    // Capitalised words (O'Brien, McDonald, Jean-Luc, J.), and not an all-capitals acronym list.
-    words.every((word) => /^\p{Lu}[\p{L}'’.-]*$/u.test(word) && word.length <= 20) &&
-    /\p{Ll}/u.test(name)
-  );
-}
 /** Does the page print the person's whole name, outside its own addresses? */
 export function pageNamesPerson(name: string, pageText: string) {
   const phrase = flatten(name);
@@ -749,11 +727,12 @@ export async function researchMissing(options: {
 }): Promise<ResearchOutcome> {
   const { lead, config, generate } = options;
   // Contact markers are local to this pass and never persisted as evidence.
-  const privacy = options.privacy ?? {
+  const basePrivacy = options.privacy ?? {
     names: [lead.contact_name], phones: [lead.contact_phone], notes: lead.notes,
   };
   const person = !options.derivedName && looksLikePerson(lead);
-  const clean = providerScreen(person ? { ...privacy, names: [...privacy.names, lead.name] } : privacy);
+  const privacy = person ? { ...basePrivacy, names: [...basePrivacy.names, lead.name] } : basePrivacy;
+  const clean = providerScreen(privacy);
   const screen = (value: string) => clean(options.screen ? options.screen(value) : value);
   const fetchPage = options.fetchPage || fetchWebsite;
   const findContacts = options.findContacts !== false;
@@ -1170,7 +1149,7 @@ export async function researchMissing(options: {
     const screenPage = providerScreen({ ...privacy, names: [...privacy.names, ...publishedNames] });
     const providerUrl = (raw: string) => {
       const url = safeWebsiteUrl(raw);
-      return clean(url) === url ? url : '';
+      return screenPage(url) === url ? url : '';
     };
     const restore = (s: string) => s.replace(/\[C\d+\]/g, (token) => originals.get(token) ?? token);
     const pageText = (raw: string) => {
@@ -1182,22 +1161,40 @@ export async function researchMissing(options: {
         return token;
       });
     };
-    function evidenceChannels(masked: string, content: string, name: string) {
+    // Verify the original passage even when the model returns raw values or
+    // puts another person's token in its email/phone field. Only a single
+    // named contact followed directly by labelled channels is attributable.
+    function evidenceChannels(quote: string, content: string, name: string) {
       const published = content.replace(/\s+/g, ' ').toLowerCase();
-      const sentence = restore(masked).replace(/\s+/g, ' ').trim();
-      if (
-        !published.includes(sentence.toLowerCase()) ||
-        /[.!?]\s/.test(sentence) ||
-        !sentence.toLowerCase().includes(name.toLowerCase())
-      )
-        return {};
-      const values = (masked.match(/\[C\d+\]/g) ?? []).map(restore);
-      const emails = values.filter((s) => shapes.contact_email!.test(s));
-      const phones = values.filter((s) => shapes.contact_phone!.test(s));
-      return {
-        email: emails.length === 1 ? emails[0] : '',
-        phone: phones.length === 1 ? phones[0] : '',
-      };
+      const sentence = quote.replace(/\s+/g, ' ').trim();
+      const start = published.indexOf(sentence.toLowerCase());
+      const at = sentence.toLowerCase().indexOf(name.toLowerCase());
+      if (start < 0 || at < 0 || /[.!?]\s/.test(sentence) ||
+          /(?:\b(?:and|or)\b|[&,;|/])/i.test(name) ||
+          /[\p{L}\p{N}@]/u.test(published[start + sentence.length] ?? '') ||
+          /\p{L}/u.test(sentence[at - 1] ?? '') ||
+          /\p{L}/u.test(sentence[at + name.length] ?? '')) return {};
+
+      const emails: string[] = [];
+      const phones: string[] = [];
+      const remainder = sentence.slice(at + name.length)
+        .replace(/[^\s@<>,;()]+@[a-z0-9.-]+\.[a-z]{2,}/gi, (email) => {
+          emails.push(email);
+          return ' # ';
+        })
+        .replace(/\+?\d(?:[\s().-]*\d){5,}/g, (phone) => {
+          phones.push(phone);
+          return ' # ';
+        });
+      if ((!emails.length && !phones.length) || emails.length > 1 || phones.length > 1) return {};
+      // A trailing attribution (for example "… (John Smith)") is ambiguous too.
+      const tail = remainder.slice(remainder.lastIndexOf('#') + 1);
+      if (/[\p{Lu}@]|\b(?:and|or|for|via)\b/u.test(tail)) return {};
+      const labels = sentence.slice(0, at) + ' ' + remainder.slice(0, remainder.lastIndexOf('#'));
+      if (/[^\s,.:;|()<>#\p{Pd}]/u.test(labels.replace(
+        /\b(?:our|contact|reach|call|at|on|by|via|or|email|e-mail|phone|tel|mobile|direct|director|manager|ceo|founder|owner|president|buyer|head|of|sales|purchasing|procurement|managing|leads|engineering)\b/gi, '',
+      ))) return {};
+      return { email: emails[0] ?? '', phone: phones[0] ?? '' };
     }
     const excerpts = pages.map((item, index) => ({
       url: providerUrl(item.url),
@@ -1291,6 +1288,21 @@ export async function researchMissing(options: {
         }
       };
       checkFields(extracted.data.fields);
+      // A primary contact supplied in fields must meet the same attribution
+      // rule, regardless of the order in which the model returned the fields.
+      const primary = lead.contact_name || (person ? lead.name : '') ||
+        outcome.proposals.find((p) => p.field === 'contact_name')?.value;
+      if (primary) {
+        outcome.proposals = outcome.proposals.filter(({ field, evidence, value, source_url }) => {
+          if (field !== 'contact_email' && field !== 'contact_phone') return true;
+          const source = pageWith(evidence, source_url);
+          if (!source) return false;
+          const channels = evidenceChannels(evidence, source.content, primary);
+          return field === 'contact_email'
+            ? channels.email?.toLowerCase() === value.toLowerCase()
+            : !!channels.phone && digitsOf(channels.phone) === digitsOf(value);
+        });
+      }
       const country = outcome.refused.find((item) => item.field === 'country');
       const hasCountry = () => outcome.proposals.some((item) => item.field === 'country');
       if (country && !hasCountry() && country.value.length <= limits.country) {
@@ -1364,17 +1376,11 @@ export async function researchMissing(options: {
         const keptRole = role && citationSupports('contact_role', role, quote) ? role : '';
         // Bind a channel only to a verified, single passage. Never take a
         // neighbouring person's address or infer an address from a name.
-        const local = evidenceChannels(offered.evidence, source.content, name);
-        const email = (local.email || restore(offered.email)).toLowerCase();
-        const keptEmail =
-          email && shapes.contact_email!.test(email) && quote.toLowerCase().includes(email)
-            ? email
-            : '';
-        const phone = (local.phone || restore(offered.phone)).replace(/\s+/g, ' ');
-        const keptPhone =
-          phone && shapes.contact_phone!.test(phone) && citationSupports('contact_phone', phone, quote)
-            ? phone
-            : '';
+        const local = evidenceChannels(quote, source.content, name);
+        const email = local.email?.toLowerCase() ?? '';
+        const keptEmail = shapes.contact_email!.test(email) ? email : '';
+        const phone = local.phone ?? '';
+        const keptPhone = shapes.contact_phone!.test(phone) ? phone : '';
         /*
          * A profile link is kept only when the page it was read from actually contains it. The
          * model is as able to write a plausible profile address as a plausible email, and a wrong
@@ -1384,7 +1390,7 @@ export async function researchMissing(options: {
          */
         const profile = keptProfileUrl(offered.profile_url, source);
         if (offered.profile_url.trim() && !profile) trimmed++;
-        if ((role && !keptRole) || (email && !keptEmail) || (phone && !keptPhone)) trimmed++;
+        if ((role && !keptRole) || (offered.email && !keptEmail) || (offered.phone && !keptPhone)) trimmed++;
         outcome.contacts!.push({
           name,
           role: keptRole,

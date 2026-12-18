@@ -542,40 +542,30 @@ const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meine
 
 export function replyBodyForAi(body: string) {
   const lines = extractNewReplyText(body).split('\n');
-  const end = lines.findIndex((raw, index) => {
-    const line = raw.trim();
+  const looksLikeName = (s: string) =>
+    /^\p{Lu}[\p{L}\p{M}.'’-]*(?: +\p{Lu}[\p{L}\p{M}.'’-]*){0,4}$/u.test(s);
+  const contact = /@|https?:|www\.|\d{3}|^--/i;
+  const title = /\b(?:director|manager|president|founder|owner|head of|officer|CEO|CTO|COO|VP|engineer)\b/i;
+  const request = /^(?:please|can|could|will you|would|when|where|what|how|we|i|send|let['’]s|do you)\b|\bplease\b|\?/i;
+  const end = lines.findIndex((line, index) => {
     if (/^--+$/.test(line) || mobileFooter.test(line)) return true;
     const closing = signOff.exec(line);
-    if (!closing) return false;
-    // A closing may share a line with a name. Punctuation alone does not end
-    // a reply, especially when the next line contains the actual request.
+    if (!closing && (!index || !looksLikeName(line) || lines.length - index > 12)) return false;
+    const tail = lines.slice(index + 1).filter(Boolean);
+    // Without a sign-off, require a name followed by a title and contact block.
+    if (!closing) {
+      return title.test(tail[0] ?? '') && tail.some((s) => contact.test(s) || /^\d+\s/.test(s)) &&
+        !tail.some((s) => request.test(s) && !contact.test(s));
+    }
     const suffix = line.slice(closing[0].length).replace(/^[\s,!.:-]+/, '');
-    const tail = lines
-      .slice(index + 1)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const looksLikeName = (s: string) =>
-      /^(?:\p{Lu}[\p{L}\p{M}.'-]*)(?: +\p{Lu}[\p{L}\p{M}.'-]*){0,4}$/u.test(s);
-    if (tail.length > 8 || (suffix && !looksLikeName(suffix))) return false;
-    if (
-      /^thank/i.test(closing[0]) &&
-      !suffix &&
-      tail.length &&
-      !looksLikeName(tail[0]) &&
-      !/@|https?:|www\.|\d{3}|^--/i.test(tail[0])
-    )
-      return false;
-    return !tail.some(
-      (s) =>
-        !mobileFooter.test(s) &&
-        !/@|https?:|www\./i.test(s) &&
-        (/[?!]|[a-z]\.$/.test(s) ||
-          /^(?:please|can|could|will you|would|when|where|what|how|we|i|send|let['’]s|do you)\b/i.test(
-            s,
-          )),
-    );
+    if (suffix && (!looksLikeName(suffix) || request.test(suffix))) return false;
+    // Keep conversational thanks followed by a request. Company suffixes,
+    // initials and street abbreviations often end in periods in a signature.
+    if (/^thank/i.test(closing[0]) && !suffix && tail.length &&
+        !looksLikeName(tail[0]) && !contact.test(tail[0]) && !title.test(tail[0])) return false;
+    return !tail.some((s) => !mobileFooter.test(s) && !contact.test(s) && request.test(s));
   });
-  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n').trimEnd();
 }
 
 export async function classifyReplyWithAi(

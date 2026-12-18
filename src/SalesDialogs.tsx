@@ -129,6 +129,20 @@ function uniqueBrandServices(brands: readonly Brand[]): string[] {
   return list;
 }
 
+export function scheduleCallTip(archived: boolean, laterOn: string | null, today: string) {
+  if (archived) return 'Scheduling is unavailable while archived.';
+  if (laterOn && laterOn > today) return 'Schedule a call on or after ' + formatShortDay(laterOn) + '.';
+}
+
+// The dialog owns one attempt. Only an unchanged resubmission can replay it.
+export function createBookingIntent() {
+  let last: { key: string; id: string } | undefined;
+  return (key: string) => {
+    if (last?.key !== key) last = { key, id: crypto.randomUUID() };
+    return last.id;
+  };
+}
+
 /**
  * Dialog 1: "Schedule a call with <company>".
  */
@@ -152,6 +166,7 @@ export function ScheduleCallDialog({
   onSaved: (sales: LeadSales, toast: string) => void;
 }) {
   const whoId = useId();
+  const [requestId] = useState(createBookingIntent);
   const slots = useMemo(
     () => nextWorkingSlots(Date.now(), workingHours, 5, busyIsos),
     [workingHours, busyIsos],
@@ -184,15 +199,19 @@ export function ScheduleCallDialog({
     setBusy(true);
     setError('');
     try {
+      const booking = {
+        scheduled_at: iso,
+        replaces_call_id: target.openCallId ?? undefined,
+        channel,
+        caller_id: user.role === 'admin' ? callerId : user.id,
+      };
       const updated = await api<LeadSales>(
         `/projects/${projectId}/leads/${target.leadId}/sales/calls`,
         {
           method: 'POST',
           body: json({
-            scheduled_at: iso,
-            replaces_call_id: target.openCallId ?? undefined,
-            channel,
-            caller_id: user.role === 'admin' ? callerId : user.id,
+            ...booking,
+            request_id: requestId(JSON.stringify([projectId, target.leadId, booking])),
           }),
         },
       );

@@ -562,6 +562,64 @@ test('merge preserves the earliest fixed brand and rejects conflicting locks', a
   }
 });
 
+test('lead ID floor ignores embedded IDs, free text, untrusted JSON and text columns', (t) => {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT);
+    INSERT INTO leads VALUES(1);
+    CREATE TABLE audit_events(action TEXT, detail TEXT);
+    INSERT INTO audit_events VALUES
+      ('lead.created','Company #9007199254740991'),
+      ('lead.created','{"lead_id":8000}'),
+      ('lead.created','Merged "Fake" (#8888) into "Other" (#1).'),
+      ('leads.merged','Merged "Company #9007199254740991" (#31) into "Lead #800" (#1).'),
+      ('sales.opportunity_closed','Company #12, deal #40000, WON');
+    CREATE TABLE assistant_actions(kind TEXT,plan_json TEXT);
+    INSERT INTO assistant_actions VALUES
+      ('bda','{"steps":[{"lead_id":29}],"notes":{"lead_id":9999}}'),
+      ('campaign','{"rows":[{"id":9999}]}');
+    CREATE TABLE lead_field_history(evidence TEXT);
+    INSERT INTO lead_field_history VALUES('Merged from duplicate company #18 (Company #512)');
+    CREATE TABLE lead_status_events(reason TEXT);
+    INSERT INTO lead_status_events VALUES('Merged duplicate company #500 because of a referral');
+    CREATE TABLE imported(lead_id TEXT);
+    INSERT INTO imported VALUES('9000');
+    CREATE TABLE external_import(lead_id INTEGER);
+    INSERT INTO external_import VALUES(9000);
+  `);
+  preventLeadIdReuse(db, '.');
+  preventLeadIdReuse(db, '.');
+  assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 32);
+  assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 33);
+});
+
+test('unsafe reference leaves the installed sequence unchanged, including on restart', (t) => {
+  for (const invalid of [
+    "INSERT INTO audit_events VALUES('duplicates.marked_different','Pair #6 and #9007199254740991')",
+    "INSERT INTO audit_events VALUES('sales.opportunity_closed','Company #9007199254740990, deal #1, WON')",
+    'INSERT INTO email_deliveries VALUES(9223372036854775807)',
+    `INSERT INTO assistant_messages VALUES('[{"company_id":9007199254740992}]')`,
+  ]) {
+    const db = new Database(':memory:');
+    t.after(() => db.close());
+    db.exec(`
+      CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT);
+      INSERT INTO leads VALUES(12);
+      CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);
+      INSERT INTO meta VALUES('initialized','1');
+      CREATE TABLE audit_events(action TEXT,detail TEXT);
+      CREATE TABLE email_deliveries(lead_id INTEGER);
+      INSERT INTO email_deliveries VALUES(50);
+      CREATE TABLE assistant_messages(links_json TEXT);
+    `);
+    db.exec(invalid);
+    preventLeadIdReuse(db, '.');
+    preventLeadIdReuse(db, '.');
+    assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 13, invalid);
+  }
+});
+
 test('merge previews video history and refuses two active audits without losing either', async (t) => {
   const fx = await createFixture();
   t.after(() => fx.cleanup());
