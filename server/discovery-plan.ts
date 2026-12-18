@@ -104,7 +104,7 @@ async function loadTemplates({
   const slots = offers.flatMap(({ name }, i) =>
     [false, false, false, true].map((brief, j) => ({ id: i * 4 + j, service: name, brief })),
   );
-  const generate = meteredGenerate(db, provider, { feature: 'other', projectId, actor });
+  const generate = meteredGenerate(db, provider, { feature: 'other', task: 'screening', projectId, actor });
   const cleanRules = (list: string[] = []) =>
     list.slice(0, 40).map((s) => stripPersonal(s).slice(0, 500));
   let raw: unknown;

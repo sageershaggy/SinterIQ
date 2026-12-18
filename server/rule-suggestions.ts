@@ -615,11 +615,7 @@ export function computeTrainingImpact(
     outputTokens = Math.round((runs * sumOut) / sampleRuns.length);
 
     const prices = getAiPriceTable(db);
-    const modelForPrice =
-      configuredModel && prices[configuredModel]
-        ? configuredModel
-        : sampleRuns.find((r) => r.model && prices[r.model])?.model ?? configuredModel;
-    const micros = computeCostMicros(inputTokens, outputTokens, modelForPrice, prices);
+    const micros = computeCostMicros(inputTokens, outputTokens, configuredModel, prices);
     if (micros !== null) {
       costUsd = Number((micros / 1_000_000).toFixed(6));
     }

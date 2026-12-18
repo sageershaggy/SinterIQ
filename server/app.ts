@@ -1,6 +1,7 @@
 import { eraseScheduledContact } from './send-later-schema';
 import express, { type ErrorRequestHandler } from 'express';
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { aiConfigForTask } from './ai-task-config';
+import { clearIncompatibleTasks, installAiTaskSettings } from './ai-task-settings';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
 import {createCompanyImage,imageHistory,imageFacts} from './company-image';
@@ -175,7 +176,7 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, withApiReservation } from './api-usage';
-import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
+import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, qualificationUsage } from './ai-cost';
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
@@ -187,7 +188,7 @@ import {
 import { ensureTemplates } from './discovery-plan';
 import { installOnboarding, createWorkspaceProject } from './onboarding';
 import { guardGeneration, enabled as featureEnabled, hasPlan, limitsFor } from './limits';
-import { traceGeneration, traceDecisions, tracePlaces, traceQualification, traceWebSearch, withFeature, traceSend, traceModels, traceSearch } from './operations';
+import { traceGeneration, traceDecisions, tracePlaces, traceQualification, traceWebSearch, traceSend, traceModels, traceSearch } from './operations';
 import { installInspection, eraseInspection } from './inspection';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
@@ -451,22 +452,12 @@ export function createApp(options: {
     generate: callAi,
     clock,
   });
-  const mailboxAiCtx = new AsyncLocalStorage<MeteredGenerateContext>();
-  const mailboxGenerate: Generate = (config, system, input, opts) => {
-    const ctx = mailboxAiCtx.getStore() ?? {
-      feature: system.includes('classify inbound') ? 'reply_classification' : 'drafts',
-      projectId: null,
-      leadId: null,
-      actor: '',
-    };
-    return meteredGenerate(db, callAi, ctx)(config, system, input, opts);
-  };
   const mailbox = createMailbox({
     db,
     secrets,
     getProject,
     readInbox: options.readInbox,
-    generate: mailboxGenerate,
+    generate: callAi,
     onReplyAlert: (info) => {
       const subjectPart = info.subject ? ` — "${info.subject}"` : '';
       void dispatchProjectAlert(
@@ -661,38 +652,6 @@ export function createApp(options: {
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
   const { getFunnel, previewEnrollment, enrollPrimary } = funnels.install(app);
-  app.post(
-    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/analyze',
-    (req, _res, next) => {
-      const p = Number(req.params.projectId);
-      const l = Number(req.params.leadId);
-      mailboxAiCtx.run(
-        {
-          feature: 'reply_classification',
-          projectId: Number.isInteger(p) && p > 0 ? p : null,
-          leadId: Number.isInteger(l) && l > 0 ? l : null,
-          actor: req.user?.name || '',
-        },
-        next,
-      );
-    },
-  );
-  app.post(
-    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/suggest-reply',
-    (req, _res, next) => {
-      const p = Number(req.params.projectId);
-      const l = Number(req.params.leadId);
-      mailboxAiCtx.run(
-        {
-          feature: 'drafts',
-          projectId: Number.isInteger(p) && p > 0 ? p : null,
-          leadId: Number.isInteger(l) && l > 0 ? l : null,
-          actor: req.user?.name || '',
-        },
-        next,
-      );
-    },
-  );
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
@@ -732,7 +691,7 @@ export function createApp(options: {
   installRuleSuggestions(app, {
     db,
     getProject,
-    getAiModel: () => getAiConfig(db, secrets).model,
+    getAiModel: () => aiConfigForTask(db, secrets, 'qualification').model,
   });
   installScorecard(app, { db, getProject, clock: options.clock });
   installAssignmentRules(app, { db, getProject });
@@ -773,12 +732,12 @@ export function createApp(options: {
       };
       const signalGenerate: Generate = (config, system, input, opts) =>
         meteredGenerate(db, callAi, {
-          feature: 'other',
+          task: 'screening', feature: 'other',
           projectId: scopedProject,
           actor: req.user.name,
         })(config, system, input, opts);
       const result = await handleCreateSignal(
-        { db, generate: signalGenerate, config: () => getAiConfig(db, secrets) },
+        { db, generate: signalGenerate, config: () => aiConfigForTask(db, secrets, 'screening') },
         getScopedProject,
         req.user.name,
         req.body,
@@ -862,8 +821,8 @@ export function createApp(options: {
   const signalPulls = createSignalPulls({
     db,
     getProject,
-    getAiConfig: () => getAiConfig(db, secrets),
-    generate: meteredGenerate(db, callAi, { feature: 'other', projectId: null, actor: 'signal-pull' }),
+    getAiConfig: () => aiConfigForTask(db, secrets, 'screening'),
+    generate: meteredGenerate(db, callAi, { task: 'screening', feature: 'other', projectId: null, actor: 'signal-pull' }),
     fetchJson: options.fetchJson ?? fetchJson,
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
@@ -948,7 +907,7 @@ export function createApp(options: {
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
-    getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
+    getConfig: options.assistantConfig ?? (() => aiConfigForTask(db, secrets, 'assistant')),
     converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,
   });
@@ -1035,11 +994,11 @@ export function createApp(options: {
           {
             db,
             generate: meteredGenerate(db, callAi, {
-              feature: 'drafts',
+              task: 'writing', feature: 'drafts',
               projectId: project.id,
               actor: req.user.name,
             }),
-            config: () => getAiConfig(db, secrets),
+            config: () => aiConfigForTask(db, secrets, 'writing'),
           },
           project,
           positiveId(req.params.signalId),
@@ -1605,7 +1564,7 @@ export function createApp(options: {
     const snapshot = trainingSnapshot(db, project);
     if (!snapshot.sources.length)
       throw new HttpError(400, 'Attach at least one source before analyzing training.');
-    const config = getAiConfig(db, secrets);
+    const config = aiConfigForTask(db, secrets, 'dna');
     // One Train AI per project: a second request is refused before it can take a remote slot.
     const result = await trainingLibrary.analysisOnce(project.id, req.user.name, () =>
       single('training:' + project.id, () =>
@@ -1613,7 +1572,7 @@ export function createApp(options: {
           config,
           snapshot,
           meteredGenerate(db, callAi, {
-            feature: 'training_analysis',
+            task: 'dna', feature: 'training_analysis',
             projectId: project.id,
             actor: req.user.name,
           }),
@@ -1695,7 +1654,7 @@ export function createApp(options: {
       // Publication is complete. A failed generation can be retried explicitly in Discover.
       void Promise.resolve()
         .then(() => {
-          const config = getAiConfig(db, secrets);
+          const config = aiConfigForTask(db, secrets, 'screening');
           if (config.api_key)
             return ensureTemplates({
               db,
@@ -1954,7 +1913,7 @@ export function createApp(options: {
     getProject,
     resolveImportAssign,
     generate: callAi,
-    aiReady: () => Boolean(options.generate || getAiConfig(db, secrets).api_key),
+    aiReady: () => Boolean(options.generate || aiConfigForTask(db, secrets, 'screening').api_key),
     screenWithJev: quickDecisions.screenWithJev,
     upload: importUpload.single('file'),
     fileLimit,
@@ -2588,7 +2547,7 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getInternalLead(db, project, positiveId(req.params.leadId));
     const outcome = await single('lead-research:' + lead.id, async () => {
-      const config = getAiConfig(db, secrets);
+      const config = aiConfigForTask(db, secrets, 'qualification');
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
       // The pass, the gap-only write-back and the research log live in server/lead-research.ts.
@@ -2599,7 +2558,7 @@ export function createApp(options: {
         origin: 'manual',
         config,
         generate: meteredGenerate(db, callAi, {
-          feature: 'research',
+          task: 'qualification', feature: 'research',
           projectId: project.id,
           leadId: lead.id,
           actor: req.user.name,
@@ -2623,20 +2582,21 @@ export function createApp(options: {
       .get(project.id, project.active_version) as { snapshot_json: string };
     const snapshot = JSON.parse(version.snapshot_json) as TrainingSnapshot;
     return single('lead:' + before.id, async () => {
-      const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
-      const config = getAiConfig(db, secrets);
+      const config = aiConfigForTask(db, secrets, 'qualification');
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
-      const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
-      const meteredGenerate: Generate = (config, system, input, options) =>
-        withFeature('qualification',()=>callAi(config, system, input, {
-          ...options,
-          onUsage: (usage) => {
-            tokens.input_tokens = (tokens.input_tokens ?? 0) + usage.input_tokens;
-            tokens.output_tokens = (tokens.output_tokens ?? 0) + usage.output_tokens;
-            options?.onUsage?.(usage);
-          },
-        }));
+      const usage = qualificationUsage(db, callAi, config, project.id, before.id, actor);
+      try {
+        return await runCheck(config, usage);
+      } catch (error) {
+        usage.settle(false);
+        throw error;
+      }
+    });
+
+    async function runCheck(config: AiConfig, usage: ReturnType<typeof qualificationUsage>) {
+      const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
+      const { tokens, generate: meteredGenerate } = usage;
       /*
        * Research before judging: a blank field is a reason to look, never evidence that the fact
        * does not exist. The pass writes only what it proves, so the record is re-read.
@@ -2993,10 +2953,11 @@ export function createApp(options: {
         );
         return { run_id: id, result: qualified };
       })();
+      usage.settle(true);
       linkQualification(committed.run_id);
       await traceQualification(qualified);
       return committed;
-    });
+    }
   }
   const dnaRoutes = installDnaRoutes(app, {
     db,
@@ -3008,8 +2969,14 @@ export function createApp(options: {
     fetchWebsite: readWebsite,
     fetchText: options.fetchText,
     robotsRequest: options.robotsRequest,
-    findWebsite: async (project, lead, actor, config) => {
-      await leadResearch.run({ project, lead, actor, origin: 'manual', config });
+    findWebsite: async (project, lead, actor) => {
+      const config = aiConfigForTask(db, secrets, 'qualification');
+      await leadResearch.run({
+        project, lead, actor, origin: 'manual', config,
+        generate: meteredGenerate(db, callAi, {
+          task: 'qualification', feature: 'research', projectId: project.id, leadId: lead.id, actor,
+        }),
+      });
     },
     single,
     limit: expensiveLimit,
@@ -3022,7 +2989,7 @@ export function createApp(options: {
     generate: callAi,
     wrapGenerate: (ctx) => {
       const metered = meteredGenerate(db, callAi, {
-        feature: ctx.feature,
+        task: 'dna', feature: ctx.feature,
         get projectId() {
           if (!db.open || ctx.projectId === null) return null;
           return db.prepare('SELECT 1 FROM projects WHERE id=?').get(ctx.projectId)
@@ -3044,7 +3011,7 @@ export function createApp(options: {
         return metered(config, system, input, genOpts);
       };
     },
-    getAiConfig: () => getAiConfig(db, secrets),
+    getAiConfig: () => aiConfigForTask(db, secrets, 'dna'),
     hasFakeAi: Boolean(options.generate),
     fetchPage: readWebsite,
     fetchText: options.fetchText,
@@ -3081,7 +3048,7 @@ export function createApp(options: {
     db,
     getProject,
     qualifyLead,
-    aiReady: () => Boolean(getAiConfig(db, secrets).api_key || options.generate),
+    aiReady: () => Boolean(aiConfigForTask(db, secrets, 'qualification').api_key || options.generate),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
     haltPollMs: options.haltPollMs,
@@ -3092,6 +3059,7 @@ export function createApp(options: {
     tracePlaces(options.googlePlacesSearch ?? searchGooglePlaces);
   installApiUsageRoutes(app, { db });
   installAiCostRoutes(app, { db, getProject });
+  installAiTaskSettings(app, db, secrets);
   installTavilySettings(app, {
     db,
     secrets,
@@ -3112,7 +3080,7 @@ export function createApp(options: {
   });
   const discovery = installDiscovery(app, {
     screeningConfig: () => {
-      const config = getAiConfig(db, secrets);
+      const config = aiConfigForTask(db, secrets, 'screening');
       return config.api_key || options.generate ? config : null;
     },
     generate: callAi,
@@ -3760,6 +3728,7 @@ export function createApp(options: {
       save.run('preset', preset);
       save.run('model', input.model);
       save.run('base_url', base_url);
+      clearIncompatibleTasks(db, current, { ...current, provider: input.provider, preset, base_url }, req.user.name);
       if (input.clear_api_key) save.run('api_key', '');
       else if (api_key) save.run('api_key', secrets.encrypt(api_key));
       audit(

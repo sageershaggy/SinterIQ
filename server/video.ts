@@ -1,3 +1,4 @@
+import { aiConfigForTask } from './ai-task-config';
 import crypto from 'node:crypto';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -11,7 +12,7 @@ import type { Lead, Project, User } from '../shared/types';
 import type { CompanyVideoRecord, VideoPrefill } from '../shared/video';
 import { buildDna } from './company-dna';
 import { leadEffectiveBrandId, readBrandName } from './brands';
-import { getAiConfig, type Generate } from './ai';
+import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { escapeHtml, parseEmailHtml, emailText, type EmailNode } from '../shared/email-html';
 import {
@@ -136,10 +137,11 @@ async function draft(
 ) {
   const options = scriptOptions(db, project, lead);
   const facts = videoScriptFacts(options.evidence);
-  const config = getAiConfig(db, secrets);
+  const config = aiConfigForTask(db, secrets, 'writing');
   if (config.api_key) {
     const call = meteredGenerate(db, generate, {
       feature: 'video_script',
+      task: 'writing',
       projectId: project.id,
       leadId: lead.id,
       actor: user.name,

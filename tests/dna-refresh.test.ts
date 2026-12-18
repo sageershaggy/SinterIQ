@@ -2483,6 +2483,7 @@ test('25. createApp integration (runJobs: false): startup schema, default-disabl
     },
     generate: async (_config, _system, input, options) => {
       aiCount++;
+      assert.equal(_config.model, 'reader');
       options?.onUsage?.({ input_tokens: 410, output_tokens: 110 });
       const candidates = (input as { candidates?: Array<{ id: string; text: string }> }).candidates ?? [];
       return {
@@ -2495,6 +2496,10 @@ test('25. createApp integration (runJobs: false): startup schema, default-disabl
     },
   });
 
+  await ws.adminAgent.put('/api/settings/ai-tasks').set(ws.adminHeaders).send({
+    revision: 1,
+    tasks: { screening: 'quick', qualification: 'judge', writing: 'writer', dna: 'reader', assistant: 'dialogue' },
+  }).expect(200);
   // Startup schema installed automatically without manual installDnaRefreshSchema().
   for (const table of ['company_page_snapshots', 'dna_refresh_runs', 'company_changes']) {
     const exists = ws.db

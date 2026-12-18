@@ -444,10 +444,12 @@ test('Discover uses published project services, buyer queries and one credit per
   let answer: unknown;
   let confirmBuyer = true;
   const prompts: string[] = [];
+  const models: string[] = [];
   const app = createApp({
     dataDir,
     runJobs: false,
     generate: async (_config, _system, input, options) => {
+      models.push(_config.model);
       prompts.push(JSON.stringify(input));
       options?.onUsage?.({ input_tokens: 400, output_tokens: 50 });
       if (input && typeof input === 'object' && 'proposed' in input)
@@ -483,6 +485,10 @@ test('Discover uses published project services, buyer queries and one credit per
   });
   const admin = (method: Parameters<typeof call>[1], url: string) =>
     call(agent, method, url, setup.body.csrf_token);
+  await admin('put', '/settings/ai-tasks').send({
+    revision: 1,
+    tasks: { screening: 'quick', qualification: 'judge', writing: 'writer', dna: 'reader', assistant: 'dialogue' },
+  }).expect(200);
   const project = (await admin('post', '/projects').send({ name: 'Targeted buyers' }))
     .body as Project;
   const other = (await admin('post', '/projects').send({ name: 'Other project' })).body as Project;
@@ -825,6 +831,7 @@ test('Discover uses published project services, buyer queries and one credit per
   answer = undefined;
   const failed = await admin('post', base).send(planRequest).expect(502);
   assert.doesNotMatch(failed.text, /private provider failure/);
+  assert.deepEqual([...new Set(models)], ['quick'], 'templates, assessment and verification');
   assert.equal(searches.length, queryCount + 1);
   assert.equal(
     app.db.prepare('SELECT count(*) FROM leads WHERE project_id=?').pluck().get(project.id),

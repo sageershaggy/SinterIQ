@@ -10,7 +10,8 @@ export type AiTaskId = (typeof aiTaskIds)[number];
 export const aiTaskInfo: Record<AiTaskId, { name: string; description: string }> = {
   screening: {
     name: 'Sorting and screening',
-    description: 'Sort replies, screen imports, assess discovered companies and read buying signals.',
+    description:
+      'Sort replies, screen imports, assess discovered companies and read buying signals.',
   },
   qualification: {
     name: 'Research and qualification',

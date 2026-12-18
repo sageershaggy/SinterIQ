@@ -594,6 +594,10 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     },
     'put /api/settings/video-hosts': { hosts: ['video.example.org'] },
     'put /api/settings/assistant': { enabled: false, monthly_tokens: 5000000, revision },
+    'put /api/settings/ai-tasks': {
+      revision,
+      tasks: { screening: null, qualification: null, writing: null, dna: null, assistant: null },
+    },
     'put /api/settings/ai-cost/prices': { prices: { fixture: { in_per_m: 1, out_per_m: 2 } } },
     'put /api/settings/sending': { revision },
     'put /api/settings/llm': { provider: 'gemini', model: 'fixture' },

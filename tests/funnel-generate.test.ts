@@ -24,6 +24,7 @@ async function setupFixture(
       truncated: false,
     }),
     generate: async (_config, _system, input) => {
+      assert.equal(_config.model, 'writer');
       lastInput = input as Record<string, unknown>;
       return onGenerate(lastInput);
     },
@@ -56,6 +57,10 @@ async function setupFixture(
   });
   assert.equal(setup.status, 201, setup.text);
   admin.setCsrf(setup.body.csrf_token);
+  await admin.req('put', '/settings/ai-tasks', {
+    revision: 1,
+    tasks: { screening: 'quick', qualification: 'judge', writing: 'writer', dna: 'reader', assistant: 'dialogue' },
+  }).expect(200);
 
   const projRes = await admin.req('post', '/projects', {
     name: 'Innovista UAE',

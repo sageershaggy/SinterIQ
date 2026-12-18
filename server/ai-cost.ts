@@ -1,3 +1,4 @@
+import type { AiTaskId } from '../shared/ai-tasks';
 import { withFeature } from './operations';
 import { guardGeneration } from './limits';
 import { currentTraceId } from './request-telemetry';
@@ -11,7 +12,7 @@ import type {
   AiUsageEventItem,
   LeadAiCost,
 } from '../shared/ai-cost';
-import type { Generate } from './ai';
+import type { AiConfig, Generate } from './ai';
 import { currentUsageMonth } from './api-usage';
 import { now, type DB } from './database';
 
@@ -19,6 +20,7 @@ export const AI_PRICE_TABLE_KEY = 'ai_price_table';
 
 export interface RecordAiUsageInput {
   feature: AiFeature;
+  task?: AiTaskId;
   projectId: number | null;
   leadId?: number | null;
   provider?: string;
@@ -36,6 +38,7 @@ export interface RecordAiUsageInput {
 
 export interface MeteredGenerateContext {
   feature: AiFeature;
+  task?: AiTaskId;
   projectId: number | null;
   leadId?: number | null;
   actor?: string;
@@ -79,6 +82,9 @@ export function installAiCostSchema(db: DB) {
   `);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='trace_id'").get())
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN trace_id TEXT');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='task'").get())
+    db.exec('ALTER TABLE ai_usage_events ADD COLUMN task TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS ai_usage_month_task ON ai_usage_events(month, task)');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL');
 }
 
@@ -139,7 +145,7 @@ export function computeCostMicros(
     return null;
   }
   const price = prices[model];
-  if (!price) return null;
+  if (!Object.hasOwn(prices, model) || !price) return null;
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
 }
 
@@ -181,8 +187,8 @@ export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
   const res = db
     .prepare(
       `INSERT INTO ai_usage_events
-        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id,task)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       month,
@@ -199,6 +205,7 @@ export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
       actor,
       createdAt,
       currentTraceId(),
+      event.task ?? null,
     );
   return Number(res.lastInsertRowid);
 }
@@ -228,6 +235,7 @@ export function meteredGenerate(
     } finally {
       recordAiUsage(db, {
         feature: ctx.feature,
+        task: ctx.task,
         projectId: ctx.projectId,
         leadId: ctx.leadId ?? null,
         provider: config.provider,
@@ -238,6 +246,63 @@ export function meteredGenerate(
         actor: ctx.actor ?? '',
       });
     }
+  };
+}
+
+/**
+ * Research and judgement share one qualification_runs row. Only charges that
+ * cannot belong to that row (failed checks or late research) become events.
+ */
+export function qualificationUsage(
+  db: DB,
+  base: Generate,
+  config: AiConfig,
+  projectId: number,
+  leadId: number,
+  actor: string,
+) {
+  const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
+  let settled = false;
+
+  function recordSeparate(usage: typeof tokens) {
+    if (!db.open || usage.input_tokens === null) return;
+    const lead = db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, leadId);
+    recordAiUsage(db, {
+      feature: 'qualification',
+      task: 'qualification',
+      actor,
+      projectId: lead ? projectId : null,
+      leadId: lead ? leadId : null,
+      provider: config.provider,
+      model: config.model,
+      inputTokens: usage.input_tokens,
+      outputTokens: usage.output_tokens,
+    });
+  }
+
+  const generate: Generate = (_, system, input, options) =>
+    withFeature('qualification', () =>
+      base(config, system, input, {
+        ...options,
+        onUsage(usage) {
+          if (settled) recordSeparate(usage);
+          else {
+            tokens.input_tokens = (tokens.input_tokens ?? 0) + usage.input_tokens;
+            tokens.output_tokens = (tokens.output_tokens ?? 0) + usage.output_tokens;
+          }
+          options?.onUsage?.(usage);
+        },
+      }),
+    );
+
+  return {
+    tokens,
+    generate,
+    settle(saved: boolean) {
+      if (settled) return;
+      settled = true;
+      if (!saved) recordSeparate(tokens);
+    },
   };
 }
 
