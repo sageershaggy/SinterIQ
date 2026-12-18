@@ -51,6 +51,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('base6
 const field = z.string().trim().min(1).max(4096);
 const day = 86400000;
 const account = '/api/account/calendar';
+const msUidProp = 'String {00020329-0000-0000-C000-000000000046} Name imtCallUid';
 const unavailable = () => new HttpError(409, 'Calendar sync is unavailable.');
 const live = ` FROM calendar_outbox o JOIN calendar_connections k ON k.account_id=o.account_id
  JOIN sales_calls c ON c.project_id=o.project_id AND c.lead_id=o.lead_id AND c.id=o.call_id AND c.caller_id=o.account_id
@@ -68,6 +69,7 @@ interface Work {
   version: number;
   queued: number;
   attempts: number;
+  lease: number;
   generation: string;
   tokens: string | null;
   expires: number;
@@ -75,6 +77,7 @@ interface Work {
   status: string;
 }
 class Revoked extends Error {}
+class Gone extends Error {}
 export function installCalendar(app: Express, options: IntegrationOptions) {
   const { db, secrets, origin, clock, request } = options;
   db.function('calendar_now', clock);
@@ -215,12 +218,13 @@ export function installCalendar(app: Express, options: IntegrationOptions) {
           )
           .run(req.sessionHash, key, req.sessionHash, req.user.id, Date.now());
         if (!valid.changes) throw unavailable();
-        db.prepare('INSERT OR REPLACE INTO calendar_connections VALUES(?,?,?,?)').run(
-          req.user.id,
-          encrypt(tokens),
-          expires,
-          random(),
-        );
+        db.prepare(
+          `INSERT INTO calendar_connections(account_id,tokens,expires,generation) VALUES(?,?,?,?)
+           ON CONFLICT(account_id) DO UPDATE SET tokens=excluded.tokens,expires=excluded.expires,generation=excluded.generation`,
+        ).run(req.user.id, encrypt(tokens), expires, random());
+        db.prepare(
+          'UPDATE calendar_outbox SET due=0 WHERE account_id=? AND due IS NOT NULL AND failed=0',
+        ).run(req.user.id);
       })();
       res.json({ connected: true });
     } catch {
@@ -298,18 +302,54 @@ export function installCalendar(app: Express, options: IntegrationOptions) {
       }
       if (response.status === 401) throw new Revoked();
       if (method === 'DELETE' && [404, 410].includes(response.status)) return {};
+      if (method === 'PATCH' && [404, 410].includes(response.status)) throw new Gone();
       if (response.status < 200 || response.status >= 300) throw unavailable();
       return response.text ? JSON.parse(response.text) : {};
     }
+    async function lookupGoogle(): Promise<{ id: string; cancelled: boolean } | null> {
+      const found = await send(
+        'GET',
+        '?iCalUID=' + encodeURIComponent(uid) + '&showDeleted=true&fields=items(id,status)',
+      );
+      const items = Array.isArray(found.items)
+        ? (found.items as Array<{ id?: unknown; status?: unknown }>)
+        : [];
+      const item =
+        items.find((ev) => typeof ev.id === 'string' && ev.status !== 'cancelled') ??
+        items.find((ev) => typeof ev.id === 'string');
+      return item && typeof item.id === 'string'
+        ? { id: item.id, cancelled: item.status === 'cancelled' }
+        : null;
+    }
+    async function lookupMicrosoft(): Promise<string | null> {
+      const filter = `singleValueExtendedProperties/Any(ep: ep/id eq '${msUidProp}' and ep/value eq '${uid.replace(/'/g, "''")}')`;
+      const found = await send('GET', '?$filter=' + encodeURIComponent(filter) + '&$select=id');
+      const items = Array.isArray(found.value)
+        ? (found.value as Array<{ id?: unknown }>)
+        : [];
+      const item = items.find((ev) => typeof ev.id === 'string');
+      return item && typeof item.id === 'string' ? item.id : null;
+    }
     const remove = ['CANCELLED', 'MOVED'].includes(w.status);
     let id = w.event_id;
-    if (!id && google) {
-      // Recover a create that succeeded just before a timeout or process exit.
-      const found = await send('GET', '?iCalUID=' + encodeURIComponent(uid) + '&fields=items(id)');
-      id = found.items?.[0]?.id;
+    let cancelled = false;
+    let lookedUp = false;
+    if (!id) {
+      if (google) {
+        // Recover a create that succeeded just before a timeout or process exit,
+        // including cancelled tombstones so we restore or skip deletion cleanly.
+        const existing = await lookupGoogle();
+        lookedUp = true;
+        id = existing?.id ?? null;
+        cancelled = existing?.cancelled ?? false;
+      } else if (w.attempts > 0 || w.version > 1 || w.lease > 0 || remove) {
+        // Recover a Microsoft Graph event created before a timeout or crash via our extended property.
+        id = await lookupMicrosoft();
+        lookedUp = true;
+      }
     }
     if (remove) {
-      if (id) await send('DELETE', '/' + encodeURIComponent(id));
+      if (id && !cancelled) await send('DELETE', '/' + encodeURIComponent(id));
       return null;
     }
     const start = Date.parse(w.scheduled_at),
@@ -327,18 +367,44 @@ export function installCalendar(app: Express, options: IntegrationOptions) {
       start: time(start),
       end: time(end),
       ...(google
-        ? { summary: subject, description: link }
+        ? { summary: subject, description: link, status: 'confirmed' }
         : { subject, body: { contentType: 'text', content: link } }),
     };
-    if (id) {
-      await send('PATCH', '/' + encodeURIComponent(id), payload);
-      return id;
+    async function create(recreated = false) {
+      const result = await send(
+        'POST',
+        google ? '/import' : '',
+        google
+          ? { ...payload, iCalUID: uid }
+          : {
+              ...payload,
+              transactionId: recreated ? `${uid}:v${w.version}` : uid,
+              singleValueExtendedProperties: [{ id: msUidProp, value: uid }],
+            },
+      );
+      return field.parse(result.id);
     }
-    const result = await send('POST', '', {
-      ...payload,
-      ...(google ? { iCalUID: uid } : { transactionId: uid }),
-    });
-    return field.parse(result.id);
+    if (id) {
+      try {
+        await send('PATCH', '/' + encodeURIComponent(id), payload);
+        return id;
+      } catch (error) {
+        if (!(error instanceof Gone)) throw error;
+        if (!lookedUp) {
+          const recovered = google ? ((await lookupGoogle())?.id ?? null) : await lookupMicrosoft();
+          if (recovered && recovered !== id) {
+            try {
+              await send('PATCH', '/' + encodeURIComponent(recovered), payload);
+              return recovered;
+            } catch (retryError) {
+              if (!(retryError instanceof Gone)) throw retryError;
+            }
+          }
+        }
+        return create(true);
+      }
+    }
+    return create(false);
   }
 
   let running = false;

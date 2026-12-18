@@ -27,8 +27,28 @@ export function installCalendarSchema(db: DB) {
    PRIMARY KEY(project_id,lead_id,root_id,account_id)
  );
  CREATE INDEX IF NOT EXISTS calendar_due ON calendar_outbox(due) WHERE due IS NOT NULL;
- CREATE TRIGGER IF NOT EXISTS calendar_book AFTER INSERT ON sales_calls
- WHEN NEW.status='SCHEDULED' AND EXISTS(SELECT 1 FROM calendar_connections WHERE account_id=NEW.caller_id AND tokens IS NOT NULL)
+ DROP TRIGGER IF EXISTS calendar_book;
+ CREATE TRIGGER calendar_book AFTER INSERT ON sales_calls
+ WHEN NEW.status='SCHEDULED' AND (
+   EXISTS(SELECT 1 FROM calendar_connections WHERE account_id=NEW.caller_id AND tokens IS NOT NULL)
+   OR (
+     NEW.replaces_call_id IS NOT NULL
+     AND EXISTS(
+       SELECT 1 FROM calendar_outbox
+       WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND account_id=NEW.caller_id
+         AND (
+           call_id=NEW.replaces_call_id
+           OR root_id=(
+             WITH RECURSIVE chain(id,parent) AS (
+               SELECT NEW.id,NEW.replaces_call_id UNION
+               SELECT c.id,c.replaces_call_id FROM sales_calls c JOIN chain ON chain.parent=c.id
+               WHERE c.project_id=NEW.project_id AND c.lead_id=NEW.lead_id
+             ) SELECT min(id) FROM chain
+           )
+         )
+     )
+   )
+ )
  BEGIN
    INSERT INTO calendar_outbox(project_id,lead_id,root_id,call_id,account_id,queued,due)
    VALUES(NEW.project_id,NEW.lead_id,(

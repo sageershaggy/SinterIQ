@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Script } from 'node:vm';
 import { chromeExtensionId as id } from '../shared/extension-capture';
+import { pairExtension } from '../src/extensionBridge';
 
 type Handler = (
   message: object,
@@ -86,4 +87,70 @@ test('compiled MV3 background restricts pairing, sends just the hostname and cle
   assert.equal(dots.at(-1), '•');
   update(14, { status: 'loading' });
   assert.equal(dots.at(-1), '');
+});
+
+test('pairExtension uses callback-based chrome.runtime.sendMessage with runtime.lastError and timeout handling', async (t) => {
+  const g = globalThis as { chrome?: unknown };
+  const hadChrome = 'chrome' in g;
+  const previousChrome = g.chrome;
+  t.after(() => {
+    if (hadChrome) g.chrome = previousChrome;
+    else delete g.chrome;
+  });
+
+  const code = 'a'.repeat(64);
+  const calls: { extensionId: string; message: unknown }[] = [];
+
+  // 1. Callback-only Chrome web-page sendMessage returns undefined synchronously and invokes callback
+  const runtime: {
+    lastError?: { message: string };
+    sendMessage: (
+      extensionId: string,
+      message: unknown,
+      cb?: (response: unknown) => void,
+    ) => undefined;
+  } = {
+    sendMessage(extensionId, message, cb) {
+      calls.push({ extensionId, message });
+      if (cb) queueMicrotask(() => cb({ ok: true }));
+      return undefined;
+    },
+  };
+  g.chrome = { runtime };
+  assert.equal(await pairExtension(code, 200), true);
+  assert.deepEqual(calls, [{ extensionId: id, message: { type: 'imt-pair', code } }]);
+
+  // 2. Callback returning ok: false resolves false
+  runtime.sendMessage = (_extensionId, _message, cb) => {
+    if (cb) queueMicrotask(() => cb({ ok: false }));
+    return undefined;
+  };
+  assert.equal(await pairExtension(code, 200), false);
+
+  // 3. runtime.lastError set when callback runs resolves false
+  runtime.sendMessage = (_extensionId, _message, cb) => {
+    if (cb) {
+      queueMicrotask(() => {
+        runtime.lastError = { message: 'Could not establish connection.' };
+        cb({ ok: true });
+        delete runtime.lastError;
+      });
+    }
+    return undefined;
+  };
+  assert.equal(await pairExtension(code, 200), false);
+
+  // 4. Unanswered sendMessage resolves false after timeout
+  runtime.sendMessage = () => undefined;
+  assert.equal(await pairExtension(code, 25), false);
+
+  // 5. Synchronous throw resolves false
+  runtime.sendMessage = () => {
+    throw new Error('Extension context invalidated');
+  };
+  assert.equal(await pairExtension(code, 200), false);
+
+  // 6. Missing chrome.runtime resolves false
+  delete g.chrome;
+  assert.equal(await pairExtension(code, 200), false);
 });

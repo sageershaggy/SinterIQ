@@ -20,17 +20,39 @@ type Delivery = {
   event: keyof typeof titles;
   object_key: string;
   recipient_key: string;
+  slack_attempts: number;
   email: string;
   account_id: number;
   role: User['role'];
 };
-const pending = `SELECT d.project_id,d.event,d.object_key,d.recipient_key,a.email,a.role,a.id account_id
+class TransientSlackError extends Error {}
+const MAX_SLACK_ATTEMPTS = 5;
+const transientSlackErrors = new Set([
+  'ratelimited',
+  'internal_error',
+  'service_unavailable',
+  'request_timeout',
+  'fatal_error',
+]);
+const pending = `SELECT d.project_id,d.event,d.object_key,d.recipient_key,d.slack_attempts,a.email,a.role,a.id account_id
  FROM alert_deliveries d JOIN slack_preferences f ON d.recipient_key='account:'||f.account_id
  JOIN accounts a ON a.id=f.account_id JOIN projects p ON p.id=d.project_id
  WHERE d.slack_status='PENDING' AND d.bell_status='SENT' AND a.active=1 AND a.removed_at IS NULL AND a.password_set=1
  AND p.archived_at IS NULL AND coalesce(a.email,'')<>''
  AND (a.role='admin' OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=d.project_id AND m.account_id=a.id))
  AND (a.role='admin' OR d.event IN ('call_starting','callback_due') OR (a.role='sales' AND d.event='handoff_waiting'))`;
+const skipIneligible = `UPDATE alert_deliveries SET slack_status='SKIPPED'
+ WHERE slack_status='PENDING' AND NOT EXISTS (
+   SELECT 1 FROM slack_preferences f
+   JOIN accounts a ON a.id=f.account_id
+   JOIN projects p ON p.id=alert_deliveries.project_id
+   WHERE alert_deliveries.recipient_key='account:'||f.account_id
+     AND alert_deliveries.bell_status='SENT'
+     AND a.active=1 AND a.removed_at IS NULL AND a.password_set=1
+     AND p.archived_at IS NULL AND coalesce(a.email,'')<>''
+     AND (a.role='admin' OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=alert_deliveries.project_id AND m.account_id=a.id))
+     AND (a.role='admin' OR alert_deliveries.event IN ('call_starting','callback_due') OR (a.role='sales' AND alert_deliveries.event='handoff_waiting'))
+ )`;
 const settings = z
   .object({
     bot_token: z.string().trim().min(1).max(4096),
@@ -85,20 +107,37 @@ export function installSlack(
     params: Record<string, string>,
   ) {
     if (config() !== cfg) throw Error();
-    const result = await request('https://slack.com/api/' + method, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + read(cfg).bot_token,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams(params).toString(),
-      followRedirects: false,
-      timeout: method === 'users.info' ? 2000 : 6000,
-      maxBytes: 128000,
-    });
+    let result: Awaited<ReturnType<typeof request>>;
+    try {
+      result = await request('https://slack.com/api/' + method, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + read(cfg).bot_token,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams(params).toString(),
+        followRedirects: false,
+        timeout: method === 'users.info' ? 2000 : 6000,
+        maxBytes: 128000,
+      });
+    } catch (error) {
+      if (
+        error instanceof HttpError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      )
+        throw error;
+      throw new TransientSlackError();
+    }
+    if (result.status === 429 || result.status >= 500) throw new TransientSlackError();
     if (result.status !== 200) throw Error();
     const data = JSON.parse(result.text);
-    if (!data.ok) throw Error();
+    if (!data.ok) {
+      if (typeof data.error === 'string' && transientSlackErrors.has(data.error))
+        throw new TransientSlackError();
+      throw Error();
+    }
     return data;
   }
 
@@ -129,7 +168,12 @@ export function installSlack(
         name = form.get('text')?.trim();
       const reply = (text = 'No single company available.') =>
         res.json({ response_type: 'ephemeral', text });
-      if (form.get('command') !== '/imt' || !name || name.length > 300 || !/^U[A-Z0-9]+$/.test(id))
+      if (
+        form.get('command') !== '/imt' ||
+        !name ||
+        name.length > 300 ||
+        !/^[UW][A-Z0-9]+$/.test(id)
+      )
         return void reply();
       try {
         const { user } = await slack(cfg, 'users.info', { user: id });
@@ -197,7 +241,12 @@ export function installSlack(
     if (!cfg) return;
     running = true;
     try {
-      const rows = db.prepare(pending + ' LIMIT 30').all() as Delivery[];
+      db.prepare(skipIneligible).run();
+      const rows = db
+        .prepare(pending + ' AND d.slack_due<=? ORDER BY d.slack_due, d.updated_at LIMIT 30')
+        .all(clock()) as Delivery[];
+      const userCache = new Map<string, string>();
+      const channelCache = new Map<string, string>();
       for (const d of rows) {
         if (!db.open || config() !== cfg) break;
         const keys = [d.project_id, d.event, d.object_key, d.recipient_key];
@@ -208,6 +257,7 @@ export function installSlack(
               'UPDATE alert_deliveries SET slack_status=? WHERE ' + where + ' AND slack_status=?',
             )
             .run(status, ...keys, from).changes;
+        let claimed = false;
         try {
           const current = () =>
             config() === cfg &&
@@ -222,25 +272,58 @@ export function installSlack(
             mark('SKIPPED', 'PENDING');
             continue;
           }
-          const { user } = await slack(cfg, 'users.lookupByEmail', { email: d.email });
-          if (!/^U[A-Z0-9]+$/.test(user?.id) || user.deleted || user.is_bot || !current())
-            throw Error();
-          const { channel } = await slack(cfg, 'conversations.open', { users: user.id });
-          if (!/^D[A-Z0-9]+$/.test(channel?.id)) throw Error();
+          const emailKey = d.email.trim().toLowerCase();
+          let userId = userCache.get(emailKey);
+          if (!userId) {
+            const { user } = await slack(cfg, 'users.lookupByEmail', { email: d.email });
+            if (!/^[UW][A-Z0-9]+$/.test(user?.id) || user.deleted || user.is_bot) throw Error();
+            userId = user.id as string;
+            userCache.set(emailKey, userId);
+          }
+          if (!current()) {
+            mark('SKIPPED', 'PENDING');
+            continue;
+          }
+          let channelId = channelCache.get(userId);
+          if (!channelId) {
+            const { channel } = await slack(cfg, 'conversations.open', { users: userId });
+            if (!/^D[A-Z0-9]+$/.test(channel?.id)) throw Error();
+            channelId = channel.id as string;
+            channelCache.set(userId, channelId);
+          }
           // Claim before sending. An ambiguous timeout cannot safely be retried.
           const url = current();
-          if (!url || !mark('SENDING', 'PENDING')) continue;
+          if (!url) {
+            mark('SKIPPED', 'PENDING');
+            continue;
+          }
+          if (!mark('SENDING', 'PENDING')) continue;
+          claimed = true;
           await slack(cfg, 'chat.postMessage', {
-            channel: channel.id,
+            channel: channelId,
             text: titles[d.event] + ' · <' + url + '|Open in IMT>',
             unfurl_links: 'false',
             unfurl_media: 'false',
           });
           if (db.open) mark('SENT', 'SENDING');
-        } catch {
+        } catch (error) {
           if (!db.open) return;
-          mark('FAILED', 'SENDING');
-          mark('FAILED', 'PENDING');
+          if (claimed) {
+            mark('FAILED', 'SENDING');
+          } else if (config() !== cfg) {
+            break;
+          } else if (
+            error instanceof TransientSlackError &&
+            d.slack_attempts + 1 < MAX_SLACK_ATTEMPTS
+          ) {
+            const delay = Math.min(300_000, 30_000 * 2 ** d.slack_attempts);
+            db.prepare(
+              `UPDATE alert_deliveries SET slack_attempts=slack_attempts+1, slack_due=?
+               WHERE ${where} AND slack_status='PENDING'`,
+            ).run(clock() + delay, ...keys);
+          } else {
+            mark('FAILED', 'PENDING');
+          }
         }
       }
     } finally {

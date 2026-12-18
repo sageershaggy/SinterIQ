@@ -49,8 +49,7 @@ import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
-import { chromeExtensionId } from '../shared/extension-capture';
-import { pingExtension } from './extensionBridge';
+import { pairExtension, pingExtension } from './extensionBridge';
 import { CalendarSettings, useIntegration } from './CalendarSettings';
 import { SlackSettings } from './SlackSettings';
 import { WhatsAppSettings } from './WhatsAppSettings';
@@ -875,11 +874,9 @@ function WebsiteStatus({ notify }: { notify: (message: string) => void }) {
   }, []);
   if (!data?.enabled || (!installed && !data.paired)) return null;
   async function pair() {
-    type Runtime = { sendMessage(id: string, message: object): Promise<{ ok: boolean }> };
-    const runtime = (globalThis as { chrome?: { runtime?: Runtime } }).chrome?.runtime;
     const { code } = await api<{ code: string }>(url, { method: 'POST' });
-    const reply = await runtime?.sendMessage(chromeExtensionId, { type: 'imt-pair', code });
-    if (!reply?.ok) throw new Error('Update the Chrome extension and try again.');
+    if (!(await pairExtension(code)))
+      throw new Error('Update the Chrome extension and try again.');
   }
   return (
     <section className="panel integration-panel">
