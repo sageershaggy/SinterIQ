@@ -24,6 +24,9 @@ AGENTS.md (assistant, discovery, import, enrichment and budget rules), and `serv
 3. Both need `liveAccess`, the 15-minute expiry, budget checks before and after, and stop at the monthly cap with a plain message.
    Chat stays behind `testVersion` (bump it; add eval questions with a pass threshold).
 
+## Projection
+Assistant company discovery and fill (Manager and BDA only) give chat only readiness, counts or fixed errors. Confirm sends one search (industry and size together 120 characters, services 120, place 120) to discovery. No contacts, notes, results or cross-project details in chat. Recompute duplicate flags for the viewer. Confirmed fill uses separate tool-free calls per company, no history, with company name (160), city, country and industry (120 each), requested company fields and up to eight public website excerpts (home 20,000, others 6,000 characters each). Mask known contact and team names, emails, phones and links before clipping. Skip person records. Never write contact fields. Keep verified services as a research citation, separate from qualification. Only a second Confirm imports selected rows or applies reviewed evidence, within the original 15 minutes.
+
 ## Tests
 Cost shown equals the cost charged (fake provider), budget cap, duplicates flagged, import uses existing rules, fill never
 overwrites edited fields, Sales cannot use either, View as, archived project, expired card.

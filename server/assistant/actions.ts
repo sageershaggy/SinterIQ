@@ -18,7 +18,8 @@ import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
 import { applyChange, type ChangeContext, type ChangePlan } from './changes';
-export type Plan = AssignPlan | ChangePlan;
+import { companyCard, type CompanyPlan } from './company-actions';
+export type Plan = AssignPlan | ChangePlan | CompanyPlan;
 type Kind = 'sales' | 'bda';
 type Person = { account_id: number; name: string; open_count: number };
 type Company = { lead_id: number; lead_created_at: string; expected: string | null };
@@ -32,8 +33,9 @@ export type AssignPlan = {
 export type Action = {
   id: string;
   kind: Plan['kind'];
+  company?: ReturnType<typeof companyCard>;
   change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
-  status: 'waiting' | 'expired' | 'done' | 'cancelled';
+  status: Saved['status'] | 'expired';
   groups: (Person & { companies: { id: number; name: string }[] })[];
   choices: Person[];
   left_out: number;
@@ -180,18 +182,37 @@ export function saveAction(
 
 export type Saved = {
   id: string;
-  status: 'waiting' | 'cancelled' | 'done';
+  status: 'waiting' | 'processing' | 'failed' | 'cancelled' | 'done';
   expires_at: number;
   plan_json: string;
 };
 
 export function statusOf(row: Pick<Saved, 'status' | 'expires_at'>, now: number): Action['status'] {
-  return row.status === 'waiting' && now >= row.expires_at ? 'expired' : row.status;
+  return (row.status === 'waiting' || row.status === 'processing') && now >= row.expires_at
+    ? 'expired'
+    : row.status;
 }
 
 // Resolve display names only for the screen. The plan stores IDs and versions.
-function card(db: DB, projectId: number, row: Saved, now: number, people: Person[]): Action {
+function card(
+  db: DB,
+  projectId: number,
+  user: User,
+  row: Saved,
+  now: number,
+  people: Person[],
+): Action {
   const plan = JSON.parse(row.plan_json) as Plan;
+  if ('company' in plan)
+    return {
+      id: row.id,
+      kind: plan.kind,
+      status: statusOf(row, now),
+      groups: [],
+      choices: [],
+      left_out: 0,
+      company: companyCard(db, projectId, user, plan, now),
+    };
   if ('request' in plan) {
     const { kind, title, rows, request } = plan;
     return {
@@ -257,12 +278,12 @@ export function threadActions(
   const pool = new Map<Kind, Person[]>();
   for (const row of rows) {
     if (row.kind !== 'sales' && row.kind !== 'bda') {
-      actions.set(row.message_id, card(db, projectId, row, now, []));
+      actions.set(row.message_id, card(db, projectId, user, row, now, []));
       continue;
     }
     const people = pool.get(row.kind) ?? eligiblePeople(db, projectId, row.kind);
     pool.set(row.kind, people);
-    actions.set(row.message_id, card(db, projectId, row, now, people));
+    actions.set(row.message_id, card(db, projectId, user, row, now, people));
   }
   return actions;
 }
@@ -283,9 +304,9 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
   const pool = new Map<Kind, Person[]>();
   const actions = rows.slice(0, 25).map((row) => {
     const { kind } = row;
-    if (kind !== 'sales' && kind !== 'bda') return card(db, projectId, row, now, []);
+    if (kind !== 'sales' && kind !== 'bda') return card(db, projectId, user, row, now, []);
     if (!pool.has(kind)) pool.set(kind, eligiblePeople(db, projectId, kind));
-    return card(db, projectId, row, now, pool.get(kind)!);
+    return card(db, projectId, user, row, now, pool.get(kind)!);
   });
   return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
 }
@@ -369,6 +390,7 @@ export function settleAction(
   const now = clock();
   const status = statusOf(row, now);
   if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
+  if (status === 'processing' && verb === 'cancel') throw new HttpError(409, 'Already processing.');
   if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
   if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
     if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');
@@ -382,6 +404,7 @@ export function settleAction(
   if (status === 'waiting') {
     if (verb === 'confirm') {
       const plan = JSON.parse(row.plan_json) as Plan;
+      if ('company' in plan) return card(db, project.id, user, row, now, []);
       if ('request' in plan)
         applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
       else {
@@ -401,6 +424,7 @@ export function settleAction(
   return card(
     db,
     project.id,
+    user,
     row,
     now,
     row.kind === 'sales' || row.kind === 'bda' ? eligiblePeople(db, project.id, row.kind) : [],

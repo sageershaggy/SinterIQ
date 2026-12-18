@@ -1,3 +1,4 @@
+@import './FindCompaniesCard.css';
 /* Keep the top bar across both columns, including its extra View as row. */
 @media (width >= 900px) {
   .main-shell:has(> .assistant-panel) {

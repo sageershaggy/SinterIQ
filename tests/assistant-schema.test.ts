@@ -107,14 +107,18 @@ test('workspace exports cover the schema but omit private conversations and coun
   }
 });
 
-test('the assignment-only schema upgrades without losing a saved card', (t) => {
+test('the assignment-only schema upgrades and retains cards across a second startup', (t) => {
   const { db, reopen } = fixture(t);
   const sql = db
     .prepare("SELECT sql FROM sqlite_master WHERE name='assistant_actions'")
     .pluck()
     .get() as string;
   db.exec('DROP TABLE assistant_actions');
-  db.exec(sql.replace(/kind IN \([^)]+\)/, "kind IN ('sales','bda')"));
+  db.exec(
+    sql
+      .replace(/kind IN \([^)]+\)/, "kind IN ('sales','bda')")
+      .replace(/status IN \([^)]+\)/, "status IN ('waiting','done','cancelled')"),
+  );
   const id = thread(db, 1);
   message(db, 1, id, 'assistant');
   db.prepare(
@@ -128,6 +132,19 @@ test('the assignment-only schema upgrades without losing a saved card', (t) => {
       .get(),
     'bda',
   );
-  upgraded.exec("UPDATE assistant_actions SET kind='handoff' WHERE project_id=1 AND id='existing'");
-  assert.deepEqual(upgraded.pragma('foreign_key_check'), []);
+  const update = upgraded.prepare(
+    "UPDATE assistant_actions SET kind=?, status=? WHERE project_id=1 AND id='existing'",
+  );
+  update.run('handoff', 'waiting');
+  update.run('training', 'waiting');
+  update.run('find_companies', 'failed');
+  update.run('fill_details', 'processing');
+  const again = reopen();
+  assert.deepEqual(
+    again
+      .prepare("SELECT kind,status FROM assistant_actions WHERE project_id=1 AND id='existing'")
+      .get(),
+    { kind: 'fill_details', status: 'processing' },
+  );
+  assert.deepEqual(again.pragma('foreign_key_check'), []);
 });

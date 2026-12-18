@@ -100,19 +100,6 @@ export function searchRemaining(db:DB, period=month()) {
   return cap===undefined ? Infinity : Math.max(0,cap-used(db,'search_calls_month',period));
 }
 
-const inFlightSearches = new WeakMap<DB, number>();
-export async function reserveSearch<T>(db:DB, units:number, run:()=>Promise<T>):Promise<T> {
-  if (searchLimit(db) === undefined) return run();
-  const pending = inFlightSearches.get(db) ?? 0;
-  assertCanAdd(db, 'search_calls_month', pending + units);
-  inFlightSearches.set(db, pending + units);
-  try {
-    return await run();
-  } finally {
-    inFlightSearches.set(db, (inFlightSearches.get(db) ?? units) - units);
-  }
-}
-
 function record(db: DB, key: 'screenings_month'|'ai_tokens_month', amount: number, period=month()) {
   db.prepare(`INSERT INTO install_usage(month,${key}) VALUES (?,?)
     ON CONFLICT(month) DO UPDATE SET ${key}=${key}+excluded.${key}`).run(period,amount);

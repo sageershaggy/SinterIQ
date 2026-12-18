@@ -15,7 +15,7 @@ import type {
 } from '../shared/discovery';
 import { discoveryPlan, discoveryQueryLimit, isServiceProviderTitle } from '../shared/discovery';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
-import { assertWithinMonthlyCap, recordApiUsage, remainingMonthlyBudget } from './api-usage';
+import { assertWithinMonthlyCap, withApiReservation, remainingMonthlyBudget } from './api-usage';
 import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
 import {
@@ -325,7 +325,17 @@ export function installDiscovery(
 
   app.post('/api/projects/:projectId/leads/discover', ...limitMiddleware, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = discoverSchema.parse(req.body);
+    res.json(await preview(project, req.user, req.body));
+  });
+
+  async function preview(
+    project: Project,
+    user: User,
+    raw: unknown,
+    onSource?: (website: string, page: string) => void,
+    approval?: { executionId: string; checkPrice: () => void },
+  ) {
+    const input = discoverSchema.parse(raw);
     const tavilyKey = getTavilyConfig(db, secrets).key;
     const placesKey = getGooglePlacesConfig(db, secrets).key;
 
@@ -371,7 +381,7 @@ export function installDiscovery(
       throw new HttpError(400, 'Use AI planning with web search only.');
     const scope = JSON.stringify([
       project.id,
-      req.user.id,
+      user.id,
       project.active_version,
       services,
       input.other_service,
@@ -413,7 +423,7 @@ export function installDiscovery(
           db,
           projectId: project.id,
           version: project.active_version!,
-          actor: req.user.name,
+          actor: user.name,
           services,
           other: input.other_service,
           niche: input.query,
@@ -422,9 +432,9 @@ export function installDiscovery(
           config,
           generate: deps.generate,
         });
-        if (getProject(db, project.id, req.user).active_version !== project.active_version)
+        if (getProject(db, project.id, user).active_version !== project.active_version)
           throw new HttpError(409, 'Training changed. Reopen Discover companies.');
-        return void res.json(plans.put(scope, suggestions));
+        return plans.put(scope, suggestions);
       }
       const evidence = new Map<string, DiscoveryEvidence>();
       if (plan.length > discoveryQueryLimit)
@@ -457,22 +467,20 @@ export function installDiscovery(
       }[] = [];
       const maxPerSearch = Math.min(20, input.max_results);
       for (const { zone, query } of plan) {
-        assertWithinMonthlyCap(db, 'tavily');
-        const hits = await tavilySearch({
-          apiKey: tavilyKey,
-          query,
-          maxResults: maxPerSearch,
-          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
-        });
-        creditsUsed++;
-        recordApiUsage(db, {
+        const hits = await withApiReservation(db, {
           provider: 'tavily',
           action: 'discovery',
           units: 1,
           projectId: project.id,
-          actor: req.user.name,
+          actor: user.name,
           detail: query,
-        });
+        }, () => tavilySearch({
+          apiKey: tavilyKey,
+          query,
+          maxResults: maxPerSearch,
+          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
+        }), approval);
+        creditsUsed++;
         for (const hit of hits)
           ranked.push({ zone, hit, rank: buyerEvidenceRank(hit.title, hit.content, zone) });
       }
@@ -532,6 +540,7 @@ export function installDiscovery(
             page: '',
             url: parsed.origin + parsed.pathname,
           });
+        onSource?.(origin, parsed.origin + parsed.pathname);
         counts.set(zone, (counts.get(zone) ?? 0) + 1);
         candidates.push({
           place_id: 'tavily:' + host,
@@ -610,7 +619,7 @@ export function installDiscovery(
           generate: meteredGenerate(db, deps.generate, {
             feature: 'other',
             projectId: project.id,
-            actor: req.user.name,
+            actor: user.name,
           }),
           candidates,
           evidence,
@@ -619,7 +628,7 @@ export function installDiscovery(
           other: input.other_service,
           niche: input.query,
         });
-        if (getProject(db, project.id, req.user).active_version !== project.active_version)
+        if (getProject(db, project.id, user).active_version !== project.active_version)
           throw new HttpError(
             409,
             'Published training changed during screening. Reopen Discover companies.',
@@ -654,7 +663,7 @@ export function installDiscovery(
         ...(filteredListings ? { filtered_out_listings: filteredListings } : {}),
         ...(zones.length > 1 ? { zones_searched: zones } : {}),
       };
-      return void res.json(body);
+      return body;
     }
 
     if (!placesKey) {
@@ -667,22 +676,23 @@ export function installDiscovery(
     const places: Awaited<ReturnType<GooglePlacesSearchFn>> = [];
     let requestsUsed = 0;
     for (const zone of zones) {
-      const hits = await searchPlaces({
+      let pages = 0;
+      const pageCount = (rows: typeof places) => pages || Math.max(1, Math.ceil(rows.length / 20));
+      const hits = await withApiReservation(db, {
+        provider: 'google_places',
+        action: 'discovery',
+        units: Math.ceil(maxPerZone / 20),
+        projectId: project.id,
+        actor: user.name,
+        detail: input.query.trim() + ' · ' + zone,
+      }, () => searchPlaces({
+        onPage: () => { pages++; },
         apiKey: placesKey,
         query: input.query,
         location: zone,
         maxResults: maxPerZone,
-      });
-      const pagesThisZone = Math.max(1, Math.ceil(hits.length / 20));
-      requestsUsed += pagesThisZone;
-      recordApiUsage(db, {
-        provider: 'google_places',
-        action: 'discovery',
-        units: pagesThisZone,
-        projectId: project.id,
-        actor: req.user.name,
-        detail: `${input.query.trim()} · ${zone}`,
-      });
+      }), approval, pageCount);
+      requestsUsed += pageCount(hits);
       places.push(...hits);
     }
 
@@ -802,12 +812,16 @@ export function installDiscovery(
       ...(filteredOutWithWebsite ? { filtered_out_with_website: filteredOutWithWebsite } : {}),
       ...(zones.length > 1 ? { zones_searched: zones } : {}),
     };
-    res.json(body);
-  });
+    return body;
+  }
 
   app.post('/api/projects/:projectId/leads/discover/import', ...limitMiddleware, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = importSchema.parse(req.body);
+    res.json(importSelected(project, req.user, req.body));
+  });
+
+  function importSelected(project: Project, user: User, raw: unknown) {
+    const input = importSchema.parse(raw);
 
     const mapped = input.leads.map((row) => {
       if (row.website) assertPublicWebsite(row.website);
@@ -841,8 +855,8 @@ export function installDiscovery(
     const outcome = db.transaction(() => {
       const imported = importLeads(db, {
         project,
-        actor: req.user.name,
-        actorId: req.user.id,
+        actor: user.name,
+        actorId: user.id,
         via: 'discovery',
         leads: mapped,
         onDuplicate: 'skip',
@@ -862,7 +876,7 @@ export function installDiscovery(
         if (created?.contact_phone) {
           const maps =
             storedListData(created.list_data)['Google maps'] || 'https://maps.google.com/';
-          insertCitation.run(project.id, leadId, created.contact_phone, maps, stamp, req.user.name);
+          insertCitation.run(project.id, leadId, created.contact_phone, maps, stamp, user.name);
         }
       }
       return imported;
@@ -872,7 +886,7 @@ export function installDiscovery(
     let qualifyWarning = '';
     if (input.qualify && outcome.created_ids.length > 0) {
       try {
-        jobId = startQualificationJob(project, req.user, outcome.created_ids);
+        jobId = startQualificationJob(project, user, outcome.created_ids);
       } catch (err) {
         jobId = null;
         qualifyWarning =
@@ -889,6 +903,13 @@ export function installDiscovery(
       qualify_warning: qualifyWarning,
       ...(outcome.contacts_added ? { apollo_matched_contacts: outcome.contacts_added } : {}),
     };
-    res.json(body);
-  });
+    return body;
+  }
+
+  return {
+    preview,
+    importSelected,
+    provider: (): DiscoveryProvider | null => getTavilyConfig(db, secrets).key
+      ? 'tavily' : getGooglePlacesConfig(db, secrets).key ? 'google_places' : null,
+  };
 }

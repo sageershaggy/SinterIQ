@@ -92,6 +92,7 @@ test('every view and role gets exactly its tools, with an open company taking pr
             ...(role === 'admin' ? ['propose_reopen'] : []),
             ...(role === 'sales' ? [] : ['propose_sequence']),
             ...(role === 'admin' ? ['propose_campaign'] : []),
+            ...(role === 'sales' ? [] : ['propose_find_companies', 'propose_fill_details']),
           ],
         );
         for (const spec of specs) assert.equal(spec.parameters.additionalProperties, false);

@@ -910,6 +910,7 @@ test('tracks live turn latency, timeout/provider failures, monthly AI cost vs bu
   assert.ok(body.cost.tokens_used < 40_000, 'Prior-month budget must not be included');
 
   // Latest eval run
+  assert.equal(body.current_test_version, 9);
   assert.ok(body.latest_eval);
   assert.equal(body.latest_eval.test_version, currentAssistantTestVersion(aiConfig));
   assert.equal(body.latest_eval.ran_at, '2026-12-17T18:30:00.000Z');

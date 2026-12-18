@@ -174,7 +174,7 @@ import {
   searchGooglePlaces,
   type GooglePlacesSearchFn,
 } from './google-places';
-import { installApiUsageRoutes, canSpendWithinCap, recordApiUsage } from './api-usage';
+import { installApiUsageRoutes, canSpendWithinCap, withApiReservation } from './api-usage';
 import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, type MeteredGenerateContext } from './ai-cost';
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
@@ -186,7 +186,7 @@ import {
 } from './tavily';
 import { ensureTemplates } from './discovery-plan';
 import { installOnboarding, createWorkspaceProject } from './onboarding';
-import { guardGeneration, reserveSearch, enabled as featureEnabled, hasPlan, limitsFor } from './limits';
+import { guardGeneration, enabled as featureEnabled, hasPlan, limitsFor } from './limits';
 import { traceGeneration, traceDecisions, tracePlaces, traceQualification, traceWebSearch, withFeature, traceSend, traceModels, traceSearch } from './operations';
 import { installInspection, eraseInspection } from './inspection';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
@@ -771,7 +771,7 @@ export function createApp(options: {
       ),
     });
   });
-  const searchWeb = traceWebSearch(input => reserveSearch(db, 1, () => (options.webSearch || webSearch)(input)));
+  const searchWeb = traceWebSearch(options.webSearch || webSearch);
   const upworkTokenExchange = options.upworkTokenExchange ?? defaultUpworkTokenExchange;
   const upworkGraphql = options.upworkGraphql ?? defaultUpworkGraphql;
   const upworkPullLimit = rateLimit({
@@ -784,7 +784,7 @@ export function createApp(options: {
       error: 'Source pull limit reached (60 manual runs per 15 minutes). Wait and retry.',
     },
   });
-  const rawTavilySearch: TavilySearchFn = params => reserveSearch(db, 1, () => (options.tavilySearch ?? searchTavily)(params));
+  const rawTavilySearch: TavilySearchFn = options.tavilySearch ?? searchTavily;
   const tavilySearch=traceSearch(rawTavilySearch,false);
   const signalPulls = createSignalPulls({
     db,
@@ -799,28 +799,24 @@ export function createApp(options: {
     webSearch: async ({ query }) => {
       const tKey = getTavilyConfig(db, secrets).key;
       if (tKey && canSpendWithinCap(db, 'tavily', 1)) {
-        const res = await tavilySearch({ apiKey: tKey, query, maxResults: 5 });
-        recordApiUsage(db, {
+        const res = await withApiReservation(db, {
           provider: 'tavily',
           action: 'signals',
           units: 1,
           detail: query.slice(0, 120),
-        });
+        }, () => tavilySearch({ apiKey: tKey, query, maxResults: 5 }));
         return res.map((r) => ({ url: r.url, title: r.title }));
       }
       const orKey = getJevKey(db, secrets).key;
       if (!canSpendWithinCap(db, 'openrouter_web', 1))
         throw new HttpError(409, 'Monthly search allowance reached.');
-      const hits = await searchWeb({ query, apiKey: orKey });
-      if (orKey) {
-        recordApiUsage(db, {
+      if (!orKey) return searchWeb({ query, apiKey: orKey });
+      return withApiReservation(db, {
           provider: 'openrouter_web',
           action: 'signals',
           units: 1,
           detail: query.slice(0, 120),
-        });
-      }
-      return hits;
+        }, () => searchWeb({ query, apiKey: orKey }));
     },
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
@@ -872,9 +868,10 @@ export function createApp(options: {
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
+    discovery: () => discovery, fetchWebsite: readWebsite,
     operations: () => ({
       setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
-      classifyIncoming, giveToSales, enrollPrimary,
+      classifyIncoming, giveToSales, enrollPrimary, saveTraining,
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
@@ -1493,22 +1490,37 @@ export function createApp(options: {
     );
     res.json({ ok: true });
   });
+  function saveTraining(project: Project, actor: string, body: { revision: unknown; rubric: unknown }) {
+    assertRevision(project.revision, body.revision);
+    const rubric = rubricSchema.parse(body.rubric);
+    db.transaction(() => {
+      db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
+        JSON.stringify(rubric),
+        now(),
+        project.id,
+      );
+      const flags = db
+        .prepare('SELECT rule_number, rule_hash FROM training_flags WHERE project_id=?')
+        .all(project.id) as { rule_number: number; rule_hash: string }[];
+      const drop = db.prepare('DELETE FROM training_flags WHERE project_id=? AND rule_number=?');
+      for (const flag of flags) {
+        const text = rubric.criteria[flag.rule_number - 1];
+        if (text === undefined || hash(text) !== flag.rule_hash) {
+          drop.run(project.id, flag.rule_number);
+        }
+      }
+      audit(
+        db,
+        project.id,
+        actor,
+        'training.rubric_saved',
+        'Draft qualification rules updated.',
+      );
+    })();
+  }
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    assertRevision(project.revision, req.body.revision);
-    const rubric = rubricSchema.parse(req.body.rubric);
-    db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
-      JSON.stringify(rubric),
-      now(),
-      project.id,
-    );
-    audit(
-      db,
-      project.id,
-      req.user.name,
-      'training.rubric_saved',
-      'Draft qualification rules updated.',
-    );
+    saveTraining(project, req.user.name, req.body);
     res.json(getProject(db, project.id));
   });
   app.post('/api/projects/:projectId/training/analyze', expensiveLimit, async (req, res) => {
@@ -2973,7 +2985,7 @@ export function createApp(options: {
   });
   qualificationJobs.install(app);
   const googlePlacesSearch: GooglePlacesSearchFn =
-    tracePlaces(params => reserveSearch(db, Math.ceil(params.maxResults / 20), () => (options.googlePlacesSearch ?? searchGooglePlaces)(params)));
+    tracePlaces(options.googlePlacesSearch ?? searchGooglePlaces);
   installApiUsageRoutes(app, { db });
   installAiCostRoutes(app, { db, getProject });
   installTavilySettings(app, {
@@ -2994,7 +3006,7 @@ export function createApp(options: {
     search: googlePlacesSearch,
     limit: upworkPullLimit,
   });
-  installDiscovery(app, {
+  const discovery = installDiscovery(app, {
     screeningConfig: () => {
       const config = getAiConfig(db, secrets);
       return config.api_key || options.generate ? config : null;

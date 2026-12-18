@@ -1,11 +1,25 @@
+import type { AssistantDeps } from './routes';
 import { recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
 import { guardAiCall } from '../limits';
 import { traceAssistant } from '../operations';
 import { HttpError } from '../validation';
 import { estimateTokens, reserve, settle } from './budget';
-import { AiFailure, requestBody, type Converse, type ConverseReply } from './converse';
+import {
+  AiFailure,
+  requestBody,
+  type Converse,
+  type ConverseReply,
+  type ConverseRequest,
+} from './converse';
 import { configKey } from './settings';
+
+// Prepare sensitive requests only after the platform allowance queue has cleared.
+export type MeteredConverse = (
+  config: Parameters<Converse>[0],
+  request: ConverseRequest,
+  prepare?: () => ConverseRequest,
+) => Promise<ConverseReply>;
 
 export function meteredConverse(
   db: DB,
@@ -13,28 +27,37 @@ export function meteredConverse(
   ctx: {
     projectId: number;
     actor: string;
+    executionId?: string;
+    reserveTokens?: number;
     beforeSend: () => { monthlyTokens: number };
     clock: () => number;
   },
-): Converse {
-  return (current, request) => {
+): MeteredConverse {
+  return (current, initial, prepare) => {
     const config = { ...current };
     return guardAiCall(
       db,
       config,
       async (onUsage) => {
         // The turn rechecks live access, readiness and the original credentials here.
-        const { monthlyTokens } = ctx.beforeSend();
-        if (
-          current.api_key !== config.api_key ||
-          current.source !== config.source ||
-          configKey(current) !== configKey(config)
-        )
-          throw new HttpError(409, 'The assistant is not switched on yet.');
-        const now = ctx.clock();
-        if (now >= request.deadline) throw new AiFailure('timeout');
-        const estimate = estimateTokens(requestBody(config, request), request.max_tokens);
-        const id = reserve(db, estimate, monthlyTokens, now);
+        const { request, estimate, now, id } = db
+          .transaction(() => {
+            const { monthlyTokens } = ctx.beforeSend();
+            const request = prepare?.() ?? initial;
+            if (
+              current.api_key !== config.api_key ||
+              current.source !== config.source ||
+              configKey(current) !== configKey(config)
+            )
+              throw new HttpError(409, 'The assistant is not switched on yet.');
+            const now = ctx.clock();
+            if (now >= request.deadline) throw new AiFailure('timeout');
+            const estimate =
+              ctx.reserveTokens ?? estimateTokens(requestBody(config, request), request.max_tokens);
+            const id = reserve(db, estimate, monthlyTokens, now, ctx.executionId);
+            return { request, estimate, now, id };
+          })
+          .immediate();
         return traceAssistant(config, async (report) => {
           let usage: ConverseReply['usage'] = null;
           let charged = true;
@@ -73,7 +96,28 @@ export function meteredConverse(
           }
         });
       },
-      { ms: request.deadline - ctx.clock(), error: new AiFailure('timeout') },
+      { ms: initial.deadline - ctx.clock(), error: new AiFailure('timeout') },
     );
+  };
+}
+
+// Keep the timeout inside metering so a stalled provider cannot leave the queue
+// occupied or write usage a second time when its late reply arrives.
+export function boundedConverse({ converse, clock }: AssistantDeps): Converse {
+  return async (config, request) => {
+    const remaining = request.deadline - clock();
+    if (remaining <= 0) throw new AiFailure('timeout');
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new AiFailure('timeout', true)), remaining);
+    });
+    try {
+      return await Promise.race([converse(config, request), timeout]);
+    } catch (error) {
+      if (error instanceof AiFailure) throw error;
+      throw new AiFailure('network', true);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }

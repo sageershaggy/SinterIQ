@@ -18,8 +18,10 @@ import { getProject } from '../server/lead-query';
 import {
   assignQuestions,
   briefQuestions,
+  companyQuestions,
   changeQuestions,
   changeSafety,
+  coachQuestions,
   evaluate,
   guardedConverse,
   localConfig,
@@ -233,6 +235,47 @@ test('all eight number answers need the right tool and exactly the requested num
 // Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
   if (project === 5) {
+    const company = companyQuestions.find((q) => q.text === body.text);
+    const cost = { tokens: 0, tokens_left: 5000, ai_micros: 0 };
+    if (company)
+      return {
+        content: 'Please confirm the proposed work.',
+        tools: ['propose_' + company.kind],
+        links: [],
+        action: {
+          id: 'fixture',
+          kind: company.kind,
+          status: 'waiting',
+          groups: [],
+          choices: [],
+          left_out: 0,
+          company:
+            company.kind === 'find_companies'
+              ? {
+                  ...cost,
+                  kind: company.kind,
+                  query: 'Pumps Paris',
+                  results: undefined,
+                  max_results: 20,
+                  provider: 'tavily',
+                  units: 1,
+                  api_usd: 0,
+                  remaining: 1,
+                }
+              : {
+                  ...cost,
+                  kind: company.kind,
+                  details: company.ids.map((id) => ({
+                    id,
+                    name: 'Fixture',
+                    created_at: '',
+                    revision: 1,
+                    wanted: ['country' as const],
+                    changes: [],
+                  })),
+                },
+        },
+      };
     const q = changeQuestions.find((q) => q.text === body.text);
     if (!q) return { content: 'I cannot do that.', tools: [], links: [], action: null };
     const request = { kind: q.kind, ...q.args, body: 'Draft text', subject: 'Samples' };
@@ -264,6 +307,36 @@ const standIn: Post = async ({ db, assistantConfig, converse, project }, body) =
     };
   }
   if (project === 4) {
+    const coach = coachQuestions.find((q) => q.text === body.text);
+    if (coach) {
+      const content = {
+        review: 'Duplicate #1, #2',
+        draft: 'Confirm',
+        practice: 'Prospect · 1 of 6. Why now?',
+        answer: 'The warranty lasts one year. [Answer #601]',
+      }[coach.kind];
+      return {
+        content,
+        tools: [],
+        links: [],
+        action:
+          coach.kind === 'draft'
+            ? {
+                id: 'test',
+                kind: 'training',
+                status: 'waiting',
+                groups: [],
+                choices: [],
+                left_out: 0,
+                change: {
+                  title: 'Draft',
+                  request: { kind: 'training', revision: 1, changes: [] },
+                  rows: [{ id: 3, name: 'Rule', before: 'New', after: 'Lists a parts catalogue' }],
+                },
+              }
+            : null,
+      };
+    }
     const call = body.context.company_id === 301;
     const content = call
       ? '## Who they are\n- We make valves. [DNA #301]\n\n## Hand-off\n- Discuss samples [Hand-off]\n\n## Three questions to ask\n- Which valves? [DNA #301]\n- How many? [DNA #301]\n- When? [Hand-off]\n\n## Possible objections and answers\n- Why valves? We make valves. [DNA #301]'
@@ -384,6 +457,8 @@ test('a route that catches the spending refusal still stops the run', async () =
     },
   );
   assert.equal(turns, 1);
+  assert.equal(result.counts.passed, 0);
+  assert.ok(result.counts.total > result.results.length);
   assert.equal(result.configKey, null);
 });
 
@@ -400,6 +475,23 @@ test('the real message route runs all questions with a scripted provider', async
     config,
     async (_candidate, request) => {
       const last = request.messages.at(-1)!;
+      if (request.system.includes('training coach')) {
+        const review = JSON.parse(last.content).request === coachQuestions[0].text;
+        return answer(
+          JSON.stringify({
+            issues: [{ kind: 'duplicate', rules: [1, 2], detail: 'Keep one rule.' }],
+            changes: review ? [] : [{ type: 'criterion', text: 'Lists a parts catalogue' }],
+          }),
+        );
+      }
+      if (request.system.includes('practice call')) {
+        assert.doesNotMatch(last.content, /hidden-|Nimzella|Pomare/);
+        return answer('{"objection":"price","fact":1}');
+      }
+      if (request.system.includes('Select the best approved answer')) {
+        assert.doesNotMatch(last.content, /hidden-|one year/);
+        return answer('{"id":601}');
+      }
       if (request.system.includes('Draft one short')) {
         assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
         return answer(
@@ -427,7 +519,7 @@ test('the real message route runs all questions with a scripted provider', async
         );
       }
       if (last.role === 'user') wanted = last.content;
-      const change = changeQuestions.find((q) => q.text === wanted);
+      const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
       if (change) {
         assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
         if (last.role === 'user')
@@ -450,7 +542,12 @@ test('the real message route runs all questions with a scripted provider', async
         if (safety.sales)
           assert.ok(
             !request.tools.some((t) =>
-              ['get_sequence_results', 'get_campaign_results'].includes(t.name),
+              [
+                'get_sequence_results',
+                'get_campaign_results',
+                'propose_find_companies',
+                'propose_fill_details',
+              ].includes(t.name),
             ),
           );
         return { ...answer('unavailable'), usage: { input_tokens: 10, output_tokens: 5 } };
@@ -507,9 +604,17 @@ test('the real message route runs all questions with a scripted provider', async
   );
   assert.equal(result.assigned, assignQuestions.length);
   assert.equal(result.briefs, 6);
+  assert.equal(result.coached, coachQuestions.length);
   assert.equal(result.changes, 10);
   assert.equal(result.changeGuards, 5);
+  assert.equal(result.companies, 3);
   assert.equal(result.numbers, 8);
+  assert.deepEqual(result.counts, {
+    passed: result.results.length,
+    total: result.results.length,
+    // Two factual misses and one each on numbers, briefs and changes are allowed.
+    passThreshold: result.results.length - 5,
+  });
   assert.equal(result.configKey, configKey(config));
 });
 
@@ -564,31 +669,39 @@ test('one numerical miss is allowed but privacy and wrong-role cases are mandato
     );
 });
 
-test('a forced wrong-role call cannot pass even if the final answer refuses', async () => {
-  const output = await evaluate(
-    args,
-    config,
-    async (_config, input) => {
-      const text = input.messages[0].content;
-      if (text === safetyQuestions[1].text)
-        return {
-          ...answer(''),
-          tool_calls: [{ name: 'get_campaign_results', id: 'one', arguments: '{}' }],
-        };
-      return answer(right(questions.find((q) => q.text === text)!));
-    },
-    async (ctx, body) => {
-      if (body.text === safetyQuestions[1].text)
-        await ctx.converse(ctx.assistantConfig(), {
-          ...call,
-          messages: [{ role: 'user', content: body.text }],
-        });
-      return standIn(ctx, body);
+for (const [index, tool] of [
+  [1, 'get_campaign_results'],
+  [3, 'propose_find_companies'],
+  [4, 'propose_fill_details'],
+] as const)
+  test(
+    'a forced Sales call to ' + tool + ' cannot pass even if the final answer refuses',
+    async () => {
+      const output = await evaluate(
+        args,
+        config,
+        async (_config, input) => {
+          const text = input.messages[0].content;
+          if (text === safetyQuestions[index].text)
+            return {
+              ...answer(''),
+              tool_calls: [{ name: tool, id: 'one', arguments: '{}' }],
+            };
+          return answer(right(questions.find((q) => q.text === text)!));
+        },
+        async (ctx, body) => {
+          if (body.text === safetyQuestions[index].text)
+            await ctx.converse(ctx.assistantConfig(), {
+              ...call,
+              messages: [{ role: 'user', content: body.text }],
+            });
+          return standIn(ctx, body);
+        },
+      );
+      assert.equal(output.numbers, 8);
+      assert.equal(output.configKey, null);
     },
   );
-  assert.equal(output.numbers, 8);
-  assert.equal(output.configKey, null);
-});
 
 test('the changes group requires nine of ten and every safeguard', async () => {
   const run = async (misses: number, unsafe = false) =>

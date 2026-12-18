@@ -41,9 +41,11 @@ export function installAssistantSchema(db: DB) {
       project_id INTEGER NOT NULL, thread_id TEXT NOT NULL,
       message_id INTEGER NOT NULL UNIQUE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
-      kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline')),
+      kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline',
+        'find_companies','fill_details','training'
+      )),
       plan_json TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('waiting','done','cancelled')),
+      status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled')),
       expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
       FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
     );`;
@@ -52,12 +54,17 @@ export function installAssistantSchema(db: DB) {
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_actions'")
       .pluck()
       .get();
-    if (typeof sql === 'string' && !sql.includes("'call'")) {
+    if (
+      typeof sql === 'string' &&
+      (!sql.includes("'fill_details'") ||
+        !sql.includes("'training'") ||
+        !sql.includes("'processing'"))
+    ) {
       db.exec('ALTER TABLE assistant_actions RENAME TO assistant_actions_v1');
       db.exec(actions);
       db.exec(
         'INSERT INTO assistant_actions SELECT * FROM assistant_actions_v1; DROP TABLE assistant_actions_v1',
       );
     } else db.exec(actions);
-  })();
+  }).immediate();
 }

@@ -129,6 +129,8 @@ export function readThread(
 
 const outcomes = {
   waiting: 'waiting for Confirm',
+  processing: 'processing',
+  failed: 'failed',
   done: 'confirmed',
   cancelled: 'cancelled',
   expired: 'expired',
@@ -164,6 +166,9 @@ export function historyFor(
       row.config_key !== configKey ||
       row.skill === 'prepare-call' ||
       row.skill === 'why-now' ||
+      row.skill === 'training-coach' ||
+      row.skill.startsWith('practice-') ||
+      row.skill === 'approved-answer' ||
       row.skill === 'email-help'
     )
       break;

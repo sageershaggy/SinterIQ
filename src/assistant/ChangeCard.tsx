@@ -62,11 +62,18 @@ export function ChangeCard({ action, base, onChanged }: Props) {
   return (
     <section className="assistant-action" aria-label={title}>
       <strong>{title}</strong>
+      {r.kind === 'training' && (
+        <p>
+          Must-have flags do not change scores. Publish separately in{' '}
+          <a href={'#' + base.replace(/^\//, '').replace(/assistant$/, 'training')}>Training</a>.
+        </p>
+      )}
       {r.category && <p>Suggested category · {r.category.toLowerCase().replaceAll('_', ' ')}</p>}
       <ul>
         {rows.map((row) => (
           <li key={row.id}>
-            <strong>{row.name}</strong> #{row.id}
+            <strong>{row.name}</strong>
+            {row.id > 0 && ' #' + row.id}
             <br />
             {row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after}
           </li>

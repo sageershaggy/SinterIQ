@@ -31,7 +31,7 @@ function sampleQuality(
     period_days: 30,
     since: '2026-11-18T12:00:00.000Z',
     month: '2026-12',
-    current_test_version: 5,
+    current_test_version: 9,
     summary: {
       questions_asked: 48,
       people_using: 4,
@@ -102,7 +102,7 @@ function sampleQuality(
     ],
     latest_eval: {
       id: 9,
-      test_version: 5,
+      test_version: 9,
       ran_at: '2026-12-17T18:00:00.000Z',
       passed: 41,
       total: 42,
@@ -167,7 +167,7 @@ test('AssistantQualityView renders IMT Lightning header, period picker, 4 cards,
   // Latest evaluation
   assert.match(text, /Latest evaluation/);
   assert.match(text, /Passed/);
-  assert.match(text, /v5/);
+  assert.match(text, /v9/);
   assert.match(text, /41 \/ 42/);
   assert.match(text, /38 \/ 42/);
   assert.match(text, /gpt-4\.1-mini/);
@@ -274,10 +274,9 @@ test('AssistantQualityView shows Failed badge and outdated version notice when e
   const html = renderToStaticMarkup(
     React.createElement(AssistantQualityView, {
       data: sampleQuality({
-        current_test_version: 6,
         latest_eval: {
           id: 4,
-          test_version: 5,
+          test_version: 8,
           ran_at: '2026-12-10T10:00:00.000Z',
           passed: 34,
           total: 42,
@@ -294,5 +293,5 @@ test('AssistantQualityView shows Failed badge and outdated version notice when e
   assert.match(text, /Failed/);
   assert.match(text, /Did not pass the required checks/);
   assert.match(text, /34 \/ 42/);
-  assert.match(text, /Current test version is v6/);
+  assert.match(text, /Current test version is v9/);
 });

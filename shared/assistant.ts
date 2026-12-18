@@ -16,3 +16,5 @@ export interface DayBrief {
   more: DayItem[];
   empty: string | null;
 }
+
+export const closedCompanyRun = 'This run is closed. Ask for a new estimate and confirm before trying again.';

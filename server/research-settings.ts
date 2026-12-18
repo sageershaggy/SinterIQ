@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { audit, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getJevKey } from './jev';
-import { canSpendWithinCap, recordApiUsage } from './api-usage';
+import { canSpendWithinCap, withApiReservation } from './api-usage';
 import { getTavilyConfig, searchTavily, type TavilySearchFn } from './tavily';
 import { searchMaxResults, searchModel, type SearchHit, type WebSearch } from './web-search';
 import type { ResearchSearchSettings } from '../shared/research';
@@ -71,27 +71,25 @@ export function researchSearch(
   return {
     search: async (query) => {
       if (tavilyKey && canSpendWithinCap(db, 'tavily', 1)) {
-        const results = await tavily({ apiKey: tavilyKey, query, maxResults: searchMaxResults });
-        recordApiUsage(db, {
+        const results = await withApiReservation(db, {
           provider: 'tavily',
           action: 'lead_research',
           units: 1,
           projectId: context?.projectId ?? null,
           actor: context?.actor ?? '',
           detail: query.slice(0, 120),
-        });
+        }, () => tavily({ apiKey: tavilyKey, query, maxResults: searchMaxResults }));
         return results.map((r) => ({ url: r.url, title: r.title }));
       }
       if (openRouterKey && canSpendWithinCap(db, 'openrouter_web', 1)) {
-        const hits = await search({ query, apiKey: openRouterKey });
-        recordApiUsage(db, {
+        const hits = await withApiReservation(db, {
           provider: 'openrouter_web',
           action: 'lead_research',
           units: 1,
           projectId: context?.projectId ?? null,
           actor: context?.actor ?? '',
           detail: query.slice(0, 120),
-        });
+        }, () => search({ query, apiKey: openRouterKey }));
         return hits;
       }
       return [];

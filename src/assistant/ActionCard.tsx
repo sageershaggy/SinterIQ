@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { Action as ServerAction } from '../../server/assistant/actions';
+import { FindCompaniesCard } from './FindCompaniesCard';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
@@ -80,6 +81,7 @@ export async function saveAction(
 }
 
 export function ActionCard(props: { action: Action; base: string; onChanged: () => void }) {
+  if (props.action.company) return <FindCompaniesCard {...props} />;
   return props.action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
 }
 

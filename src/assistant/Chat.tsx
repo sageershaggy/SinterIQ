@@ -143,7 +143,9 @@ export function Composer({
         AI can be wrong. Check before you act. What you type, and website quotes that may include
         names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
         call note. Reply help uses the latest reply with quotes, signatures and known contact
-        details removed. Your day includes due task titles.
+        details removed. Your day includes due task titles. Practice uses only this company’s
+        website quotes and the current practice conversation. Answer lookup uses approved questions,
+        brands and tags.
       </p>
     </form>
   );
@@ -375,11 +377,28 @@ function Conversation({
                   {message.author === 'assistant' && typeof message.id === 'number' && (
                     <FeedbackButtons projectId={context.project_id} messageId={message.id} />
                   )}
-                  {message.action && (canAssign || message.action.change) && (
-                    <ActionCard action={message.action} base={base} onChanged={onChanged} />
-                  )}
+                  {message.action &&
+                    (canAssign || message.action.change || message.action.company) && (
+                      <ActionCard action={message.action} base={base} onChanged={onChanged} />
+                    )}
                 </div>
               ),
+            )}
+          </div>
+        )}
+        {!changes && (
+          <div className="assistant-row">
+            <a href={`#projects/${context.project_id}/answers`}>Approved answers</a>
+            {canAssign && <a href={`#projects/${context.project_id}/training`}>Training coach</a>}
+            {context.company_id && !canAssign && (
+              <button
+                type="button"
+                className="text-button"
+                disabled={!!busy}
+                onClick={() => send({ company_id: context.company_id, text: 'Practice a call' })}
+              >
+                Practice a call
+              </button>
             )}
           </div>
         )}

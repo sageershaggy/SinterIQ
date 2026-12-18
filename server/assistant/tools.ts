@@ -15,6 +15,7 @@ import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { HttpError } from '../validation';
+import { companyTool } from './company-actions';
 import { proposeAssign, type Plan } from './actions';
 import { addDueTasks, rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
@@ -33,6 +34,7 @@ export interface ToolContext {
   tz: string;
   clock: () => number;
   funnels?: ChangeContext['funnels'];
+  companyOps?: { model: string; key: string; discovery: import('./find-companies').Discovery };
   ownerLabels?: Map<number, string>;
 }
 
@@ -372,6 +374,8 @@ function target(ctx: ToolContext, id?: number) {
   return [id ?? ctx.companyId ?? 0];
 }
 const tools = {
+  propose_find_companies: companyTool('find_companies'),
+  propose_fill_details: companyTool('fill_details'),
   propose_call: tool(
     'Prepare a call log entry. Optional next_action_at is a date for CALLBACK or FOLLOW_UP only.',
     z.strictObject({
