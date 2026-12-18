@@ -1,5 +1,4 @@
-import { savedWorkspaceZone } from './workspace-profile-schema';
-import { getProfile } from './workspace-profile';
+import { readWorkspaceIdentity, savedWorkspaceZone } from './workspace-profile-schema';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -389,6 +388,6 @@ export function installTeamActivity(app: Express, db: DB, clock: () => number = 
   app.get('/api/admin/team-activity.csv', adminOnly, (req, res) => {
     const rows = teamActivity(db, req.query, clock());
     res.setHeader('Content-Disposition', 'attachment; filename="innovista-team-activity.csv"');
-    res.type('text/csv').send('\uFEFF' + teamActivityCsv(rows, getProfile(db).stage_labels));
+    res.type('text/csv').send('\uFEFF' + teamActivityCsv(rows, readWorkspaceIdentity(db).stage_labels));
   });
 }

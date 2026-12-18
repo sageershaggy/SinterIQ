@@ -5,8 +5,8 @@ import { audit, now, type DB } from './database';
 import { adminOnly } from './auth';
 import { detectFileType, imageSize } from './email-files';
 import { HttpError } from './validation';
+import { readWorkspaceIdentity, workspaceZoneSchema } from './workspace-profile-schema';
 import {
-  workspaceZoneSchema,
   saveSetting,
   workspaceSettings,
   settings,
@@ -38,26 +38,10 @@ const fields = z
   .strict();
 
 export function getProfile(db: DB): WorkspaceProfile {
-  const row = db
-    .prepare(
-      'SELECT company_name,product_name,support_email,footer_address,footer_note,stage_labels_json,logo IS NOT NULL AS has_logo FROM workspace_profile WHERE id=1',
-    )
-    .get() as {
-    company_name: string;
-    product_name: string;
-    support_email: string;
-    footer_address: string;
-    footer_note: string;
-    stage_labels_json: string;
-    has_logo: number;
-  };
-  const { stage_labels_json, has_logo, ...identity } = row;
   const settings = getAuditSettings(db);
   return {
-    ...identity,
-    has_logo: !!has_logo,
+    ...readWorkspaceIdentity(db),
     time_zone: settings.time_zone,
-    stage_labels: { ...stageLabels, ...JSON.parse(stage_labels_json) },
     stages_enabled: stages.filter((s) => settings.stage_enabled || s !== 'AUDIT_SENT'),
   };
 }

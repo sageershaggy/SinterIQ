@@ -354,6 +354,13 @@ test('legacy form and call cannot overwrite a stale or independently closed oppo
       opportunity_updated_at: won.updated_at,
     })
     .expect(409);
+  // A company reopening at the same time as an independent deal closure cannot undo it.
+  const move = f.db.prepare(
+    `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause)
+     VALUES(?,?,?,?,'Manager',?,'person')`,
+  );
+  move.run(f.id, lead, 'PROPOSAL', 'WON', won.closed_at);
+  move.run(f.id, lead, 'WON', 'PROPOSAL', won.closed_at);
   assert.deepEqual((await f.admin('get', url)).body.opportunities, [won]);
   assert.equal(
     f.db

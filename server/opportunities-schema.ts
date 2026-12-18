@@ -124,8 +124,14 @@ export function installOpportunitiesSchema(db: DB) {
  WHEN NEW.from_status IN ('WON','LOST') AND NEW.to_status NOT IN ('WON','LOST')
  BEGIN
  UPDATE opportunities SET stage='OPEN',closed_at=NULL,updated_at=NEW.created_at
- WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status AND legacy_deal_id IS NOT NULL
- AND (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)=1;
+ WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status
+ AND (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)=1
+ -- A migrated hand-off without signed terms inherited its close time from the company.
+ -- Independently closed opportunities always have their own reason.
+ AND (legacy_deal_id IS NOT NULL OR (reason_code IS NULL AND closed_at=(
+   SELECT created_at FROM lead_status_events
+   WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id<NEW.id AND to_status=NEW.from_status
+   ORDER BY id DESC LIMIT 1)));
  END;
  DROP TRIGGER IF EXISTS opportunity_owner;
  CREATE TRIGGER opportunity_owner AFTER UPDATE OF owner_id ON sales_handoffs

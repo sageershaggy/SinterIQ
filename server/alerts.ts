@@ -83,7 +83,8 @@ export function validateWebhookUrl(raw: string): string {
   if (url.port && url.port !== '443') {
     throw new HttpError(400, 'Webhook URLs must use the standard HTTPS port (443).');
   }
-  const host = url.hostname.replace(/^\[|\]$/g, '');
+  // checkedUrl strips trailing dots for network checks. Webhooks reject them as entered.
+  const host = new URL(parsed.data).hostname.replace(/^\[|\]$/g, '');
   if (host.endsWith('.') || !/^[^.]+\.[^.]+/.test(host)) {
     throw new HttpError(400, 'Webhook URL must use a public domain name.');
   }
