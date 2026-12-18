@@ -9,7 +9,7 @@ import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
-import { createVideoAudit, installAudits } from './audit-routes';
+import { createVideoAudit, installAdminAuditRoutes, installAudits } from './audit-routes';
 import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './workspace-profile';
 import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
@@ -29,6 +29,7 @@ import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
+import { createReminders } from './reminders';
 import { createFunnels } from './funnels';
 import { createMailbox } from './mailbox';
 import { countInboxWaiting, installInbox } from './inbox';
@@ -129,6 +130,7 @@ import {
 import { countSalesNew, installSales, readWorkingHours } from './sales';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
+import { installCallInvite } from './ics';
 import { stageOpen } from './gate';
 import { settledStages, type Stage } from '../shared/stages';
 import {
@@ -534,6 +536,7 @@ export function createApp(options: {
     next();
   });
   installAudits(app, db, canReach);
+  installAdminAuditRoutes(app, db);
   installWorkspace(app, db, getProject);
   const imageRoute='/api/projects/:projectId/leads/:leadId/image';
   app.get(imageRoute,(req,res)=>{
@@ -599,6 +602,13 @@ export function createApp(options: {
   installCalls(app, db, getProject);
   installContactRhythm(app, { db, getProject });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
+  const reminders = createReminders({
+    db,
+    secrets,
+    origin,
+    sendWebhook: options.sendWebhook,
+    clock,
+  });
   installCrm(app, db, getProject);
   installCampaigns(app, {
     db,
@@ -613,7 +623,12 @@ export function createApp(options: {
   installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
-  installSales(app, db, getProject, options.clock);
+  installSales(app, db, getProject, options.clock, {
+    onCallBooked: (callId) => {
+      reminders.alertCallIfSoon(callId);
+    },
+  });
+  installCallInvite(app, { db, getProject, origin, clock });
   installDealFields(app, db, getProject, options.clock);
   installTasks(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
@@ -3814,6 +3829,7 @@ export function createApp(options: {
   if (options.runJobs !== false) {
     signalPulls.resume();
     dnaRefresh.resume();
+    reminders.resume();
     const dnaRetentionTimer = setInterval(() => {
       if (db.open) {
         try {
@@ -3852,5 +3868,6 @@ export function createApp(options: {
     qualificationJobs,
     signalPulls,
     dnaRefresh,
+    reminders,
   };
 }

@@ -7,7 +7,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   api_usage_events: 'id,month,provider,action,project_id,units,actor,detail,created_at',
   assignment_rules:
     'id,project_id,name,position,enabled,conditions_json,target_type,target_account_id,target_account_ids_json,created_by,created_at,updated_at',
-  audit_events: 'id,project_id,actor,action,detail,created_at',
+  audit_events: 'id,project_id,actor,action,detail,created_at,account_id',
   brands: 'id,name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at',
   call_logs:
     'id,project_id,lead_id,outcome,notes,created_by,created_at,next_action_at,created_by_id',
@@ -45,7 +45,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   email_message_files: 'message_id,file_id,disposition',
   email_messages:
     'id,project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,internet_message_id,from_email,created_by_id,mailbox_id,sent_by_account_id,kind',
-  email_suppressions: 'recipient,reason,created_at',
+  email_suppressions: 'recipient,reason,created_at,source,incoming_message_id',
   extension_capture_events: 'id,account_id,project_id,signal_id,lead_id,outcome,created_at',
   funnel_enrollments:
     'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id',
@@ -100,7 +100,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   rule_suggestions:
     'id,project_id,kind,basis,feature_key,rule_text,with_positive,total_positive,with_negative,total_negative,lead_ids_json,status,project_revision,computed_at,decided_by,decided_at,approved_revision,dismissed_total',
   sales_calls:
-    'id,project_id,lead_id,scheduled_at,channel,caller_id,status,result,call_log_id,created_by_id,created_by,created_at,closed_at',
+    'id,project_id,lead_id,scheduled_at,channel,caller_id,status,result,call_log_id,created_by_id,created_by,created_at,closed_at,replaces_call_id',
   sales_handoffs:
     'id,project_id,lead_id,note,source,incoming_message_id,call_log_id,requested_owner_id,owner_id,given_by_id,given_by,given_at,taken_at,later_on,updated_at,expected_value,expected_currency,expected_close_date,confidence,close_date_pushes',
   sequence_tasks:
@@ -133,6 +133,9 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  alert_deliveries: 'Internal alert delivery deduplication and retry state',
+  alert_reminders_sent: 'Legacy internal alert reminder deduplication state',
+  auth_events: 'Authentication history and hashed client addresses',
   install_usage: 'Install billing counters',
   account_tokens: 'Single-use account credentials',
   assistant_threads: 'Private assistant conversations',

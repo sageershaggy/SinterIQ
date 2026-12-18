@@ -4,7 +4,50 @@ import type { ProjectAlertSettings } from '../shared/alerts';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Badge, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './AlertSettings.css';
+
+interface AlertChannelRow {
+  key: 'handoff_waiting' | 'deal_won' | 'deal_lost' | 'mailbox_paused' | 'call_starting' | 'callback_due';
+  label: string;
+  hint: string;
+  ownerBellOnly?: boolean;
+}
+
+const channelRows: ReadonlyArray<AlertChannelRow> = [
+  {
+    key: 'handoff_waiting',
+    label: 'Sales hand-off waiting over 2 working hours',
+    hint: 'Bell goes to Managers and project Sales when a new hand-off passes the answer target.',
+  },
+  {
+    key: 'deal_won',
+    label: 'Deal marked Won',
+    hint: 'Bell goes to Managers when a company deal is recorded as Won.',
+  },
+  {
+    key: 'deal_lost',
+    label: 'Deal marked Lost',
+    hint: 'Bell goes to Managers when a company deal is recorded as Lost.',
+  },
+  {
+    key: 'mailbox_paused',
+    label: 'Mailbox paused automatically',
+    hint: 'Bell goes to Managers when bounce-rate protection pauses a mailbox.',
+  },
+  {
+    key: 'call_starting',
+    label: 'Booked call starting in 15 minutes',
+    hint: 'Goes to the call owner’s bell only, never to a webhook.',
+    ownerBellOnly: true,
+  },
+  {
+    key: 'callback_due',
+    label: 'BDA callback due now',
+    hint: 'Goes to the owner’s bell at 09:00 in working hours on the due date, never to a webhook.',
+    ownerBellOnly: true,
+  },
+];
 
 const notACredential = {
   'data-lpignore': 'true',
@@ -24,6 +67,7 @@ export function AlertSettings({
   projects: Project[];
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [projectId, setProjectId] = useState<number>(() => projects[0]?.id ?? 0);
   const [settings, setSettings] = useState<ProjectAlertSettings | null>(null);
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -32,6 +76,22 @@ export function AlertSettings({
   const [onHotOpen, setOnHotOpen] = useState(true);
   const [onHighUpwork, setOnHighUpwork] = useState(true);
   const [minUpworkScore, setMinUpworkScore] = useState(75);
+  const [bellFlags, setBellFlags] = useState<Record<AlertChannelRow['key'], boolean>>({
+    handoff_waiting: true,
+    deal_won: true,
+    deal_lost: true,
+    mailbox_paused: true,
+    call_starting: true,
+    callback_due: true,
+  });
+  const [webhookFlags, setWebhookFlags] = useState<Record<AlertChannelRow['key'], boolean>>({
+    handoff_waiting: false,
+    deal_won: false,
+    deal_lost: false,
+    mailbox_paused: false,
+    call_starting: false,
+    callback_due: false,
+  });
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
@@ -50,13 +110,7 @@ export function AlertSettings({
     api<ProjectAlertSettings>('/projects/' + projectId + '/alerts')
       .then((data) => {
         if (cancelled) return;
-        setSettings(data);
-        setWebhookUrl('');
-        setEnabled(data.enabled);
-        setOnReply(data.on_reply);
-        setOnHotOpen(data.on_hot_open);
-        setOnHighUpwork(data.on_high_upwork);
-        setMinUpworkScore(data.min_upwork_score);
+        applySettings(data);
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
@@ -74,6 +128,22 @@ export function AlertSettings({
     setOnHotOpen(data.on_hot_open);
     setOnHighUpwork(data.on_high_upwork);
     setMinUpworkScore(data.min_upwork_score);
+    setBellFlags({
+      handoff_waiting: data.bell_handoff_waiting,
+      deal_won: data.bell_deal_won,
+      deal_lost: data.bell_deal_lost,
+      mailbox_paused: data.bell_mailbox_paused,
+      call_starting: data.bell_call_starting,
+      callback_due: data.bell_callback_due,
+    });
+    setWebhookFlags({
+      handoff_waiting: data.on_handoff_waiting,
+      deal_won: data.on_deal_won,
+      deal_lost: data.on_deal_lost,
+      mailbox_paused: data.on_mailbox_paused,
+      call_starting: data.on_call_starting,
+      callback_due: data.on_callback_due,
+    });
   }
 
   async function save(e: FormEvent) {
@@ -89,6 +159,18 @@ export function AlertSettings({
         on_hot_open: onHotOpen,
         on_high_upwork: onHighUpwork,
         min_upwork_score: Math.max(0, Math.min(100, Math.round(safeScore))),
+        bell_handoff_waiting: bellFlags.handoff_waiting,
+        bell_deal_won: bellFlags.deal_won,
+        bell_deal_lost: bellFlags.deal_lost,
+        bell_mailbox_paused: bellFlags.mailbox_paused,
+        bell_call_starting: bellFlags.call_starting,
+        bell_callback_due: bellFlags.callback_due,
+        on_handoff_waiting: webhookFlags.handoff_waiting,
+        on_deal_won: webhookFlags.deal_won,
+        on_deal_lost: webhookFlags.deal_lost,
+        on_mailbox_paused: webhookFlags.mailbox_paused,
+        on_call_starting: webhookFlags.call_starting,
+        on_callback_due: webhookFlags.callback_due,
       };
       if (webhookUrl.trim()) payload.webhook_url = webhookUrl.trim();
       const saved = await api<ProjectAlertSettings>('/projects/' + projectId + '/alerts', {
@@ -289,10 +371,57 @@ export function AlertSettings({
                           e.target.value === '' ? Number.NaN : Number(e.target.value),
                         )
                       }
-                      disabled={!!busy}
+                      disabled={!!busy || readOnly}
                     />
                   </label>
                 )}
+              </div>
+
+              <div className="alert-settings-matrix" aria-label="Bell and webhook event alerts">
+                <div className="alert-settings-matrix-head">
+                  <span>Event</span>
+                  <span>Bell</span>
+                  <span>Webhook</span>
+                </div>
+                {channelRows.map((row) => (
+                  <div className="alert-settings-matrix-row" key={row.key}>
+                    <div className="alert-settings-matrix-label">
+                      <strong>{row.label}</strong>
+                      <small>{row.hint}</small>
+                    </div>
+                    <label className="alert-settings-matrix-check" title={readOnly ? readOnlyTip : undefined}>
+                      <input
+                        type="checkbox"
+                        aria-label={`${row.label} — Bell`}
+                        checked={bellFlags[row.key]}
+                        onChange={(e) =>
+                          setBellFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                        }
+                        disabled={!!busy || readOnly}
+                      />
+                      <span className="alert-settings-mobile-tag">Bell</span>
+                    </label>
+                    {row.ownerBellOnly ? (
+                      <span className="muted alert-settings-matrix-check">Bell only</span>
+                    ) : (
+                      <label
+                        className="alert-settings-matrix-check"
+                        title={readOnly ? readOnlyTip : undefined}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`${row.label} — Webhook`}
+                          checked={webhookFlags[row.key]}
+                          onChange={(e) =>
+                            setWebhookFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                          }
+                          disabled={!!busy || readOnly}
+                        />
+                        <span className="alert-settings-mobile-tag">Webhook</span>
+                      </label>
+                    )}
+                  </div>
+                ))}
               </div>
 
               {(settings.last_sent_at || settings.last_error) && (
@@ -319,7 +448,11 @@ export function AlertSettings({
               )}
 
               <div className="form-actions">
-                <button className="button primary" disabled={!!busy}>
+                <button
+                  className="button primary"
+                  disabled={!!busy || readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
+                >
                   {busy === 'save' ? (
                     <Spinner text="Saving…" />
                   ) : (

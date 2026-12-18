@@ -272,6 +272,15 @@ export default function SalesLeads({
       case 'call':
         return (
           <>
+            {row.open_call && !readOnly && (
+              <a
+                className="button secondary small"
+                href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
+                download={`call-${row.open_call.id}.ics`}
+              >
+                Add to calendar
+              </a>
+            )}
             <button
               type="button"
               className="button secondary small"

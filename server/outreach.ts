@@ -47,37 +47,346 @@ export function remainingSends(db: DB, recipient: string) {
   return Math.max(0, 3 - count);
 }
 
-export function suppressRecipient(db: DB, recipient: string, reason: string) {
-  db.transaction(() => {
-    db.prepare('INSERT OR IGNORE INTO email_suppressions VALUES (?,?,?)').run(
-      recipient,
-      reason,
-      now(),
-    );
-    // Stop enrollments keyed to this address, and any still-running sequence that already
-    // delivered (or attempted delivery) to it — a step's custom To can differ from the
-    // enrollment's stored contact_email.
+export type SuppressionSource = 'auto_reply' | 'person' | 'bounce' | 'import' | 'link';
+
+export interface UnsubscribeOptions {
+  recipient: string;
+  reason: string;
+  source: SuppressionSource;
+  incomingMessageId?: number | null;
+  projectId?: number;
+  leadId?: number;
+  notes?: string;
+  actor?: string;
+  notifyTitle?: string;
+  notifyKind?: string;
+  notifyAccountId?: number;
+}
+
+/**
+ * Single recipient-specific unsubscribe operation shared by Inbox, the incoming mailbox (IMAP)
+ * path, and the public unsubscribe link:
+ * - Suppresses ONLY the verified recipient's address (never another contact at the company).
+ * - Stops that address's active enrollments across all projects regardless of stop-on-reply.
+ * - Stops the company's other active enrollments ONLY where stop-on-reply is enabled.
+ * - Never rewrites completed or already-stopped enrollment history.
+ */
+export function applyUnsubscribe(
+  db: DB,
+  options: UnsubscribeOptions,
+): { suppressed: boolean; recipient: string } {
+  const recipient = recipientKey(options.recipient);
+  const stamp = now();
+  const enrollmentReason = options.notes || options.reason;
+  const stopOnReplyClause = `AND EXISTS (SELECT 1 FROM funnels f WHERE f.id=funnel_enrollments.funnel_id
+    AND f.project_id=funnel_enrollments.project_id AND f.stop_on_reply=1)`;
+
+  return db.transaction(() => {
+    const inserted =
+      db
+        .prepare(
+          'INSERT OR IGNORE INTO email_suppressions (recipient,reason,created_at,source,incoming_message_id) VALUES (?,?,?,?,?)',
+        )
+        .run(recipient, options.reason, stamp, options.source, options.incomingMessageId ?? null)
+        .changes > 0;
+
+    // A person confirming an unsubscribe upgrades an automatic block to a person block so it can
+    // no longer be undone via the auto-reply-only correction path.
+    if (!inserted && options.source === 'person') {
+      db.prepare(
+        `UPDATE email_suppressions
+         SET source='person', reason=?, incoming_message_id=COALESCE(?, incoming_message_id)
+         WHERE recipient=? AND source='auto_reply'`,
+      ).run(options.reason, options.incomingMessageId ?? null, recipient);
+    }
+
+    // Stop active enrollments for this address (and primary-contact enrollments that already
+    // delivered to it via a custom To) across all projects regardless of stop_on_reply.
     db.prepare(
-      `UPDATE funnel_enrollments SET status='UNSUBSCRIBED',reason=?,updated_at=?
-      WHERE status IN ('QUEUED','SENDING','BLOCKED') AND (
-        recipient=?
-        OR (contact_id IS NULL AND lead_id IN (${primaryMailTo("'SENDING','SENT','UNKNOWN'")}))
-      )`,
-    ).run(reason, now(), recipient, recipient);
-    // An opt-out is an answer from the company: the sequences to the other people there stop
-    // too. They did not opt out themselves, so their own addresses stay unsuppressed.
-    db.prepare(
-      `UPDATE funnel_enrollments SET status='STOPPED',stop_cause='OPTED_OUT',
-        reason='Someone at this company opted out, so the follow-ups stopped.',updated_at=?
-      WHERE status IN ('QUEUED','SENDING','BLOCKED') AND lead_id IN (
-        SELECT lead_id FROM email_deliveries
-        WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN')
-      )`,
-    ).run(now(), recipient);
+      `UPDATE funnel_enrollments
+       SET status='UNSUBSCRIBED', stop_cause='OPTED_OUT', reason=?, updated_at=?
+       WHERE status IN ('QUEUED','SENDING','BLOCKED') AND (
+         recipient=?
+         OR (contact_id IS NULL AND lead_id IN (${primaryMailTo("'SENDING','SENT','UNKNOWN'")}))
+       )`,
+    ).run(enrollmentReason, stamp, recipient, recipient);
+
+    // Stop the company's other active enrollments only where stop-on-reply is enabled. Their own
+    // email addresses stay unsuppressed, and completed/stopped history is never rewritten.
+    if (options.projectId !== undefined && options.leadId !== undefined) {
+      db.prepare(
+        `UPDATE funnel_enrollments
+         SET status='STOPPED', stop_cause='OPTED_OUT',
+             reason='Someone at this company opted out, so the follow-ups stopped.', updated_at=?
+         WHERE status IN ('QUEUED','SENDING','BLOCKED') AND recipient!=? AND (
+           (project_id=? AND lead_id=?)
+           OR lead_id IN (
+             SELECT lead_id FROM email_deliveries
+             WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN')
+           )
+         ) ${stopOnReplyClause}`,
+      ).run(stamp, recipient, options.projectId, options.leadId, recipient);
+    } else {
+      db.prepare(
+        `UPDATE funnel_enrollments
+         SET status='STOPPED', stop_cause='OPTED_OUT',
+             reason='Someone at this company opted out, so the follow-ups stopped.', updated_at=?
+         WHERE status IN ('QUEUED','SENDING','BLOCKED') AND recipient!=? AND lead_id IN (
+           SELECT lead_id FROM email_deliveries
+           WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN')
+         ) ${stopOnReplyClause}`,
+      ).run(stamp, recipient, recipient);
+    }
+
+    // Mark leads as UNSUBSCRIBED only where this address is the lead's primary contact.
     db.prepare(
       "UPDATE leads SET outreach_status='UNSUBSCRIBED' WHERE lower(trim(contact_email))=?",
     ).run(recipient);
+
+    // Avoid duplicating events/notifications when a second mailbox ingests the same reply.
+    const shouldRecordLeadActivity =
+      options.projectId !== undefined &&
+      options.leadId !== undefined &&
+      (options.source !== 'auto_reply' || inserted);
+
+    if (shouldRecordLeadActivity) {
+      const eventNotes = options.notes || options.reason;
+      const actor = options.actor || 'System';
+      db.prepare(
+        "INSERT INTO outreach_events (project_id,lead_id,outcome,notes,created_by,created_at) VALUES (?,?,'UNSUBSCRIBED',?,?,?)",
+      ).run(options.projectId, options.leadId, eventNotes, actor, stamp);
+      audit(
+        db,
+        options.projectId!,
+        actor,
+        'lead.outreach_unsubscribed',
+        'Lead #' + options.leadId + ': ' + eventNotes,
+      );
+      if (options.notifyTitle) {
+        notifyLead(
+          db,
+          options.projectId!,
+          options.leadId!,
+          options.notifyKind ?? 'email',
+          options.notifyTitle,
+          options.notifyAccountId,
+        );
+      }
+    }
+
+    return { suppressed: inserted, recipient };
   })();
+}
+
+export function suppressRecipient(
+  db: DB,
+  recipient: string,
+  reason: string,
+  source: SuppressionSource = 'person',
+) {
+  applyUnsubscribe(db, { recipient, reason, source });
+}
+
+/**
+ * Removes an address from workspace email suppression and records when it was removed (keyed by
+ * address hash) so older historical replies synced later never silently re-suppress it.
+ */
+export function unsuppressRecipient(db: DB, rawRecipient: string, actor: string) {
+  const recipient = recipientKey(rawRecipient);
+  const stamp = now();
+  db.transaction(() => {
+    db.prepare('DELETE FROM email_suppressions WHERE recipient=?').run(recipient);
+    db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(
+      'unsuppressed_at:' + hash(recipient),
+      stamp,
+    );
+    audit(db, null, actor, 'outreach.suppression_removed', 'Removed email block.');
+  })();
+}
+
+/**
+ * Manager-only correction for an automatic reply block (`source='auto_reply'` only).
+ * Never restarts stopped sequences and records both timestamp and Message-ID markers so a later
+ * re-scan of an old or already-corrected message cannot re-block the address.
+ */
+export function removeAutoSuppression(
+  db: DB,
+  options: {
+    rawRecipient: string;
+    projectId: number;
+    leadId: number;
+    messageId: number;
+    actor: string;
+    actorId?: number | null;
+  },
+) {
+  const recipient = recipientKey(options.rawRecipient);
+  const stamp = now();
+  return db.transaction(() => {
+    const row = db
+      .prepare('SELECT recipient, source, incoming_message_id FROM email_suppressions WHERE recipient=?')
+      .get(recipient) as
+      | { recipient: string; source: string; incoming_message_id: number | null }
+      | undefined;
+    if (!row) {
+      throw new HttpError(404, 'No active email block exists for this address.');
+    }
+    if (row.source !== 'auto_reply') {
+      throw new HttpError(409, 'Only automatic unsubscribe blocks can be removed here.');
+    }
+    db.prepare("DELETE FROM email_suppressions WHERE recipient=? AND source='auto_reply'").run(
+      recipient,
+    );
+    db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(
+      'unsuppressed_at:' + hash(recipient),
+      stamp,
+    );
+    const msgIds = new Set<number>([options.messageId]);
+    if (row.incoming_message_id) msgIds.add(row.incoming_message_id);
+    for (const mid of msgIds) {
+      const m = db
+        .prepare('SELECT internet_message_id FROM incoming_messages WHERE id=?')
+        .get(mid) as { internet_message_id: string } | undefined;
+      if (m?.internet_message_id) {
+        db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(
+          'unsuppressed_msg:' + hash(m.internet_message_id + '|' + recipient),
+          stamp,
+        );
+      }
+    }
+    db.prepare(
+      `UPDATE incoming_messages
+       SET reply_category='', reply_summary='Automatic unsubscribe block removed by Manager.'
+       WHERE id=? AND project_id=? AND lead_id=? AND reply_category='UNSUBSCRIBE' AND reply_category_by IS NULL`,
+    ).run(options.messageId, options.projectId, options.leadId);
+    // Restore primary contact status without restarting any stopped sequences.
+    db.prepare(
+      `UPDATE leads
+       SET outreach_status='REPLIED'
+       WHERE project_id=? AND id=? AND lower(trim(contact_email))=? AND outreach_status='UNSUBSCRIBED'`,
+    ).run(options.projectId, options.leadId, recipient);
+    audit(
+      db,
+      options.projectId,
+      options.actor,
+      'outreach.suppression_removed',
+      `Removed automatic email block for lead #${options.leadId} (message #${options.messageId}).`,
+      options.actorId ?? undefined,
+    );
+    return { ok: true, removed: true };
+  })();
+}
+
+/**
+ * Returns true when an incoming unsubscribe reply predates a newer action (removing a block,
+ * recording a newer outreach outcome, handling a newer reply, or sending a newer email) or was
+ * explicitly corrected via `removeAutoSuppression`.
+ */
+export function isHistoricalUnsubscribe(
+  db: DB,
+  options: {
+    projectId: number;
+    leadId: number;
+    fromEmail: string;
+    receivedAt: string;
+    internetMessageId?: string;
+  },
+): boolean {
+  const receivedAt = options.receivedAt;
+  const receivedMs = Date.parse(receivedAt);
+  let normalized = '';
+  try {
+    normalized = recipientKey(options.fromEmail);
+  } catch {
+    normalized = options.fromEmail.trim().toLowerCase();
+  }
+  if (normalized) {
+    if (
+      options.internetMessageId &&
+      db
+        .prepare('SELECT 1 FROM meta WHERE key=?')
+        .get('unsuppressed_msg:' + hash(options.internetMessageId + '|' + normalized))
+    )
+      return true;
+    const removed = db
+      .prepare('SELECT value FROM meta WHERE key=?')
+      .get('unsuppressed_at:' + hash(normalized)) as { value: string } | undefined;
+    if (removed && removed.value >= receivedAt) return true;
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' AND created_at>? LIMIT 1",
+        )
+        .get(normalized, receivedAt)
+    )
+      return true;
+    if (
+      Number.isFinite(receivedMs) &&
+      db
+        .prepare(
+          "SELECT 1 FROM email_deliveries WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN') AND started_at>? LIMIT 1",
+        )
+        .get(normalized, receivedMs)
+    )
+      return true;
+  }
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM outreach_events WHERE project_id=? AND lead_id=? AND created_at>? LIMIT 1',
+      )
+      .get(options.projectId, options.leadId, receivedAt)
+  )
+    return true;
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND handled_at IS NOT NULL AND handled_at>? LIMIT 1',
+      )
+      .get(options.projectId, options.leadId, receivedAt)
+  )
+    return true;
+  return false;
+}
+
+/**
+ * Shared unsubscribe suppression path used both when a person marks a reply UNSUBSCRIBE in Inbox
+ * and when an incoming reply matches the clear unsubscribe heuristic on sync.
+ */
+export function applyReplyUnsubscribe(
+  db: DB,
+  options: {
+    projectId: number;
+    leadId: number;
+    fromEmail: string;
+    notes: string;
+    reason: string;
+    actor: string;
+    source: 'auto_reply' | 'person';
+    incomingMessageId?: number | null;
+    notifyTitle?: string;
+    notifyKind?: string;
+    notifyAccountId?: number;
+  },
+) {
+  const lead = db
+    .prepare('SELECT id FROM leads WHERE id=? AND project_id=?')
+    .get(options.leadId, options.projectId) as { id: number } | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+
+  return applyUnsubscribe(db, {
+    recipient: options.fromEmail,
+    reason: options.reason,
+    source: options.source,
+    incomingMessageId: options.incomingMessageId ?? null,
+    projectId: options.projectId,
+    leadId: options.leadId,
+    notes: options.notes,
+    actor: options.actor,
+    notifyTitle: options.notifyTitle,
+    notifyKind: options.notifyKind,
+    notifyAccountId: options.notifyAccountId,
+  });
 }
 
 export function assertCanContact(db: DB, recipient: string) {
@@ -523,7 +832,11 @@ export function installUnsubscribe(app: Express, db: DB) {
           .get(hash(token)) as { recipient: string } | undefined)
       : undefined;
     if (!row) return void res.status(404).send(page('This link is not valid.'));
-    suppressRecipient(db, row.recipient, 'Recipient requested unsubscribe.');
+    applyUnsubscribe(db, {
+      recipient: row.recipient,
+      reason: 'Recipient requested unsubscribe.',
+      source: 'link',
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(page('You have been unsubscribed. No further emails will be sent.'));
   });

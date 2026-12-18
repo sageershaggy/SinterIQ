@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Rubric } from '../shared/types';
 import { decryptWithKey, secretStore } from './secrets';
 import { preserveLegacyResearch } from './legacy';
@@ -48,6 +49,8 @@ import { installExtensionUsageSchema } from './extension-usage';
 import { installAccountSchema } from './account-schema';
 import { installSignalPullsSchema } from './signal-pulls-schema';
 import { installAlertsSchema } from './alerts-schema';
+import { installIcsSchema } from './ics-schema';
+import { installSuppressionSchema } from './suppression-schema';
 import { installApiUsageSchema } from './api-usage';
 import { installApolloIndexSchema } from './apollo-index';
 import { applyCameToUsBackfill, installIntakeSchema } from './intake-schema';
@@ -248,6 +251,8 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installExtensionUsageSchema(db);
   installSignalPullsSchema(db);
   installAlertsSchema(db);
+  installIcsSchema(db);
+  installSuppressionSchema(db);
   installApiUsageSchema(db);
   installApolloIndexSchema(db);
     installAccountSchema(db, dataDir);
@@ -460,14 +465,24 @@ function initialize(db: DB, secrets: Secrets, legacyPath?: string) {
   }
 }
 
+const auditActorContext = new AsyncLocalStorage<number | null>();
+
+/** Binds the authenticated account ID to all `audit()` calls within the current request/turn. */
+export function runWithAuditActor<T>(accountId: number | null, fn: () => T): T {
+  return auditActorContext.run(accountId, fn);
+}
+
 export function audit(
   db: DB,
   projectId: number | null,
   actor: string,
   action: string,
   detail: string,
+  accountId?: number | null,
 ) {
+  const resolvedAccountId =
+    accountId !== undefined ? accountId : (auditActorContext.getStore() ?? null);
   db.prepare(
-    'INSERT INTO audit_events (project_id,actor,action,detail,created_at) VALUES (?,?,?,?,?)',
-  ).run(projectId, actor, action, detail, now());
+    'INSERT INTO audit_events (project_id,actor,action,detail,created_at,account_id) VALUES (?,?,?,?,?,?)',
+  ).run(projectId, actor, action, detail, now(), resolvedAccountId);
 }

@@ -50,7 +50,7 @@ export function importSuppressions(db: DB, bytes: Buffer, actor: string) {
     for (const email of valid) add.run(email);
     const added = db
       .prepare(
-        'INSERT OR IGNORE INTO email_suppressions(recipient,reason,created_at) SELECT recipient,?,? FROM import_optouts',
+        "INSERT OR IGNORE INTO email_suppressions(recipient,reason,created_at,source) SELECT recipient,?,?,'import' FROM import_optouts",
       )
       .run(reason, stamp).changes;
     db.prepare(
