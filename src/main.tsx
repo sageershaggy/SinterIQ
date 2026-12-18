@@ -42,13 +42,29 @@ function Root() {
     if (setup) history.replaceState(null, '', window.location.pathname);
   },[setup]);
   const [session, updateSession] = useState<Session | null>(null);
-  const setGuideMode = useCallback((mode: GuideMode) => {
+  const guideVersion = useRef(0);
+  const applyGuideMode = useCallback((mode: GuideMode) => {
     updateSession((current) =>
       current?.user && current.guide_mode !== 'sandbox' && current.guide_mode !== mode
         ? { ...current, guide_mode: mode }
         : current,
     );
   }, []);
+  const setEnabled = useCallback(
+    (enabled: boolean) => {
+      guideVersion.current += 1;
+      applyGuideMode(enabled ? 'reader' : 'off');
+    },
+    [applyGuideMode],
+  );
+  const onGuideMode = useCallback(
+    (mode: GuideMode, version?: number) => {
+      if (version !== undefined && version !== guideVersion.current) return;
+      applyGuideMode(mode);
+    },
+    [applyGuideMode],
+  );
+  const getGuideVersion = useCallback(() => guideVersion.current, []);
   const [error, setError] = useState('');
   const [capturing, setCapturing] = useState(() => window.location.hash === captureHash);
   const linkToken = () =>
@@ -59,6 +75,7 @@ function Root() {
   const claimed = useRef<Promise<CapturedPost | null>>(null);
   const claim = useCallback(() => claimed.current ??= claimCapture(), []);
   const loaded = (s: Session) => {
+    guideVersion.current += 1;
     setSession(s);
     updateSession(s);
   };
@@ -115,7 +132,6 @@ function Root() {
   if (!session.user && setup && session.setup_required)
     return <InitialManager token={setup} onReady={(result)=>{setSetup(undefined);loaded(result);}} />;
   if (!session.user) return <Login onLogin={loaded} />;
-  const setEnabled = (enabled: boolean) => setGuideMode(enabled ? 'reader' : 'off');
   return (
     <GuideContext.Provider value={{ mode: session.guide_mode ?? 'off', setEnabled }}>
       {capturing ? (
@@ -123,7 +139,8 @@ function Root() {
       ) : (
         <App
           user={session.user}
-          onGuideMode={setGuideMode}
+          guideVersion={getGuideVersion}
+          onGuideMode={onGuideMode}
           initialViewAs={session.view_as ?? null}
           onLogout={async () => {
             await api('/auth/logout', { method: 'POST' });

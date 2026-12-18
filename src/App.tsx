@@ -221,12 +221,14 @@ export { ViewAsContext } from './ViewAs';
 
 export default function App({
   user,
+  guideVersion,
   onGuideMode,
   initialViewAs = null,
   onLogout,
 }: {
   user: User;
-  onGuideMode: (mode: GuideMode) => void;
+  guideVersion?: () => number;
+  onGuideMode: (mode: GuideMode, version?: number) => void;
   initialViewAs?: ViewAsTarget | null;
   onLogout: () => Promise<void>;
 }) {
@@ -455,11 +457,12 @@ export default function App({
         });
       if (focus || viewAs) {
         const request = ++sessionRequest;
+        const version = guideVersion?.();
         api<Session>('/auth/me')
           .then((s) => {
             if (cancelled || request !== sessionRequest) return;
             if (viewAs) setViewAs(s.view_as ?? null);
-            if (s.user?.id === user.id && s.guide_mode) onGuideMode(s.guide_mode);
+            if (s.user?.id === user.id && s.guide_mode) onGuideMode(s.guide_mode, version);
           })
           .catch(() => undefined);
       }
@@ -470,7 +473,7 @@ export default function App({
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [refresh, viewAs?.id, route.projectId, showLibrary, user.id, onGuideMode]);
+  }, [refresh, viewAs?.id, route.projectId, showLibrary, user.id, guideVersion, onGuideMode]);
   useEffect(() => {
     if (user.role !== 'admin') {
       setAccounts([]);

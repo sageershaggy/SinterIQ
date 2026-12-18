@@ -571,7 +571,7 @@ function mockFetch(
     method: string;
     body?: unknown;
     headers: Headers;
-  }) => { status: number; body: unknown },
+  }) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>,
 ) {
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; method: string; body?: unknown; headers: Headers }> = [];
@@ -582,7 +582,7 @@ function mockFetch(
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     const entry = { url, method, body, headers };
     calls.push(entry);
-    const reply = handler(entry);
+    const reply = await handler(entry);
     return new Response(JSON.stringify(reply.body), {
       status: reply.status,
       headers: { 'Content-Type': 'application/json' },
@@ -1161,4 +1161,203 @@ test('6. window focus refreshes guide links in an existing session and preserves
     mounted.unmount();
   }
   assert.equal(calls.filter(({ url }) => url === '/api/settings/guide-book').length, 1);
+});
+
+test('7. stale focus /api/auth/me response does not override a newer GuideBookSettings save', async (t) => {
+  const GuideBookSettings = extractGuideBookSettings(t);
+  let serverEnabled = false;
+  let failNextPut = false;
+  let deferNextAuthMe = false;
+  let deferredAuthMe: Array<(reply: { status: number; body: unknown }) => void> = [];
+
+  mockFetch(t, ({ url, method, body }) => {
+    if (url === '/api/auth/me' && method === 'GET') {
+      if (deferNextAuthMe) {
+        deferNextAuthMe = false;
+        return new Promise((resolve) => {
+          deferredAuthMe.push(resolve);
+        });
+      }
+      return {
+        status: 200,
+        body: {
+          user: adminUser,
+          guide_mode: serverEnabled ? 'reader' : 'off',
+          csrf_token: 'race-csrf',
+          setup_required: false,
+          view_as: null,
+        },
+      };
+    }
+    if (url === '/api/settings/guide-book' && method === 'GET') {
+      return { status: 200, body: { enabled: serverEnabled } };
+    }
+    if (url === '/api/settings/guide-book' && method === 'PUT') {
+      if (failNextPut) {
+        failNextPut = false;
+        return { status: 500, body: { error: 'Save failed.' } };
+      }
+      serverEnabled = Boolean((body as { enabled: boolean }).enabled);
+      return { status: 200, body: { enabled: serverEnabled } };
+    }
+    if (url.startsWith('/api/projects')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+
+  function GuideProbe() {
+    const { mode } = useGuides();
+    return h(
+      'div',
+      { 'data-mode': mode },
+      h(GuideBookSettings, { notify: noop }),
+      h(AccountMenu, { user: adminUser, active: false, onSettings: noop, onLogout: noop }),
+      h(PageHelp, { id: 'today', defaultOpen: true }),
+    );
+  }
+
+  bridge.renderApp = (props) =>
+    h(
+      RealReact.Fragment,
+      null,
+      h(App, props as RealReact.ComponentProps<typeof App>),
+      h(ViewAsContext.Provider, { value: viewAsValue({ realUser: adminUser }) }, h(GuideProbe)),
+    );
+  t.after(() => {
+    bridge.renderApp = () => null;
+  });
+
+  const components = new Set<Function>([
+    MainRoot,
+    App,
+    GuideProbe,
+    GuideBookSettings,
+    AccountMenu,
+    PageHelp,
+  ]);
+  const mounted = mountTree(() => h(MainRoot), {
+    stopAt: (fn) => fn.name !== 'StubApp' && fn.name !== 'TipButton' && !components.has(fn),
+  });
+  t.after(() => mounted.unmount());
+  await flushAsync();
+
+  const getProbe = () => {
+    const probe = findAll(mounted.getTree(), (n) => 'data-mode' in n.props)[0];
+    assert.ok(probe, 'GuideProbe must render');
+    return probe;
+  };
+  const getMode = () => getProbe().props['data-mode'];
+  const getSwitch = () =>
+    findAll([getProbe()], (n) => n.tag === 'input' && n.props.role === 'switch')[0];
+  const openMenu = () => {
+    const probe = getProbe();
+    if (findAll([probe], (n) => n.props.role === 'menu').length === 0) {
+      const trigger = findAll(
+        [probe],
+        (n) => n.tag === 'button' && n.props['aria-haspopup'] === 'menu',
+      )[0];
+      assert.ok(trigger);
+      (trigger.props.onClick as () => void)();
+    }
+  };
+  const assertVisibleState = (expected: 'off' | 'reader') => {
+    openMenu();
+    const probe = getProbe();
+    assert.equal(getMode(), expected);
+    assert.equal(getSwitch()?.props.checked, expected === 'reader');
+    const menuLinks = findAll([probe], (n) => n.tag === 'a' && n.props.href === '/api/guides');
+    const helpLinks = findAll(
+      [probe],
+      (n) => n.tag === 'a' && n.props.className === 'ui-page-help-guide',
+    );
+    assert.equal(menuLinks.length, expected === 'reader' ? 1 : 0);
+    assert.equal(helpLinks.length, expected === 'reader' ? 1 : 0);
+  };
+
+  assertVisibleState('off');
+
+  // 1. Focus starts /api/auth/me while guides are off; before it resolves, Manager enables guides.
+  deferNextAuthMe = true;
+  window.dispatchEvent(new Event('focus'));
+  await flushAsync();
+  assert.equal(deferredAuthMe.length, 1, 'focus refresh /api/auth/me should be in flight');
+
+  (getSwitch().props.onChange as (e: { target: { checked: boolean } }) => void)({
+    target: { checked: true },
+  });
+  await flushAsync();
+  assertVisibleState('reader');
+
+  // Stale focus response arrives with guide_mode: 'off' — must NOT revert the saved 'reader' mode.
+  const resolveStaleOff = deferredAuthMe.shift()!;
+  resolveStaleOff({
+    status: 200,
+    body: {
+      user: adminUser,
+      guide_mode: 'off',
+      csrf_token: 'race-csrf',
+      setup_required: false,
+      view_as: null,
+    },
+  });
+  await flushAsync();
+  assertVisibleState('reader');
+
+  // 2. Reverse race: focus starts while guides are on; Manager disables guides before it arrives.
+  deferNextAuthMe = true;
+  window.dispatchEvent(new Event('focus'));
+  await flushAsync();
+  assert.equal(deferredAuthMe.length, 1);
+
+  (getSwitch().props.onChange as (e: { target: { checked: boolean } }) => void)({
+    target: { checked: false },
+  });
+  await flushAsync();
+  assertVisibleState('off');
+
+  const resolveStaleOn = deferredAuthMe.shift()!;
+  resolveStaleOn({
+    status: 200,
+    body: {
+      user: adminUser,
+      guide_mode: 'reader',
+      csrf_token: 'race-csrf',
+      setup_required: false,
+      view_as: null,
+    },
+  });
+  await flushAsync();
+  assertVisibleState('off');
+
+  // 3. A subsequent focus refresh requested AFTER the save still applies server changes.
+  serverEnabled = true;
+  window.dispatchEvent(new Event('focus'));
+  await flushAsync();
+  assertVisibleState('reader');
+
+  // 4. A failed Settings save must NOT invalidate an in-flight focus refresh.
+  deferNextAuthMe = true;
+  window.dispatchEvent(new Event('focus'));
+  await flushAsync();
+  assert.equal(deferredAuthMe.length, 1);
+
+  failNextPut = true;
+  (getSwitch().props.onChange as (e: { target: { checked: boolean } }) => void)({
+    target: { checked: false },
+  });
+  await flushAsync();
+  assertVisibleState('reader');
+
+  const resolveFreshOff = deferredAuthMe.shift()!;
+  resolveFreshOff({
+    status: 200,
+    body: {
+      user: adminUser,
+      guide_mode: 'off',
+      csrf_token: 'race-csrf',
+      setup_required: false,
+      view_as: null,
+    },
+  });
+  await flushAsync();
+  assertVisibleState('off');
 });
