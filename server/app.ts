@@ -23,7 +23,7 @@ import { installExtensionStatus } from './extension-status';
 import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installAssistantQuality, observeAssistantConverse } from './assistant-quality';
-import { installGuides } from './guides';
+import { guideBookEnabled, installGuides } from './guides';
 import { installPipelineBoard } from './pipeline-board';
 import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
@@ -600,7 +600,26 @@ export function createApp(options: {
   });
   installWorkspaceExport(app, db, options.dataDir);
   installInspection(app, db, secrets, requestTelemetry);
-  installGuides(app, { origin, guidesDir: options.guidesDir });
+  installGuides(app, { db, origin, guidesDir: options.guidesDir });
+  app.get('/api/settings/guide-book', adminOnly, (_req, res) => {
+    res.json({ enabled: guideBookEnabled(db) });
+  });
+  app.put('/api/settings/guide-book', adminOnly, (req, res) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    db.transaction(() => {
+      if (guideBookEnabled(db) === enabled) return;
+      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('guide_book_enabled',?)")
+        .run(enabled ? '1' : '0');
+      audit(
+        db,
+        null,
+        req.user.name,
+        'settings.guide_book_toggled',
+        enabled ? 'Team guide book switched on.' : 'Team guide book switched off.',
+      );
+    })();
+    res.json({ enabled });
+  });
   app.use('/api/projects/:projectId', salesGuard);
   // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
   // Unassigned callers fall through so the route's getProject answers 404 without revealing state.

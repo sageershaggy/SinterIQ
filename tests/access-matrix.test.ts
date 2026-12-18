@@ -578,6 +578,7 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     },
     'put /api/settings/slack': { bot_token: 'fixture', signing_secret: 'fixture' },
     'put /api/settings/audits': { weekly_cap: 10, stage_enabled: false },
+    'put /api/settings/guide-book': { enabled: true },
     'put /api/settings/whatsapp': { enabled: false },
     'put /api/settings/working-hours': {
       time_zone: 'UTC',

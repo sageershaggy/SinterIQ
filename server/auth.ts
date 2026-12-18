@@ -1,3 +1,4 @@
+import { guideMode } from './guides';
 import { assertCanAdd } from './limits';
 import crypto from 'node:crypto';
 import type { Express, Request, Response, NextFunction } from 'express';
@@ -293,6 +294,7 @@ export function installAuth(
     res.cookie(COOKIE, token, { ...cookieOptions, maxAge: lifetime });
     return {
       user: publicUser(user),
+      guide_mode: guideMode(db, mail.origin),
       csrf_token: csrfToken,
       setup_required: false,
       view_as: null as ViewAsTarget | null,
@@ -391,6 +393,7 @@ export function installAuth(
   app.get('/api/auth/me', (req, res) =>
     res.json({
       user: req.user || null,
+      guide_mode: req.user ? guideMode(db, mail.origin) : 'off',
       csrf_token: req.csrfToken || '',
       setup_required: !db.prepare('SELECT 1 FROM accounts LIMIT 1').get(),
       view_as: viewAsPayload(req.viewAs),

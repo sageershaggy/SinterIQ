@@ -330,6 +330,7 @@ export const actionHelp = {
   'settings.slack_save': 'Manage the Slack app. Replacing or removing it clears the team’s alert preferences.',
   'settings.chrome_connect': 'Connect or disconnect Chrome company-status lookups for your current session.',
   'settings.password_update': 'Change your account password and sign out your other sessions.',
+  'settings.guide_book_toggle': 'Show or hide the guide book for everyone signed in. The sandbox always includes all guides.',
   'settings.whatsapp_save': 'Turn WhatsApp click-to-chat links on or off for this workspace.',
   'settings.discovery_save': 'Save discovery provider credentials or monthly search limits.',
   'settings.fast_decisions_save': 'Save fast-screening and web search settings for qualification and imports.',

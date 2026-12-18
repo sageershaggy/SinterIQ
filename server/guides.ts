@@ -2,16 +2,8 @@ import express, { type Express } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SANDBOX_GUIDES_ORIGIN } from '../shared/guides';
-
-/**
- * Authenticated sandbox-only delivery of IMT team and testing guides (GET /api/guides).
- *
- * Strictly gated on the exact server-configured sandbox origin (never request headers) and
- * mounted after installAuth so all three signed-in roles (Manager, BDA, Sales) may read guides
- * on the sandbox while anonymous callers receive 401 and non-sandbox deployments receive 404.
- * Only the team book and allowlisted files in the reviewed guide directories are served.
- */
+import type { DB } from './database';
+import { SANDBOX_GUIDES_ORIGIN, type GuideMode } from '../shared/guides';
 
 export { SANDBOX_GUIDES_ORIGIN };
 
@@ -51,6 +43,16 @@ export function isSandboxGuidesOrigin(configuredOrigin: string | undefined): boo
   } catch {
     return false;
   }
+}
+
+export function guideBookEnabled(db: DB): boolean {
+  return db.prepare("SELECT value FROM settings WHERE key='guide_book_enabled'").pluck().get() === '1';
+}
+
+// Only the configured origin can grant access to test material. Never use request headers.
+export function guideMode(db: DB, origin: string): GuideMode {
+  if (isSandboxGuidesOrigin(origin)) return 'sandbox';
+  return guideBookEnabled(db) ? 'reader' : 'off';
 }
 
 function escapeHtml(value: string): string {
@@ -141,12 +143,12 @@ function extractHeading(markdown: string | null): string {
   return match ? match[1].trim() : '';
 }
 
-function discoverPhases(guidesDir: string): PhaseEntry[] {
+function discoverPhases(guidesDir: string, sandbox: boolean): PhaseEntry[] {
   const entries: PhaseEntry[] = [];
   for (const phase of ALLOWED_PHASES) {
     const userPath = resolveContainedFile(guidesDir, [phase, 'user-guide.md']);
-    const testPath = resolveContainedFile(guidesDir, [phase, 'test-guide.md']);
-    const csvPath = allowsAssets(phase) && resolveContainedFile(guidesDir, [phase, 'test-companies.csv']);
+    const testPath = sandbox && resolveContainedFile(guidesDir, [phase, 'test-guide.md']);
+    const csvPath = sandbox && allowsAssets(phase) && resolveContainedFile(guidesDir, [phase, 'test-companies.csv']);
     const notesPath = phase === 'parity' && resolveContainedFile(guidesDir, [phase, 'release-notes.md']);
     if (!userPath && !testPath && !csvPath && !notesPath) continue;
 
@@ -166,10 +168,26 @@ function discoverPhases(guidesDir: string): PhaseEntry[] {
   return entries;
 }
 
+interface RenderOptions {
+  sandbox?: boolean;
+  images?: Set<string>;
+}
+
+// Only record images recognized by the Markdown parser, never examples inside code blocks.
+function localImage(target: string, phase: string, options: RenderOptions) {
+  if (!allowsAssets(phase)) return null;
+  const image = LOCAL_IMAGE_TARGET_RE.exec(target.trim())?.[1];
+  if (!image) return null;
+  options.images?.add(image);
+  return `/api/guides/${phase}/img/${image}`;
+}
+
 function resolveAllowedLink(
   target: string,
   phase: string,
+  options: RenderOptions,
 ): { href: string; download: boolean } | null {
+  const { sandbox } = options;
   const trimmed = target.trim();
   if (!trimmed || /[\s\\<>]/.test(trimmed)) return null;
   if (ANCHOR_RE.test(trimmed)) return { href: trimmed, download: false };
@@ -178,6 +196,7 @@ function resolveAllowedLink(
   const cross = CROSS_GUIDE_RE.exec(trimmed);
   if (cross) {
     const [, book, folder, doc, section = ''] = cross;
+    if (!sandbox && doc === 'test-guide') return null;
     if (section && !ANCHOR_RE.test(section)) return null;
     if (book) return { href: '/api/guides/book' + section, download: false };
     if (!isAllowedPhase(folder) || (doc === 'release-notes' && folder !== 'parity')) return null;
@@ -185,20 +204,17 @@ function resolveAllowedLink(
   }
   if (!isAllowedPhase(phase)) return null;
   const cleaned = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
-  if (allowsAssets(phase) && cleaned === 'test-companies.csv') {
+  if (sandbox && allowsAssets(phase) && cleaned === 'test-companies.csv') {
     return { href: `/api/guides/${phase}/test-companies.csv`, download: true };
   }
   if (cleaned === 'user-guide.md') {
     return { href: `/api/guides/${phase}/user-guide`, download: false };
   }
-  if (cleaned === 'test-guide.md') {
+  if (sandbox && cleaned === 'test-guide.md') {
     return { href: `/api/guides/${phase}/test-guide`, download: false };
   }
-  const imgMatch = LOCAL_IMAGE_TARGET_RE.exec(trimmed);
-  if (allowsAssets(phase) && imgMatch) {
-    return { href: `/api/guides/${phase}/img/${imgMatch[1]}`, download: false };
-  }
-  return null;
+  const href = localImage(trimmed, phase, options);
+  return href ? { href, download: false } : null;
 }
 
 function findClosingInline(raw: string, start: number, marker: '**' | '*'): number {
@@ -273,7 +289,7 @@ function parseBracketLink(
   };
 }
 
-function renderInline(raw: string, phase: string, depth = 0): string {
+function renderInline(raw: string, phase: string, options: RenderOptions, depth = 0): string {
   if (depth > 6) return escapeHtml(raw);
   let out = '';
   let i = 0;
@@ -308,11 +324,9 @@ function renderInline(raw: string, phase: string, depth = 0): string {
     if (ch === '!' && raw[i + 1] === '[') {
       const parsed = parseBracketLink(raw, i + 1);
       if (parsed) {
-        const imgMatch = allowsAssets(phase)
-          ? LOCAL_IMAGE_TARGET_RE.exec(parsed.target.trim())
-          : null;
-        if (imgMatch) {
-          out += `<img class="guide-inline-img" src="/api/guides/${phase}/img/${imgMatch[1]}" alt="${escapeHtml(parsed.label)}" loading="lazy">`;
+        const src = localImage(parsed.target, phase, options);
+        if (src) {
+          out += `<img class="guide-inline-img" src="${src}" alt="${escapeHtml(parsed.label)}" loading="lazy">`;
         } else {
           out += escapeHtml(parsed.label);
         }
@@ -325,8 +339,8 @@ function renderInline(raw: string, phase: string, depth = 0): string {
     if (ch === '[') {
       const parsed = parseBracketLink(raw, i);
       if (parsed) {
-        const resolved = resolveAllowedLink(parsed.target, phase);
-        const labelHtml = renderInline(parsed.label, phase, depth + 1);
+        const resolved = resolveAllowedLink(parsed.target, phase, options);
+        const labelHtml = renderInline(parsed.label, phase, options, depth + 1);
         if (resolved) {
           const dl = resolved.download ? ' download' : '';
           out += `<a href="${escapeHtml(resolved.href)}"${dl}>${labelHtml}</a>`;
@@ -342,7 +356,7 @@ function renderInline(raw: string, phase: string, depth = 0): string {
     if (raw.startsWith('**', i)) {
       const close = findClosingInline(raw, i + 2, '**');
       if (close > i + 2) {
-        out += `<strong>${renderInline(raw.slice(i + 2, close), phase, depth + 1)}</strong>`;
+        out += `<strong>${renderInline(raw.slice(i + 2, close), phase, options, depth + 1)}</strong>`;
         i = close + 2;
         continue;
       }
@@ -355,7 +369,7 @@ function renderInline(raw: string, phase: string, depth = 0): string {
     if (ch === '*' && i + 1 < raw.length && !/\s/.test(raw[i + 1])) {
       const close = findClosingInline(raw, i + 1, '*');
       if (close > i + 1) {
-        out += `<em>${renderInline(raw.slice(i + 1, close), phase, depth + 1)}</em>`;
+        out += `<em>${renderInline(raw.slice(i + 1, close), phase, options, depth + 1)}</em>`;
         i = close + 1;
         continue;
       }
@@ -433,6 +447,7 @@ function slugifyHeading(raw: string, used: Set<string>): string {
 export function renderGuideMarkdown(
   markdown: string,
   phase: string,
+  options: RenderOptions = {},
   depth = 0,
   usedSlugs = new Set<string>(),
 ): string {
@@ -474,7 +489,7 @@ export function renderGuideMarkdown(
       const level = headingMatch[1].length;
       const text = headingMatch[2];
       const id = slugifyHeading(text, usedSlugs);
-      blocks.push(`<h${level} id="${id}">${renderInline(text, phase)}</h${level}>`);
+      blocks.push(`<h${level} id="${id}">${renderInline(text, phase, options)}</h${level}>`);
       i++;
       continue;
     }
@@ -484,14 +499,12 @@ export function renderGuideMarkdown(
     if (imgMatch) {
       const alt = imgMatch[1];
       const target = imgMatch[2];
-      const allowedImg = allowsAssets(phase)
-        ? LOCAL_IMAGE_TARGET_RE.exec(target.trim())
-        : null;
-      if (allowedImg) {
+      const src = localImage(target, phase, options);
+      if (src) {
         const escapedAlt = escapeHtml(alt);
         const caption = alt.trim() ? `<figcaption>${escapedAlt}</figcaption>` : '';
         blocks.push(
-          `<figure class="guide-figure"><img src="/api/guides/${phase}/img/${allowedImg[1]}" alt="${escapedAlt}" loading="lazy">${caption}</figure>`,
+          `<figure class="guide-figure"><img src="${src}" alt="${escapedAlt}" loading="lazy">${caption}</figure>`,
         );
       } else {
         blocks.push(`<p>${escapeHtml(alt)}</p>`);
@@ -508,7 +521,7 @@ export function renderGuideMarkdown(
         i++;
       }
       blocks.push(
-        `<blockquote>${renderGuideMarkdown(quoteLines.join('\n'), phase, depth + 1, usedSlugs)}</blockquote>`,
+        `<blockquote>${renderGuideMarkdown(quoteLines.join('\n'), phase, options, depth + 1, usedSlugs)}</blockquote>`,
       );
       continue;
     }
@@ -527,7 +540,7 @@ export function renderGuideMarkdown(
       }
       const thead =
         '<thead><tr>' +
-        headers.map((cell) => `<th>${renderInline(cell, phase)}</th>`).join('') +
+        headers.map((cell) => `<th>${renderInline(cell, phase, options)}</th>`).join('') +
         '</tr></thead>';
       const tbody =
         '<tbody>' +
@@ -536,7 +549,7 @@ export function renderGuideMarkdown(
             const cols = headers.map((_, idx) => row[idx] ?? '');
             return (
               '<tr>' +
-              cols.map((cell) => `<td>${renderInline(cell, phase)}</td>`).join('') +
+              cols.map((cell) => `<td>${renderInline(cell, phase, options)}</td>`).join('') +
               '</tr>'
             );
           })
@@ -587,7 +600,7 @@ export function renderGuideMarkdown(
           top.liOpen = false;
         }
 
-        html += `<li>${renderInline(content, phase)}`;
+        html += `<li>${renderInline(content, phase, options)}`;
         stack[stack.length - 1].liOpen = true;
         i++;
       }
@@ -603,10 +616,10 @@ export function renderGuideMarkdown(
       i++;
     }
     if (paraLines.length > 0) {
-      blocks.push(`<p>${paraLines.map((l) => renderInline(l, phase)).join('<br>\n')}</p>`);
+      blocks.push(`<p>${paraLines.map((l) => renderInline(l, phase, options)).join('<br>\n')}</p>`);
     } else {
       // Defensive advance in case a line matched isBlockStarter without a branch above.
-      blocks.push(`<p>${renderInline(lines[i].trim(), phase)}</p>`);
+      blocks.push(`<p>${renderInline(lines[i].trim(), phase, options)}</p>`);
       i++;
     }
   }
@@ -899,7 +912,7 @@ body {
 }
 `;
 
-function htmlShell(title: string, topbar: string, body: string): string {
+function htmlShell(title: string, topbar: string, body: string, sandbox: boolean): string {
   return [
     '<!doctype html>',
     '<html lang="en">',
@@ -907,7 +920,7 @@ function htmlShell(title: string, topbar: string, body: string): string {
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="robots" content="noindex, nofollow">',
-    `<title>${escapeHtml(title)} — IMT Sandbox</title>`,
+    `<title>${escapeHtml(title)} — IMT${sandbox ? ' Sandbox' : ''}</title>`,
     '<link rel="stylesheet" href="/api/guides/styles.css">',
     '</head>',
     '<body>',
@@ -918,11 +931,12 @@ function htmlShell(title: string, topbar: string, body: string): string {
   ].join('\n');
 }
 
-function renderIndexPage(phases: PhaseEntry[], hasBook: boolean): string {
+function renderIndexPage(phases: PhaseEntry[], hasBook: boolean, sandbox: boolean): string {
+  const title = sandbox ? 'Testing guides' : 'Guide book';
   const topbar = [
     '<div class="guide-crumb">',
-    '<span class="guide-badge">Sandbox only</span>',
-    '<strong>Testing guides</strong>',
+    sandbox ? '<span class="guide-badge">Sandbox only</span>' : '',
+    `<strong>${title}</strong>`,
     '</div>',
     '<div class="guide-actions">',
     '<a class="btn" href="/">Back to IMT</a>',
@@ -979,17 +993,21 @@ function renderIndexPage(phases: PhaseEntry[], hasBook: boolean): string {
           })
           .join('\n') +
         '</div>'
-      : '<div class="guide-empty">No testing guides are packaged in this sandbox build.</div>';
+      : sandbox
+        ? '<div class="guide-empty">No testing guides are packaged in this sandbox build.</div>'
+        : '<div class="guide-empty">No guides are available.</div>';
 
   const body = [
     '<div class="guide-hero">',
-    '<h1>Testing guides</h1>',
-    '<p>Team guides, sandbox test guides, and fictional CSV test data for signed-in sandbox users.</p>',
+    `<h1>${title}</h1>`,
+    sandbox
+      ? '<p>Team guides, sandbox test guides, and fictional CSV test data for signed-in sandbox users.</p>'
+      : '<p>Team guides and release notes for this workspace.</p>',
     '</div>',
     cards,
   ].join('\n');
 
-  return htmlShell('Testing guides', topbar, body);
+  return htmlShell(title, topbar, body, sandbox);
 }
 
 const docLabels = {
@@ -1000,20 +1018,21 @@ const docLabels = {
 };
 
 function renderGuidePage(options: {
+  sandbox: boolean;
   phase: AllowedPhase | 'book';
   doc: keyof typeof docLabels;
   markdown: string;
   sibling?: 'user-guide' | 'test-guide';
   hasCsv?: boolean;
 }): string {
-  const { phase, doc, markdown, sibling, hasCsv } = options;
+  const { sandbox, phase, doc, markdown, sibling, hasCsv } = options;
   const label = phase === 'book' ? '' : phaseLabel(phase);
   const docLabel = docLabels[doc];
   const title = extractHeading(markdown) || `${label} ${docLabel}`.trim();
 
   const topbar = [
     '<nav class="guide-crumb" aria-label="Breadcrumb">',
-    '<a href="/api/guides">Testing guides</a>',
+    `<a href="/api/guides">${sandbox ? 'Testing guides' : 'Guide book'}</a>`,
     '<span aria-hidden="true">/</span>',
     label ? `<span>${escapeHtml(label)}</span><span aria-hidden="true">/</span>` : '',
     `<strong>${escapeHtml(docLabel)}</strong>`,
@@ -1032,24 +1051,38 @@ function renderGuidePage(options: {
     '</div>',
   ].join('');
 
-  const body = `<article class="guide-prose">${renderGuideMarkdown(markdown, phase)}</article>`;
-  return htmlShell(title, topbar, body);
+  const body = `<article class="guide-prose">${renderGuideMarkdown(markdown, phase, { sandbox })}</article>`;
+  return htmlShell(title, topbar, body, sandbox);
 }
 
 export function installGuides(
   app: Express,
-  options: { origin: string; guidesDir?: string },
+  options: { db: DB; origin: string; guidesDir?: string },
 ) {
-  // Enforce exact sandbox origin strictly from server configuration — never from request headers.
-  if (!isSandboxGuidesOrigin(options.origin)) return;
+  const sandbox = isSandboxGuidesOrigin(options.origin);
 
   const guidesDir = options.guidesDir ?? DEFAULT_GUIDES_DIR;
   const router = express.Router();
+
+  // At most one entry per allowlisted phase, refreshed if its user guide changes.
+  const imageLists = new Map<AllowedPhase, { markdown: string; images: Set<string> }>();
+  function readerImageAllowed(phase: string, image: string): boolean {
+    if (!isAllowedPhase(phase) || !allowsAssets(phase) || !SIMPLE_PNG_RE.test(image)) return false;
+    const markdown = readGuideText(guidesDir, phase, 'user-guide.md');
+    if (!markdown) return false;
+    const cached = imageLists.get(phase);
+    if (cached?.markdown === markdown) return cached.images.has(image);
+    const images = new Set<string>();
+    renderGuideMarkdown(markdown, phase, { images });
+    imageLists.set(phase, { markdown, images });
+    return images.has(image);
+  }
 
   // Reject any path traversal markers, backslashes, null bytes, or encoded separators up front.
   router.use((req, res, next) => {
     const rawPath = req.originalUrl.split('?')[0] ?? '';
     if (
+      (!sandbox && !guideBookEnabled(options.db)) ||
       rawPath.includes('..') ||
       rawPath.includes('\\') ||
       rawPath.includes('\0') ||
@@ -1065,9 +1098,9 @@ export function installGuides(
   });
 
   router.get('/', (_req, res) => {
-    const phases = discoverPhases(guidesDir);
+    const phases = discoverPhases(guidesDir, sandbox);
     const hasBook = Boolean(resolveContainedFile(guidesDir, ['imt-guide-book.md']));
-    res.type('text/html; charset=utf-8').send(renderIndexPage(phases, hasBook));
+    res.type('text/html; charset=utf-8').send(renderIndexPage(phases, hasBook, sandbox));
   });
 
   router.get('/styles.css', (_req, res) => {
@@ -1082,14 +1115,14 @@ export function installGuides(
         res.status(404).json({ error: 'Guide not found.' });
         return;
       }
-      res.type('text/html; charset=utf-8').send(renderGuidePage({ phase, doc: 'book', markdown }));
+      res.type('text/html; charset=utf-8').send(renderGuidePage({ sandbox, phase, doc: 'book', markdown }));
       return;
     }
     if (!isAllowedPhase(phase)) {
       res.status(404).json({ error: 'Guide not found.' });
       return;
     }
-    const exists = discoverPhases(guidesDir).some((entry) => entry.phase === phase);
+    const exists = discoverPhases(guidesDir, sandbox).some((entry) => entry.phase === phase);
     if (!exists) {
       res.status(404).json({ error: 'Guide not found.' });
       return;
@@ -1106,7 +1139,11 @@ export function installGuides(
     }
 
     const doc = file.endsWith('.md') ? file.slice(0, -3) : file;
-    if (doc === 'user-guide' || doc === 'test-guide' || (phase === 'parity' && doc === 'release-notes')) {
+    if (
+      doc === 'user-guide' ||
+      (sandbox && doc === 'test-guide') ||
+      (phase === 'parity' && doc === 'release-notes')
+    ) {
       const markdown = readGuideText(guidesDir, phase, `${doc}.md`);
       if (markdown === null) {
         res.status(404).json({ error: 'Guide not found.' });
@@ -1118,13 +1155,18 @@ export function installGuides(
         return;
       }
       const other = doc === 'user-guide' ? 'test-guide' : 'user-guide';
-      const sibling = resolveContainedFile(guidesDir, [phase, `${other}.md`]) ? other : undefined;
-      const hasCsv = allowsAssets(phase) && Boolean(resolveContainedFile(guidesDir, [phase, 'test-companies.csv']));
-      res.type('text/html; charset=utf-8').send(renderGuidePage({ phase, doc, markdown, sibling, hasCsv }));
+      const sibling =
+        (sandbox || other === 'user-guide') && resolveContainedFile(guidesDir, [phase, `${other}.md`])
+          ? other
+          : undefined;
+      const hasCsv =
+        sandbox && allowsAssets(phase) && Boolean(resolveContainedFile(guidesDir, [phase, 'test-companies.csv']));
+      res.type('text/html; charset=utf-8')
+        .send(renderGuidePage({ sandbox, phase, doc, markdown, sibling, hasCsv }));
       return;
     }
 
-    if (file === 'test-companies.csv') {
+    if (sandbox && file === 'test-companies.csv') {
       const csv = readGuideText(guidesDir, phase, 'test-companies.csv');
       if (csv === null) {
         res.status(404).json({ error: 'Guide not found.' });
@@ -1141,6 +1183,10 @@ export function installGuides(
   router.get('/:phase/img/:image', (req, res) => {
     const phase = routeParam(req.params.phase);
     const image = routeParam(req.params.image);
+    if (!sandbox && !readerImageAllowed(phase, image)) {
+      res.status(404).json({ error: 'Guide not found.' });
+      return;
+    }
     const data = readGuidePng(guidesDir, phase, image);
     if (!data) {
       res.status(404).json({ error: 'Guide not found.' });

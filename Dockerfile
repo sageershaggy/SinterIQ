@@ -42,21 +42,35 @@ RUN npm ci
 COPY . .
 # vite build -> dist/ (public/branding/* is copied in by Vite)
 ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
-# Keep guides outside the public bundle. Only the sandbox runtime receives them.
-RUN mkdir /app/sandbox-guides && if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
-    test -s docs/guides/phase-1/test-guide.md && test -s docs/guides/phase-2/user-guide.md && \
-    test -s docs/guides/assistant/user-guide.md && test -s docs/guides/assistant/test-guide.md && \
-    test -s docs/guides/imt-guide-book.md && test -s docs/guides/parity/release-notes.md && \
-    test -s docs/guides/parity/user-guide.md && test -s docs/guides/parity/test-guide.md && \
-    cd docs/guides && \
-    for file in phase-[1-6]/user-guide.md phase-[1-6]/test-guide.md \
-                phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png \
-                assistant/user-guide.md assistant/test-guide.md \
-                assistant/test-companies.csv assistant/img/*.png \
-                imt-guide-book.md parity/user-guide.md parity/test-guide.md parity/release-notes.md; do \
-      [ -f "$file" ] || continue; \
-      cp --parents "$file" /app/sandbox-guides/ || exit 1; \
-    done; fi
+# Only reviewed reader files ship on every install. Keep them outside the public bundle.
+RUN set -e; mkdir /app/runtime-guides; cd docs/guides; \
+    for file in imt-guide-book.md parity/user-guide.md parity/release-notes.md \
+                assistant/user-guide.md phase-[1-6]/user-guide.md \
+                phase-1/img/manager-switcher.png phase-1/img/manager-project.png \
+                phase-1/img/bda-project.png phase-1/img/sales-project.png \
+                phase-1/img/sales-sales.png phase-2/img/manager-switcher.png \
+                phase-2/img/manager-mailboxes.png phase-2/img/manager-rules.png \
+                phase-2/img/manager-rhythm.png phase-2/img/bda-day.png \
+                phase-2/img/bda-target.png phase-2/img/bda-inbox.png \
+                phase-2/img/sales-day.png phase-3/img/manager-campaigns.png \
+                phase-3/img/monday-scorecard.png phase-3/img/bda-campaigns.png \
+                phase-3/img/sales-scorecard.png phase-4/img/video-hosts.png \
+                phase-4/img/weekly-counter.png phase-4/img/company-preview.png \
+                phase-5/img/manager-suggested-rules.png phase-5/img/manager-scorecard.png \
+                phase-5/img/bda-suggested-rules.png phase-5/img/bda-scorecard.png \
+                phase-5/img/sales-scorecard.png phase-6/img/setup.png \
+                phase-6/img/planner-1440.png phase-6/img/planner-390.png; do \
+      test -s "$file"; \
+      cp --parents "$file" /app/runtime-guides/; \
+    done; \
+    if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
+      test -s phase-1/test-guide.md; test -s assistant/test-guide.md; test -s parity/test-guide.md; \
+      for file in phase-[1-6]/test-guide.md phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png \
+                  assistant/test-guide.md assistant/test-companies.csv assistant/img/*.png \
+                  parity/test-guide.md; do \
+        [ -f "$file" ] || continue; \
+        cp --parents "$file" /app/runtime-guides/; \
+      done; fi
 RUN npm run build \
  && INNOVISTA_ORIGIN="$INNOVISTA_ORIGIN" npm run build:extension \
  && mv dist-extension.zip dist/ \
@@ -88,7 +102,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY --from=deps  /app/node_modules ./node_modules
-COPY --from=build /app/sandbox-guides ./docs/guides
+COPY --from=build /app/runtime-guides ./docs/guides
 COPY --from=build /app/dist         ./dist
 
 # The server runs TypeScript directly through tsx (a production dependency),

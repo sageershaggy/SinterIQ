@@ -6,7 +6,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { renderGuideMarkdown, SANDBOX_GUIDES_ORIGIN } from '../server/guides';
+import { GuideContext } from '../src/GuideContext';
+import { renderGuideMarkdown } from '../server/guides';
 import { inquiryGroupKeys } from '../shared/inbound-escalation';
 import { pageHelp, type PageHelpEntry, type PageHelpId } from '../shared/page-help';
 import { pageTitles, visibleNavGroups, type View } from '../shared/project-nav';
@@ -106,6 +107,7 @@ test('every main nav, project nav, and key sub-nav route has a page-help entry',
     'settings:account',
     'settings:team',
     'settings:workspace',
+    'settings:guide-book',
     'settings:mailboxes',
     'settings:ai',
     'settings:assistant',
@@ -182,27 +184,19 @@ test('every page-help link reaches a rendered Team Guide Book heading', () => {
   }
 });
 
-test('expanded PageHelp opens the book in a new tab only on the sandbox origin', () => {
-  const render = () => renderToStaticMarkup(h(PageHelp, { id: 'today', defaultOpen: true }));
-  const location = { origin: SANDBOX_GUIDES_ORIGIN };
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location } });
-  try {
-    const html = render();
+test('expanded PageHelp follows the guide mode supplied by the server', () => {
+  const render = (mode: 'reader' | 'sandbox' | 'off') =>
+    renderToStaticMarkup(
+      h(GuideContext.Provider, { value: { mode, setEnabled: noop } },
+        h(PageHelp, { id: 'today', defaultOpen: true })),
+    );
+  for (const mode of ['reader', 'sandbox'] as const) {
+    const html = render(mode);
     assert.match(html, /Team Guide Book/);
     assert.ok(html.includes('href="/api/guides/book#your-daily-routine"'));
     assert.match(html, /target="_blank" rel="noopener noreferrer"/);
-    for (const origin of [
-      'https://innovista-research-ai.zengineeringapp.com',
-      `${SANDBOX_GUIDES_ORIGIN}.example.org`,
-      `${SANDBOX_GUIDES_ORIGIN}:8443`,
-    ]) {
-      location.origin = origin;
-      assert.doesNotMatch(render(), /Team Guide Book|\/api\/guides|ui-page-help-guide/);
-    }
-  } finally {
-    Reflect.deleteProperty(globalThis, 'window');
   }
-  assert.doesNotMatch(render(), /Team Guide Book/);
+  assert.doesNotMatch(render('off'), /Team Guide Book|\/api\/guides|ui-page-help-guide/);
 });
 
 test('every static PageHelp id and PageHeader helpId used in src/ exists in shared/page-help.ts', () => {

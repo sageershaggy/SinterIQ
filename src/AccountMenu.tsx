@@ -9,7 +9,7 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
 } from 'lucide-react';
-import { showTestingGuides } from '../shared/guides';
+import { useGuides } from './GuideContext';
 import { roleLabels } from '../shared/roles';
 import type { User } from '../shared/types';
 import { useViewAs } from './ViewAs';
@@ -54,6 +54,7 @@ export function AccountMenu({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const { mode } = useGuides();
   const { realUser, viewAs, people, switching, startViewAs, endViewAs } = useViewAs();
   const [themePref, setThemePref] = useThemePreference();
   const role = roleLabels[user.role];
@@ -296,7 +297,7 @@ export function AccountMenu({
             </div>
             <div className="account-menu-sep" role="separator" />
           </div>
-          {showTestingGuides() && (
+          {mode !== 'off' && (
             <a
               role="menuitem"
               href="/api/guides"
@@ -306,7 +307,7 @@ export function AccountMenu({
               onClick={() => setOpen(false)}
             >
               <BookOpen size={16} aria-hidden="true" />
-              Testing guides
+              {mode === 'sandbox' ? 'Testing guides' : 'Guide book'}
             </a>
           )}
           <TipButton

@@ -1001,6 +1001,17 @@ export const pageHelp = {
     ],
     guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
   },
+  'settings:guide-book': {
+    title: 'Team guide book',
+    short: 'Choose whether everyone signed in can open the guide book.',
+    what: 'The guide book includes instructions for each role and release notes. Test guides and sample files are available only on the sandbox.',
+    how: [
+      'Turn the switch on to give the whole team access. The change saves immediately.',
+      'Open Guide book from the account menu or follow a link in page help.',
+      'Turn the switch off to block access, including saved links. The sandbox always keeps all guides available.',
+    ],
+    guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
+  },
   'settings:mailboxes': {
     title: 'Workspace mailboxes',
     short: 'Overview of every project’s configured brand mailboxes, caps, and health.',

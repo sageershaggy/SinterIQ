@@ -1,3 +1,4 @@
+import type { GuideMode } from '../shared/guides';
 import type { User } from '../shared/types';
 import {
   isViewAsAllowedWrite,
@@ -8,6 +9,7 @@ let csrfToken = '';
 let viewAsActive = false;
 export interface Session {
   user: User | null;
+  guide_mode?: GuideMode;
   csrf_token: string;
   setup_required: boolean;
   view_as?: ViewAsTarget | null;

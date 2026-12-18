@@ -22,7 +22,6 @@ const noAi: Generate = async () => {
 const SANDBOX_ORIGIN = 'https://imt.sb.zengineeringapp.com';
 const SANDBOX_HOST = 'imt.sb.zengineeringapp.com';
 const PROD_ORIGIN = 'https://innovista-research-ai.zengineeringapp.com';
-const PROD_HOST = 'innovista-research-ai.zengineeringapp.com';
 const teamGuides = [
   ['/api/guides/book', '<h3 id="your-daily-routine">Your daily routine</h3>'],
   ['/api/guides/parity/user-guide', '<h1 id="chapter-1-manager">Chapter 1: Manager</h1>'],
@@ -356,7 +355,35 @@ test('3. all three signed-in roles (Manager, BDA, Sales) and View-as access /api
   }
 });
 
-test('4. non-sandbox origins return 404 even for signed-in users and spoofed request headers', async () => {
+test('reader access excludes unreferenced PNGs, code examples and test-only phases', async () => {
+  const tmp = createTempGuidesDir();
+  const f = await createGuideFixture({ origin: PROD_ORIGIN, guidesDir: tmp.guidesDir });
+  try {
+    const phase = path.join(tmp.guidesDir, 'phase-1');
+    fs.writeFileSync(path.join(phase, 'img', 'private.png'), VALID_PNG);
+    fs.appendFileSync(path.join(phase, 'user-guide.md'), '\n`![Example](img/private.png)`\n');
+    fs.writeFileSync(path.join(tmp.guidesDir, 'phase-3', 'test-guide.md'), '# Tests only');
+    await f.admin.agent.put('/api/settings/guide-book').set('Host', f.host)
+      .set('X-Requested-With', 'Innovista').set('X-CSRF-Token', f.admin.csrf)
+      .send({ enabled: true }).expect(200);
+    const index = await f.sales.get('/api/guides').expect(200);
+    assert.doesNotMatch(index.text, /phase-3|Tests only/);
+    await f.sales.get('/api/guides/phase-3').expect(404);
+    await f.sales.get('/api/guides/phase-1/img/valid-shot.png').expect(200);
+    await f.sales.get('/api/guides/phase-1/img/private.png').expect(404);
+    fs.writeFileSync(path.join(phase, 'user-guide.md'), 'New ![Screenshot](img/private.png)');
+    await f.sales.get('/api/guides/phase-1/img/valid-shot.png').expect(404);
+    await f.sales.get('/api/guides/phase-1/img/private.png').expect(200);
+    const login = await request(f.app).post('/api/auth/login').set('Host', f.host)
+      .set('X-Requested-With', 'Innovista').send({ username: 'sb-sales', password: salesPassword });
+    assert.equal(login.body.guide_mode, 'reader');
+  } finally {
+    f.dispose();
+    tmp.cleanup();
+  }
+});
+
+test('4. non-sandbox origins default to 404 even for signed-in users and spoofed request headers', async () => {
   const nonSandboxOrigins: Array<string | undefined> = [
     PROD_ORIGIN,
     'http://imt.sb.zengineeringapp.com',
@@ -638,13 +665,13 @@ test('guide heading ids strip punctuation and stay unique across levels and bloc
   );
 });
 
-test('9. AccountMenu links to /api/guides as "Testing guides" gated strictly on sandbox origin', () => {
+test('9. AccountMenu uses the server guide mode for visibility and label', () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'AccountMenu.tsx'), 'utf8');
-  assert.ok(source.includes('showTestingGuides() &&'), 'AccountMenu must use the shared sandbox check');
+  assert.ok(source.includes("mode !== 'off' &&"));
+  assert.ok(source.includes("mode === 'sandbox' ? 'Testing guides' : 'Guide book'"));
   assert.ok(source.includes('href="/api/guides"'), 'AccountMenu link must point to /api/guides');
-  assert.ok(source.includes('Testing guides'), 'AccountMenu link text must be "Testing guides"');
-  assert.ok(!source.includes(PROD_HOST), 'AccountMenu must never enable guides for production host');
+  assert.ok(!source.includes('window.location.origin'));
 });
 
 test('10. production-mode app with sandbox origin keeps strict CSP intact on /api/guides', async () => {
@@ -804,7 +831,7 @@ test('11. assistant guides are served on sandbox to signed-in users, 404 elsewhe
 const dockerFilesPresent = ['Dockerfile', '.dockerignore'].every((name) =>
   fs.existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', name)),
 );
-test('12. Docker packages the assistant guides, team book and parity guides on the sandbox', {
+test('12. Docker ships reader files everywhere and keeps test files in the sandbox', {
   skip: !dockerFilesPresent && 'Dockerfile and .dockerignore are not in the build context',
 }, () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -815,19 +842,39 @@ test('12. Docker packages the assistant guides, team book and parity guides on t
     /if \[ "\$INNOVISTA_ORIGIN" = "https:\/\/imt\.sb\.zengineeringapp\.com" \]; then[\s\S]*?done; fi/,
   );
   assert.ok(sandboxBlock, 'Dockerfile must have a sandbox-only guides copy block');
-  const copyList = sandboxBlock[0].match(/for file in ([\s\S]*?); do/)?.[1].split(/\s+/);
+  const copyList = (block: string) =>
+    block.match(/for file in ([\s\S]*?); do/)?.[1].split(/\s+/) ?? [];
+  const readers = copyList(dockerfile.slice(0, sandboxBlock.index));
+  const tests = copyList(sandboxBlock[0]);
   const rules = dockerignore.split(/\r?\n/);
   assert.ok(rules.includes('!docs/guides'));
   assert.ok(!rules.includes('!docs/guides/**'));
   for (const file of [
     'assistant/user-guide.md',
-    'assistant/test-guide.md',
     'imt-guide-book.md',
     'parity/user-guide.md',
-    'parity/test-guide.md',
     'parity/release-notes.md',
+    'phase-[1-6]/user-guide.md',
   ]) {
-    assert.ok(copyList?.includes(file), `Missing ${file} in sandbox copy loop`);
-    assert.ok(rules.includes(`!docs/guides/${file}`), `Missing ${file} in build context`);
+    assert.ok(readers.includes(file), 'Missing reader file ' + file);
+    assert.ok(rules.includes('!docs/guides/' + file));
   }
+  for (const file of [
+    'assistant/test-guide.md',
+    'parity/test-guide.md',
+    'phase-[1-6]/test-guide.md',
+    'phase-[1-6]/test-companies.csv',
+  ]) {
+    assert.ok(tests.includes(file), 'Missing sandbox file ' + file);
+    assert.ok(rules.includes('!docs/guides/' + file));
+  }
+  assert.ok(!readers.some((file) => /test-|\*/.test(file)));
+  const images = [];
+  for (const phase of ['assistant', ...Array.from({ length: 6 }, (_, i) => 'phase-' + (i + 1))]) {
+    const md = fs.readFileSync(path.join(repoRoot, 'docs/guides', phase, 'user-guide.md'), 'utf8');
+    for (const match of md.matchAll(/\]\((?:\.\/)?(img\/[^)]+\.png)\)/g)) {
+      images.push(phase + '/' + match[1]);
+    }
+  }
+  assert.deepEqual(readers.filter((file) => file.endsWith('.png')).sort(), [...new Set(images)].sort());
 });

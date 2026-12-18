@@ -1,9 +1,11 @@
 import { CrmSettings } from './CrmSettings';
 import { WorkspaceSettings } from './WorkspaceSettings';
 import { AuditSettings } from './Audits';
+import { useGuides } from './GuideContext';
 import { useEffect, useState } from 'react';
 import {
   Archive,
+  BookOpen,
   Check,
   CheckCircle2,
   Copy,
@@ -23,7 +25,7 @@ import { roleHints, roleLabels, roles, type Role } from '../shared/roles';
 import type { Account, Project, User } from '../shared/types';
 import { totalCreated, type TeamActivityRow } from '../shared/team-activity';
 import { api, date, json, setSession, type Session } from './api';
-import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner, TipLink } from './ui';
+import { ActionWithTip, Alert, Badge, InfoTip, Modal, PageHelp, Spinner, TipLink } from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { AiTaskModels } from './AiTaskModels';
@@ -698,6 +700,7 @@ export default function Settings({
               )}
             </section>
           )}
+          {user.role === 'admin' && <GuideBookSettings notify={notify} />}
           {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && (
             <AiProviderSettings
@@ -960,6 +963,78 @@ export default function Settings({
         </Modal>
       )}
     </>
+  );
+}
+
+function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
+  const url = '/settings/guide-book';
+  const { mode, setEnabled } = useGuides();
+  const { readOnly, readOnlyTip } = useViewAs();
+  const [enabled, setChecked] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ enabled: boolean }>(url)
+      .then((data) => {
+        if (cancelled) return;
+        setChecked(data.enabled);
+        setEnabled(data.enabled);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function toggle(next: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api<{ enabled: boolean }>(url, {
+        method: 'PUT',
+        body: json({ enabled: next }),
+      });
+      setChecked(saved.enabled);
+      setEnabled(saved.enabled);
+      notify('Team guide book setting saved.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="guide-book-heading">
+      <div className="section-title">
+        <h2 id="guide-book-heading"><BookOpen size={19} /> Team guide book</h2>
+      </div>
+      <PageHelp id="settings:guide-book" role="admin" compact />
+      {error && <Alert>{error}</Alert>}
+      {enabled === undefined ? (
+        !error && <Spinner text="Loading guide book setting…" />
+      ) : (
+        <div className="form-actions">
+          <label className="checkbox-label" title={readOnly ? readOnlyTip : undefined}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={enabled}
+              disabled={busy || readOnly}
+              onChange={(event) => void toggle(event.target.checked)}
+            />
+            Show the guide book to everyone signed in
+          </label>
+          <InfoTip id="settings.guide_book_toggle" />
+          <Badge value={enabled ? 'ready' : 'draft'}>{enabled ? 'On' : 'Off'}</Badge>
+        </div>
+      )}
+      {mode === 'sandbox' && (
+        <p className="muted">All guides stay available on the sandbox even when this switch is off.</p>
+      )}
+    </section>
   );
 }
 

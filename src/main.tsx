@@ -7,6 +7,7 @@ import { InitialManager } from './InitialManager';
 import { Login } from './Login';
 import { SetPassword, SET_PASSWORD_HASH } from './SetPassword';
 import App from './App';
+import { GuideContext } from './GuideContext';
 import { captureHash, type CapturedPost } from '../shared/extension-capture';
 import { claimCapture } from './extensionBridge';
 import { ExtensionCapture } from './ExtensionCapture';
@@ -106,16 +107,28 @@ function Root() {
   if (!session.user && setup && session.setup_required)
     return <InitialManager token={setup} onReady={(result)=>{setSetup(undefined);loaded(result);}} />;
   if (!session.user) return <Login onLogin={loaded} />;
-  if (capturing) return <ExtensionCapture claim={claim} user={session.user} viewAs={session.view_as} />;
+  const setEnabled = (enabled: boolean) => {
+    updateSession((current) =>
+      current?.user && current.guide_mode !== 'sandbox'
+        ? { ...current, guide_mode: enabled ? 'reader' : 'off' }
+        : current,
+    );
+  };
   return (
-    <App
-      user={session.user}
-      initialViewAs={session.view_as ?? null}
-      onLogout={async () => {
-        await api('/auth/logout', { method: 'POST' });
-        loaded({ user: null, csrf_token: '', setup_required: false, view_as: null });
-      }}
-    />
+    <GuideContext.Provider value={{ mode: session.guide_mode ?? 'off', setEnabled }}>
+      {capturing ? (
+        <ExtensionCapture claim={claim} user={session.user} viewAs={session.view_as} />
+      ) : (
+        <App
+          user={session.user}
+          initialViewAs={session.view_as ?? null}
+          onLogout={async () => {
+            await api('/auth/logout', { method: 'POST' });
+            loaded({ user: null, csrf_token: '', setup_required: false, view_as: null });
+          }}
+        />
+      )}
+    </GuideContext.Provider>
   );
 }
 createRoot(document.getElementById('root')!).render(
