@@ -281,3 +281,74 @@ test('inspection records timing, model and counts but no assistant payload, even
   assert.equal(db.prepare('SELECT COUNT(*) FROM inspection_payloads').pluck().get(), 0);
   assert.equal(db.serialize().includes('private-'), false);
 });
+
+function needsOff(reported: typeof usage | null = null) {
+  const failure = new AiFailure('model', reported !== null, reported);
+  failure.needsReasoningOff = true;
+  return failure;
+}
+
+test('a reasoning-off retry runs the live checks again and records its own usage', async (t) => {
+  const { db } = fixture(t);
+  let checked = 0;
+  const sent: ConverseRequest[] = [];
+  const call = meteredConverse(
+    db,
+    async (_config, input) => {
+      sent.push(input);
+      if (sent.length === 1) throw needsOff();
+      return reply;
+    },
+    {
+      ...ctx,
+      beforeSend: () => {
+        checked++;
+        return ctx.beforeSend();
+      },
+    },
+  );
+  assert.deepEqual(
+    await call(config, { ...request(), tools: [{ name: 't', description: 'd', parameters: {} }] }),
+    reply,
+  );
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].reasoning_off, undefined);
+  assert.equal(sent[1].reasoning_off, true);
+  assert.equal(checked, 2);
+  assert.equal(usedThisMonth(db, Date.now()), 42);
+});
+
+test('no retry when access changed before it, or when the refusal reported usage', async (t) => {
+  const { db } = fixture(t);
+  let sent = 0;
+  let checked = 0;
+  const revoked = meteredConverse(
+    db,
+    async () => {
+      sent++;
+      throw needsOff();
+    },
+    {
+      ...ctx,
+      beforeSend: () => {
+        if (++checked === 2) throw new HttpError(403, 'Access changed.');
+        return ctx.beforeSend();
+      },
+    },
+  );
+  await assert.rejects(revoked(config, request()), { status: 403 });
+  assert.equal(sent, 1);
+
+  sent = 0;
+  const reported = meteredConverse(
+    db,
+    async () => {
+      sent++;
+      throw needsOff(usage);
+    },
+    ctx,
+  );
+  await assert.rejects(reported(config, request()), { kind: 'model' });
+  assert.equal(sent, 1);
+  assert.equal(usedThisMonth(db, Date.now()), 42);
+});

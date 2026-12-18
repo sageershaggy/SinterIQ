@@ -12,6 +12,8 @@ export interface ConverseRequest {
   tools: ToolSpec[];
   max_tokens: number;
   deadline: number;
+  /** Set by metering for its one retry after OpenAI refused tools with reasoning on. */
+  reasoning_off?: boolean;
 }
 export interface ConverseReply {
   content: string;
@@ -33,6 +35,8 @@ const messages = {
     'The selected AI model cannot use Assistant tools. Choose another model for Assistant chat.',
 };
 export class AiFailure extends HttpError {
+  /** OpenAI refused tools with reasoning on: metering may retry once with reasoning off. */
+  public needsReasoningOff = false;
   constructor(
     public kind: keyof typeof messages,
     public charged = false,
@@ -69,11 +73,7 @@ function isOpenAi(config: AiConfig) {
   return new URL(config.base_url).hostname === 'api.openai.com';
 }
 
-export function requestBody(
-  config: AiConfig,
-  request: ConverseRequest,
-  forceReasoningOff = false,
-): string {
+export function requestBody(config: AiConfig, request: ConverseRequest): string {
   const openai = isOpenAi(config);
   return JSON.stringify({
     model: config.model,
@@ -82,7 +82,7 @@ export function requestBody(
       ? request.tools.map((tool) => ({ type: 'function', function: tool }))
       : undefined,
     reasoning_effort:
-      openai && (forceReasoningOff || reasoningOff.test(config.model)) ? 'none' : undefined,
+      openai && (request.reasoning_off || reasoningOff.test(config.model)) ? 'none' : undefined,
     [openai ? 'max_completion_tokens' : 'max_tokens']: Math.min(request.max_tokens, 4000),
   });
 }
@@ -164,22 +164,40 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
     if (!config.api_key) throw new AiFailure('key');
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');
-    const first = await post(send, config, request, false);
-    if (
-      first.status === 400 &&
-      isOpenAi(config) &&
-      request.tools.length > 0 &&
-      !reasoningOff.test(config.model) &&
-      toolsNeedReasoningOff.test(errorMessage(first.text))
-    ) {
-      // A clear 400 refusal did no work, so this single retry cannot charge twice.
-      const second = await post(send, config, request, true);
-      if (second.status === 400 && reasoningOffRefused.test(errorMessage(second.text)))
-        throw new AiFailure('tools');
-      return readReply(second.status, second.text);
+    const response = await post(send, config, request);
+    if (response.status === 400 && isOpenAi(config) && request.tools.length > 0) {
+      const message = errorMessage(response.text);
+      if (request.reasoning_off && reasoningOffRefused.test(message)) {
+        const failure = toolFailure(response.text);
+        throw failure;
+      }
+      if (
+        !request.reasoning_off &&
+        !reasoningOff.test(config.model) &&
+        toolsNeedReasoningOff.test(message)
+      ) {
+        // Metering decides whether to retry, so the retry passes its live checks and budget.
+        const failure = refusal(response.text);
+        failure.needsReasoningOff = true;
+        throw failure;
+      }
     }
-    return readReply(first.status, first.text);
+    return readReply(response.status, response.text);
   };
+}
+
+function refusal(text: string): AiFailure {
+  try {
+    readReply(400, text);
+  } catch (error) {
+    if (error instanceof AiFailure) return error;
+  }
+  return new AiFailure('model');
+}
+
+function toolFailure(text: string): AiFailure {
+  const { usage, charged } = refusal(text);
+  return new AiFailure('tools', charged, usage);
 }
 
 function errorMessage(text: string): string {
@@ -195,7 +213,6 @@ async function post(
   send: typeof publicRequest,
   config: AiConfig,
   request: ConverseRequest,
-  forceReasoningOff: boolean,
 ) {
   let response;
   try {
@@ -205,7 +222,7 @@ async function post(
         Authorization: 'Bearer ' + config.api_key,
         'Content-Type': 'application/json',
       },
-      body: requestBody(config, request, forceReasoningOff),
+      body: requestBody(config, request),
       followRedirects: false,
       deadline: request.deadline,
       timeout: 60_000,

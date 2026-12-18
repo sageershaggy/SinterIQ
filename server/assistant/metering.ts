@@ -34,6 +34,23 @@ export function meteredConverse(
   },
 ): MeteredConverse {
   return async (current, initial, prepare) => {
+    try {
+      return await attempt(current, initial, prepare, false);
+    } catch (error) {
+      // One retry with reasoning off, only after a refusal that reported no usage. It runs the
+      // full live checks, budget reservation and usage recording again.
+      if (error instanceof AiFailure && error.needsReasoningOff && !error.usage)
+        return attempt(current, initial, prepare, true);
+      throw error;
+    }
+  };
+
+  async function attempt(
+    current: Parameters<Converse>[0],
+    initial: ConverseRequest,
+    prepare: (() => ConverseRequest) | undefined,
+    reasoningOff: boolean,
+  ): Promise<ConverseReply> {
     const config = { ...current };
     assertUsageModel(db, config.model, config.api_key);
     return guardAiCall(
@@ -44,7 +61,8 @@ export function meteredConverse(
         const { request, estimate, now, id } = db
           .transaction(() => {
             const { monthlyTokens } = ctx.beforeSend();
-            const request = prepare?.() ?? initial;
+            const prepared = prepare?.() ?? initial;
+            const request = reasoningOff ? { ...prepared, reasoning_off: true } : prepared;
             if (
               current.api_key !== config.api_key ||
               current.source !== config.source ||
@@ -100,7 +118,7 @@ export function meteredConverse(
       },
       { ms: initial.deadline - ctx.clock(), error: new AiFailure('timeout') },
     );
-  };
+  }
 }
 
 // Keep the timeout inside metering so a stalled provider cannot leave the queue
