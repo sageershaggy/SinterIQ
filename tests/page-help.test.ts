@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { renderGuideMarkdown, SANDBOX_GUIDES_ORIGIN } from '../server/guides';
 import { inquiryGroupKeys } from '../shared/inbound-escalation';
 import { pageHelp, type PageHelpEntry, type PageHelpId } from '../shared/page-help';
 import { pageTitles, visibleNavGroups, type View } from '../shared/project-nav';
@@ -40,21 +41,6 @@ const project = {
 } as Project;
 const adminUser: User = { id: 1, name: 'Alex', username: 'alex', role: 'admin' };
 const noop = () => {};
-
-function headingSlugsFromGuide(): Set<string> {
-  const md = fs.readFileSync(path.join(repoRoot, 'docs/guides/imt-guide-book.md'), 'utf8');
-  const slugs = new Set<string>();
-  for (const match of md.matchAll(/^#{1,6}\s+(.+)$/gm)) {
-    const slug = match[1]
-      .trim()
-      .toLowerCase()
-      .replace(/[`*_~]/g, '')
-      .replace(/[^a-z0-9\s-]/g, '')
-      .replace(/\s+/g, '-');
-    slugs.add(slug);
-  }
-  return slugs;
-}
 
 function walkSourceFiles(dir: string): string[] {
   const files: string[] = [];
@@ -140,8 +126,7 @@ test('every main nav, project nav, and key sub-nav route has a page-help entry',
   }
 });
 
-test('every page-help entry has plain-English what/how text, valid guide links, and no stray jargon', () => {
-  const guideSlugs = headingSlugsFromGuide();
+test('every page-help entry has plain-English what/how text and no stray jargon', () => {
   const jargonRe = /\b(funnel|funnels|jev|tavily|apollo|sqlite)\b/i;
 
   for (const [id, entry] of Object.entries(pageHelp) as Array<[PageHelpId, PageHelpEntry]>) {
@@ -181,20 +166,43 @@ test('every page-help entry has plain-English what/how text, valid guide links, 
         `${id}: use "companies" instead of "lead/leads" ("${text}")`,
       );
     }
-
-    if (entry.guide) {
-      assert.ok(entry.guide.label.trim().length > 0, `${id}: guide label must be non-empty`);
-      assert.ok(
-        entry.guide.href.startsWith('docs/guides/imt-guide-book.md#'),
-        `${id}: guide href must link into docs/guides/imt-guide-book.md`,
-      );
-      const anchor = entry.guide.href.split('#')[1] ?? '';
-      assert.ok(
-        guideSlugs.has(anchor),
-        `${id}: guide anchor "#${anchor}" does not match a heading in docs/guides/imt-guide-book.md`,
-      );
-    }
   }
+});
+
+test('every page-help link reaches a rendered Team Guide Book heading', () => {
+  const md = fs.readFileSync(path.join(repoRoot, 'docs/guides/imt-guide-book.md'), 'utf8');
+  const html = renderGuideMarkdown(md, 'book');
+  const targets = new Set(
+    Array.from(html.matchAll(/<h[1-6] id="([^"]+)">/g), (match) => `/api/guides/book#${match[1]}`),
+  );
+  for (const [id, { guide }] of Object.entries(pageHelp)) {
+    if (!guide) continue;
+    assert.ok(guide.label.trim(), `${id}: guide label must be non-empty`);
+    assert.ok(targets.has(guide.href), `${id}: missing guide heading for ${guide.href}`);
+  }
+});
+
+test('expanded PageHelp opens the book in a new tab only on the sandbox origin', () => {
+  const render = () => renderToStaticMarkup(h(PageHelp, { id: 'today', defaultOpen: true }));
+  const location = { origin: SANDBOX_GUIDES_ORIGIN };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location } });
+  try {
+    const html = render();
+    assert.match(html, /Team Guide Book/);
+    assert.ok(html.includes('href="/api/guides/book#your-daily-routine"'));
+    assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+    for (const origin of [
+      'https://innovista-research-ai.zengineeringapp.com',
+      `${SANDBOX_GUIDES_ORIGIN}.example.org`,
+      `${SANDBOX_GUIDES_ORIGIN}:8443`,
+    ]) {
+      location.origin = origin;
+      assert.doesNotMatch(render(), /Team Guide Book|\/api\/guides|ui-page-help-guide/);
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, 'window');
+  }
+  assert.doesNotMatch(render(), /Team Guide Book/);
 });
 
 test('every static PageHelp id and PageHeader helpId used in src/ exists in shared/page-help.ts', () => {

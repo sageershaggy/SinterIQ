@@ -9,13 +9,12 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
 } from 'lucide-react';
+import { showTestingGuides } from '../shared/guides';
 import { roleLabels } from '../shared/roles';
 import type { User } from '../shared/types';
 import { useViewAs } from './ViewAs';
 import { useThemePreference, type ThemePreference } from './theme';
 import './AccountMenu.css';
-
-const SANDBOX_GUIDES_ORIGIN = 'https://imt.sb.zengineeringapp.com';
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: 'light', label: 'Light' },
@@ -124,8 +123,6 @@ export function AccountMenu({
     action();
   };
   const sidebar = variant === 'sidebar';
-  const showTestingGuides =
-    typeof window !== 'undefined' && window.location.origin === SANDBOX_GUIDES_ORIGIN;
   return (
     <div className={'account-menu' + (sidebar ? ' is-sidebar' : '')} ref={root}>
       <TipButton
@@ -299,7 +296,7 @@ export function AccountMenu({
             </div>
             <div className="account-menu-sep" role="separator" />
           </div>
-          {showTestingGuides && (
+          {showTestingGuides() && (
             <a
               role="menuitem"
               href="/api/guides"

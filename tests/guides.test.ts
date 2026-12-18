@@ -23,6 +23,19 @@ const SANDBOX_ORIGIN = 'https://imt.sb.zengineeringapp.com';
 const SANDBOX_HOST = 'imt.sb.zengineeringapp.com';
 const PROD_ORIGIN = 'https://innovista-research-ai.zengineeringapp.com';
 const PROD_HOST = 'innovista-research-ai.zengineeringapp.com';
+const teamGuides = [
+  ['/api/guides/book', '<h3 id="your-daily-routine">Your daily routine</h3>'],
+  ['/api/guides/parity/user-guide', '<h1 id="chapter-1-manager">Chapter 1: Manager</h1>'],
+  ['/api/guides/parity/test-guide', 'IMT sandbox test guide'],
+  ['/api/guides/parity/release-notes', 'Sales Team Release Notes'],
+] as const;
+const teamGuidePaths = [
+  ...teamGuides.map(([url]) => url),
+  '/api/guides/parity',
+  '/api/guides/parity/user-guide.md',
+  '/api/guides/parity/test-guide.md',
+  '/api/guides/parity/release-notes.md',
+];
 
 // Valid 1x1 transparent PNG bytes (for offline fixture tests).
 const VALID_PNG = Buffer.from(
@@ -145,6 +158,10 @@ function createTempGuidesDir() {
   fs.mkdirSync(path.join(guidesDir, 'phase-3'), { recursive: true });
   fs.mkdirSync(path.join(guidesDir, 'phase-7'), { recursive: true });
   fs.mkdirSync(path.join(guidesDir, 'phase-0'), { recursive: true });
+  fs.mkdirSync(path.join(guidesDir, 'parity', 'img'), { recursive: true });
+  fs.writeFileSync(path.join(guidesDir, 'parity', 'img', 'private.png'), VALID_PNG);
+  fs.writeFileSync(path.join(guidesDir, 'parity', 'test-companies.csv'), 'private');
+  fs.writeFileSync(path.join(guidesDir, 'phase-1', 'release-notes.md'), '# Private');
 
   // Secret outside guides root (traversal target).
   fs.writeFileSync(path.join(parent, 'secret.txt'), 'TOP_SECRET_VALUE_DO_NOT_LEAK', 'utf8');
@@ -254,6 +271,7 @@ test('2. anonymous requests to /api/guides and assets are refused with 401', asy
   const f = await createGuideFixture({ origin: SANDBOX_ORIGIN });
   try {
     const paths = [
+      ...teamGuidePaths,
       '/api/guides',
       '/api/guides/styles.css',
       '/api/guides/phase-1/user-guide',
@@ -294,6 +312,20 @@ test('3. all three signed-in roles (Manager, BDA, Sales) and View-as access /api
       assert.ok(index.text.includes('/api/guides/phase-2/user-guide'), `${label} missing phase-2 user guide`);
       assert.ok(index.text.includes('/api/guides/phase-2/test-guide'), `${label} missing phase-2 test guide`);
       assert.ok(!/<script/i.test(index.text), `${label} index must contain zero script tags`);
+      assert.ok(index.text.includes('Team Guide Book'));
+      assert.ok(index.text.includes('id="parity"'));
+      for (const [url, content] of teamGuides) {
+        assert.ok(index.text.includes(`href="${url}"`), `${label} missing ${url}`);
+        const page = await user.get(url);
+        assert.equal(page.status, 200, `${label} ${url}`);
+        assert.match(page.headers['content-type'], /text\/html/i);
+        assert.equal(page.headers['cache-control'], 'no-store');
+        assert.equal(page.headers['x-content-type-options'], 'nosniff');
+        assert.equal(page.headers['referrer-policy'], 'no-referrer');
+        assert.ok(page.text.includes('/api/guides/styles.css'));
+        assert.ok(page.text.includes(content), `${url} missing ${content}`);
+        assert.doesNotMatch(page.text, /<script|<h[1-6]>/i);
+      }
 
       const css = await user.get('/api/guides/styles.css');
       assert.equal(css.status, 200, `${label} styles.css failed`);
@@ -306,6 +338,13 @@ test('3. all three signed-in roles (Manager, BDA, Sales) and View-as access /api
       assert.match(guide.headers['content-type'] || '', /text\/html/i);
       assert.ok(guide.text.includes('IMT Phase 1 Team Guide'));
     }
+
+    const parity = await f.sales.get('/api/guides/parity');
+    assert.equal(parity.status, 302);
+    assert.equal(parity.headers.location, '/api/guides#parity');
+    const notes = await f.bda.get('/api/guides/parity/release-notes.md');
+    assert.equal(notes.status, 200);
+    assert.match(notes.headers['content-disposition'], /attachment; filename="parity-release-notes.md"/);
 
     // Manager in View-as mode can still read guides (GET is read-only).
     const viewAsStart = await f.admin.post('/api/admin/view-as', { account_id: f.sales.id });
@@ -343,6 +382,7 @@ test('4. non-sandbox origins return 404 even for signed-in users and spoofed req
       }
 
       const subPaths = [
+        ...teamGuidePaths,
         '/api/guides/styles.css',
         '/api/guides/phase-1/user-guide',
         '/api/guides/phase-1/user-guide.md',
@@ -458,6 +498,7 @@ test('6. strict allowlist refuses traversal, arbitrary paths, invalid PNGs, and 
     assert.ok(!index.text.includes('README'));
     assert.ok(!index.text.includes('draft.md'));
     assert.ok(!index.text.includes('internal-notes'));
+    assert.doesNotMatch(index.text, /id="(?:book|parity)"/);
 
     // Valid allowlisted image succeeds
     const validImg = await f.admin.get('/api/guides/phase-1/img/valid-shot.png');
@@ -466,6 +507,14 @@ test('6. strict allowlist refuses traversal, arbitrary paths, invalid PNGs, and 
     // Every disallowed / traversal / unreviewed path returns 404 without leaking secrets
     const refusedPaths = [
       '/api/guides/README.md',
+      '/api/guides/book',
+      '/api/guides/book/user-guide',
+      '/api/guides/imt-guide-book.md',
+      '/api/guides/parity/test-companies.csv',
+      '/api/guides/parity/img/private.png',
+      '/api/guides/parity/..%2Fsecret.txt',
+      '/api/guides/phase-1/release-notes',
+      '/api/guides/phase-1/release-notes.md',
       '/api/guides/internal-notes.md',
       '/api/guides/phase-1/draft.md',
       '/api/guides/phase-1/draft',
@@ -578,14 +627,21 @@ test('8. renderGuideMarkdown handles ordered list start offsets and escapes quot
   assert.ok(html.includes('src="/api/guides/phase-2/img/step-1.png"'));
 });
 
+test('guide heading ids strip punctuation and stay unique across levels and blockquotes', () => {
+  const html = renderGuideMarkdown(
+    "# What's new?\n## Same\n### Same\n> #### Same\n##### Same\n###### !!!",
+    'book',
+  );
+  assert.deepEqual(
+    Array.from(html.matchAll(/<h[1-6] id="([^"]+)">/g), (match) => match[1]),
+    ['whats-new', 'same', 'same-2', 'same-3', 'same-4', 'section'],
+  );
+});
+
 test('9. AccountMenu links to /api/guides as "Testing guides" gated strictly on sandbox origin', () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const source = fs.readFileSync(path.join(repoRoot, 'src', 'AccountMenu.tsx'), 'utf8');
-  assert.ok(
-    source.includes(`'${SANDBOX_ORIGIN}'`),
-    'AccountMenu must gate the link on exact https://imt.sb.zengineeringapp.com origin',
-  );
-  assert.ok(source.includes('window.location.origin'), 'AccountMenu must compare window.location.origin');
+  assert.ok(source.includes('showTestingGuides() &&'), 'AccountMenu must use the shared sandbox check');
   assert.ok(source.includes('href="/api/guides"'), 'AccountMenu link must point to /api/guides');
   assert.ok(source.includes('Testing guides'), 'AccountMenu link text must be "Testing guides"');
   assert.ok(!source.includes(PROD_HOST), 'AccountMenu must never enable guides for production host');
@@ -748,7 +804,7 @@ test('11. assistant guides are served on sandbox to signed-in users, 404 elsewhe
 const dockerFilesPresent = ['Dockerfile', '.dockerignore'].every((name) =>
   fs.existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', name)),
 );
-test('12. assistant guides are present in the Docker copy rules and allowed by .dockerignore', {
+test('12. Docker packages the assistant guides, team book and parity guides on the sandbox', {
   skip: !dockerFilesPresent && 'Dockerfile and .dockerignore are not in the build context',
 }, () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -759,24 +815,19 @@ test('12. assistant guides are present in the Docker copy rules and allowed by .
     /if \[ "\$INNOVISTA_ORIGIN" = "https:\/\/imt\.sb\.zengineeringapp\.com" \]; then[\s\S]*?done; fi/,
   );
   assert.ok(sandboxBlock, 'Dockerfile must have a sandbox-only guides copy block');
-  assert.ok(
-    sandboxBlock[0].includes('assistant/user-guide.md'),
-    'Dockerfile sandbox copy rules must include assistant/user-guide.md',
-  );
-  assert.ok(
-    sandboxBlock[0].includes('assistant/test-guide.md'),
-    'Dockerfile sandbox copy rules must include assistant/test-guide.md',
-  );
-  assert.ok(
-    dockerignore.includes('!docs/guides\n') || dockerignore.includes('!docs/guides\r\n'),
-    '.dockerignore must allow docs/guides',
-  );
-  assert.ok(
-    dockerignore.includes('!docs/guides/**'),
-    '.dockerignore must allow docs/guides/**',
-  );
-  assert.ok(
-    !dockerignore.includes('docs/guides/assistant'),
-    '.dockerignore must not exclude docs/guides/assistant',
-  );
+  const copyList = sandboxBlock[0].match(/for file in ([\s\S]*?); do/)?.[1].split(/\s+/);
+  const rules = dockerignore.split(/\r?\n/);
+  assert.ok(rules.includes('!docs/guides'));
+  assert.ok(!rules.includes('!docs/guides/**'));
+  for (const file of [
+    'assistant/user-guide.md',
+    'assistant/test-guide.md',
+    'imt-guide-book.md',
+    'parity/user-guide.md',
+    'parity/test-guide.md',
+    'parity/release-notes.md',
+  ]) {
+    assert.ok(copyList?.includes(file), `Missing ${file} in sandbox copy loop`);
+    assert.ok(rules.includes(`!docs/guides/${file}`), `Missing ${file} in build context`);
+  }
 });
