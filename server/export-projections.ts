@@ -122,6 +122,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  alert_reminders_sent: 'Internal alert reminder deduplication state',
   install_usage: 'Install billing counters',
   account_tokens: 'Single-use account credentials',
   assistant_threads: 'Private assistant conversations',

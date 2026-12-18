@@ -4,6 +4,8 @@ import { audit, type DB } from './database';
 import { adminOnly } from './auth';
 import { HttpError } from './validation';
 import { advanceStage, currentStage } from './stages';
+import { auditActionLabel } from '../shared/audit-labels';
+import { csvCell } from '../shared/csv';
 import { isAtOrAfterReplied } from '../shared/stages';
 import {
   auditUsageSummary,
@@ -179,5 +181,177 @@ export function installAudits(
       })
       .immediate();
     res.json({ audit: result, usage: auditUsageSummary(db, options()) });
+  });
+}
+
+const adminAuditQuerySchema = z.object({
+  person: z.string().trim().max(120).optional(),
+  project: z.string().trim().max(40).optional(),
+  action: z.string().trim().max(120).optional(),
+  from: z.string().trim().max(40).optional(),
+  to: z.string().trim().max(40).optional(),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  page_size: z.coerce.number().int().min(1).max(200).default(50),
+  format: z.enum(['json', 'csv']).default('json'),
+});
+
+function parseDateBound(raw: string, endOfDay: boolean): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return endOfDay ? `${raw}T23:59:59.999Z` : `${raw}T00:00:00.000Z`;
+  }
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    throw new HttpError(400, 'Enter a valid date or timestamp.');
+  }
+  return new Date(ms).toISOString();
+}
+
+interface RawAuditRow {
+  id: number;
+  project_id: number | null;
+  project_name: string | null;
+  actor: string;
+  action: string;
+  detail: string;
+  created_at: string;
+}
+
+/**
+ * Installs `GET /api/admin/audit` (Manager only; unavailable in View as).
+ * Supports filtering by person, project, action, from, to, paging, and CSV export.
+ */
+export function installAdminAuditRoutes(app: Express, db: DB) {
+  app.get('/api/admin/audit', adminOnly, (req, res) => {
+    if (req.viewAs) {
+      throw new HttpError(403, 'Audit history is not available while viewing as someone else.');
+    }
+    const query = adminAuditQuerySchema.parse(req.query);
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (query.person) {
+      if (/^[1-9]\d*$/.test(query.person)) {
+        const account = db
+          .prepare('SELECT name, username FROM accounts WHERE id=?')
+          .get(Number(query.person)) as { name: string; username: string } | undefined;
+        if (account) {
+          clauses.push('(e.actor = ? OR lower(e.actor) = lower(?))');
+          params.push(account.name, account.username);
+        } else {
+          clauses.push('1 = 0');
+        }
+      } else {
+        clauses.push('instr(lower(e.actor), lower(?)) > 0');
+        params.push(query.person);
+      }
+    }
+
+    if (query.project) {
+      if (query.project === 'workspace') {
+        clauses.push('e.project_id IS NULL');
+      } else if (/^[1-9]\d*$/.test(query.project)) {
+        clauses.push('e.project_id = ?');
+        params.push(Number(query.project));
+      } else {
+        throw new HttpError(400, 'Invalid project filter.');
+      }
+    }
+
+    if (query.action) {
+      clauses.push('e.action = ?');
+      params.push(query.action);
+    }
+
+    if (query.from) {
+      clauses.push('e.created_at >= ?');
+      params.push(parseDateBound(query.from, false));
+    }
+
+    if (query.to) {
+      clauses.push('e.created_at <= ?');
+      params.push(parseDateBound(query.to, true));
+    }
+
+    const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+
+    if (query.format === 'csv') {
+      const rows = db
+        .prepare(
+          `SELECT e.id, e.project_id, p.name AS project_name, e.actor, e.action, e.detail, e.created_at
+           FROM audit_events e
+           LEFT JOIN projects p ON p.id = e.project_id
+           ${where}
+           ORDER BY e.created_at DESC, e.id DESC
+           LIMIT 10000`,
+        )
+        .all(...params) as RawAuditRow[];
+      const lines = [
+        ['Time', 'Person', 'Project', 'Action', 'Details'].map(csvCell).join(','),
+        ...rows.map((row) =>
+          [
+            row.created_at,
+            row.actor,
+            row.project_name ?? 'Workspace',
+            auditActionLabel(row.action),
+            row.detail,
+          ]
+            .map(csvCell)
+            .join(','),
+        ),
+      ];
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="audit-history.csv"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(lines.join('\r\n') + '\r\n');
+      return;
+    }
+
+    const total = (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM audit_events e ${where}`)
+        .get(...params) as { n: number }
+    ).n;
+    const offset = (query.page - 1) * query.page_size;
+    const rows = db
+      .prepare(
+        `SELECT e.id, e.project_id, p.name AS project_name, e.actor, e.action, e.detail, e.created_at
+         FROM audit_events e
+         LEFT JOIN projects p ON p.id = e.project_id
+         ${where}
+         ORDER BY e.created_at DESC, e.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, query.page_size, offset) as RawAuditRow[];
+
+    const distinctActions = (
+      db.prepare('SELECT DISTINCT action FROM audit_events ORDER BY action').all() as Array<{
+        action: string;
+      }>
+    ).map((r) => ({ action: r.action, label: auditActionLabel(r.action) }));
+
+    const distinctPeople = (
+      db
+        .prepare("SELECT DISTINCT actor FROM audit_events WHERE actor != '' ORDER BY actor COLLATE NOCASE LIMIT 200")
+        .all() as Array<{ actor: string }>
+    ).map((r) => r.actor);
+
+    res.json({
+      items: rows.map((row) => ({
+        id: row.id,
+        created_at: row.created_at,
+        actor: row.actor,
+        project_id: row.project_id,
+        project_name: row.project_name,
+        action: row.action,
+        action_label: auditActionLabel(row.action),
+        detail: row.detail,
+      })),
+      total,
+      page: query.page,
+      page_size: query.page_size,
+      has_more: offset + rows.length < total,
+      actions: distinctActions,
+      people: distinctPeople,
+    });
   });
 }

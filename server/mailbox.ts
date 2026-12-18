@@ -25,6 +25,7 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
+import { applyReplyUnsubscribe, isHistoricalUnsubscribe } from './outreach';
 import { stripPersonal } from './signals';
 import {
   classifyReplyWithAi,
@@ -260,6 +261,49 @@ export function createMailbox(options: {
           : 'Out-of-office reply received; follow-up snoozed',
       );
       return null;
+    }
+    if (heuristic.category === 'UNSUBSCRIBE') {
+      const leadRow = db
+        .prepare('SELECT name, assigned_to FROM leads WHERE project_id=? AND id=?')
+        .get(projectId, leadId) as { name: string; assigned_to: number | null } | undefined;
+      const companyName = leadRow?.name || 'Lead #' + leadId;
+      if (
+        !isHistoricalUnsubscribe(db, {
+          projectId,
+          leadId,
+          fromEmail: mail.from_email,
+          receivedAt: mail.received_at,
+        })
+      ) {
+        applyReplyUnsubscribe(db, {
+          projectId,
+          leadId,
+          fromEmail: mail.from_email,
+          notes: 'Incoming reply #' + id + ': recipient asked not to be emailed again.',
+          reason: 'Recipient requested unsubscribe in a reply.',
+          actor: 'Mailbox',
+          notifyKind: 'email',
+          notifyTitle: `${companyName}: asked not to be emailed again. Further emails are blocked.`,
+          notifyAccountId: leadRow?.assigned_to ?? undefined,
+        });
+      } else {
+        db.prepare(
+          "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
+        ).run(
+          projectId,
+          leadId,
+          'Incoming historical reply #' + id + ' linked without re-applying an older block.',
+          now(),
+        );
+      }
+      return {
+        projectId,
+        leadId,
+        leadName: companyName,
+        messageId: id,
+        subject: stripPersonal(mail.subject || '').slice(0, 140),
+        category: 'UNSUBSCRIBE',
+      };
     }
     db.prepare(
       "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",

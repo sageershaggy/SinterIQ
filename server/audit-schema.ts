@@ -26,5 +26,13 @@ export function installAuditSchema(db: DB): void {
       ON lead_audits(week_start) WHERE voided_at IS NULL;
     CREATE INDEX IF NOT EXISTS lead_audits_sent_at
       ON lead_audits(project_id, sent_at) WHERE status = 'SENT' AND voided_at IS NULL;
+    CREATE INDEX IF NOT EXISTS audit_events_created_at
+      ON audit_events(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS audit_events_project
+      ON audit_events(project_id, id DESC);
+    CREATE INDEX IF NOT EXISTS audit_events_action
+      ON audit_events(action, id DESC);
+    CREATE INDEX IF NOT EXISTS audit_events_actor
+      ON audit_events(actor, id DESC);
   `);
 }

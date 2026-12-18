@@ -80,6 +80,153 @@ export function suppressRecipient(db: DB, recipient: string, reason: string) {
   })();
 }
 
+/**
+ * Removes an address from workspace email suppression and records when it was removed (keyed by
+ * address hash) so older historical replies synced later never silently re-suppress it.
+ */
+export function unsuppressRecipient(db: DB, rawRecipient: string, actor: string) {
+  const recipient = recipientKey(rawRecipient);
+  const stamp = now();
+  db.transaction(() => {
+    db.prepare('DELETE FROM email_suppressions WHERE recipient=?').run(recipient);
+    db.prepare('INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)').run(
+      'unsuppressed_at:' + hash(recipient),
+      stamp,
+    );
+    audit(db, null, actor, 'outreach.suppression_removed', 'Removed email block.');
+  })();
+}
+
+/**
+ * Returns true when an incoming unsubscribe reply predates a newer action (removing a block,
+ * recording a newer outreach outcome, handling a newer reply, or sending a newer email).
+ */
+export function isHistoricalUnsubscribe(
+  db: DB,
+  options: { projectId: number; leadId: number; fromEmail: string; receivedAt: string },
+): boolean {
+  const receivedAt = options.receivedAt;
+  const receivedMs = Date.parse(receivedAt);
+  let normalized = '';
+  try {
+    normalized = recipientKey(options.fromEmail);
+  } catch {
+    normalized = options.fromEmail.trim().toLowerCase();
+  }
+  if (normalized) {
+    const removed = db
+      .prepare('SELECT value FROM meta WHERE key=?')
+      .get('unsuppressed_at:' + hash(normalized)) as { value: string } | undefined;
+    if (removed && removed.value > receivedAt) return true;
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' AND created_at>? LIMIT 1",
+        )
+        .get(normalized, receivedAt)
+    )
+      return true;
+    if (
+      Number.isFinite(receivedMs) &&
+      db
+        .prepare(
+          "SELECT 1 FROM email_deliveries WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN') AND started_at>? LIMIT 1",
+        )
+        .get(normalized, receivedMs)
+    )
+      return true;
+  }
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM outreach_events WHERE project_id=? AND lead_id=? AND created_at>? LIMIT 1',
+      )
+      .get(options.projectId, options.leadId, receivedAt)
+  )
+    return true;
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND handled_at IS NOT NULL AND handled_at>? LIMIT 1',
+      )
+      .get(options.projectId, options.leadId, receivedAt)
+  )
+    return true;
+  return false;
+}
+
+/**
+ * Shared unsubscribe suppression path used both when a person marks a reply UNSUBSCRIBE in Inbox
+ * and when an incoming reply matches the unsubscribe heuristic on sync.
+ */
+export function applyReplyUnsubscribe(
+  db: DB,
+  options: {
+    projectId: number;
+    leadId: number;
+    fromEmail: string;
+    notes: string;
+    reason: string;
+    actor: string;
+    notifyTitle?: string;
+    notifyKind?: string;
+    notifyAccountId?: number;
+  },
+) {
+  const lead = db
+    .prepare('SELECT id, name, contact_email, assigned_to FROM leads WHERE id=? AND project_id=?')
+    .get(options.leadId, options.projectId) as
+    | { id: number; name: string; contact_email: string; assigned_to: number | null }
+    | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+
+  db.transaction(() => {
+    const stamp = now();
+    db.prepare(
+      "INSERT INTO outreach_events (project_id,lead_id,outcome,notes,created_by,created_at) VALUES (?,?,'UNSUBSCRIBED',?,?,?)",
+    ).run(options.projectId, options.leadId, options.notes, options.actor, stamp);
+    db.prepare("UPDATE leads SET outreach_status='UNSUBSCRIBED' WHERE id=? AND project_id=?").run(
+      options.leadId,
+      options.projectId,
+    );
+    db.prepare(
+      `UPDATE funnel_enrollments SET status='UNSUBSCRIBED',stop_cause='OPTED_OUT',reason=?,updated_at=?
+       WHERE project_id=? AND lead_id=? AND status!='UNSUBSCRIBED'`,
+    ).run(options.notes, stamp, options.projectId, options.leadId);
+
+    const targets = new Set<string>();
+    for (const raw of [lead.contact_email, options.fromEmail]) {
+      if (!raw || !raw.trim()) continue;
+      try {
+        targets.add(recipientKey(raw));
+      } catch {
+        // Ignore malformed inbound sender or blank contact email.
+      }
+    }
+    for (const recipient of targets) {
+      suppressRecipient(db, recipient, options.reason);
+    }
+
+    audit(
+      db,
+      options.projectId,
+      options.actor,
+      'lead.outreach_unsubscribed',
+      'Lead #' + options.leadId + ': ' + options.notes,
+    );
+    if (options.notifyTitle) {
+      notifyLead(
+        db,
+        options.projectId,
+        options.leadId,
+        options.notifyKind ?? 'email',
+        options.notifyTitle,
+        options.notifyAccountId,
+      );
+    }
+  })();
+}
+
 export function assertCanContact(db: DB, recipient: string) {
   const suppressed = db
     .prepare('SELECT reason FROM email_suppressions WHERE recipient=?')

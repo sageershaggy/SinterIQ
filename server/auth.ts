@@ -431,6 +431,7 @@ export function installAuth(
     ':' +
     crypto.randomBytes(64).toString('hex');
   app.post('/api/auth/login', limiter, async (req, res) => {
+    const rawTypedUsername = typeof req.body?.username === 'string' ? req.body.username : '';
     const input = z
       .object({
         username: z.string().trim().toLowerCase().max(120),
@@ -440,13 +441,27 @@ export function installAuth(
         remember: z.boolean().default(false),
       })
       .parse(req.body);
+    const typedUsername = rawTypedUsername.replace(/\p{Cc}+/gu, ' ').trim().slice(0, 64);
+    const rawIp = req.ip || req.socket.remoteAddress || '';
+    const ipHash = rawIp ? hash(rawIp).slice(0, 16) : '';
+    const ipSuffix = ipHash ? ` (IP ${ipHash})` : '';
     const user = db
       .prepare(
         'SELECT * FROM accounts WHERE (username=? OR email=?) AND active=1 AND removed_at IS NULL AND password_set=1',
       )
       .get(input.username, input.username) as (User & { password_hash: string }) | undefined;
     const matches = await passwordMatches(input.password, user?.password_hash || dummyHash);
-    if (!user || !matches) throw new HttpError(401, 'Invalid username or password.');
+    if (!user || !matches) {
+      audit(
+        db,
+        null,
+        typedUsername || '(blank)',
+        'auth.sign_in_failed',
+        `Failed sign-in for "${typedUsername || '(blank)'}"${ipSuffix}`,
+      );
+      throw new HttpError(401, 'Invalid username or password.');
+    }
+    audit(db, null, user.name, 'auth.sign_in', `Signed in${ipSuffix}`);
     res.json(createSession(res, user, input.remember));
   });
   const linkContext = (req: Request): LinkContext => ({

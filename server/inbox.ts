@@ -1,8 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB } from './database';
-import { recordOutcome } from './funnels';
-import { recipientKey, suppressRecipient } from './outreach';
+import { applyReplyUnsubscribe } from './outreach';
 import { readWorkingHours } from './sales';
 import { readSendingPolicy } from './sending-policy';
 import { stageSql } from './stages';
@@ -298,25 +297,16 @@ export function installInbox(
       }
 
       if (input.reply_category === 'UNSUBSCRIBE') {
-        recordOutcome(
-          db,
-          project,
-          lead.id,
-          'UNSUBSCRIBED',
-          'Unsubscribe request recorded from a reply.',
-          req.user.name,
-        );
-        if (msg.from_email.trim()) {
-          try {
-            suppressRecipient(
-              db,
-              recipientKey(msg.from_email),
-              'Unsubscribe recorded by the team.',
-            );
-          } catch {
-            // Ignore malformed inbound sender address; lead contact_email was already suppressed.
-          }
-        }
+        applyReplyUnsubscribe(db, {
+          projectId: project.id,
+          leadId: lead.id,
+          fromEmail: msg.from_email,
+          notes: 'Unsubscribe request recorded from a reply.',
+          reason: 'Unsubscribe recorded by the team.',
+          actor: req.user.name,
+          notifyKind: 'outcome',
+          notifyTitle: 'A response was recorded: unsubscribed',
+        });
       }
 
       // Audit category only; never record reply text or personal details.
