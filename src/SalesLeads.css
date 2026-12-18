@@ -48,7 +48,7 @@
 }
 
 .sales-who-pill {
-  min-height: 32px;
+  min-height: var(--ui-control);
   padding: 0 12px;
   border: 0;
   border-radius: var(--r-tag);
@@ -141,7 +141,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(135px, auto) auto;
   align-items: center;
   gap: 14px;
-  padding: 14px 18px;
+  padding: var(--ui-list-y) var(--ui-list-x);
   border-bottom: 1px solid var(--line-soft);
 }
 

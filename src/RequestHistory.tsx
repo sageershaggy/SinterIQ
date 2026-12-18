@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Activity } from 'lucide-react';
@@ -423,7 +424,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
                     </span>
                   )}
                   <span>Account {r.actor_id ?? 'unknown'}</span>
-                  <span>Project {projectName}</span>
+                  <span>Project <ProjectChip id={r.project_id} name={projectName} /></span>
                   {r.lead_id && <span>Company {r.lead_id}</span>}
                 </div>
                 <Operations

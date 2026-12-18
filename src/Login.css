@@ -1,9 +1,8 @@
 /* The sign-in page. Loaded before index.css, so every rule here is written under .login-page to
    stay the more specific one.
 
-   Left panel: airy light cool-slate and soft-teal surface with high-contrast slate ink and
-   deep teal accents. Right panel: one column, centred both ways; the heading is centred, the
-   form itself reads left-aligned. */
+   Left panel: deep theme rail surface with light rail ink. Right panel: one column, centred both
+   ways; the heading is centred, the form itself reads left-aligned. */
 
 .login-page {
   background: var(--panel);
@@ -13,17 +12,22 @@
   justify-content: flex-start;
   gap: 40px;
   background: var(--rail);
-  border-right: 1px solid var(--line);
-  color: var(--ink);
+  border-right: 1px solid var(--rail-line);
+  color: var(--rail-ink);
+}
+
+.login-page .login-story .brand-mark {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--rail-line);
 }
 
 .login-page .login-story .brand strong {
-  color: var(--ink, #0f172a);
+  color: var(--rail-active-ink);
 }
 
 .login-page .login-story .brand small {
   opacity: 1;
-  color: var(--muted, #64748b);
+  color: var(--rail-muted);
 }
 
 .login-page .login-story > .login-story-main {
@@ -38,11 +42,11 @@
   margin-bottom: 18px;
   font-size: 11px;
   letter-spacing: 2.2px;
-  color: var(--brand, #0f766e);
+  color: var(--rail-muted);
 }
 
 .login-page .login-story h1 {
-  color: var(--ink, #0f172a);
+  color: var(--rail-active-ink);
 }
 
 .login-page .login-story p {
@@ -50,7 +54,7 @@
   margin-top: 22px;
   font-size: 15px;
   line-height: 1.75;
-  color: var(--ink-secondary, #334155);
+  color: var(--rail-muted);
 }
 
 .login-page .login-features {
@@ -61,17 +65,17 @@
 .login-page .login-features span {
   font-size: 14px;
   font-weight: 500;
-  color: var(--ink, #0f172a);
+  color: var(--rail-ink);
 }
 
 .login-page .login-features svg {
   flex-shrink: 0;
-  color: var(--brand, #0f766e);
+  color: var(--rail-muted);
 }
 
 .login-page .login-story > small {
   font-size: 12px;
-  color: var(--muted, #64748b);
+  color: var(--rail-muted);
 }
 
 .login-page .login-form {

@@ -2,6 +2,8 @@ import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Fingerprint, ScanLine } from 'lucide-react';
 import { api, json, type Session } from './api';
+import type { ThemeId } from '../shared/appearance';
+import { applyPalette } from './palette';
 import { Brand, Alert, Spinner } from './ui';
 import './Login.css';
 
@@ -23,8 +25,15 @@ const SENT = 'Check your inbox. If that email address is eligible, a link is on 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [product, setProduct] = useState('IMT');
   useEffect(() => {
-    void api<{ product_name: string }>('/workspace/public')
-      .then(data => setProduct(data.product_name)).catch(() => undefined);
+    let current = true;
+    void api<{ product_name: string; theme: ThemeId }>('/workspace/public')
+      .then((data) => {
+        if (!current) return;
+        setProduct(data.product_name);
+        applyPalette(data.theme);
+      })
+      .catch(() => undefined);
+    return () => { current = false; };
   }, []);
   useEffect(() => {
     document.title = product + ' — Sign in';

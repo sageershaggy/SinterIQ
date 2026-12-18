@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Download, Filter, History, RotateCcw } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -294,7 +295,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
                   {row.actor || 'System'}
                 </td>
                 <td className="audit-log-project" data-label="Project">
-                  {row.project_name || 'Workspace'}
+                  {row.project_name ? <ProjectChip id={row.project_id} name={row.project_name} /> : 'Workspace'}
                 </td>
                 <td className="audit-log-action" data-label="Action">
                   {row.action_label}

@@ -2,15 +2,10 @@ import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { ArrowRight, FolderOpen, History, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Project, User } from '../shared/types';
+import { ProjectBadge } from './ProjectBadge';
 import { ActionWithTip, Badge, DataTable, Empty, Menu, MenuItem } from './ui';
 import './ProjectLibrary.css';
 import './WorkspaceLists.css';
-
-/** "Novista Leads" → NL; a one-word name keeps its first two letters (Acme → AC). */
-const monogram = (name: string) => {
-  const words = name.split(/\s+/).filter(Boolean);
-  return (words.length > 1 ? words[0][0] + words[1][0] : name.trim().slice(0, 2)).toUpperCase();
-};
 
 export function ProjectLibrary({
   projects,
@@ -141,12 +136,7 @@ function ProjectRow({
     <tr>
       <td data-label="Project">
         <div className="plib-project">
-          <span
-            className={'plib-monogram' + (p.is_starter ? ' is-starter' : '')}
-            aria-hidden="true"
-          >
-            {monogram(p.name)}
-          </span>
+          <ProjectBadge project={p} />
           <div>
             <TipButton tip="Open this project to continue working." type="button" className="text-button" onClick={onOpen} title={p.name}>
               {p.name}

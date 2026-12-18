@@ -76,7 +76,7 @@
   gap: 4px;
   width: 100%;
   text-align: left;
-  padding: 12px 14px;
+  padding: var(--ui-list-y) var(--ui-list-x);
   border: 0;
   border-bottom: 1px solid var(--line);
   background: transparent;

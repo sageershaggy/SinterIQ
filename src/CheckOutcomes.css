@@ -125,7 +125,7 @@
 
 .co-table th {
   text-align: left;
-  padding: 8px 10px;
+  padding: var(--ui-cell-y) var(--ui-cell-x);
   font-size: var(--fs-12);
   color: var(--muted);
   border-bottom: 1px solid var(--line);
@@ -134,8 +134,8 @@
 }
 
 .co-table td {
-  padding: 8px 10px;
-  min-height: 40px;
+  padding: var(--ui-cell-y) var(--ui-cell-x);
+  min-height: var(--ui-row);
   border-bottom: 1px solid var(--line-soft);
   vertical-align: middle;
 }

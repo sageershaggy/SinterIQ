@@ -1,3 +1,4 @@
+import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
@@ -745,7 +746,7 @@ export function MailboxesSettings({
                               <span className="brand-chip-dot" aria-hidden="true" />
                               {mb.brand_name}
                             </span>
-                            {mb.project_name && <span>{mb.project_name}</span>}
+                            {mb.project_name && <ProjectChip id={mb.project_id} name={mb.project_name} />}
                             {locked && <Badge value="draft">Archived project</Badge>}
                           </div>
                           <MailboxPausedNotice
