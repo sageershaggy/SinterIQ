@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import {
   Capture,
@@ -492,13 +493,14 @@ function CaptureReview({
         ) : loadError ? (
           <>
             <Alert>{loadError}</Alert>
-            <button
+            <TipButton
+              tip="Try fetching your accessible projects again."
               type="button"
               className="button"
               onClick={() => setReload((count) => count + 1)}
             >
               Retry loading projects
-            </button>
+            </TipButton>
           </>
         ) : (
           <Capture

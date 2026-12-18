@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, KeyRound, PlugZap, RefreshCw, Save, XCircle } from 'lucide-react';
 import type { Settings as AiSettings } from '../shared/types';
@@ -373,9 +374,9 @@ export function AiProviderSettings({
             </label>
           </div>
           {models.length > 0 && customModel && (
-            <button type="button" className="text-button ai-model-back" onClick={() => setCustomModel(false)}>
+            <TipButton tip="Pick a model from the provider list." type="button" className="text-button ai-model-back" onClick={() => setCustomModel(false)}>
               Choose from the {models.length} models this key offers
-            </button>
+            </TipButton>
           )}
           {preset === 'custom' ? (
             <label>
@@ -394,14 +395,15 @@ export function AiProviderSettings({
               <small>
                 Any public HTTPS endpoint that speaks the OpenAI chat-completions API — a hosted
                 open-model service or your own vLLM or Ollama server behind HTTPS.{' '}
-                <button
+                <TipButton
+                  tip="Request the available models for this provider."
                   type="button"
                   className="text-button"
                   disabled={!baseUrl || (!typed && !settings.has_api_key)}
                   onClick={() => void runDetect({ key: typed, preset: 'custom', base: baseUrl })}
                 >
                   Load its models
-                </button>
+                </TipButton>
               </small>
             </label>
           ) : (

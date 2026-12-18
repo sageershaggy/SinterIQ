@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Assignee, Lead, User } from '../shared/types';
 import { api, json } from './api';
@@ -106,7 +107,8 @@ export function InquiryDialog({
       <form className="form-stack" onSubmit={(e) => void submit(e)} noValidate>
         <div className="assign-pick-grid" role="group" aria-label="How they reached us">
           {inquiryWays.map((item) => (
-            <button
+            <TipButton
+              tip="Select how the inquiry arrived."
               key={item.value}
               type="button"
               className="assign-pick-card"
@@ -116,7 +118,7 @@ export function InquiryDialog({
             >
               <strong>{item.title}</strong>
               <span>{item.subtitle}</span>
-            </button>
+            </TipButton>
           ))}
         </div>
 
@@ -212,7 +214,8 @@ export function InquiryDialog({
               <div className="assign-pick-grid" role="group" aria-label="Who checks it?">
                 {isAdmin &&
                   bdas.map((person) => (
-                    <button
+                    <TipButton
+                      tip="Assign the inquiry to this person."
                       key={person.id}
                       type="button"
                       className="assign-pick-card"
@@ -222,10 +225,11 @@ export function InquiryDialog({
                     >
                       <strong>{person.name}</strong>
                       <span>{person.open_count} waiting for a check now</span>
-                    </button>
+                    </TipButton>
                   ))}
                 {isBda && (
-                  <button
+                  <TipButton
+                    tip="Assign the inquiry to yourself."
                     type="button"
                     className="assign-pick-card"
                     aria-pressed={assignTo === user.id}
@@ -234,9 +238,10 @@ export function InquiryDialog({
                   >
                     <strong>Me</strong>
                     <span>{user.name}</span>
-                  </button>
+                  </TipButton>
                 )}
-                <button
+                <TipButton
+                  tip="Leave the inquiry unassigned for now."
                   type="button"
                   className="assign-pick-card"
                   aria-pressed={assignTo === null}
@@ -245,7 +250,7 @@ export function InquiryDialog({
                 >
                   <strong>Decide later</strong>
                   <span>Goes to the &ldquo;No person yet&rdquo; list</span>
-                </button>
+                </TipButton>
               </div>
             )}
           </div>

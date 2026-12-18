@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import {
   viewColumns,
@@ -9,7 +10,7 @@ import {
 import type { User, Project } from '../shared/types';
 import { api, json, label } from './api';
 import { useViewAs } from './ViewAs';
-import { Alert, ListViewPicker, Menu, Modal, Badge, daysInStage } from './ui';
+import { Alert, ListViewPicker, Menu, MenuItem, Modal, Badge, daysInStage } from './ui';
 import { facetParams, parseFacetParams, type LeadFacets } from '../shared/lead-filters';
 
 export function StageAge({ entered }: { entered?: string }) {
@@ -147,24 +148,42 @@ export function SavedViews({
         }}
       />
       {!readOnly && !project.archived_at && (
-        <Menu label="View actions" disabled={busy}>
-          <button onClick={() => ask('Save as new view')}>Save as new view</button>
-          <button onClick={() => ask('Columns')}>Columns</button>
+        <Menu tip="views.actions" label="View actions" disabled={busy}>
+          <MenuItem tip="views.create">
+            <button onClick={() => ask('Save as new view')}>Save as new view</button>
+          </MenuItem>
+          <MenuItem tip="views.columns">
+            <button onClick={() => ask('Columns')}>Columns</button>
+          </MenuItem>
           {active && (
-            <button onClick={() => void save('Pin')}>{active.pinned ? 'Unpin' : 'Pin'}</button>
+            <MenuItem tip="views.pin">
+              <button onClick={() => void save('Pin')}>{active.pinned ? 'Unpin' : 'Pin'}</button>
+            </MenuItem>
           )}
           {active?.mine && (
-            <button disabled={!dirty} onClick={() => void save('Save')}>
-              Save
-            </button>
+            <MenuItem tip="views.save">
+              <button disabled={!dirty} onClick={() => void save('Save')}>
+                Save
+              </button>
+            </MenuItem>
           )}
-          {active?.mine && <button onClick={() => ask('Rename')}>Rename</button>}
+          {active?.mine && (
+            <MenuItem tip="views.rename">
+              <button onClick={() => ask('Rename')}>Rename</button>
+            </MenuItem>
+          )}
           {editable && (
-            <button onClick={() => void save('Share')}>
-              {active.shared ? 'Stop sharing' : 'Share with project'}
-            </button>
+            <MenuItem tip="views.share">
+              <button onClick={() => void save('Share')}>
+                {active.shared ? 'Stop sharing' : 'Share with project'}
+              </button>
+            </MenuItem>
           )}
-          {editable && <button onClick={() => ask('Delete')}>Delete</button>}
+          {editable && (
+            <MenuItem tip="views.delete">
+              <button onClick={() => ask('Delete')}>Delete</button>
+            </MenuItem>
+          )}
         </Menu>
       )}
       {dirty && <Badge>Unsaved changes</Badge>}
@@ -215,9 +234,13 @@ export function SavedViews({
                 </label>
               )}
               {error && <Alert>{error}</Alert>}
-              <button disabled={busy} className="button primary">
+              <TipButton
+                tip="Confirm the change to this saved view."
+                disabled={busy}
+                className="button primary"
+              >
                 {dialog === 'Delete' ? 'Delete' : 'Save'}
-              </button>
+              </TipButton>
             </form>
           )}
         </Modal>

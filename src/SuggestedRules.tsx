@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, Pencil, RefreshCw, Sparkles, X } from 'lucide-react';
 import type {
@@ -335,13 +336,14 @@ export function SuggestedRules({
                                     autoFocus
                                   />
                                   <div className="suggested-edit-actions">
-                                    <button
+                                    <TipButton
+                                      tip="Save changes to the proposed rule."
                                       type="submit"
                                       className="button primary"
                                       disabled={!!busy}
                                     >
                                       {busy === 'edit:' + item.id ? <Spinner /> : 'Save'}
-                                    </button>
+                                    </TipButton>
                                     <button
                                       type="button"
                                       className="button secondary"
@@ -393,7 +395,8 @@ export function SuggestedRules({
                           <td data-label="Actions">
                             {' '}
                             <div className="suggested-card-footer">
-                              <button
+                              <TipButton
+                                tip="Show or hide evidence for this suggestion."
                                 type="button"
                                 className="text-button suggested-companies-toggle"
                                 aria-expanded={isExpanded}
@@ -405,10 +408,11 @@ export function SuggestedRules({
                                   <ChevronRight size={14} aria-hidden="true" />
                                 )}
                                 Show companies
-                              </button>
+                              </TipButton>
                               {isManager && !isEditing && (
                                 <div className="suggested-card-actions">
-                                  <button
+                                  <TipButton
+                                    tip="Edit the proposed rule before approval."
                                     type="button"
                                     className="button secondary"
                                     disabled={readOnly || !!busy}
@@ -421,7 +425,7 @@ export function SuggestedRules({
                                   >
                                     <Pencil size={13} aria-hidden="true" />
                                     Edit
-                                  </button>
+                                  </TipButton>
                                   <ActionWithTip id="training.suggestions_dismiss">
                                     <button
                                       type="button"

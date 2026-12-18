@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Opportunities } from './Opportunities';
 import type { DealList } from '../server/opportunities';
@@ -119,7 +120,8 @@ export function DealFields({
                   {error && <Alert>{error}</Alert>}
                   <div className="crm-line">
                     {conflict ? (
-                      <button
+                      <TipButton
+                        tip="Fetch the latest saved deal details."
                         type="button"
                         className="button secondary small"
                         onClick={() => {
@@ -128,7 +130,7 @@ export function DealFields({
                         }}
                       >
                         Reload
-                      </button>
+                      </TipButton>
                     ) : (
                       <ActionWithTip id="company.deal_save">
                         <button disabled={busy} className="button primary small">

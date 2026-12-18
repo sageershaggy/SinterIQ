@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState, useEffect } from 'react';
 import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
@@ -293,7 +294,8 @@ export function TaskGroups({
                   {onDelete && modifiable && (
                     confirming ? (
                       <>
-                        <button
+                        <TipButton
+                          tip="Delete this task from the list."
                           type="button"
                           className="text-button danger"
                           aria-label={'Confirm delete ' + t.title}
@@ -303,7 +305,7 @@ export function TaskGroups({
                           }}
                         >
                           Confirm
-                        </button>
+                        </TipButton>
                         <button
                           type="button"
                           className="text-button"
@@ -542,14 +544,15 @@ export function TaskDock(props: Props) {
   }, []);
   return (
     <>
-      <button
+      <TipButton
+        tip="Open your personal task list."
         className="button secondary small"
         aria-expanded={open}
         data-readonly-allow="1"
         onClick={() => set(!open)}
       >
         <ListChecks size={15} /> My tasks
-      </button>
+      </TipButton>
       {open && (
         <aside className="task-dock" aria-label="My tasks">
           <div className="crm-line">

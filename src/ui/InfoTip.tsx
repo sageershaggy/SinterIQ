@@ -378,6 +378,7 @@ export function TipButton({
     <>
       <button
         {...rest}
+        data-hover-tip={tip ? '1' : undefined}
         ref={mergeRef(ref, innerRef)}
         aria-describedby={describedBy}
         onPointerEnter={(event) => {

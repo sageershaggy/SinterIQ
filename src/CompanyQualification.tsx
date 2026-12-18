@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -351,14 +352,15 @@ export function CompanyQualification({
         <div className="inline-notice">
           <History size={17} />
           <span>You are viewing an earlier analysis.</span>
-          <button
+          <TipButton
+            tip="Switch to the newest check for this company."
             type="button"
             className="text-button"
             data-readonly-allow="1"
             onClick={() => onSelectRun(lead.latest_run_id)}
           >
             View latest
-          </button>
+          </TipButton>
         </div>
       )}
     </>
@@ -438,7 +440,8 @@ export function CompanyQualification({
                 {lead.contact_role && <small> · {lead.contact_role}</small>}
               </span>
               {!isSales && (
-                <button
+                <TipButton
+                  tip="Open the contact removal options."
                   type="button"
                   className="text-button"
                   disabled={readOnly}
@@ -446,7 +449,7 @@ export function CompanyQualification({
                   title={readOnly ? readOnlyTip : 'Delete this contact from the lead'}
                 >
                   Remove contact
-                </button>
+                </TipButton>
               )}
             </p>
           )}
@@ -539,7 +542,8 @@ export function CompanyQualification({
     <div className="history-list">
       <h3>Qualification runs</h3>
       {lead.runs?.map((item) => (
-        <button
+        <TipButton
+          tip="Inspect the evidence from this check."
           type="button"
           className={'run-history ' + (item.id === runId ? 'selected' : '')}
           key={item.id}
@@ -564,7 +568,7 @@ export function CompanyQualification({
           </span>
           <Badge value={item.result.decision} />
           <ArrowRight size={16} />
-        </button>
+        </TipButton>
       ))}
       <h3>Decision history</h3>
       {lead.reviews?.length ? (
@@ -633,6 +637,6 @@ function RetrainingReview({run,base,disabled,onChanged}:{run:Run;base:string;dis
  <fieldset disabled={disabled||busy}>
  {(['QUALIFIED','NOT_A_TARGET','NEEDS_REVIEW'] as const).map(value=><label key={value}><input type="radio" required name="decision" value={value}/> {label(value)}</label>)}
  <label>Reason for this review<textarea name="notes" required minLength={15} maxLength={6000} placeholder="Explain the evidence in at least 15 characters."/></label>
- {error&&<Alert>{error}</Alert>}<button className="button primary">Save review</button>
+ {error&&<Alert>{error}</Alert>}<TipButton tip="Record your review of the company." className="button primary">Save review</TipButton>
  </fieldset></form>
 }

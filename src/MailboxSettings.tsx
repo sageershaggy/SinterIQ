@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Check, Mail, Power, Send, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -591,7 +592,8 @@ export function MailboxSettings({
             <div className="dns-check-box">
               <div className="dns-check-head">
                 <strong>Domain DNS</strong>
-                <button
+                <TipButton
+                  tip="Check the domain’s mail records."
                   type="button"
                   className="button secondary small"
                   disabled={!!busy || !form.from_email.trim()}
@@ -605,7 +607,7 @@ export function MailboxSettings({
                       Check domain DNS
                     </>
                   )}
-                </button>
+                </TipButton>
               </div>
               {dnsCheck && (
                 <div className="dns-check-rows">

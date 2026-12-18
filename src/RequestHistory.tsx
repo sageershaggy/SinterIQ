@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Activity } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -500,7 +501,8 @@ function Operations({
   const ordered = data ? orderOperations(data.items) : [];
   return (
     <div className="rh-operations">
-      <button
+      <TipButton
+        tip="Show or hide details of this request."
         type="button"
         className="secondary"
         disabled={loading}
@@ -512,7 +514,7 @@ function Operations({
         }}
       >
         {loading ? <Spinner text="Loading..." /> : data ? 'Hide operations' : 'Inspect operations'}
-      </button>
+      </TipButton>
       {failed && <Alert>Request details unavailable.</Alert>}
       {data && (
         <div id={panelId} className="rh-operations-panel">

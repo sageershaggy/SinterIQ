@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Coach, CoachDocument } from './assistant/Coach';
 import {
@@ -635,9 +636,9 @@ export default function Training({
                           {source.kind === 'website' ? <Globe size={21} /> : <FileText size={21} />}
                         </span>
                         <div>
-                          <button className="source-title" onClick={() => setPreview(source)}>
+                          <TipButton tip="Inspect this training source." className="source-title" onClick={() => setPreview(source)}>
                             {source.title}
-                          </button>
+                          </TipButton>
                           <small>
                             {source.kind === 'website'
                               ? 'Website snapshot'
@@ -695,9 +696,9 @@ export default function Training({
               <Globe size={15} />
               <ExternalLink url={project.website} />
               {!readOnly && (
-                <button className="text-button" onClick={onEditProject}>
+                <TipButton tip="Change the project background used for training." className="text-button" onClick={onEditProject}>
                   Edit project context
-                </button>
+                </TipButton>
               )}
             </div>
           </section>
@@ -727,7 +728,8 @@ export default function Training({
             {versions.length ? (
               shownVersions.map((version) => (
                 <div key={version.version} className="version-entry">
-                  <button
+                  <TipButton
+                    tip="Inspect this published version of the training rules."
                     className="version-row"
                     onClick={() =>
                       void perform('version', async () =>
@@ -753,7 +755,7 @@ export default function Training({
                       )}
                     </span>
                     <ArrowRight size={16} />
-                  </button>
+                  </TipButton>
                   {!!version.added_rules?.length && (
                     <ul className="version-added-rules">
                       {version.added_rules.map((rule) => (
@@ -772,7 +774,8 @@ export default function Training({
               <p className="muted">Your first published version will appear here.</p>
             )}
             {versions.length > versionPreview && (
-              <button
+              <TipButton
+                tip="Expand or collapse the training version list."
                 type="button"
                 className="text-button versions-toggle"
                 onClick={() => setAllVersions((current) => !current)}
@@ -783,13 +786,14 @@ export default function Training({
                     (versions.length - versionPreview) +
                     ' earlier version' +
                     (versions.length - versionPreview === 1 ? '' : 's')}
-              </button>
+              </TipButton>
             )}
             {analyses.length > 0 && (
               <details>
                 <summary>Previous training analyses ({analyses.length})</summary>
                 {analyses.map((item) => (
-                  <button
+                  <TipButton
+                    tip="Load this proposal into the rules editor for review."
                     className="analysis-history"
                     key={item.id}
                     title={readOnly ? readOnlyTip : undefined}
@@ -804,7 +808,7 @@ export default function Training({
                   >
                     {date(item.created_at)} · source revision {item.revision}
                     <ArrowRight size={14} />
-                  </button>
+                  </TipButton>
                 ))}
               </details>
             )}
@@ -869,13 +873,14 @@ export default function Training({
               }}
             />
           )}
-          <button
+          <TipButton
+            tip="Explore the training information as a graph."
             type="button"
             className="text-button graph-link"
             onClick={() => graphRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
           >
             See the graph view
-          </button>
+          </TipButton>
           {!readOnly && <Coach project={project} manager={isManager} disabled={dirty || !!busy} />}
           <form onSubmit={save} className="form-stack">
             <label>

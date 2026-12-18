@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Globe, History, ListChecks, ScanLine, ShieldCheck, X } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -311,7 +312,8 @@ export default function ResearchLog({
                             </span>
                             <div className="log-body">
                               <header>
-                                <button
+                                <TipButton
+                                  tip="Open the company for this research entry."
                                   className="log-lead"
                                   title={'Show only ' + entry.lead_name}
                                   onClick={() =>
@@ -319,7 +321,7 @@ export default function ResearchLog({
                                   }
                                 >
                                   {entry.lead_name}
-                                </button>
+                                </TipButton>
                                 <span className="log-kind">{kindLabels[entry.kind]}</span>
                                 <span className="log-when">
                                   <time

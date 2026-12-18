@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lucide-react';
 import { api, json, label } from './api';
@@ -461,14 +462,15 @@ export function ImportModal({
   // Rows answered from an earlier screen of the same rows against the same published training.
   const reused = Object.values(verdicts).filter((verdict) => verdict.reused).length;
   const downloadButton = leftOutRows.length > 0 && preview && file && (
-    <button
+    <TipButton
+      tip="Download rows that could not be imported."
       className="text-button"
       type="button"
       onClick={() => downloadLeftOut(file.name, preview, leftOutRows, verdicts)}
     >
       <Download size={15} />
       Download rejected rows (CSV)
-    </button>
+    </TipButton>
   );
 
   return (
@@ -535,13 +537,14 @@ export function ImportModal({
                 )}
               </span>
               {screenState !== 'running' && !busy && (
-                <button
+                <TipButton
+                  tip="Show or hide sheet and filter options."
                   type="button"
                   className="text-button"
                   onClick={() => setSlicerOpen((open) => !open)}
                 >
                   {slicerOpen ? 'Hide sheet & filters' : 'Filter / slice file'}
-                </button>
+                </TipButton>
               )}
               {screenState !== 'running' && !busy && (
                 <label className="text-button import-file-change">
@@ -633,15 +636,17 @@ export function ImportModal({
                   />
                 </label>
                 <div className="import-slicer-actions">
-                  <button
+                  <TipButton
+                    tip="Limit the import to matching rows."
                     type="button"
                     className="button secondary"
                     disabled={Boolean(busy)}
                     onClick={() => void read(file)}
                   >
                     Apply filters
-                  </button>
-                  <button
+                  </TipButton>
+                  <TipButton
+                    tip="Reset the import filters."
                     type="button"
                     className="text-button"
                     disabled={Boolean(busy)}
@@ -661,7 +666,7 @@ export function ImportModal({
                     }}
                   >
                     Reset
-                  </button>
+                  </TipButton>
                 </div>
               </div>
             )}
@@ -815,7 +820,8 @@ export function ImportModal({
                   <strong>
                     Screening {number(progress.upTo)} of {number(progress.total)}…
                   </strong>
-                  <button
+                  <TipButton
+                    tip="Stop screening after the current batch."
                     className="button secondary"
                     type="button"
                     disabled={stopping}
@@ -825,7 +831,7 @@ export function ImportModal({
                     }}
                   >
                     {stopping ? 'Stopping…' : 'Stop'}
-                  </button>
+                  </TipButton>
                 </div>
                 <div className="import-progress-bar">
                   <span
@@ -962,7 +968,8 @@ export function ImportModal({
                   aria-label="Who checks these companies?"
                 >
                   {canShareEvenly && (
-                    <button
+                    <TipButton
+                      tip="Distribute imported companies by current workload."
                       type="button"
                       className="assign-pick-card"
                       aria-pressed={effectiveAssign === 'even'}
@@ -974,10 +981,11 @@ export function ImportModal({
                     >
                       <strong>Share evenly</strong>
                       <span>Everyone in business development gets the same number</span>
-                    </button>
+                    </TipButton>
                   )}
                   {bdas.map((member) => (
-                    <button
+                    <TipButton
+                      tip="Assign imported companies to this person."
                       key={member.id}
                       type="button"
                       className="assign-pick-card"
@@ -987,9 +995,10 @@ export function ImportModal({
                     >
                       <strong>{member.name}</strong>
                       <span>{member.open_count} waiting for a check now</span>
-                    </button>
+                    </TipButton>
                   ))}
-                  <button
+                  <TipButton
+                    tip="Leave imported companies unassigned for now."
                     type="button"
                     className="assign-pick-card"
                     aria-pressed={effectiveAssign === null}
@@ -1001,7 +1010,7 @@ export function ImportModal({
                   >
                     <strong>Decide later</strong>
                     <span>Goes to the &ldquo;No person yet&rdquo; list</span>
-                  </button>
+                  </TipButton>
                 </div>
                 {assignTo !== null && ownedByOthers > 0 && (
                   <label className="checkbox-label import-also">

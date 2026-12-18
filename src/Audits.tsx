@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { ActionWithTip, Badge, FormField } from './ui';
 import { CalendarCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -113,14 +114,15 @@ export function CompanyAudit({
               <>
                 <span>Recorded by {data.audit.sent_by}</span>
                 {admin && (
-                  <button
+                  <TipButton
+                    tip="Mark this audit as void in the company history."
                     className="text-button"
                     disabled={busy || readOnly}
                     title={readOnly ? readOnlyTip : undefined}
                     onClick={save}
                   >
                     Void audit
-                  </button>
+                  </TipButton>
                 )}
               </>
             )

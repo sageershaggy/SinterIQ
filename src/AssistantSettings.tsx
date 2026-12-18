@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Info, LockKeyhole, MessageSquare, RefreshCw } from 'lucide-react';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
@@ -209,7 +210,8 @@ export function AssistantSettingsView({
         <div className="assistant-settings-error">
           <Alert>{error}</Alert>
           {(stale || !data) && onRefresh && (
-            <button
+            <TipButton
+              tip="Reload the latest assistant settings."
               type="button"
               className="button secondary small"
               disabled={loading || saving}
@@ -217,7 +219,7 @@ export function AssistantSettingsView({
             >
               <RefreshCw size={14} aria-hidden="true" />
               Refresh
-            </button>
+            </TipButton>
           )}
         </div>
       )}

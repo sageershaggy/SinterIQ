@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Inbox, Send, Settings } from 'lucide-react';
 import type { IncomingSettings } from '../shared/mailbox';
@@ -146,10 +147,10 @@ export function MailboxStatus({
         )}
       </div>
       {onConfigure && sending && (!ready || !receiving) && (
-        <button className="button secondary small mailbox-status-fix" onClick={onConfigure}>
+        <TipButton tip="Open the remaining mailbox setup steps." className="button secondary small mailbox-status-fix" onClick={onConfigure}>
           <Settings size={14} />
           Complete the setup
-        </button>
+        </TipButton>
       )}
     </section>
   );

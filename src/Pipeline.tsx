@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { SavedViews, StageAge, viewFacets, viewFilters } from './SavedViews';
 import { viewColumns } from '../shared/saved-views';
 import { BoardDeal, boardMoves, PipelineSummary } from './Forecast';
@@ -425,9 +426,9 @@ export default function Pipeline({
         <Modal title={'Move ' + menu.card.name + ' to…'} onClose={() => setMenu(null)}>
           <div className="crm-form">
             {menu.allowed.map((s) => (
-              <button key={s} className="button secondary" onClick={() => void changed(menu, s)}>
+              <TipButton tip="Select the next stage for this company." key={s} className="button secondary" onClick={() => void changed(menu, s)}>
                 {stageLabels[s]}
-              </button>
+              </TipButton>
             ))}
           </div>
         </Modal>
@@ -744,13 +745,14 @@ function ColumnCards({
   }, [cards, focusIndex]);
   return (
     <>
-      <button
+      <TipButton
+        tip="Show companies in this stage in the table."
         className="text-button pipeline-select-stage"
         type="button"
         onClick={() => onStage(stage)}
       >
         View {stageLabels[stage]} in table <ArrowRight size={14} />
-      </button>
+      </TipButton>
       {!count && <p className="muted">No companies</p>}
       {cards.map((card, index) => (
         <CompanyCard
@@ -830,7 +832,7 @@ function CompanyCard({
       <Menu label={'Actions for ' + lead.name + (lead.deal_name ? ' · ' + lead.deal_name : '')}>
         <a href={href}>Open</a>
         {actions && (
-          <button onClick={actions.menu}>{lead.deal_id ? 'Move company…' : 'Move to…'}</button>
+          <TipButton tip="Choose a new stage for this company." onClick={actions.menu}>{lead.deal_id ? 'Move company…' : 'Move to…'}</TipButton>
         )}
       </Menu>
       <BoardDeal {...lead} today={today} />

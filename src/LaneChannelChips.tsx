@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { ImtLists } from '../shared/campaigns';
@@ -189,14 +190,15 @@ export function LaneChannelChips({
             >
               Cancel
             </button>
-            <button
+            <TipButton
+              tip="Save the selected lane and channel."
               type="button"
               className="button primary small"
               disabled={busy}
               onClick={() => void save()}
             >
               {busy ? 'Saving…' : 'Save'}
-            </button>
+            </TipButton>
           </div>
         </div>
       )}

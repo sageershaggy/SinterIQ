@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarDays, Plus, Trash2 } from 'lucide-react';
 import {
@@ -154,7 +155,8 @@ export function ContactRhythmSettings({ notify }: { notify: (message: string) =>
           </ol>
           <div className="rhythm-actions">
             {rhythm.steps.length < 4 && (
-              <button
+              <TipButton
+                tip="Add another step to the contact plan."
                 type="button"
                 className="button secondary small"
                 disabled={busy}
@@ -162,7 +164,7 @@ export function ContactRhythmSettings({ notify }: { notify: (message: string) =>
               >
                 <Plus size={14} />
                 Add step
-              </button>
+              </TipButton>
             )}
             <ActionWithTip id="settings.rhythm_save">
               <button type="submit" className="button primary" disabled={busy}>

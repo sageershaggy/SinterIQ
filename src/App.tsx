@@ -851,7 +851,8 @@ export default function App({
               <div className="sidebar-empty-project">
                 <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
                 {effectiveUser.role === 'admin' && !readOnly && (
-                  <button
+                  <TipButton
+                    tip="Create a project for a new set of companies."
                     type="button"
                     className="sidebar-empty-cta"
                     onClick={() => {
@@ -861,7 +862,7 @@ export default function App({
                   >
                     <Plus size={14} aria-hidden="true" />
                     New project
-                  </button>
+                  </TipButton>
                 )}
               </div>
             )
@@ -913,15 +914,16 @@ export default function App({
             <span className="crumb-slash">/</span>
             {activeProject && onProjectView && (
               <>
-                <button data-readonly-allow="1" onClick={() => navigate('today')}>
+                <TipButton tip="Choose another project to work in." data-readonly-allow="1" onClick={() => navigate('today')}>
                   {activeProject.name}
-                </button>
+                </TipButton>
                 <span className="crumb-slash">/</span>
               </>
             )}
             <strong>{headings[view]}</strong>
           </div>
-          <button
+          <TipButton
+            tip="Search the workspace or jump to a page."
             type="button"
             className="sidebar-search-btn global-search"
             aria-label="Search or jump to…"
@@ -934,7 +936,7 @@ export default function App({
             <Search size={15} aria-hidden="true" />
             <span>Search or jump to…</span>
             <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
+          </TipButton>
           <div className="topbar-right">
             {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
             <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
@@ -955,9 +957,9 @@ export default function App({
           {error && (
             <Alert>
               {error}{' '}
-              <button className="text-button" onClick={reload}>
+              <TipButton tip="Try loading the workspace again." className="text-button" onClick={reload}>
                 Retry
-              </button>
+              </TipButton>
             </Alert>
           )}
           {loading ? (
@@ -968,9 +970,9 @@ export default function App({
                 checkedRoute !== route.projectId ? <Spinner text="Opening project…" /> :
                 <Alert>
                   This project is unavailable.{' '}
-                  <button className="text-button" onClick={() => navigate('projects')}>
+                  <TipButton tip="Go back to the project list." className="text-button" onClick={() => navigate('projects')}>
                     Return to projects
-                  </button>
+                  </TipButton>
                 </Alert>
               )}
               {view === 'projects' && (
@@ -1212,12 +1214,13 @@ export default function App({
                 view !== 'mailbox' && (
                   <Alert>
                     This view is not available for your role.{' '}
-                    <button
+                    <TipButton
+                      tip="Open the next page for your role."
                       className="text-button"
                       onClick={() => navigate(firstProjectView(effectiveUser.role))}
                     >
                       Open {effectiveUser.role === 'sales' ? 'Sales leads' : 'Companies'}
-                    </button>
+                    </TipButton>
                   </Alert>
                 )}
               {activeProject && view === 'tasks' && (
@@ -1439,7 +1442,8 @@ export default function App({
                 readOnly={readOnly}
               />
             )}
-            <button
+            <TipButton
+              tip="Open the assistant for this workspace."
               type="button"
               id="assistant-toggle"
               className="button secondary small"
@@ -1449,7 +1453,7 @@ export default function App({
               onClick={assistant.toggle}
             >
               Assistant
-            </button>
+            </TipButton>
           </UtilityBar>
         )}
         {assistantProject && !assistantProject.archived_at && (

@@ -5,7 +5,13 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.companies-summary summary {
+/* Keep collapsed scorecard controls out of hit testing and geometry queries. */
+.companies-summary:not([open]) > :not(summary) {
+  display: none;
+}
+.companies-summary > summary {
+  width: fit-content;
+  max-width: 100%;
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api } from './api';
 import { Alert } from './ui';
@@ -163,22 +164,24 @@ export function YourData({ notify, readOnly }: YourDataProps) {
         to three in 24 hours.
       </small>
       <div className="workspace-choices">
-        <button
+        <TipButton
+          tip="Prepare a downloadable workspace export."
           type="button"
           className="button primary"
           disabled={busy || readOnly || loading || pending}
           onClick={start}
         >
           {busy ? 'Starting export…' : pending ? 'Preparing export…' : 'Download all my data'}
-        </button>
-        <button
+        </TipButton>
+        <TipButton
+          tip="Reload the latest export status."
           type="button"
           className="button secondary"
           disabled={busy || loading}
           onClick={() => refresh((n) => n + 1)}
         >
           Refresh
-        </button>
+        </TipButton>
       </div>
       {error && <Alert>{error}</Alert>}
       <h4>Past exports</h4>
@@ -253,13 +256,14 @@ export function YourData({ notify, readOnly }: YourDataProps) {
           disabled={readOnly || importing}
           aria-describedby={fileHelpId}
         />
-        <button
+        <TipButton
+          tip="Import addresses that must not receive outreach."
           className="button secondary"
           type="submit"
           disabled={readOnly || importing || !selectedFile}
         >
           {importing ? 'Importing list…' : 'Import my unsubscribe list'}
-        </button>
+        </TipButton>
       </form>
       {importError && <Alert>{importError}</Alert>}
       {importResult && (

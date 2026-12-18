@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { Lock } from 'lucide-react';
 import { defaultStage, lockedStages } from '../shared/stages';
 import type { Lead } from '../shared/types';
@@ -47,9 +48,9 @@ export function GateLock({
       <Lock size={compact ? 13 : 16} aria-hidden="true" />
       <span className="gate-lock-text">{message || GATE_MESSAGE}</span>
       {onOpenCheck ? (
-        <button type="button" className="button secondary small" onClick={onOpenCheck}>
+        <TipButton tip="Review the check before contacting this company." type="button" className="button secondary small" onClick={onOpenCheck}>
           Open the check
-        </button>
+        </TipButton>
       ) : href ? (
         <a className="button secondary small" href={href}>
           Open the check

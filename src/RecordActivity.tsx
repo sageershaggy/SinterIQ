@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ListChecks, Flag, MessageSquare, Mail, Phone, Briefcase } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
@@ -80,7 +81,8 @@ export function RecordTasks({
         ) : locked || (user.role !== 'admin' && user.id !== t.owner_id) ? (
           'Open'
         ) : (
-          <button
+          <TipButton
+            tip="Mark this task as finished."
             className="text-button"
             onClick={() => {
               setError('');
@@ -88,7 +90,7 @@ export function RecordTasks({
             }}
           >
             Complete
-          </button>
+          </TipButton>
         )}
       </td>
     </tr>
@@ -220,9 +222,9 @@ export function RecordActivity({
             upcoming: true,
             icon: <Phone size={15} />,
             body: (
-              <button className="text-button" onClick={onCall}>
+              <TipButton tip="See the project call history." className="text-button" onClick={onCall}>
                 Open calls
-              </button>
+              </TipButton>
             ),
           },
         ]

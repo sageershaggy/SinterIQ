@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { useViewAs } from './ViewAs';
 import { VoiceWarnings } from './VoiceWarnings';
@@ -106,7 +107,8 @@ export function ReplyForm({
       {error && <Alert>{error}</Alert>}
       {!opened ? (
         <div className="reply-form-triggers">
-          <button
+          <TipButton
+            tip="Open a reply to this message."
             className="button secondary"
             title={writeTip}
             disabled={readOnly || !message.from_email}
@@ -116,8 +118,9 @@ export function ReplyForm({
             }}
           >
             <Reply size={15} /> Reply
-          </button>
-          <button
+          </TipButton>
+          <TipButton
+            tip="Suggest a response for you to review."
             type="button"
             className="button secondary"
             disabled={readOnly || !message.from_email || drafting}
@@ -131,7 +134,7 @@ export function ReplyForm({
                 <Sparkles size={15} /> {draftLabel}
               </>
             )}
-          </button>
+          </TipButton>
         </div>
       ) : (
         <form onSubmit={send}>
@@ -156,7 +159,8 @@ export function ReplyForm({
             Sends through this project&apos;s mailbox. Recipient limits and opt-outs still apply.
           </p>
           <div className="form-actions">
-            <button
+            <TipButton
+              tip="Suggest a response for you to review."
               className="button secondary"
               type="button"
               title={writeTip}
@@ -170,7 +174,7 @@ export function ReplyForm({
                   <Sparkles size={14} /> {draftLabel}
                 </>
               )}
-            </button>
+            </TipButton>
             {!defaultOpen && (
               <button
                 className="button secondary"
@@ -181,14 +185,15 @@ export function ReplyForm({
                 Close reply
               </button>
             )}
-            <button
+            <TipButton
+              tip="Send your response to this message."
               className="button primary"
               title={writeTip}
               disabled={readOnly || busy || drafting || body.trim().length < 20}
             >
               <Send size={15} />
               {busy ? 'Sending…' : 'Send reply'}
-            </button>
+            </TipButton>
           </div>
         </form>
       )}
@@ -316,7 +321,8 @@ export function IncomingReplies({
                     </button>
                   </ActionWithTip>
                 )}
-                <button
+                <TipButton
+                  tip="Analyze the intent of this response."
                   type="button"
                   className="button secondary small"
                   disabled={analyzingId === message.id}
@@ -330,7 +336,7 @@ export function IncomingReplies({
                       {message.reply_category ? 'Re-classify (AI)' : 'Classify (AI)'}
                     </>
                   )}
-                </button>
+                </TipButton>
               </div>
             )}
           </div>

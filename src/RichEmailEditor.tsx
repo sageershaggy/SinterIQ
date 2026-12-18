@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Bold,
@@ -340,7 +341,8 @@ export function RichEmailEditor({
         })}
         {availableSnippets.length > 0 && (
           <div className="rte-snippets-wrap">
-            <button
+            <TipButton
+              tip="Choose reusable text to insert."
               type="button"
               className="rte-tool rte-tool-wide"
               title={readOnly ? (readOnlyTip ?? 'Read-only') : 'Insert snippet (or type / in the message)'}
@@ -357,11 +359,12 @@ export function RichEmailEditor({
             >
               <Sparkles size={14} />
               Snippet (/)
-            </button>
+            </TipButton>
             {!readOnly && snippetOpen && (
               <div className="rte-menu rte-snippet-menu" role="menu">
                 {availableSnippets.map((snippet) => (
-                  <button
+                  <TipButton
+                    tip="Insert this snippet into the message."
                     key={snippet.id}
                     type="button"
                     role="menuitem"
@@ -369,14 +372,15 @@ export function RichEmailEditor({
                     onClick={() => insertSnippet(snippet, false)}
                   >
                     <strong>/{snippet.shortcut}</strong> — {snippet.title}
-                  </button>
+                  </TipButton>
                 ))}
               </div>
             )}
           </div>
         )}
         <div className="rte-fields">
-          <button
+          <TipButton
+            tip="Choose a field to personalize the message."
             type="button"
             className="rte-tool rte-tool-wide"
             title={readOnly ? (readOnlyTip ?? 'Read-only') : undefined}
@@ -392,11 +396,12 @@ export function RichEmailEditor({
           >
             <Braces size={15} />
             Merge field
-          </button>
+          </TipButton>
           {!readOnly && fields && (
             <div className="rte-menu" role="menu">
               {mergeFields.map((field) => (
-                <button
+                <TipButton
+                  tip="Insert this field at the cursor."
                   key={field}
                   type="button"
                   role="menuitem"
@@ -409,7 +414,7 @@ export function RichEmailEditor({
                   }}
                 >
                   {'{{' + field + '}}'}
-                </button>
+                </TipButton>
               ))}
             </div>
           )}
@@ -446,9 +451,9 @@ export function RichEmailEditor({
               }}
             />
           </label>
-          <button type="button" className="button small primary" onClick={applyLink}>
+          <TipButton tip="Insert the link into the message." type="button" className="button small primary" onClick={applyLink}>
             Add link
-          </button>
+          </TipButton>
           <button type="button" className="text-button" onClick={() => setLinking(false)}>
             Cancel
           </button>
@@ -463,7 +468,8 @@ export function RichEmailEditor({
           ) : (
             <div className="rte-slash-list">
               {filteredSnippets.slice(0, 6).map((snippet, idx) => (
-                <button
+                <TipButton
+                  tip="Insert this snippet into the message."
                   key={snippet.id}
                   type="button"
                   role="option"
@@ -474,7 +480,7 @@ export function RichEmailEditor({
                 >
                   <code>/{snippet.shortcut}</code>
                   <span>{snippet.title}</span>
-                </button>
+                </TipButton>
               ))}
             </div>
           )}

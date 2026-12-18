@@ -271,22 +271,24 @@ export function ArchiveTools({
   return (
     <>
       <div className="archive-menu" ref={menuRef}>
-        <button
-          ref={buttonRef}
-          type="button"
-          className="button secondary"
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu((open) => !open)}
-        >
-          <Archive size={16} aria-hidden="true" />
-          Archive
-          <ChevronDown
-            size={14}
-            aria-hidden="true"
-            className={'archive-menu-caret' + (menu ? ' is-open' : '')}
-          />
-        </button>
+        <ActionWithTip id="companies.archive_menu">
+          <button
+            ref={buttonRef}
+            type="button"
+            className="button secondary"
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            onClick={() => setMenu((open) => !open)}
+          >
+            <Archive size={16} aria-hidden="true" />
+            Archive
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={'archive-menu-caret' + (menu ? ' is-open' : '')}
+            />
+          </button>
+        </ActionWithTip>
         {menu && (
           <div className="archive-menu-list" role="menu" aria-label="Archive">
             <MenuItem tip="companies.archive_rules">

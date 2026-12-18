@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Fingerprint, ScanLine } from 'lucide-react';
 import { api, json, type Session } from './api';
@@ -91,9 +92,9 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
       {mode !== 'signin' && sent ? (
         <div className="login-sent" role="status">
           <p>{SENT}</p>
-          <button type="button" className="button" onClick={() => switchTo('signin')}>
+          <TipButton tip="Return to the sign-in form." type="button" className="button" onClick={() => switchTo('signin')}>
             Back to sign in
-          </button>
+          </TipButton>
         </div>
       ) : mode !== 'signin' ? (
         <form onSubmit={requestLink}>
@@ -115,7 +116,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             />
           </label>
           {error && <Alert>{error}</Alert>}
-          <button className="button primary" disabled={busy}>
+          <TipButton tip="Submit this account request." className="button primary" disabled={busy}>
             {busy ? (
               <Spinner text="Please wait…" />
             ) : (
@@ -124,11 +125,11 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 <ArrowRight size={17} aria-hidden="true" />
               </>
             )}
-          </button>
+          </TipButton>
           <div className="login-links">
-            <button type="button" className="text-button" onClick={() => switchTo('signin')}>
+            <TipButton tip="Return to the sign-in form." type="button" className="text-button" onClick={() => switchTo('signin')}>
               Back to sign in
-            </button>
+            </TipButton>
           </div>
         </form>
       ) : (
@@ -160,7 +161,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             <small>Leave this off on a shared computer: you are signed out after 12 hours.</small>
           </div>
           {error && <Alert>{error}</Alert>}
-          <button className="button primary" disabled={busy}>
+          <TipButton tip="Sign in with the account details above." className="button primary" disabled={busy}>
             {busy ? (
               <Spinner text="Please wait…" />
             ) : (
@@ -169,14 +170,14 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 <ArrowRight size={17} aria-hidden="true" />
               </>
             )}
-          </button>
+          </TipButton>
           <div className="login-links">
-            <button type="button" className="text-button" onClick={() => switchTo('forgot')}>
+            <TipButton tip="Request a password reset link." type="button" className="text-button" onClick={() => switchTo('forgot')}>
               Forgot password?
-            </button>
-            <button type="button" className="text-button" onClick={() => switchTo('signup')}>
+            </TipButton>
+            <TipButton tip="Open the account registration form." type="button" className="text-button" onClick={() => switchTo('signup')}>
               Create an account
-            </button>
+            </TipButton>
           </div>
         </form>
       )}

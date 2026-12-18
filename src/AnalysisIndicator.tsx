@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, CircleStop, LoaderCircle, X } from 'lucide-react';
 import type { RunningAnalyses, RunningAnalysisJob } from '../shared/qualification-jobs';
@@ -297,7 +298,8 @@ export function AnalysisIndicator() {
   return (
     <div className={'analysis-indicator ' + tone} ref={root}>
       {live}
-      <button
+      <TipButton
+        tip="See active and recent analysis jobs."
         type="button"
         className="analysis-pill"
         aria-expanded={open}
@@ -328,7 +330,7 @@ export function AnalysisIndicator() {
             <i style={{ width: (lead.total ? (lead.processed / lead.total) * 100 : 0) + '%' }} />
           </span>
         )}
-      </button>
+      </TipButton>
       {!running.length && (
         <button
           type="button"
@@ -404,7 +406,8 @@ export function AnalysisIndicator() {
                   </a>
                   {row.status === 'RUNNING' &&
                     (row.canStop ? (
-                      <button
+                      <TipButton
+                        tip="Stop processing after the current company."
                         type="button"
                         className="button danger"
                         disabled={readOnly || row.stopping}
@@ -413,7 +416,7 @@ export function AnalysisIndicator() {
                       >
                         <CircleStop size={15} />
                         {row.stopping ? 'Stopping after this lead…' : 'Stop analysis'}
-                      </button>
+                      </TipButton>
                     ) : (
                       <small>Only the person who started it or an administrator can stop it.</small>
                     ))}

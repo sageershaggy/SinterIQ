@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import type { CriteriaTemplate } from '../shared/types';
@@ -77,7 +78,8 @@ export function CriteriaTemplatePicker({
           <button className="button secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button
+          <TipButton
+            tip="Add these criteria to your training rules."
             className="button primary"
             type="button"
             disabled={busy || !chosen}
@@ -91,7 +93,7 @@ export function CriteriaTemplatePicker({
                 Add to library
               </>
             )}
-          </button>
+          </TipButton>
         </div>
       </div>
     </Modal>

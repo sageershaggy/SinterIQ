@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useState } from 'react';
 import { ArrowRight, Mail, PhoneCall } from 'lucide-react';
 import type { SalesHandoff, SalesPerson } from '../shared/handoff';
@@ -135,7 +136,8 @@ export function GiveToSalesDialog({
           !error && <Spinner text="Loading Sales team…" />
         ) : (
           <div className="handoff-pick-grid" role="group" aria-label="Choose who in Sales">
-            <button
+            <TipButton
+              tip="Let an available Sales teammate take this hand-off."
               type="button"
               className="handoff-pick-card"
               aria-pressed={to === null}
@@ -144,9 +146,10 @@ export function GiveToSalesDialog({
             >
               <strong>Anyone in Sales</strong>
               <span>The first free person takes it</span>
-            </button>
+            </TipButton>
             {people.map((person) => (
-              <button
+              <TipButton
+                tip="Choose the Sales teammate for this hand-off."
                 key={person.id}
                 type="button"
                 className="handoff-pick-card"
@@ -158,7 +161,7 @@ export function GiveToSalesDialog({
                 <span>
                   {person.open_count} {person.open_count === 1 ? 'open lead' : 'open leads'}
                 </span>
-              </button>
+              </TipButton>
             ))}
           </div>
         )}
@@ -232,23 +235,25 @@ export function WithSalesPanel({
       <p className="with-sales-note preserve-text">{handoff.note}</p>
       <div className="with-sales-source">
         {handoff.source === 'REPLY' && handoff.incoming_message_id !== null && onOpenReply ? (
-          <button
+          <TipButton
+            tip="Inspect the reply behind this hand-off."
             type="button"
             className="text-button"
             onClick={() => onOpenReply(handoff.incoming_message_id!)}
           >
             <Mail size={14} />
             View reply it came from
-          </button>
+          </TipButton>
         ) : handoff.source === 'CALL' && handoff.call_log_id !== null && onOpenCall ? (
-          <button
+          <TipButton
+            tip="Inspect the call behind this hand-off."
             type="button"
             className="text-button"
             onClick={() => onOpenCall(handoff.call_log_id!)}
           >
             <PhoneCall size={14} />
             View call it came from
-          </button>
+          </TipButton>
         ) : handoff.source === 'BEFORE_V2' ? (
           <span>Given before IMT v2</span>
         ) : handoff.source === 'NOTE' ? (

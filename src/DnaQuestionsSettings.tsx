@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, HelpCircle, Plus, Trash2 } from 'lucide-react';
 import {
@@ -399,7 +400,8 @@ export function DnaQuestionsSettings({
                           {busy === 'save-' + q.id ? <Spinner text="Saving…" /> : 'Save'}
                         </button>
                       </ActionWithTip>
-                      <button
+                      <TipButton
+                        tip="Control whether this question is used for research."
                         type="button"
                         className="text-button"
                         disabled={readOnly || !!busy}
@@ -407,10 +409,11 @@ export function DnaQuestionsSettings({
                         onClick={() => void toggleActive(q)}
                       >
                         {q.active ? 'Turn off' : 'Turn on'}
-                      </button>
+                      </TipButton>
                     </div>
                     {!q.built_in && (
-                      <button
+                      <TipButton
+                        tip="Remove this research question."
                         type="button"
                         className="text-button danger"
                         disabled={readOnly || !!busy}
@@ -419,7 +422,7 @@ export function DnaQuestionsSettings({
                       >
                         <Trash2 size={14} />
                         Delete
-                      </button>
+                      </TipButton>
                     )}
                   </div>
                 </div>

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { Fragment, useEffect, useState } from 'react';
 import { BadgeCheck, CircleAlert, Search, Sparkles, Users } from 'lucide-react';
 import type {
@@ -576,14 +577,15 @@ export function CompanyDetailsCard({
           <section className="company-card">
             <div className="section-title">
               <h3>Research summary</h3>
-              <button
+              <TipButton
+                tip="See how the company matches each rule."
                 type="button"
                 className="text-button"
                 data-readonly-allow="1"
                 onClick={onOpenQualification}
               >
                 Rule by rule
-              </button>
+              </TipButton>
             </div>
             <p>{latest.result.summary}</p>
             <small className="muted">

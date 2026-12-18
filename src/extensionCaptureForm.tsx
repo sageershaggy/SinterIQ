@@ -316,13 +316,14 @@ export function Capture({
                 <strong>{dnaSelectedLead.name}</strong>
                 {dnaSelectedLead.website ? ` (${dnaSelectedLead.website})` : ''}
               </p>
-              <button
+              <TipButton
+                tip="Return to the company picker."
                 type="button"
                 className="text-button"
                 onClick={() => onDnaSelectLead(null)}
               >
                 Choose another company
-              </button>
+              </TipButton>
             </div>
           )}
           {projectId && !dnaMatching && !dnaSelectedLead && (
@@ -341,7 +342,8 @@ export function Capture({
               ) : dnaSearchResults.length > 0 ? (
                 <div className="dna-picker-list" role="listbox" aria-label="Matching companies">
                   {dnaSearchResults.map((item) => (
-                    <button
+                    <TipButton
+                      tip="Select this company for the capture."
                       type="button"
                       key={item.id}
                       className="button secondary small"
@@ -349,7 +351,7 @@ export function Capture({
                     >
                       {item.name}
                       {item.website ? ` · ${item.website}` : ''}
-                    </button>
+                    </TipButton>
                   ))}
                 </div>
               ) : dnaSearchQuery.trim() ? (

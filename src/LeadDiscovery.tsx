@@ -443,7 +443,8 @@ export function LeadDiscovery({
                     </label>
                   </div>
                   <div className="discovery-picker-actions">
-                    <button
+                    <TipButton
+                      tip="Deselect the companies you picked."
                       type="button"
                       className="text-button"
                       disabled={!selectedNames.length}
@@ -459,7 +460,7 @@ export function LeadDiscovery({
                       }}
                     >
                       Clear selection
-                    </button>
+                    </TipButton>
                     <button
                       type="button"
                       className="button secondary small"
@@ -678,7 +679,8 @@ export function LeadDiscovery({
                   </span>
                 </label>
               ))}
-              <button
+              <TipButton
+                tip="Remove these suggestions from the current search."
                 type="button"
                 className="button secondary"
                 disabled={!!busy}
@@ -690,7 +692,7 @@ export function LeadDiscovery({
                 }}
               >
                 Discard suggestions
-              </button>
+              </TipButton>
             </div>
           )}
           {invalid ? (

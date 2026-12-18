@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Copy, ExternalLink, Pencil, Radio, Sparkles } from 'lucide-react';
 import { signalSources, type Signal } from '../shared/signals';
@@ -498,14 +499,15 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                             />
                           </label>
                           <div className="signals-actions">
-                            <button
+                            <TipButton
+                              tip="Save these company details for the signal."
                               type="submit"
                               className="button primary"
                               disabled={readOnly || busy}
                               title={readOnly ? readOnlyTip : undefined}
                             >
                               Save company
-                            </button>
+                            </TipButton>
                             <button
                               type="button"
                               className="button"
@@ -582,7 +584,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                               ))}
                             </select>
                           </label>
-                          <button
+                          <TipButton
+                            tip="Prepare a proposal for you to review."
                             type="button"
                             className="button"
                             disabled={readOnly || busy}
@@ -593,15 +596,16 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                             {signal.proposal_draft
                               ? 'Redraft proposal (AI)'
                               : 'Draft proposal (AI)'}
-                          </button>
+                          </TipButton>
                           {(signal.proposal_draft || showDraft) && (
-                            <button
+                            <TipButton
+                              tip="Show or hide the saved proposal."
                               type="button"
                               className="button"
                               onClick={() => setOpenDraftId(showDraft ? null : signal.id)}
                             >
                               {showDraft ? 'Hide draft' : 'View proposal draft'}
-                            </button>
+                            </TipButton>
                           )}
                           <a
                             className="button primary"
@@ -633,7 +637,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                             />
                           </label>
                           <div className="signals-actions">
-                            <button
+                            <TipButton
+                              tip="Save changes to this proposal."
                               type="button"
                               className="button primary"
                               disabled={readOnly || busy}
@@ -647,8 +652,9 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                               }
                             >
                               Save draft
-                            </button>
-                            <button
+                            </TipButton>
+                            <TipButton
+                              tip="Copy the proposal to the clipboard."
                               type="button"
                               className="button"
                               disabled={!draftText.trim()}
@@ -660,7 +666,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                             >
                               <Copy size={14} />
                               Copy proposal
-                            </button>
+                            </TipButton>
                           </div>
                         </div>
                       )}
@@ -669,7 +675,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                   <td data-label="Actions">
                     <div className="signals-actions">
                       {signal.status === 'NEW' && (
-                        <button
+                        <TipButton
+                          tip="Set the company associated with this signal."
                           type="button"
                           className="button"
                           disabled={readOnly || busy}
@@ -686,7 +693,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                         >
                           <Pencil size={14} />
                           {signal.company_name ? 'Edit company' : 'Set company'}
-                        </button>
+                        </TipButton>
                       )}
                       {signal.status === 'NEW' && (!isUpwork || signal.company_name) && (
                         <>

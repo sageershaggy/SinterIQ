@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { DataTable } from './ui';
 import { useId, useState, type CSSProperties } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileWarning } from 'lucide-react';
@@ -526,7 +527,8 @@ export function TrainingGraphView({
           )}
           {!rules.length && <p className="tg-empty">No rules in the editor yet.</p>}
           {(hidden > 0 || expanded) && (
-            <button
+            <TipButton
+              tip="Show or hide additional training details."
               type="button"
               className="text-button tg-toggle"
               aria-expanded={expanded}
@@ -535,7 +537,7 @@ export function TrainingGraphView({
             >
               {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               {expanded ? 'Show fewer rules' : 'Show all ' + rules.length + ' rules'}
-            </button>
+            </TipButton>
           )}
         </section>
       </div>

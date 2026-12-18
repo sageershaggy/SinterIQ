@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { Fragment, useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   ArrowLeft,
@@ -255,13 +256,14 @@ export default function Campaigns({
                         <Fragment key={campaign.id}>
                           <tr>
                             <td>
-                              <button
+                              <TipButton
+                                tip="Open the campaign details."
                                 type="button"
                                 className="text-button campaign-name-link"
                                 onClick={() => setSelectedId(campaign.id)}
                               >
                                 <strong>{campaign.name}</strong>
-                              </button>
+                              </TipButton>
                               <span className="campaigns-cell-sub">
                                 {campaign.channel} · {campaign.lane}
                               </span>
@@ -768,9 +770,9 @@ function CampaignDetail({
   return (
     <div className="campaign-detail">
       <div className="campaign-detail-top">
-        <button type="button" className="text-button" onClick={onBack}>
+        <TipButton tip="Return to the campaign list." type="button" className="text-button" onClick={onBack}>
           <ArrowLeft size={15} /> All campaigns
-        </button>
+        </TipButton>
         {isAdmin && (
           <ActionWithTip id="campaigns.edit">
             <button

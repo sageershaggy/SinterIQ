@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { api, json, type Session } from './api';
@@ -85,7 +86,7 @@ export function SetPassword({
           <small>Leave this off on a shared computer: you are signed out after 12 hours.</small>
         </div>
         {error && <Alert>{error}</Alert>}
-        <button className="button primary" disabled={busy}>
+        <TipButton tip="Save your new account password." className="button primary" disabled={busy}>
           {busy ? (
             <Spinner text="Please wait…" />
           ) : (
@@ -94,7 +95,7 @@ export function SetPassword({
               <ArrowRight size={17} aria-hidden="true" />
             </>
           )}
-        </button>
+        </TipButton>
       </form>
     </LoginShell>
   );

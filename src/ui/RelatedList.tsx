@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ActionHelpId } from '../../shared/action-help';
 import { DataTable } from './DataTable';
-import { ActionWithTip } from './InfoTip';
+import { ActionWithTip, TipButton } from './InfoTip';
 export function RelatedList({
   title,
   rows,
@@ -35,9 +35,9 @@ export function RelatedList({
       <DataTable label={title} head={head}>
         {rows.slice(0, 5)}
       </DataTable>
-      <button type="button" className="text-button" onClick={onAll}>
+      <TipButton tip="Open the full list of related records." type="button" className="text-button" onClick={onAll}>
         View all
-      </button>
+      </TipButton>
     </section>
   );
 }

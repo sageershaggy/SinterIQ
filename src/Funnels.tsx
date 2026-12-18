@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Plus,
@@ -419,12 +420,13 @@ export default function Funnels({
                   icon={<SearchX size={30} />}
                   title="No sequences match"
                   action={
-                    <button
+                    <TipButton
+                      tip="Reset the sequence filters."
                       className="button secondary"
                       onClick={() => setFilters({ ...emptyFunnelFilters, sort: filters.sort })}
                     >
                       Clear all
-                    </button>
+                    </TipButton>
                   }
                 >
                   Try another search, or fewer filters.
@@ -457,9 +459,9 @@ export default function Funnels({
         </>
       ) : (
         <>
-          <button className="text-button" onClick={() => setSelected(null)}>
+          <TipButton tip="Return to the list of sequences." className="text-button" onClick={() => setSelected(null)}>
             <ArrowLeft size={15} /> All sequences
-          </button>
+          </TipButton>
           <div className="funnel-detail-heading">
             <div>
               <h2>{active.name}</h2>
@@ -1014,7 +1016,8 @@ function FunnelToolbar({
             placeholder="Search name, audience, fit band or subject"
           />
         </label>
-        <button
+        <TipButton
+          tip="Choose which sequences to show."
           ref={toggle}
           type="button"
           className={'funnel-filters-button' + (count ? ' is-active' : '')}
@@ -1034,7 +1037,7 @@ function FunnelToolbar({
             aria-hidden="true"
             className={'funnel-filters-caret' + (open ? ' is-open' : '')}
           />
-        </button>
+        </TipButton>
         <label className="funnel-sort">
           Sort
           <select
@@ -1168,13 +1171,14 @@ function FunnelToolbar({
             : funnels.length + (funnels.length === 1 ? ' sequence' : ' sequences')}
         </span>
         {narrowed && (
-          <button
+          <TipButton
+            tip="Reset the current filters."
             type="button"
             className="text-button"
             onClick={() => onChange({ ...emptyFunnelFilters, sort: filters.sort })}
           >
             Clear all
-          </button>
+          </TipButton>
         )}
       </div>
     </div>
@@ -1448,14 +1452,15 @@ function FunnelEditor({
               approved services. Nothing is saved or sent until you review and save.
             </small>
           </div>
-          <button
+          <TipButton
+            tip="Show or hide AI drafting options."
             type="button"
             className="button secondary small"
             disabled={busy || aiBusy}
             onClick={() => setAiOpen((open) => !open)}
           >
             {aiOpen ? 'Hide options' : 'Generate with AI'}
-          </button>
+          </TipButton>
         </div>
         {aiOpen && (
           <div className="funnel-ai-body">
@@ -1766,14 +1771,15 @@ function FunnelEditor({
             Up to 4 steps: Step 1 is an email, and later steps can send email, create a call or task, or stop the sequence. Missing
             merge fields in email steps block enrollment.
           </p>
-          <button
+          <TipButton
+            tip="Load the contact plan for this sequence."
             type="button"
             className="button secondary small"
             disabled={busy || aiBusy || rhythmBusy}
             onClick={() => void applyContactRhythm()}
           >
             {rhythmBusy ? <Spinner text="Loading rhythm…" /> : 'Start from the contact rhythm'}
-          </button>
+          </TipButton>
         </div>
         {steps.map((step, i) => {
           const canRemove =
@@ -2052,7 +2058,8 @@ function FunnelEditor({
               >
                 <span className="field-label">Start from a template</span>
                 <div className="funnel-template-trigger-wrap">
-                  <button
+                  <TipButton
+                    tip="Browse templates for this step."
                     type="button"
                     className="button secondary funnel-template-trigger"
                     aria-haspopup="listbox"
@@ -2061,12 +2068,13 @@ function FunnelEditor({
                   >
                     <span>Choose a saved or starter template…</span>
                     <ChevronDown size={15} />
-                  </button>
+                  </TipButton>
                   {templateMenu === i && (
                     <div className="funnel-template-menu" role="listbox">
                       {templates.length ? (
                         [...templates].sort(funnelTemplateOrder).map((template) => (
-                          <button
+                          <TipButton
+                            tip="Use this template for the sequence step."
                             key={template.id}
                             type="button"
                             role="option"
@@ -2083,7 +2091,7 @@ function FunnelEditor({
                             }}
                           >
                             {template.name}
-                          </button>
+                          </TipButton>
                         ))
                       ) : (
                         <p className="muted">No templates available yet.</p>
@@ -2283,7 +2291,8 @@ function FunnelEditor({
         })}
         {steps.length < 4 && steps[steps.length - 1]?.channel !== 'stop' && (
           <div className="funnel-add-step" ref={addMenuRef}>
-            <button
+            <TipButton
+              tip="Add a follow-up for companies that have not replied."
               type="button"
               className="button secondary"
               aria-haspopup="menu"
@@ -2293,10 +2302,11 @@ function FunnelEditor({
               <Plus size={15} />
               Add step (if no reply)
               <ChevronDown size={14} />
-            </button>
+            </TipButton>
             {addMenuOpen && (
               <div className="funnel-add-step-menu" role="menu">
-                <button
+                <TipButton
+                  tip="Set this step to send an email."
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -2327,8 +2337,9 @@ function FunnelEditor({
                 >
                   <Mail size={14} aria-hidden="true" />
                   Send email
-                </button>
-                <button
+                </TipButton>
+                <TipButton
+                  tip="Set this step to create a call reminder."
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -2359,8 +2370,9 @@ function FunnelEditor({
                 >
                   <Phone size={14} aria-hidden="true" />
                   Create a call task
-                </button>
-                <button
+                </TipButton>
+                <TipButton
+                  tip="Set this step to assign a task."
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -2387,8 +2399,9 @@ function FunnelEditor({
                 >
                   <CheckSquare size={14} aria-hidden="true" />
                   Create a task
-                </button>
-                <button
+                </TipButton>
+                <TipButton
+                  tip="End the sequence at this step."
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -2415,7 +2428,7 @@ function FunnelEditor({
                 >
                   <OctagonX size={14} aria-hidden="true" />
                   Stop sequence
-                </button>
+                </TipButton>
               </div>
             )}
           </div>
@@ -2605,7 +2618,8 @@ export function EnrollmentPicker({
           <button className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button
+          <TipButton
+            tip="See how the first message will look."
             className="button secondary"
             disabled={busy || !active || !chosen.length}
             onClick={async () => {
@@ -2626,7 +2640,7 @@ export function EnrollmentPicker({
             }}
           >
             Preview first email
-          </button>
+          </TipButton>
           <ActionWithTip id="sequences.enroll">
             <button
               className="button primary"
@@ -2753,9 +2767,9 @@ function FunnelQueue({
         <h2>
           Delivery queue <span>{total}</span>
         </h2>
-        <button className="text-button" onClick={onChange}>
+        <TipButton tip="Reload the latest sequence activity." className="text-button" onClick={onChange}>
           Refresh
-        </button>
+        </TipButton>
       </div>
       <p className="muted">
         Replies arrive in this project’s mailbox. Record a reply, conversion or stop below to cancel

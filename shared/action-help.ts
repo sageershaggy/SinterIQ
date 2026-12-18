@@ -4,6 +4,18 @@
  * or <MenuItem tip="..." />.
  */
 export const actionHelp = {
+  'companies.add_menu': 'Choose how to add companies to this project.',
+  'companies.export_menu': 'Choose a company or contact list to download as a CSV file.',
+  'companies.archive_menu': 'View archived companies or preview a group to archive.',
+  'views.actions': 'Save your filters, choose columns or manage a saved view.',
+  'views.create': 'Save the current filters, sort order and columns as a new view.',
+  'views.columns': 'Choose which columns appear in this view.',
+  'views.pin': 'Add or remove this view from your pinned views.',
+  'views.save': 'Update the saved view with your current choices.',
+  'views.rename': 'Change the name of this saved view.',
+  'views.share': 'Change whether other project members can use this view.',
+  'views.delete': 'Remove this saved view without deleting any companies.',
+
   // Projects & workspace overview
   'project.new': 'Create a new project with its own companies, training rules, and mailboxes.',
   'project.open': 'Open this project and go straight to its Today screen.',

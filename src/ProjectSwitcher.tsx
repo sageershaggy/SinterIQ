@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, FolderOpen, Plus, Search } from 'lucide-react';
@@ -193,7 +194,8 @@ export function ProjectSwitcher({
           filtered.map((item) => {
             const isSelected = selected?.id === item.id;
             return (
-              <button
+              <TipButton
+                tip="Switch to this project."
                 key={item.id}
                 type="button"
                 role="menuitem"
@@ -220,14 +222,15 @@ export function ProjectSwitcher({
                     {isSelected && <Check size={14} />}
                   </span>
                 </span>
-              </button>
+              </TipButton>
             );
           })
         )}
       </div>
 
       <div className="project-switcher-footer" role="none">
-        <button
+        <TipButton
+          tip="Browse your accessible projects."
           type="button"
           role="menuitem"
           data-readonly-allow="1"
@@ -237,9 +240,10 @@ export function ProjectSwitcher({
           <FolderOpen size={15} aria-hidden="true" />
           <span>Projects</span>
           <span className="project-switcher-action-count">{projects.length}</span>
-        </button>
+        </TipButton>
         {admin && (
-          <button
+          <TipButton
+            tip="Start a new workspace project."
             type="button"
             role="menuitem"
             className="project-switcher-action is-primary"
@@ -247,7 +251,7 @@ export function ProjectSwitcher({
           >
             <Plus size={15} aria-hidden="true" />
             <span>New project</span>
-          </button>
+          </TipButton>
         )}
       </div>
     </div>
@@ -255,7 +259,8 @@ export function ProjectSwitcher({
 
   return (
     <div className={'project-switcher' + (variant === 'sidebar' ? ' is-sidebar' : '')} ref={root}>
-      <button
+      <TipButton
+        tip="Choose the project to work in."
         ref={trigger}
         type="button"
         data-readonly-allow="1"
@@ -277,7 +282,7 @@ export function ProjectSwitcher({
         />
         <span className="project-switcher-name">{triggerText}</span>
         <ChevronDown size={14} className={open ? 'is-open' : ''} aria-hidden="true" />
-      </button>
+      </TipButton>
 
       {menu && createPortal(menu, document.body)}
     </div>

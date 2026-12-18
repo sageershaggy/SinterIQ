@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { ActionWithTip, DataTable, Drawer } from './ui';
 import { Fragment, useState } from 'react';
 import { BarChart3, Check, ChevronDown, ChevronRight, X } from 'lucide-react';
@@ -131,13 +132,14 @@ function RevenueCell({
 
   if (onClick) {
     return (
-      <button
+      <TipButton
+        tip="See which deals contribute to this figure."
         type="button"
         className={'scorecard-rev-btn' + (isLost ? ' is-lost' : '')}
         onClick={onClick}
       >
         {content}
-      </button>
+      </TipButton>
     );
   }
   return <div className={'scorecard-rev-stack' + (isLost ? ' is-lost' : '')}>{content}</div>;
@@ -202,7 +204,8 @@ export function ScorecardStrip({
           <div className="sc-cell sc-cell-dark">
             <span className="sc-cell-label">Monthly revenue added</span>
             {addedClickable ? (
-              <button
+              <TipButton
+                tip="Inspect the deals behind this amount."
                 type="button"
                 className="sc-cell-rev-btn"
                 onClick={() =>
@@ -222,7 +225,7 @@ export function ScorecardStrip({
                     + {formatRevenueMoney(item)}
                   </span>
                 ))}
-              </button>
+              </TipButton>
             ) : (
               <>
                 <span className="sc-cell-value">
@@ -236,7 +239,8 @@ export function ScorecardStrip({
               </>
             )}
             {lostClickable ? (
-              <button
+              <TipButton
+                tip="Review deals lost this month."
                 type="button"
                 className="sc-cell-sub-btn"
                 onClick={() =>
@@ -249,7 +253,7 @@ export function ScorecardStrip({
                 }
               >
                 Lost this month: {formatRevenueList(month.revenue_lost)}
-              </button>
+              </TipButton>
             ) : (
               <span className="sc-cell-sub">
                 Lost this month: {formatRevenueList(month.revenue_lost)}
@@ -388,7 +392,8 @@ export function ScorecardTable({
               <tr>
                 <td data-label="Week" className="scorecard-week-cell">
                   {canSplit ? (
-                    <button
+                    <TipButton
+                      tip="Show or hide the breakdown for this week."
                       type="button"
                       className="scorecard-week-toggle"
                       aria-expanded={isOpen}
@@ -400,7 +405,7 @@ export function ScorecardTable({
                         <ChevronRight size={14} aria-hidden="true" />
                       )}
                       <span>{label}</span>
-                    </button>
+                    </TipButton>
                   ) : (
                     label
                   )}

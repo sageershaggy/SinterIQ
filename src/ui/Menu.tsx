@@ -3,17 +3,11 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { ActionHelpId } from '../../shared/action-help';
-import { InfoTip } from './InfoTip';
+import { ActionWithTip, InfoTip } from './InfoTip';
 import { moveFocus } from './keyboard';
 
 /** Wraps a menu button or link with a sibling InfoTip so the info icon stays outside the button. */
-export function MenuItem({
-  tip,
-  children,
-}: {
-  tip: ActionHelpId;
-  children: ReactNode;
-}) {
+export function MenuItem({ tip, children }: { tip: ActionHelpId; children: ReactNode }) {
   return (
     <div className="ui-menu-item">
       {children}
@@ -26,12 +20,14 @@ export function MenuItem({
 export function Menu({
   label,
   trigger,
+  tip,
   children,
   disabled,
   title,
   primary = false,
 }: {
   label: string;
+  tip?: ActionHelpId;
   trigger?: ReactNode;
   children: ReactNode;
   disabled?: boolean;
@@ -103,37 +99,46 @@ export function Menu({
       window.removeEventListener('resize', place);
     };
   }, [open]);
+  const control = (
+    <button
+      type="button"
+      className={'button ui-trigger ' + (primary ? 'primary' : 'secondary')}
+      aria-label={label}
+      title={title ?? label}
+      disabled={disabled}
+      aria-haspopup="menu"
+      aria-controls={open ? id : undefined}
+      aria-expanded={open}
+      ref={button}
+      onClick={() => {
+        if (open) close();
+        else show();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          show(e.key === 'ArrowUp');
+        }
+        if (open && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
+      {trigger}
+      <ChevronDown size={15} aria-hidden="true" />
+    </button>
+  );
   return (
     <>
-      <button
-        type="button"
-        className={'button ui-trigger ' + (primary ? 'primary' : 'secondary')}
-        aria-label={label}
-        title={title ?? label}
-        disabled={disabled}
-        aria-haspopup="menu"
-        aria-controls={open ? id : undefined}
-        aria-expanded={open}
-        ref={button}
-        onClick={() => {
-          if (open) close();
-          else show();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            show(e.key === 'ArrowUp');
-          }
-          if (open && e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            close();
-          }
-        }}
-      >
-        {trigger}
-        <ChevronDown size={15} aria-hidden="true" />
-      </button>
+      {tip ? (
+        <ActionWithTip id={tip} label={'About ' + label}>
+          {control}
+        </ActionWithTip>
+      ) : (
+        control
+      )}
       {container &&
         createPortal(
           <div

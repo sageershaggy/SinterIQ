@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Briefcase, Mail, PhoneCall } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -509,23 +510,25 @@ export function LeadSales({
         </span>
         <div>
           {sales.source === 'REPLY' && sales.incoming_message_id !== null && onOpenReply ? (
-            <button
+            <TipButton
+              tip="Inspect the reply behind this hand-off."
               type="button"
               className="text-button"
               onClick={() => onOpenReply(sales.incoming_message_id!)}
             >
               <Mail size={14} />
               View reply it came from
-            </button>
+            </TipButton>
           ) : sales.source === 'CALL' && sales.call_log_id !== null && onOpenCall ? (
-            <button
+            <TipButton
+              tip="Inspect the call behind this hand-off."
               type="button"
               className="text-button"
               onClick={() => onOpenCall(sales.call_log_id!)}
             >
               <PhoneCall size={14} />
               View call it came from
-            </button>
+            </TipButton>
           ) : sales.source === 'BEFORE_V2' ? (
             <span>Given before IMT v2</span>
           ) : sales.source === 'NOTE' ? (

@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useRef, useEffect, useState, type FormEvent } from 'react';
 import { Sparkles, WandSparkles } from 'lucide-react';
 import type { Decision, Lead, Run } from '../shared/types';
@@ -138,7 +139,8 @@ export function GuidedDecision({
                   ? 'Verify missing evidence before deciding.'
                   : 'Confirm the evidence, then choose a brand after qualification.'}
             </p>
-            <button
+            <TipButton
+              tip="Prepare a suggested decision for you to review."
               className="button secondary small"
               type="button"
               disabled={disabled}
@@ -154,7 +156,7 @@ export function GuidedDecision({
                 : ai === 'NEEDS_REVIEW'
                   ? 'Draft research note'
                   : 'Prepare qualification'}
-            </button>
+            </TipButton>
           </div>
         )}
         <dl>
@@ -173,22 +175,24 @@ export function GuidedDecision({
         </dl>
         {onInspect && (
           <div className="guide-links">
-            <button
+            <TipButton
+              tip="Inspect the evidence behind the recommendation."
               type="button"
               className="text-button"
               data-readonly-allow="1"
               onClick={() => onInspect('evidence')}
             >
               Review supporting evidence
-            </button>
-            <button
+            </TipButton>
+            <TipButton
+              tip="Review earlier decisions for this company."
               type="button"
               className="text-button"
               data-readonly-allow="1"
               onClick={() => onInspect('history')}
             >
               Decision history
-            </button>
+            </TipButton>
           </div>
         )}
       </section>

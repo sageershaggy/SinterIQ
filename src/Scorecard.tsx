@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Target } from 'lucide-react';
 import { formatRevenueList, revenueDealsUrl, type RevenueDealsResponse } from '../shared/revenue';
@@ -165,7 +166,8 @@ export function ProjectScorecard({
             const title = outcome === 'WON' ? 'Added' : 'Lost';
             const month = data.month!;
             return (
-              <button
+              <TipButton
+                tip="Inspect the deals behind this amount."
                 className="text-button"
                 key={outcome}
                 onClick={() =>
@@ -174,7 +176,7 @@ export function ProjectScorecard({
               >
                 {title} ·{' '}
                 {formatRevenueList(outcome === 'WON' ? month.revenue_added : month.revenue_lost)}
-              </button>
+              </TipButton>
             );
           })}
           <span>Recurring now · {formatRevenueList(data.recurring_now ?? [])}</span>

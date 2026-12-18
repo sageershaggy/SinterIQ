@@ -1,3 +1,4 @@
+import { TipButton } from './ui/InfoTip';
 import { RecordLayout } from './ui';
 import { RecordActivity, RecordTasks, useRecordActivity } from './RecordActivity';
 import { DealCard } from './DealFields';
@@ -694,6 +695,7 @@ export default function Leads({
           actions={
             <>
               <Menu
+                tip="companies.add_menu"
                 label="Add companies"
                 trigger={
                   <>
@@ -766,6 +768,7 @@ export default function Leads({
               )}
               {!isSales && (
                 <Menu
+                  tip="companies.export_menu"
                   label="More actions and export"
                   trigger={
                     <>
@@ -857,10 +860,10 @@ export default function Leads({
               <strong>Training comes first.</strong> Publish your current training to start
               qualifying these companies.
             </span>
-            <button className="text-button" onClick={onTraining}>
+            <TipButton tip="Open training to prepare the project rules." className="text-button" onClick={onTraining}>
               Open training
               <ArrowRight size={15} />
-            </button>
+            </TipButton>
           </div>
         )}
         {queue ? (
@@ -894,7 +897,8 @@ export default function Leads({
         )}
         {!isSales && (
           <div className="guided-queues">
-            <button
+            <TipButton
+              tip="Switch between flagged companies and the regular list."
               className="button secondary"
               aria-pressed={status === 'RESEARCH_QUEUE'}
               onClick={() => {
@@ -904,7 +908,7 @@ export default function Leads({
               }}
             >
               {status === 'RESEARCH_QUEUE' ? 'Exit research queue' : 'Needs research'}
-            </button>
+            </TipButton>
             <span>Companies your team flagged for follow-up research</span>
             {user.role === 'admin' && (
               <DecisionInsights key={project.id} projectId={project.id} refresh={refresh} />
@@ -1003,9 +1007,9 @@ export default function Leads({
                   Delete selected
                 </button>
               </ActionWithTip>
-              <button className="text-button" disabled={!!busy} onClick={() => setSelected([])}>
+              <TipButton tip="Deselect the companies you picked." className="text-button" disabled={!!busy} onClick={() => setSelected([])}>
                 Clear selection
-              </button>
+              </TipButton>
               <ActionWithTip id="companies.bulk_qualify">
                 <button
                   className="button primary"
@@ -1047,7 +1051,8 @@ export default function Leads({
                 </button>
               </ActionWithTip>
               {busy.startsWith('Qualifying') && (
-                <button
+                <TipButton
+                  tip="Stop processing after the current company."
                   className="button danger"
                   disabled={readOnly || stopping}
                   title={readOnly ? readOnlyTip : undefined}
@@ -1055,7 +1060,7 @@ export default function Leads({
                 >
                   <CircleStop size={15} />
                   {stopping ? 'Stopping after this company…' : 'Stop analysis'}
-                </button>
+                </TipButton>
               )}
               {isAdmin ? (
                 <ActionWithTip id="companies.bulk_assign">
@@ -1317,13 +1322,14 @@ export default function Leads({
                       <div className="lead-company">
                         <span className="lead-monogram">{lead.name.slice(0, 2).toUpperCase()}</span>
                         <div>
-                          <button
+                          <TipButton
+                            tip="Open this company’s record."
                             className="lead-name"
                             title={lead.name}
                             onClick={() => setDetail(lead.id)}
                           >
                             {lead.name}
-                          </button>
+                          </TipButton>
                           <ExternalLink url={lead.website} />
                           <StageAge entered={lead.entered_at} />
                           <ContactedAgainBadge lead={lead} />
@@ -2156,10 +2162,10 @@ function LeadDetail({
   }
   return (
     <section className="company-workspace">
-      <button className="text-button company-back" onClick={onClose}>
+      <TipButton tip="Return to the company list." className="text-button company-back" onClick={onClose}>
         <ChevronLeft size={16} />
         Back to companies
-      </button>
+      </TipButton>
       {editing && lead && (
         <LeadForm
           projectId={project.id}
@@ -2281,10 +2287,10 @@ function LeadDetail({
             <Search size={18} />
             <span>{researchNext.text}</span>
             {researchNext.training && (
-              <button className="text-button" onClick={onTraining}>
+              <TipButton tip="Open training to prepare the project rules." className="text-button" onClick={onTraining}>
                 Open training
                 <ArrowRight size={15} />
-              </button>
+              </TipButton>
             )}
           </div>
         )}
@@ -2301,14 +2307,15 @@ function LeadDetail({
                   uses older evidence. Recheck before deciding whether to contact this company.
                 </span>
                 {!isSales && !lead.archived_at && (
-                  <button
+                  <TipButton
+                    tip="Check the updated evidence or open training if needed."
                     type="button"
                     className="text-button"
                     disabled={readOnly || busy || researching}
                     onClick={ready ? () => void qualifyLead() : onTraining}
                   >
                     {ready ? 'Run AI qualification again' : 'Open training'}
-                  </button>
+                  </TipButton>
                 )}
               </div>
             )}
@@ -2321,14 +2328,15 @@ function LeadDetail({
                   {stageLabel(lead.stage || 'NEW')}. Review the new result to resolve.
                 </span>
                 {!isSales && (
-                  <button
+                  <TipButton
+                    tip="Inspect the result that changed after retraining."
                     type="button"
                     className="text-button"
                     onClick={() => setTab('qualification', 'reasoning')}
                   >
                     Review result
                     <ArrowRight size={15} />
-                  </button>
+                  </TipButton>
                 )}
               </div>
             )}
