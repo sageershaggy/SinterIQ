@@ -10,7 +10,7 @@ import { AiFailure } from './converse';
 import { emailRequest, prepareEmail } from './email-help';
 import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
-import { activePracticeTurn, coachTurn, parseCoachReply } from './coach-turn';
+import { activePracticeTurn, coachTurn, companyQuestion, parseCoachReply } from './coach-turn';
 import { hasCitation, hasCitationInValue } from './answers';
 import { boundedConverse, meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
@@ -79,18 +79,22 @@ export function createTurns(deps: AssistantDeps) {
       const activePractice = activePracticeTurn(coachCtx, text, hint, thread_id, key);
       const email = activePractice ? null : emailRequest(db, projectId, text, hint);
       const brief = activePractice || email ? null : briefRequest(db, projectId, text, hint);
-      const coach = activePractice ?? (email || brief ? null : coachTurn(coachCtx, text, hint, key));
-      const companyId =
-        email?.id ??
-        brief?.id ??
-        (hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
-          ? hint
-          : null);
+      const company = activePractice || email || brief ? null : companyQuestion(coachCtx, text);
+      const coach =
+        activePractice ?? (email || brief || company ? null : coachTurn(coachCtx, text, hint, key));
+      const companyId = company
+        ? company.id
+        : (email?.id ??
+          brief?.id ??
+          (hint &&
+          db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
+            ? hint
+            : null));
       const skill = coach
         ? { id: coach.skill, title: 'Coach', body: '', roles: [role], tools: [] }
         : email
           ? { id: 'email-help', title: 'Email help', body: '', roles: [role], tools: [] }
-          : pickSkill(context.view, companyId, role, brief?.kind);
+          : pickSkill(company ? 'leads' : context.view, companyId, role, brief?.kind);
       observeSelectedSkill(skill.id);
       if (!skill.roles.includes(role))
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
@@ -122,6 +126,26 @@ export function createTurns(deps: AssistantDeps) {
         },
       });
 
+      const changed = () => new HttpError(409, 'The request changed. Ask again.');
+      // Only serialize isolated inputs after admission. Use the same refreshed
+      // projection for reply validation and evidence lookup as for dispatch.
+      async function isolated(
+        max_tokens: number,
+        prepare: () => { system: string; input: object },
+      ) {
+        const initial = { system: '', messages: [], tools: [], max_tokens, deadline };
+        const reply = await send(config, initial, () => {
+          const { system, input } = prepare();
+          return {
+            ...initial,
+            system,
+            messages: [{ role: 'user', content: JSON.stringify(input) }],
+          };
+        });
+        if (reply.tool_calls.length) throw new AiFailure('reply');
+        return reply.content;
+      }
+
       const cache = new Map<string, ReturnType<typeof runTool>>();
       const names: string[] = [];
       const ownerLabels = new Map<number, string>();
@@ -131,20 +155,30 @@ export function createTurns(deps: AssistantDeps) {
       let remaining = 60_000;
       let answer = '';
       if (coach) {
+        let prepared = coach;
         let data: unknown;
         if (coach.input) {
-          const reply = await send(config, {
-            system: coach.system,
-            messages: [{ role: 'user', content: JSON.stringify(coach.input) }],
-            tools: [],
-            max_tokens: 4000,
-            deadline,
+          const raw = await isolated(4000, () => {
+            const ctx = { db, ...access(), clock };
+            const fresh = activePractice
+              ? activePracticeTurn(ctx, text, hint, thread_id, key)
+              : coachTurn(ctx, text, hint, key);
+            if (
+              !fresh?.input ||
+              fresh.skill !== coach.skill ||
+              fresh.link?.company_id !== coach.link?.company_id ||
+              fresh.link?.company_created_at !== coach.link?.company_created_at ||
+              (coach.skill === 'training-coach' &&
+                ctx.project.revision !== coachCtx.project.revision)
+            )
+              throw changed();
+            prepared = fresh;
+            return { system: fresh.system, input: fresh.input };
           });
-          if (reply.tool_calls.length) throw new AiFailure('reply');
-          data = parseCoachReply(reply.content);
+          data = parseCoachReply(raw);
         }
         const current = access();
-        const output = coach.finish(data);
+        const output = prepared.finish(data);
         if (
           output.plan?.request.kind === 'training' &&
           current.project.revision !== output.plan.request.revision
@@ -154,18 +188,16 @@ export function createTurns(deps: AssistantDeps) {
         plan = output.plan;
         if (coach.link?.company_id) links.set(coach.link.company_id, coach.link);
       } else if (email) {
-        const input = prepareEmail({ db, ...access(), clock }, email);
+        let input = prepareEmail({ db, ...access(), clock }, email);
         let raw = '';
         if (!input.skipModel) {
-          const reply = await send(config, {
-            system: input.system,
-            messages: [{ role: 'user', content: JSON.stringify(input.input) }],
-            tools: [],
-            max_tokens: 1000,
-            deadline,
+          raw = await isolated(1000, () => {
+            const fresh = prepareEmail({ db, ...access(), clock }, email);
+            if (fresh.skipModel || fresh.link.company_created_at !== input.link.company_created_at)
+              throw changed();
+            input = fresh;
+            return fresh;
           });
-          if (reply.tool_calls.length) throw new AiFailure('reply');
-          raw = reply.content;
         }
         access();
         plan = input.finish(raw);
@@ -181,24 +213,14 @@ export function createTurns(deps: AssistantDeps) {
             : 'Review the proposed change and press Confirm to apply it.');
         links.set(email.id, input.link);
       } else if (brief) {
-        const current = access();
-        const input = companySources(
-          db,
-          current.project,
-          current.user,
-          brief.id,
-          brief.kind,
-          start,
-        );
-        const reply = await send(config, {
-          system,
-          messages: [{ role: 'user', content: JSON.stringify(input.sections) }],
-          tools: [],
-          max_tokens: 1000,
-          deadline,
+        let input: ReturnType<typeof companySources> | undefined;
+        const raw = await isolated(1000, () => {
+          const current = access();
+          input = companySources(db, current.project, current.user, brief.id, brief.kind, start);
+          return { system, input: input.sections };
         });
-        if (reply.tool_calls.length) throw new AiFailure('reply');
-        answer = renderBrief(brief.kind, input, reply.content);
+        if (!input) throw changed();
+        answer = renderBrief(brief.kind, input, raw);
         links.set(brief.id, input.link);
       }
       for (let pass = 1; !coach && !email && !brief && pass <= 8; pass++) {

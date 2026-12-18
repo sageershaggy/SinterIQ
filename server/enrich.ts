@@ -1,3 +1,4 @@
+import { canonicalHostname } from '../shared/public-url';
 import { z } from 'zod';
 import { fetchWebsite, type WebsitePage } from './network';
 import type { AiConfig, Generate } from './ai';
@@ -374,8 +375,8 @@ const notACompanySite =
  */
 export function sameSite(candidate: string, finalUrl: string) {
   try {
-    const host = new URL(finalUrl).hostname.toLowerCase().replace(/^www\./, '');
-    const guess = candidate.toLowerCase().replace(/^www\./, '');
+    const host = canonicalHostname(new URL(finalUrl).hostname).replace(/^www\./, '');
+    const guess = canonicalHostname(candidate).replace(/^www\./, '');
     return host === guess || host.endsWith('.' + guess) || guess.endsWith('.' + host);
   } catch {
     return false;
@@ -647,7 +648,7 @@ export function keptProfileUrl(
 /** The hostname a page was served from, for keeping linked pages on the same site. */
 function hostOf(url: string) {
   try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    return canonicalHostname(new URL(url).hostname).replace(/^www\./, '');
   } catch {
     return '';
   }
@@ -692,6 +693,12 @@ export function safeWebsiteUrl(raw: string): string {
   if (!raw) return '';
   try {
     const url = new URL(raw);
+    const host = canonicalHostname(url.hostname);
+    if (!host) return '';
+    if (url.hostname !== host) {
+      url.hostname = host;
+      raw = url.href;
+    }
     if (sensitivePath(url)) return url.origin + '/';
     for (const [name, value] of url.searchParams) {
       if (sensitiveLinkText(name) || sensitiveLinkText(value)) {
@@ -719,6 +726,8 @@ export async function researchMissing(options: {
   lead: Lead;
   config: AiConfig;
   generate: Generate;
+  /** Additional known contacts from the project's own record. */
+  screen?: (text: string) => string;
   fetchPage?: (url: string) => Promise<WebsitePage>;
   /** The qualification rules, so the pass looks for what the evaluation will need. */
   training?: ResearchTraining;
@@ -737,6 +746,14 @@ export async function researchMissing(options: {
   reuseStored?: ReuseStoredPagesOptions;
 }): Promise<ResearchOutcome> {
   const { lead, config, generate } = options;
+  // Mask before truncation. Verification below always uses the untouched local pages.
+  const screen = (value: string) =>
+    (options.screen ?? scrubPublicContacts)(value)
+      .replace(/\s*@\s*/gu, '@')
+      .replace(/\S+/gu, word => word.includes('@') ? '[redacted]' : word)
+      .replace(/\+?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu, (n) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(n) ? n : '[redacted]',
+      );
   const fetchPage = options.fetchPage || fetchWebsite;
   const findContacts = options.findContacts !== false;
   const missing = researchableFields.filter((field) =>
@@ -1027,12 +1044,11 @@ export async function researchMissing(options: {
     if (!page) {
       const proposed = candidateSchema.safeParse(
         await generate(config, discoverSystem, {
-          company: lead.name,
-          country: lead.country,
-          city: lead.city,
-          industry: lead.industry,
+          company: screen(lead.name),
+          country: screen(lead.country),
+          city: screen(lead.city),
+          industry: screen(lead.industry),
           email_domain: fromEmail && !fromEmail.shared ? fromEmail.domain : '',
-          notes: lead.notes.slice(0, 2000),
         }),
       );
       const offered = proposed.success
@@ -1140,24 +1156,24 @@ export async function researchMissing(options: {
     const extracted = extractionSchema.safeParse(
       clipLists(
         await generate(config, extractSystem, {
-          company: lead.name,
+          company: screen(lead.name),
           page_url: safeWebsiteUrl(page.url),
           requested_fields: wanted,
           // The home page in full and the others shorter, so reading eight pages costs about
           // what reading four did.
           pages: pages.map((item, index) => ({
             url: safeWebsiteUrl(item.url),
-            text: item.content.slice(0, index === 0 ? 20000 : 6000),
+            text: screen(item.content).slice(0, index === 0 ? 20000 : 6000),
           })),
-          qualification_criteria: training?.criteria ?? [],
-          exclusion_rules: training?.exclusions ?? [],
+          qualification_criteria: (training?.criteria ?? []).map(screen),
+          exclusion_rules: (training?.exclusions ?? []).map(screen),
           service_categories: (training?.categories ?? []).map(({ name, description }) => ({
-            name,
-            description: description.slice(0, 300),
+            name: screen(name),
+            description: screen(description).slice(0, 300),
           })),
-          contact_roles_sought: [...roles.phrases, ...roles.categories],
+          contact_roles_sought: [...roles.phrases, ...roles.categories].map(screen),
           find_contacts: findContacts,
-          ...(person ? { person_in_record: lead.name } : {}),
+          ...(person ? { person_in_record: screen(lead.name) } : {}),
         }),
       ),
     );
@@ -1233,12 +1249,12 @@ export async function researchMissing(options: {
             const retry = extractionSchema.safeParse(
               clipLists(
                 await generate(config, extractSystem, {
-                  company: lead.name,
+                  company: screen(lead.name),
                   requested_fields: ['country'],
                   find_contacts: false,
                   correction:
                     'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
-                  pages: matches.map(({ url, content }) => ({ url: safeWebsiteUrl(url), text: content.slice(0, 6000) })),
+                  pages: matches.map(({ url, content }) => ({ url: safeWebsiteUrl(url), text: screen(content).slice(0, 6000) })),
                 }),
               ),
             );

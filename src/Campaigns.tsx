@@ -61,7 +61,7 @@ export default function Campaigns({
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const isAdmin = user.role === 'admin';
-  const canEditMembers = user.role !== 'sales' && !readOnly;
+  const canEditMembers = user.role === 'admin' && !readOnly;
   const base = '/projects/' + project.id;
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);

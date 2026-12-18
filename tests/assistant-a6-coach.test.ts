@@ -195,9 +195,11 @@ test('only the explicitly selected uploaded document is projected and stale prop
       .expect(201)
   ).body;
   f.reply(proposal);
-  const query = { text: 'Build training from source #' + source.id };
+  const query = { text: 'Build training from document #' + source.id + ': focus on pumps' };
+  await f.send({ text: 'Build training from document #99: focus on pumps' }).expect(404);
   const a = (await f.send(query).expect(200)).body.message.action;
   assert.match(JSON.stringify(f.inputs), /industrial pumps/);
+  assert.match(JSON.stringify(f.inputs), /focus on pumps/);
   assert.doesNotMatch(JSON.stringify(f.inputs), /hidden@/);
   f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');
   await f.confirm(a.id).send({}).expect(409);
@@ -223,6 +225,62 @@ test('roles, View as and archive block coach turns and pending changes', async (
 });
 
 const practice = { text: 'Practice a call', context: { view: 'leads', company_id: 1 } };
+test('practice resolves explicit targets in this project and refuses conflicts', async (t) => {
+  const f = fixture(t);
+  f.db.exec(`INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at)
+    VALUES(3,1,'Pumps Ltd','pumps','${at}','${at}')`);
+  f.reply({ objection: 'price' });
+  const ask = (target: string, thread_id: string | null = null) =>
+    f.send({ ...practice, text: 'Practice a call with ' + target, thread_id }, 2);
+  const first = (await ask('company #3').expect(200)).body;
+  assert.equal(JSON.parse(f.inputs[0].messages[0].content).company, 'Pumps Ltd');
+  await ask('company #1', first.thread_id).expect(409);
+  await ask('Pumps Ltd').expect(200);
+  assert.equal(JSON.parse(f.inputs[1].messages[0].content).company, 'Pumps Ltd');
+  await ask('company #2').expect(400);
+  await ask('company #1 and company #3').expect(400);
+  f.db.exec("UPDATE leads SET name='Pumps Ltd' WHERE project_id=1 AND id=1");
+  await ask('Pumps Ltd').expect(400);
+  assert.equal(f.inputs.length, 2);
+});
+
+test('company names take precedence over library and coaching prefixes for all roles', async (t) => {
+  const f = fixture(t);
+  f.db.exec(`UPDATE leads SET name='Pumps Ltd' WHERE project_id=1 AND id=1;
+    INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at)
+    VALUES(3,1,'Approved Answers Ltd','approved','${at}','${at}')`);
+  f.script.reply = async () => ({ content: 'Company result', tool_calls: [], usage: null });
+  for (const role of [1, 2, 3]) {
+    for (const [text, skill] of [
+      ['Find Approved Answers Ltd', 'find-companies'],
+      ['Review training criteria met by Pumps Ltd', 'explain-company'],
+      ['Review training criteria met by company #1', 'explain-company'],
+    ]) {
+      const { message } = (await f.send({ text }, role).expect(200)).body;
+      assert.equal(message.skill, skill);
+    }
+  }
+});
+
+test('implicit company brand filters candidates and is checked again before quotation', async (t) => {
+  const f = fixture(t);
+  f.db
+    .exec(`INSERT INTO approved_answers(project_id,brand_id,owner_id,question,answer,tags,status) VALUES
+    (1,1,1,'Returns policy','Correct text','returns','Approved'),
+    (1,2,1,'Other brand','Wrong text','returns','Approved')`);
+  const body = { text: 'Find an approved answer about returns', context: practice.context };
+  f.reply({ id: 2 });
+  const result = (await f.send(body, 2).expect(200)).body;
+  assert.doesNotMatch(result.message.content, /Wrong text|Answer #/);
+  assert.doesNotMatch(JSON.stringify(f.inputs), /Other brand/);
+  f.script.reply = async () => {
+    f.db.exec('UPDATE leads SET brand_id=2 WHERE project_id=1 AND id=1');
+    return { content: '{"id":1}', usage: null, tool_calls: [] };
+  };
+  const changed = (await f.send(body, 2).expect(200)).body;
+  assert.doesNotMatch(changed.message.content, /Correct text|Answer #/);
+});
+
 test('practice stays in one private company conversation for six turns with three tips', async (t) => {
   const f = fixture(t);
   f.db.exec(`UPDATE leads SET name='Turbine Ltd',contact_name='Nora Sykes' WHERE project_id=1;

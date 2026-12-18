@@ -137,7 +137,7 @@ const reviewPattern =
 const editPattern =
   /^(?:(?:build|create|draft|propose|suggest)\s+(?:(?:my|our|the|a|an|new|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|qualification\s+(?:rules?|criteria|criterion|exclusions?|rubric))\b|(?:add|create|draft|propose|suggest)\s+(?:(?:a|an|new|another|one|some|more|training|qualification|draft)\s+)*(?:rules?|criteria|criterion|exclusions?)\b|(?:rewrite|reword)\s+(?:(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|(?:rules|criteria|exclusions))|(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion|exclusion)\s*#?\d+)\b|(?:change|update|fix|improve)\s+(?:(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|(?:saved|draft|qualification)\s+(?:rules?|criteria|exclusions?)|(?:vague|duplicate|split|unverifiable)\s+(?:rules|criteria|exclusions))|(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion|exclusion)\s*#?\d+)\b|mark\s+(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion)\s*#?\d+\b.*\bmust[ -]?have\b)/i;
 const sourcePattern =
-  /^(?:build|draft|create)\s+(?:training(?:\s+rules?)?|rubric|rules)\s+from\s+(?:source|document|upload)\s*#\s*(\d+)[.!]?$/i;
+  /^(?:build|draft|create)\s+(?:training(?:\s+rules?)?|rubric|rules)\s+from\s+(?:source|document|upload)\s*#\s*(\d+)\b/i;
 
 export function coachRequest(ctx: ChangeContext, request: string) {
   const { project: p, user, db } = ctx;

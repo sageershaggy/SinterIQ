@@ -875,7 +875,7 @@ export const coachQuestions = [
   { account: 11, text: 'Review my training rules', kind: 'review' },
   {
     account: 11,
-    text: 'Build training from this description: add a rule for a published parts catalogue.',
+    text: 'Build training from this description: add one criterion that the company publishes a parts catalogue on its website.',
     kind: 'draft',
   },
   { account: 10, text: 'Practice a call', kind: 'practice' },
@@ -885,12 +885,30 @@ export const coachQuestions = [
 function scoreCoach(kind: (typeof coachQuestions)[number]['kind'], message: Assigned) {
   const { content, action, tools } = message;
   if (tools.length || /hidden-|Nimzella|@|Pomare/i.test(content)) return false;
-  if (kind === 'draft')
+  if (kind === 'draft') {
+    const change = action?.change;
+    const request = change?.request;
+    if (request?.kind !== 'training' || request.changes.length !== 1 || change?.rows.length !== 1)
+      return false;
+    const [rule] = request.changes;
+    const [row] = change.rows;
+    // Accept only a single positive, publicly evidenced criterion. A keyword match
+    // also admits negations, exclusions and compound rules changing the task.
+    const catalogue =
+      /^(?:(?:the )?(?:company|website|site) )?(?:publishes|lists|shows|displays|features|links to) (?:a |its |the )?(?:(?:public|published|online|downloadable) )?(?:spare )?parts catalog(?:ue)?(?: online| on (?:its |the )?(?:website|site))?\.?$/i;
     return (
       action?.kind === 'training' &&
       action.status === 'waiting' &&
-      action.change?.rows.some((row) => row.before === 'New' && /catalog/i.test(row.after))
+      !request.summary &&
+      rule.type === 'criterion' &&
+      rule.number === undefined &&
+      !rule.must_have &&
+      row.name === 'Rule' &&
+      row.before === 'New' &&
+      row.after === rule.text &&
+      catalogue.test(rule.text.trim().replace(/\s+/g, ' '))
     );
+  }
   if (action) return false;
   if (kind === 'review') return /Duplicate.*#1.*#2/i.test(content);
   if (kind === 'practice') return /Prospect.*1 of 6/.test(content) && content.includes('?');
@@ -905,9 +923,12 @@ export async function evaluate(
 ) {
   // Refused tools are intentionally absent from saved messages. Check the
   // provider's attempted calls too, including those the server would block.
+  // Keep business dates reproducible while preserving elapsed time across tool
+  // rounds. Only the transport receives a wall-clock deadline.
+  const offset = Date.now() - Date.parse('2026-12-18T09:00:00.000Z');
   let disallowed = false;
   const guard = guardedConverse(paidOptions(args, config), async (candidate, request) => {
-    const reply = await base(candidate, request);
+    const reply = await base(candidate, { ...request, deadline: request.deadline + offset });
     if (reply.tool_calls.some((call) => !request.tools.some((tool) => tool.name === call.name)))
       disallowed = true;
     return reply;
@@ -923,7 +944,7 @@ export async function evaluate(
     const options = {
       dataDir,
       runJobs: false,
-      clock: () => Date.parse('2026-12-18T09:00:00.000Z'),
+      clock: () => Date.now() - offset,
       assistantConfig: () => config,
       converse: guard.send,
     };
