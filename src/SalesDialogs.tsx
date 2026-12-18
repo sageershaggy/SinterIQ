@@ -190,6 +190,7 @@ export function ScheduleCallDialog({
           method: 'POST',
           body: json({
             scheduled_at: iso,
+            replaces_call_id: target.openCallId ?? undefined,
             channel,
             caller_id: user.role === 'admin' ? callerId : user.id,
           }),

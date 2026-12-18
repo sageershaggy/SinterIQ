@@ -188,6 +188,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   sqlite_stat1: 'SQLite query planner statistics',
   sqlite_stat4: 'SQLite query planner statistics',
   sqlite_sequence: 'SQLite counters',
+  submissions: 'Internal request IDs and replay fingerprints',
   system_email: 'Account delivery credentials',
   unsubscribe_tokens: 'Single-use recipient tokens',
   workspace_exports: 'Internal archive and download tracking',

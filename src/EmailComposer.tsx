@@ -647,6 +647,7 @@ export function EmailComposer({
       setApprovingAi(false);
     }
   }
+  const scheduleRequest = useRef<string | null>(null);
   async function scheduleSend() {
     if (scheduling || readOnly || preserveDraft || !offer) return;
     setScheduling(true);
@@ -665,6 +666,8 @@ export function EmailComposer({
         method: 'POST',
         body: json({
           ...outgoingMessage,
+          request_id: (scheduleRequest.current ??= crypto.randomUUID()),
+          draft_revision: revision.current || undefined,
           scheduled_for: new Date(utcMs).toISOString(),
           ...(campaign
             ? { funnel_id: campaign.id, followups: customDates ? followupIso : [] }
@@ -673,6 +676,7 @@ export function EmailComposer({
       });
       revision.current = 0;
       savedJson.current = documentJson;
+      scheduleRequest.current = null;
       setScheduleOpen(false);
       setScheduledItem(created);
       setLeadScheduled((items) => [created, ...items]);

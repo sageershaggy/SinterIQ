@@ -121,6 +121,7 @@ export function Duplicates({
         method: 'POST',
         body: json({
           keep_id: preview.keep.id,
+          preview_version: preview.preview_version,
           drop_id: preview.drop.id,
           confirm: true,
           field_choices: choices,

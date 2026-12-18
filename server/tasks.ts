@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { audit, type DB } from './database';
 import { tzSchema } from './lead-filters';
 import { readWorkingHours } from './sales';
-import { HttpError, positiveId } from './validation';
+import { calendarDay, HttpError, positiveId } from './validation';
 import { savedWorkspaceZone } from './workspace-profile-schema';
 import {
   calendarDayInTimeZone,
@@ -36,6 +36,7 @@ function parseDueAt(raw: string | null | undefined): string | null | undefined {
   if (!ISO_DATE_TIME_RE.test(trimmed)) {
     throw new HttpError(400, 'Enter a valid date and time (ISO format).');
   }
+  calendarDay.parse(trimmed.slice(0, 10));
   const ms = Date.parse(trimmed);
   if (!Number.isFinite(ms)) {
     throw new HttpError(400, 'Enter a valid date and time.');

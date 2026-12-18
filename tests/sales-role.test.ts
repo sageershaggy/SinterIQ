@@ -503,7 +503,10 @@ test('3. opening an already-widened database a second time is a no-op with no ne
     const snapsSecond = fs.readdirSync(path.join(dir, 'backups'));
     assert.equal(sqlSecond, sqlFirst);
     assert.deepEqual(snapsSecond, snapsFirst);
-    assert.equal(snapsSecond.length, 1);
+    // This old schema needs both parent-table upgrades, each with one safety snapshot.
+    assert.equal(snapsSecond.length, 2);
+    assert.equal(snapsSecond.filter((file) => file.startsWith('before-roles-widen-')).length, 1);
+    assert.equal(snapsSecond.filter((file) => file.startsWith('before-lead-ids-')).length, 1);
   } finally {
     cleanup(dir, second.db);
   }

@@ -82,6 +82,7 @@ const ownerBodySchema = z
 
 const scheduleBodySchema = z
   .object({
+    replaces_call_id: z.number().int().positive().optional(),
     scheduled_at: z.string().min(1),
     channel: z.enum(salesCallChannels),
     caller_id: z.number().int().positive().optional(),
@@ -313,6 +314,7 @@ function validateScheduledSlot(
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
     throw new HttpError(400, 'Enter a valid date and time.');
   }
+  calendarDay.parse(raw.slice(0, 10));
   const ms = Date.parse(raw);
   if (!Number.isFinite(ms)) {
     throw new HttpError(400, 'Enter a valid date and time.');
@@ -509,6 +511,22 @@ interface RawDealRow {
   updated_at: string;
 }
 
+// A linked opportunity is authoritative, including for rows closed before the
+// projection was synchronized. A reopened deal has no current signed terms.
+const salesDealProjection = `
+  SELECT d.id,d.lead_id,coalesce(o.stage,d.outcome) outcome,
+    coalesce(o.plan,d.plan) plan,
+    CASE WHEN o.id IS NULL THEN d.setup_fee ELSE o.setup_fee END setup_fee,
+    CASE WHEN o.id IS NULL THEN d.monthly_value ELSE o.monthly_value END monthly_value,
+    CASE WHEN o.id IS NULL THEN d.minimum_term_months ELSE o.minimum_term_months END minimum_term_months,
+    coalesce(o.currency,d.currency) currency,coalesce(o.lost_reason,d.lost_reason) lost_reason,
+    CASE WHEN o.id IS NULL THEN d.reason_code ELSE o.reason_code END reason_code,
+    coalesce(o.competitor_name,d.competitor_name) competitor_name,
+    d.created_by,d.created_at,d.updated_by,d.updated_at
+  FROM deals d LEFT JOIN opportunities o ON o.project_id=d.project_id
+    AND o.lead_id=d.lead_id AND o.legacy_deal_id=d.id
+  WHERE d.project_id=? AND (o.id IS NULL OR o.stage<>'OPEN')`;
+
 function serializeDeal(row: RawDealRow): Deal {
   return {
     id: row.id,
@@ -658,12 +676,7 @@ function readLeadSales(
   const open_call = calls.find((c) => c.status === 'SCHEDULED') ?? null;
 
   const dealRow = db
-    .prepare(
-      `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-              currency, lost_reason, reason_code, competitor_name, created_by, created_at, updated_by, updated_at
-       FROM deals
-       WHERE project_id = ? AND lead_id = ?`,
-    )
+    .prepare(salesDealProjection + ' AND d.lead_id=?')
     .get(projectId, leadId) as RawDealRow | undefined;
   const deal = dealRow ? serializeDeal(dealRow) : null;
 
@@ -852,12 +865,7 @@ export function listSalesLeads(
 
   const dealsByLead = new Map<number, Deal>();
   const dealRows = db
-    .prepare(
-      `SELECT id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months,
-              currency, lost_reason, reason_code, competitor_name, created_by, created_at, updated_by, updated_at
-       FROM deals
-       WHERE project_id = ?`,
-    )
+    .prepare(salesDealProjection)
     .all(projectId) as RawDealRow[];
   for (const d of dealRows) dealsByLead.set(d.lead_id, serializeDeal(d));
 
@@ -1143,13 +1151,16 @@ export function installSales(
   function checkLegacyClose(project: number, lead: number, user: User, version?: string | null) {
     const rows = db
       .prepare(
-        `SELECT owner_id, stage, legacy_deal_id, updated_at FROM opportunities
-        WHERE project_id=? AND lead_id=? LIMIT 2`,
+        `SELECT o.owner_id, o.stage, o.updated_at, d.id AS matching_deal_id FROM opportunities o
+         LEFT JOIN deals d ON d.project_id=o.project_id AND d.lead_id=o.lead_id
+           AND d.id=o.legacy_deal_id AND d.outcome=o.stage AND d.monthly_value IS o.monthly_value
+           AND d.currency=o.currency AND d.reason_code IS o.reason_code AND d.competitor_name=o.competitor_name
+         WHERE o.project_id=? AND o.lead_id=? LIMIT 2`,
       )
       .all(project, lead) as Array<{
       owner_id: number | null;
       stage: string;
-      legacy_deal_id: number | null;
+      matching_deal_id: number | null;
       updated_at: string;
     }>;
     if (rows.length > 1)
@@ -1157,10 +1168,11 @@ export function installSales(
     const current = rows[0];
     if (current && user.role === 'sales' && current.owner_id !== user.id)
       throw new HttpError(403, 'Only the deal owner or a Manager can change this deal.');
-    if (current && current.stage !== 'OPEN' && current.legacy_deal_id === null)
+    if (current && current.stage !== 'OPEN' && current.matching_deal_id === null)
       throw new HttpError(409, 'This opportunity has already closed.');
     if ((current?.updated_at ?? null) !== (version ?? null))
       throw new HttpError(409, 'This deal changed. Refresh first.');
+    return current;
   }
 
   function upsertDealRow(
@@ -1347,6 +1359,20 @@ export function installSales(
 
       const hours = readWorkingHours(db);
       const scheduledIso = validateScheduledSlot(input.scheduled_at, clock(), hours);
+      const previousOpen = db
+        .prepare(
+          `SELECT id, scheduled_at, channel, caller_id FROM sales_calls
+           WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'`,
+        )
+        .get(project.id, lead.id) as Pick<RawCallRow, 'id' | 'scheduled_at' | 'channel' | 'caller_id'> | undefined;
+      if (
+        previousOpen && previousOpen.scheduled_at === scheduledIso &&
+        previousOpen.channel === input.channel && previousOpen.caller_id === callerId
+      ) {
+        return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
+      }
+      if (previousOpen?.id !== input.replaces_call_id)
+        throw new HttpError(409, 'The booking changed. Refresh before moving the call.');
       const stamp = nowIso();
 
       if (handoff.owner_id === null) {
@@ -1364,14 +1390,6 @@ export function installSales(
           lead.id,
         );
       }
-
-      const previousOpen = db
-        .prepare(
-          `SELECT id FROM sales_calls
-           WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'
-           ORDER BY id DESC LIMIT 1`,
-        )
-        .get(project.id, lead.id) as { id: number } | undefined;
 
       const movedCount = db
         .prepare(
@@ -1429,7 +1447,7 @@ export function installSales(
         `${lead.name}: ${input.channel} at ${scheduledIso}`,
       );
       return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId };
-    })();
+    }).immediate();
     if (updated.newCallId) options?.onCallBooked?.(updated.newCallId);
     res.status(201).json(updated.sales);
   });
@@ -1652,7 +1670,7 @@ export function installSales(
       assertSalesCanActOn(handoff, req.user);
 
       const stage = currentStage(db, project.id, lead.id);
-      checkLegacyClose(project.id, lead.id, req.user, input.opportunity_updated_at ?? input.updated_at);
+      const opportunity = checkLegacyClose(project.id, lead.id, req.user, input.opportunity_updated_at ?? input.updated_at);
       if (!dealAllowedStages.has(stage)) {
         throw new HttpError(
           409,
@@ -1666,7 +1684,8 @@ export function installSales(
         .prepare('SELECT * FROM deals WHERE project_id = ? AND lead_id = ?')
         .get(project.id, lead.id) as RawDealRow | undefined;
 
-      if (existing) {
+      // Reopened terms are hidden. Their current opportunity version was checked above.
+      if (existing && (opportunity?.stage !== 'OPEN' || !input.opportunity_updated_at || input.updated_at)) {
         if (!input.updated_at || input.updated_at !== existing.updated_at) {
           throw new HttpError(409, 'Someone else updated this deal. Refresh first.');
         }

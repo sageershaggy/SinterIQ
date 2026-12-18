@@ -414,30 +414,38 @@ export function requireImportable(count: number, problems: ImportProblem[]) {
     );
 }
 /** The lead in this project a company would duplicate: same name key, or same website domain. */
-export function findDuplicate(db: DB, projectId: number, lead: { name: string; website: string }) {
+export function findDuplicate(
+  db: DB,
+  projectId: number,
+  lead: { name: string; website: string },
+  requireUnambiguous = false,
+) {
   // Two indexed probes rather than one OR across two columns: SQLite cannot use either of
   // leads_project_name / leads_project_website for the OR, so it scanned the whole project
   // once per imported row — 5,000 rows against 1,200 existing leads is six million rows of
   // scanning inside a single transaction.
+  type Match = { id: number; name: string };
   const byKey = (column: string, value: string) =>
     value
       ? (db
-          .prepare('SELECT id,name FROM leads WHERE project_id=? AND ' + column + '=? LIMIT 1')
-          .get(projectId, value) as { id: number; name: string } | undefined)
-      : undefined;
-  return (
-    byKey('name_key', nameKey(lead.name)) ||
-    byKey('website_key', websiteKey(lead.website)) ||
-    // A verified rename keeps the original derived name as an import alias.
-    (db
-      .prepare(
-        `SELECT l.id,l.name FROM lead_field_history h JOIN leads l
+          .prepare('SELECT id,name FROM leads WHERE project_id=? AND ' + column + '=? LIMIT 2')
+          .all(projectId, value) as Match[])
+      : [];
+  const names = byKey('name_key', nameKey(lead.name));
+  const sites = byKey('website_key', websiteKey(lead.website));
+  // A verified rename keeps the original derived name as an import alias.
+  const aliases = db
+    .prepare(
+      `SELECT DISTINCT l.id,l.name FROM lead_field_history h JOIN leads l
         ON l.project_id=h.project_id AND l.id=h.lead_id
         WHERE h.project_id=? AND h.field='name' AND h.origin='import'
-          AND h.new_value=? COLLATE NOCASE ORDER BY h.id LIMIT 1`,
-      )
-      .get(projectId, lead.name) as { id: number; name: string } | undefined)
-  );
+          AND h.new_value=? COLLATE NOCASE ORDER BY h.id LIMIT 2`,
+    )
+    .all(projectId, lead.name) as Match[];
+  const matches = [...names, ...sites, ...aliases];
+  if (requireUnambiguous && matches.some((match) => match.id !== matches[0].id))
+    throw new HttpError(409, 'This row matches multiple companies. Review duplicates before importing.');
+  return matches[0] as Match | undefined;
 }
 /**
  * For each row, the file line of an earlier row in the same file that is the same company by the
@@ -521,7 +529,7 @@ export function insertLead(
     channel?: string | null;
   },
 ) {
-  const duplicate = findDuplicate(db, projectId, lead);
+  const duplicate = findDuplicate(db, projectId, lead, provenance.origin === 'import');
   if (duplicate) return { duplicate };
   // Scraped lists arrive in lower case. The name, role, industry and place are capitalised as
   // they are stored, so the record reads properly everywhere at once instead of each screen
@@ -750,7 +758,8 @@ export function importLeads(
             : fromList('website'),
         country: fromList('country'),
         industry: fromList('industry'),
-        notes: lead.notes || current.notes,
+        // Notes have no field provenance. Only fill a blank, preserving any team edits.
+        notes: current.notes.trim() ? current.notes : lead.notes || current.notes,
         // The list's columns merge: a new value replaces the same column, the others stay.
         list_data: JSON.stringify(listData({ ...stored, ...lead.list_data })),
       };

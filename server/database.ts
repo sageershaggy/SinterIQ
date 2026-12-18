@@ -70,7 +70,7 @@ import { installAssistantSchema } from './assistant/schema';
 import { installAssistantFeedbackSchema } from './assistant-feedback-schema';
 import { installAnswersSchema } from './answers-schema';
 import { installAssignRulesSchema } from './assign-rules-schema';
-import { installDuplicatesSchema } from './duplicates-schema';
+import { installDuplicatesSchema, preventLeadIdReuse } from './duplicates-schema';
 import { installWebsiteFormsSchema } from './website-forms-schema';
 import { installInboundEscalationSchema } from './inbound-escalation-schema';
 import { installCalendarSchema } from './calendar-sync-schema';
@@ -155,7 +155,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       result_json TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS leads (
-      id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), name TEXT NOT NULL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id), name TEXT NOT NULL,
       name_key TEXT NOT NULL, website TEXT NOT NULL DEFAULT '', website_key TEXT NOT NULL DEFAULT '',
       country TEXT NOT NULL DEFAULT '', industry TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
       revision INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'UNREVIEWED', score INTEGER, confidence INTEGER,
@@ -210,6 +210,14 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     );
     CREATE INDEX IF NOT EXISTS email_messages_lead ON email_messages(lead_id);
   `);
+  preventLeadIdReuse(db, dataDir);
+  db.exec(`CREATE TABLE IF NOT EXISTS submissions (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    operation TEXT NOT NULL, request_key TEXT NOT NULL, body_hash TEXT NOT NULL, result_id INTEGER NOT NULL,
+    PRIMARY KEY(project_id,lead_id,account_id,operation,request_key)
+  )`);
   // Additive columns for installations created before contact capture and calling existed.
   for (const [table, column, definition] of [
     ['leads', 'contact_name', "TEXT NOT NULL DEFAULT ''"],

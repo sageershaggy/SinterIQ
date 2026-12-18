@@ -26,8 +26,10 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [requestId, setRequestId] = useState('');
   function open(deal?: Opportunity | 'new') {
     if (busy) return;
+    if (deal === 'new') setRequestId(crypto.randomUUID());
     setDirty(false);
     select(deal);
     close(undefined);
@@ -124,6 +126,7 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
                 : {
                     ...token,
                     action: row ? 'edit' : 'create',
+                    ...(!row ? { request_id: requestId } : {}),
                     name: value('name'),
                     expected_value: value('amount') ? Number(value('amount')) : null,
                     expected_currency: value('currency'),

@@ -1,5 +1,6 @@
 import { endGeneration, checkApproval, generatedFlags, snapshot } from './draft-review';
 import { approvedTemplate } from './template-access';
+import { submission } from './submissions';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB, type Secrets } from './database';
@@ -16,7 +17,7 @@ import { messageIds } from './imap';
 import { DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
 import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
-import { HttpError, positiveId, requiredText, text } from './validation';
+import { calendarDay, HttpError, positiveId, requiredText, text } from './validation';
 import {
   textToHtml,
   emailText,
@@ -54,6 +55,8 @@ const scheduleSchema = z
     template_revision: z.number().int().positive().nullable().optional(),
     reply_to_message_id: z.number().int().positive().optional(),
     scheduled_for: scheduledTimeSchema,
+    request_id: z.uuid().optional(),
+    draft_revision: z.number().int().positive().optional(),
     // Accepted for older clients. Only saved server provenance and approval are authoritative.
     ai_origin: z.unknown().optional(),
     ai_approved: z.unknown().optional(),
@@ -131,7 +134,9 @@ function parseJsonArray<T>(raw: string | null | undefined): T[] {
 }
 
 function parseScheduledForMs(value: string | number): number {
-  return typeof value === 'number' ? Math.round(value) : Date.parse(value);
+  if (typeof value === 'number') return Math.round(value);
+  calendarDay.parse(value.slice(0, 10));
+  return Date.parse(value);
 }
 
 function scheduledDocument(row: ScheduledRow) {
@@ -887,6 +892,8 @@ export function createSendLater(options: {
 
       const stamp = new Date(nowMs).toISOString();
       const id = db.transaction(() => {
+        const request = submission(db, project.id, lead.id, req.user.id, 'schedule', input);
+        if (request.previous) return request.previous;
         const message = {
           ...input,
           subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
@@ -939,12 +946,16 @@ export function createSendLater(options: {
         );
         if (input.clear_draft) {
           const current = savedDraft(db, project.id, lead.id, req.user.id);
-          if (current.document && snapshot(current.document) !== snapshot(message))
+          if (
+            (input.draft_revision !== undefined && input.draft_revision !== current.revision) ||
+            (current.document && snapshot(current.document) !== snapshot(message))
+          )
             throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
           db.prepare(
-            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
-          ).run(project.id, lead.id, req.user.id);
+            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
+          ).run(project.id, lead.id, req.user.id, current.revision);
         }
+        request.record(insertedId);
         audit(
           db,
           project.id,
@@ -954,16 +965,17 @@ export function createSendLater(options: {
           req.user.id,
         );
         return insertedId;
-      })();
+      }).immediate();
 
       const created = db
         .prepare(
           `SELECT s.*, l.name AS lead_name, l.country AS lead_country
            FROM scheduled_emails s
            LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=? AND s.project_id=?`,
+           WHERE s.id=? AND s.project_id=? AND s.lead_id=? AND s.account_id=?`,
         )
-        .get(id, project.id) as ScheduledRow;
+        .get(id, project.id, lead.id, req.user.id) as ScheduledRow | undefined;
+      if (!created) throw new HttpError(409, 'The scheduled message is no longer available.');
       res.status(201).json(serializeScheduled(db, created));
     });
 
@@ -982,13 +994,6 @@ export function createSendLater(options: {
 
       const clauses = ['s.project_id=?'];
       const args: unknown[] = [project.id];
-      if (rawStatus !== 'ALL') {
-        if (!(scheduledEmailStatuses as readonly string[]).includes(rawStatus)) {
-          throw new HttpError(400, 'Invalid Outbox status filter.');
-        }
-        clauses.push('s.status=?');
-        args.push(rawStatus);
-      }
       if (leadId !== null) {
         clauses.push('s.lead_id=?');
         args.push(leadId);
@@ -998,25 +1003,29 @@ export function createSendLater(options: {
         args.push(req.user.id);
       }
 
+      const scope = clauses.join(' AND ');
+      if (rawStatus !== 'ALL' && !(scheduledEmailStatuses as readonly string[]).includes(rawStatus)) {
+        throw new HttpError(400, 'Invalid Outbox status filter.');
+      }
       const rows = db
         .prepare(
           `SELECT s.*, l.name AS lead_name, l.country AS lead_country
            FROM scheduled_emails s
            LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE ${clauses.join(' AND ')}
+           WHERE ${scope} ${rawStatus === 'ALL' ? '' : 'AND s.status=?'}
            ORDER BY s.scheduled_for ASC, s.id DESC
            LIMIT 200`,
         )
-        .all(...args) as ScheduledRow[];
+        .all(...args, ...(rawStatus === 'ALL' ? [] : [rawStatus])) as ScheduledRow[];
 
       const countRows = db
         .prepare(
           `SELECT status, COUNT(*) AS n
-           FROM scheduled_emails
-           WHERE project_id=? ${req.user.role !== 'admin' ? 'AND account_id=?' : ''}
+           FROM scheduled_emails s
+           WHERE ${scope}
            GROUP BY status`,
         )
-        .all(...(req.user.role !== 'admin' ? [project.id, req.user.id] : [project.id])) as Array<{
+        .all(...args) as Array<{
         status: string;
         n: number;
       }>;
