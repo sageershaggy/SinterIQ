@@ -56,7 +56,7 @@ export function installCrmSchema(db: DB) {
  */
 export function installStageSchema(db: DB, dataDir?: string) {
   const columns = db
-    .prepare("SELECT name, \"notnull\" FROM pragma_table_info('lead_status_events')")
+    .prepare('SELECT name, "notnull" FROM pragma_table_info(\'lead_status_events\')')
     .all() as Array<{ name: string; notnull: number }>;
   if (!columns.length) return;
   const createdById = columns.find((col) => col.name === 'created_by_id');
@@ -64,11 +64,16 @@ export function installStageSchema(db: DB, dataDir?: string) {
     const backupDir = dataDir || (db.name && db.name !== ':memory:' ? path.dirname(db.name) : '');
     if (!backupDir) throw new Error('Cannot take a safety snapshot without a data directory.');
     snapshotDatabase(db, backupDir, 'before-stage-schema');
-    db.transaction(() => {
-      const before = (
-        db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
-      ).n;
-      db.exec(`
+    // Triggers on other tables (for example the opportunity sync) name this table in their
+    // bodies. Modern ALTER TABLE RENAME re-checks every trigger and fails while the old table
+    // is gone, so use the documented legacy rename for this rebuild only.
+    db.pragma('legacy_alter_table = ON');
+    try {
+      db.transaction(() => {
+        const before = (
+          db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
+        ).n;
+        db.exec(`
         DROP TABLE IF EXISTS lead_status_events_new;
         CREATE TABLE lead_status_events_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,16 +96,19 @@ export function installStageSchema(db: DB, dataDir?: string) {
         CREATE INDEX IF NOT EXISTS lead_status_events_to
           ON lead_status_events(project_id, to_status, created_at);
       `);
-      const after = (
-        db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
-      ).n;
-      if (after !== before) {
-        throw new Error('Stage history row count changed during lead_status_events rebuild.');
-      }
-      if ((db.pragma('foreign_key_check(lead_status_events)') as unknown[]).length) {
-        throw new Error('Foreign keys broken while rebuilding lead_status_events.');
-      }
-    })();
+        const after = (
+          db.prepare('SELECT COUNT(*) n FROM lead_status_events').get() as { n: number }
+        ).n;
+        if (after !== before) {
+          throw new Error('Stage history row count changed during lead_status_events rebuild.');
+        }
+        if ((db.pragma('foreign_key_check(lead_status_events)') as unknown[]).length) {
+          throw new Error('Foreign keys broken while rebuilding lead_status_events.');
+        }
+      })();
+    } finally {
+      db.pragma('legacy_alter_table = OFF');
+    }
     return;
   }
   if (!columns.some((col) => col.name === 'cause')) {
