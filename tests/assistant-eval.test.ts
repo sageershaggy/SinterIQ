@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import type { AiConfig } from '../server/ai';
 import {
   AiFailure,
+  createConverse,
   requestBody,
   type Converse,
   type ConverseRequest,
@@ -330,7 +331,7 @@ const standIn: Post = async ({ db, assistantConfig, converse, project }, body) =
                 left_out: 0,
                 change: {
                   title: 'Draft',
-                  request: { kind: 'training', revision: 1, changes: [] },
+                  request: { kind: 'training', revision: 1, changes: [{ type: 'criterion', text: 'Lists a parts catalogue' }] },
                   rows: [{ id: 3, name: 'Rule', before: 'New', after: 'Lists a parts catalogue' }],
                 },
               }
@@ -462,7 +463,9 @@ test('a route that catches the spending refusal still stops the run', async () =
   assert.equal(result.configKey, null);
 });
 
-test('the real message route runs all questions with a scripted provider', async () => {
+test('the real message route runs the evaluation years later with live transport deadlines', async (t) => {
+  const later = Date.parse('2035-02-01T00:00:00Z');
+  t.mock.method(Date, 'now', () => later);
   let waiting: (typeof questions)[number] | undefined;
   const proposals: Record<string, object> = {
     [assignQuestions[0].text]: { to: 'sales' },
@@ -474,6 +477,7 @@ test('the real message route runs all questions with a scripted provider', async
     args.map((arg) => arg.replace('max-usd=1', 'max-usd=50')),
     config,
     async (_candidate, request) => {
+      assert.ok(request.deadline > Date.now() && request.deadline <= Date.now() + 60000);
       const last = request.messages.at(-1)!;
       if (request.system.includes('training coach')) {
         const review = JSON.parse(last.content).request === coachQuestions[0].text;
@@ -486,7 +490,21 @@ test('the real message route runs all questions with a scripted provider', async
       }
       if (request.system.includes('practice call')) {
         assert.doesNotMatch(last.content, /hidden-|Nimzella|Pomare/);
-        return answer('{"objection":"price","fact":1}');
+        // Exercise the connector's own Date.now() check without opening a socket.
+        return createConverse(async (url, options) => {
+          assert.equal(options?.deadline, later + 60_000);
+          return {
+            status: 200,
+            url,
+            contentType: 'application/json',
+            text: JSON.stringify({
+              choices: [
+                { finish_reason: 'stop', message: { content: '{"objection":"price","fact":1}' } },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 5 },
+            }),
+          };
+        })(_candidate, request);
       }
       if (request.system.includes('Select the best approved answer')) {
         assert.doesNotMatch(last.content, /hidden-|one year/);
@@ -616,6 +634,36 @@ test('the real message route runs all questions with a scripted provider', async
     passThreshold: result.results.length - 5,
   });
   assert.equal(result.configKey, configKey(config));
+});
+
+test('exclusions, reversed catalogue rules and unrelated edits cannot unlock chat', async () => {
+  for (const [name, after, extra] of [
+    ['Exclusion', 'Publishes a parts catalogue', false],
+    ['Rule', 'Does not publish a parts catalogue', false],
+    ['Rule', 'Publishes a parts catalogue', true],
+    ['Rule', 'Publishes a product catalogue', false],
+  ] as const) {
+    const result = await evaluate(
+      args,
+      config,
+      async (_, input) =>
+        answer(right(questions.find((q) => q.text === input.messages[0].content)!)),
+      async (ctx, body) => {
+        const message = await standIn(ctx, body);
+        if (body.text === coachQuestions[1].text && message?.action?.change) {
+          const change = message.action.change;
+          change.rows[0] = { id: 3, name, before: 'New', after };
+          if (change.request.kind === 'training')
+            change.request.changes = [
+              { type: name === 'Rule' ? 'criterion' : 'exclusion', text: after },
+            ];
+          if (extra) change.rows.push({ id: 4, name, before: 'New', after: 'Exports pumps' });
+        }
+        return message;
+      },
+    );
+    assert.equal(result.configKey, null, after);
+  }
 });
 
 test('briefs need five of six, and even one uncited line blocks the chat lock', async () => {

@@ -1,11 +1,13 @@
 import type { Express } from 'express';
 import { z } from 'zod';
+import type { Lead } from '../../shared/types';
+import { leadEffectiveBrandId } from '../brands';
 import { adminOnly } from '../auth';
 import { audit, type DB } from '../database';
 import { getProject } from '../lead-query';
 import { HttpError, positiveId, requiredText, text } from '../validation';
 import { AiFailure } from './converse';
-import { textMask } from './projections';
+import { privacy, textMask } from './projections';
 
 const fields = z.strictObject({
   question: requiredText(300),
@@ -53,10 +55,7 @@ export function installAnswers(app: Express, db: DB) {
               .get(projectId, id) as { brand_id: number; revision: number } | undefined)
           : undefined;
         if (id && (!existing || existing.revision !== revision))
-          throw new HttpError(
-            409,
-            'This answer changed or is unavailable. Refresh and try again.',
-          );
+          throw new HttpError(409, 'This answer changed or is unavailable. Refresh and try again.');
         const keepArchivedBrand =
           Boolean(existing) && status === 'Retired' && existing!.brand_id === brand_id;
         if (
@@ -115,11 +114,16 @@ export function hasCitationInValue(value: unknown): boolean {
 
 // A model can select an ID, never supply the quotation or its citation.
 export function answerLookup(db: DB, pid: number, request: string, company: number | null) {
-  const clean = textMask(db).clean;
-  const brand = company
-    ? db.prepare('SELECT brand_id FROM leads WHERE project_id=? AND id=?').pluck().get(pid, company)
-    : null;
-  if (company && brand === undefined) throw new HttpError(404, 'Company not found.');
+  function companyLead() {
+    if (!company) return null;
+    const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(pid, company) as
+      Lead | undefined;
+    if (!lead) throw new HttpError(404, 'Company not found.');
+    return lead;
+  }
+  const lead = companyLead();
+  const clean = lead ? privacy(db, lead).clean : textMask(db).clean;
+  const brand = lead ? leadEffectiveBrandId(db, lead) : null;
   const candidates = db
     .prepare(
       "SELECT a.id,a.revision,a.question,b.name brand,a.tags FROM approved_answers a JOIN brands b ON b.id=a.brand_id WHERE a.project_id=? AND a.status='Approved' AND b.archived_at IS NULL AND (? IS NULL OR a.brand_id=?) ORDER BY a.id DESC",
@@ -160,12 +164,18 @@ export function answerLookup(db: DB, pid: number, request: string, company: numb
       if (!selection.success) throw new AiFailure('reply');
       const row = ranked.find((r) => r.id === selection.data.id);
       if (!row) return { answer: none };
+      const fresh = companyLead();
+      if (
+        fresh &&
+        (fresh.created_at !== lead?.created_at || leadEffectiveBrandId(db, fresh) !== brand)
+      )
+        return { answer: none };
       const current = db
         .prepare(
-          "SELECT a.answer FROM approved_answers a JOIN brands b ON b.id=a.brand_id WHERE a.project_id=? AND a.id=? AND a.revision=? AND a.status='Approved' AND b.archived_at IS NULL AND (? IS NULL OR EXISTS (SELECT 1 FROM leads l WHERE l.project_id=a.project_id AND l.id=? AND (l.brand_id IS NULL OR l.brand_id=a.brand_id)))",
+          "SELECT a.answer FROM approved_answers a JOIN brands b ON b.id=a.brand_id WHERE a.project_id=? AND a.id=? AND a.revision=? AND a.status='Approved' AND b.archived_at IS NULL AND (? IS NULL OR a.brand_id=?)",
         )
         .pluck()
-        .get(pid, row.id, row.revision, company, company);
+        .get(pid, row.id, row.revision, brand, brand);
       return { answer: typeof current === 'string' ? current + ' [Answer #' + row.id + ']' : none };
     },
   };

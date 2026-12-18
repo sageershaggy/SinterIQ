@@ -121,8 +121,8 @@ export function planSearch(
 }
 
 export function checkSeed({ db, project }: CompanyContext, search: Search) {
-  if (search.seed) {
-    const lead = getInternalLead(db, project, search.seed.id);
+  const lead = search.seed ? getInternalLead(db, project, search.seed.id) : undefined;
+  if (lead && search.seed) {
     if (
       lead.archived_at ||
       lead.created_at !== search.seed.created_at ||
@@ -130,6 +130,13 @@ export function checkSeed({ db, project }: CompanyContext, search: Search) {
     )
       throw new HttpError(409, 'The company changed. Ask again.');
   }
+  const mask = lead ? privacy(db, lead) : textMask(db);
+  const { query, location, other_service } = search.input;
+  if (
+    ('person' in mask && mask.person) ||
+    [query, location, other_service, search.query].some((term) => mask.clean(term) !== term)
+  )
+    throw new HttpError(409, 'Search details changed. Ask again without personal details.');
 }
 
 export function sourceLink(raw: string) {
@@ -155,6 +162,7 @@ export async function discover(
     {
       executionId,
       checkPrice() {
+        checkSeed(ctx, search);
         const current = apiCost(db, search.provider);
         if (ops.provider() !== search.provider || current.api_usd !== search.api_usd)
           throw new HttpError(409, 'The search cost changed. Ask again.');

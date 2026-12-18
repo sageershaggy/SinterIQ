@@ -9,7 +9,9 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { hash, openDatabase } from '../server/database';
+import { sourceLink } from '../server/assistant/find-companies';
+import { sameSite } from '../server/enrich';
+import { hash, openDatabase, websiteKey } from '../server/database';
 import { saveAiPriceTable } from '../server/ai-cost';
 import { guardAiCall, installLimits } from '../server/limits';
 import { companyQuestions, passesCompany, questions, score } from '../scripts/assistant-eval';
@@ -54,6 +56,8 @@ async function fixture(t: TestContext) {
     retry: false,
     retryOn: 1,
     unsafe: false,
+    trailingDot: false,
+    extraPage: false,
     pause: Promise.resolve(),
     prompts: [] as string[],
     usageFor: undefined as
@@ -76,14 +80,16 @@ async function fixture(t: TestContext) {
         url:
           state.unsafe && name === 'fresh'
             ? 'https://fresh.INTERNAL./about'
-            : 'https://' + name + '.example/about',
+            : 'https://' + name + (state.trailingDot ? '.example./about' : '.example/about'),
         content: 'Call +971 555 777 1234',
       }));
     },
     fetchWebsite: async (url) => {
       state.crawl();
+      if (url.endsWith('/about')) return { url, content: 'Unrelated products and team history.', truncated: false };
       return {
-        url,
+        links: state.extraPage ? ['https://acme.example/about'] : [],
+        url: state.trailingDot ? url.replace('.example./', '.example/') : url,
         content: evidence + ' Mira Winter Nora Swift xyz@example.org +971 555 777 1234',
         truncated: false,
       };
@@ -177,6 +183,66 @@ async function fixture(t: TestContext) {
       .send(data);
   return { app, db, state, ask, confirm, dataDir };
 }
+
+test('search confirmation rescreens newly private team and contact names before spending', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  const first = await ask('find', 2, { services: 'Mira Winter' });
+  db.exec("UPDATE accounts SET name='Mira Winter' WHERE id=1");
+  await confirm(first.id).expect(409);
+  const second = await ask('find', 2, { services: 'Alice Fischer' });
+  db.exec("UPDATE leads SET contact_name='Alice Fischer' WHERE project_id=1 AND id=1");
+  await confirm(second.id).expect(409);
+  assert.equal(state.calls, 0);
+  assert.equal(getMonthlyUsage(db, 'tavily'), 0);
+});
+
+test('database upgrade normalizes legacy website keys without changing original URLs', async (t) => {
+  const { db, dataDir } = await fixture(t);
+  db.exec("DELETE FROM meta WHERE key='canonical_website_keys_v1'");
+  db.exec(
+    "UPDATE leads SET website='https://acme.example./',website_key='acme.example.' WHERE project_id=1 AND id=1",
+  );
+  const other = openDatabase(dataDir).db;
+  other.close();
+  assert.deepEqual(
+    db.prepare('SELECT website,website_key FROM leads WHERE project_id=1 AND id=1').get(),
+    { website: 'https://acme.example./', website_key: 'acme.example' },
+  );
+});
+
+test('trailing-dot results use canonical source links, duplicate keys and same-site checks', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  assert.equal(sourceLink('https://acme.example./about'), 'https://acme.example/about');
+  assert.equal(websiteKey('https://www.acme.example./'), 'acme.example');
+  assert.ok(sameSite('acme.example.', 'https://acme.example/'));
+  state.trailingDot = true;
+  const search = await ask();
+  const rows = (await confirm(search.id).expect(200)).body.action.company.results;
+  assert.equal(rows[0].source_url, 'https://acme.example/about');
+  assert.equal(rows[0].duplicate, true);
+  assert.equal(rows[1].elsewhere, true);
+  db.exec("UPDATE leads SET website='https://acme.example./' WHERE project_id=1 AND id=1");
+  const fill = await ask('fill');
+  await confirm(fill.id).expect(200);
+  assert.ok(state.reads);
+});
+
+test('country retry sends only the correction and its selected evidence', async (t) => {
+  const { ask, confirm, state } = await fixture(t);
+  state.retry = true;
+  state.extraPage = true;
+  const a = await ask('fill');
+  await confirm(a.id).expect(200);
+  const [first, second] = state.prompts
+    .slice(-2)
+    .map((p) => JSON.parse(JSON.parse(p).messages[0].content));
+  assert.deepEqual(second.requested_fields, ['country']);
+  assert.match(second.correction, /previous quote failed/i);
+  assert.match(first.pages.join(' '), /Unrelated products/);
+  assert.doesNotMatch(second.pages.join(' '), /Unrelated products/);
+  assert.match(second.pages.join(' '), /France/);
+  assert.doesNotMatch(JSON.stringify(second), /Nora|Swift|@|777/);
+});
 
 test('a search costs one credit, shows only accessible duplicate flags and imports just the confirmed rows once', async (t) => {
   const { app, db, state, ask, confirm } = await fixture(t);

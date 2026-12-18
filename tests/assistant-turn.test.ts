@@ -338,6 +338,28 @@ function fixture(t: TestContext) {
   return { app, db, script, inputs, send, drop, remove, config, admitted, empty, headers };
 }
 
+test('queued practice and briefs mask contacts added before dispatch', async (t) => {
+  for (const body of [prep, { ...prep, text: 'Practice a call: ask Mira Winter' }]) {
+    const { db, send, inputs, config, script, admitted } = briefFixture(t);
+    db.exec(
+      "UPDATE sales_handoffs SET note='Ask Mira Winter about pumps' WHERE project_id=1 AND lead_id=1",
+    );
+    if (body !== prep) script.reply = async () => ({ ...answer, content: '{"objection":"fit"}' });
+    installLimits(db, { ai_tokens_month: 100000 });
+    const release = signal();
+    const ahead = guardAiCall(db, config, () => release.promise);
+    const pending = send(body, 2).then((res) => res);
+    await Promise.race([admitted.promise, pending]);
+    db.exec("UPDATE leads SET contact_name='Mira Winter' WHERE project_id=1 AND id=1");
+    release.resolve();
+    await ahead;
+    const res = await pending;
+    assert.equal(res.status, 200, res.text);
+    assert.equal(inputs.length, 1);
+    assert.doesNotMatch(JSON.stringify(inputs), /Mira|Winter/i);
+  }
+});
+
 test('two tools, private storage, safe history and the same answer as the thread read', async (t) => {
   const { app, db, inputs, script, send, headers, config } = fixture(t);
   const logs: unknown[] = [];

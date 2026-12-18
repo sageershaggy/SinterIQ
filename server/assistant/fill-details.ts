@@ -157,7 +157,6 @@ export async function research(
     };
     for (const field of ['industry', 'country', 'employee_count'] as const)
       if (item.wanted.includes(field)) input[field] = '';
-    let pages: string[] = [];
     let stopped: unknown;
     const outcome = await researchMissing({
       lead: input,
@@ -170,16 +169,22 @@ export async function research(
         if (lead.website && !sameSite(new URL(lead.website).hostname, page.url)) throw stale();
         return page;
       },
-      onPages: (items) => {
-        pages = items.slice(0, 8).map(({ page }) => page.content);
-      },
+      screen: original.clean,
       // Only this projection leaves IMT. The original pages stay local for researchMissing's quote checks.
       generate: async (_config, _system, raw) => {
         try {
           check();
-          const reading = !!(raw as { pages?: unknown }).pages;
+          const source = raw as {
+            pages?: { text: string }[];
+            correction?: string;
+            requested_fields?: string[];
+          };
+          const reading = !!source.pages;
+          const requested = source.correction
+            ? wanted.filter((field) => source.requested_fields?.includes(field))
+            : wanted;
           if (!reading && !item.wanted.includes('website')) return { domains: [] };
-          if (reading && !wanted.length) return { fields: [] };
+          if (reading && !requested.length) return { fields: [] };
           const request: ConverseRequest = {
             system: reading ? extract : domains,
             messages: [],
@@ -195,9 +200,14 @@ export async function research(
             if (mask.person) throw stale();
             const clean = (s: string) => mask.clean(original.clean(s));
             const company = clean(fresh.name).slice(0, 160);
-            const excerpts = pages.map((p, i) => clean(p).slice(0, i ? 6000 : 20000));
+            const excerpts = (source.pages ?? []).slice(0, 8).map(page => clean(page.text));
             const data = reading
-              ? { company, requested_fields: wanted, pages: excerpts }
+              ? {
+                  company,
+                  requested_fields: requested,
+                  pages: excerpts,
+                  correction: source.correction,
+                }
               : {
                   company,
                   city: clean(fresh.city).slice(0, 120),
@@ -262,7 +272,7 @@ export async function research(
           if (!parsed.success) throw new AiFailure('reply');
           const safe = parsed.data.fields.filter(
             (f) =>
-              wanted.some((w) => w === f.field) &&
+              requested.some((w) => w === f.field) &&
               ![f.value, f.evidence].some((v) => clean(v) !== v || v.includes('[redacted]')),
           );
           // Reuse the enrichment engine's exact-page check for a service statement.

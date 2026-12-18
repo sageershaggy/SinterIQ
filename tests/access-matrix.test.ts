@@ -9,9 +9,8 @@ import { test, type TestContext } from 'node:test';
 import express from 'express';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { adminOnly, passwordHash } from '../server/auth';
+import { passwordHash } from '../server/auth';
 import { SANDBOX_GUIDES_ORIGIN } from '../server/guides';
-import { salesAllowlist } from '../server/roles';
 import { chromeExtensionId } from '../shared/extension-capture';
 
 const project = '/api/projects/:projectId';
@@ -64,7 +63,6 @@ type Layer = {
   route?: {
     path: string | string[];
     methods: Record<string, boolean>;
-    stack: { handle: express.RequestHandler }[];
   };
 };
 
@@ -100,6 +98,10 @@ function requiresManager(method: Method, path: string) {
   if (/^\/signals\/(queries|upwork\/sync-services|discover-boards)(\/|$)/.test(rel)) return true;
   if (rel.startsWith('/campaigns')) return write || /\/(link|submissions)$/.test(rel);
   return [
+    'post /approved-answers',
+    'put /approved-answers/:id',
+    'post /templates/:id/approve',
+    'post /templates/:id/retire',
     'delete /',
     'get /deletion-summary',
     'post /archive',
@@ -153,10 +155,7 @@ function enumerate(app: express.Express, mounts: Map<unknown, string[]>) {
           assert.ok(typeof client[method] === 'function', 'Unsupported HTTP method ' + verb);
           const key = verb.toUpperCase() + ' ' + path;
           // Several paths have an initial observer and a separately registered handler.
-          const managerOnly =
-            unique.get(key)?.managerOnly ||
-            requiresManager(method, path) ||
-            route.stack.some((layer) => layer.handle === adminOnly);
+          const managerOnly = requiresManager(method, path);
           unique.set(key, { method, path, key, managerOnly });
         }
       }
@@ -164,18 +163,31 @@ function enumerate(app: express.Express, mounts: Map<unknown, string[]>) {
   }
   const routes = app as unknown as { _router?: { stack: Layer[] }; router: { stack: Layer[] } };
   walk((routes._router ?? routes.router).stack);
+  // Deletion needs VACUUM INTO outside a transaction. Run it last on the disposable projects.
+  return [...unique.values()].sort(
+    (a, b) => Number(a.key === deletion) - Number(b.key === deletion),
+  );
+}
+
+function assertCoverage(routes: Route[]) {
+  const unique = new Set(routes.map((r) => r.key));
   for (const key of [
     ...publicRoutes,
+    ...[
+      'POST /approved-answers',
+      'PUT /approved-answers/:id',
+      'POST /templates/:id/approve',
+      'POST /templates/:id/retire',
+      'POST /campaigns/:id/members',
+      'PATCH /campaigns/:id/members/:leadId',
+      'DELETE /campaigns/:id/members/:leadId',
+    ].map((entry) => entry.replace(' ', ' ' + project)),
     ...sessionControls,
     ...archivedManagerAllowlist.keys(),
     callback,
   ]) {
     assert.ok(unique.has(key), 'Missing expected route ' + key);
   }
-  // Deletion needs VACUUM INTO outside a transaction. Run it last on the disposable projects.
-  return [...unique.values()].sort(
-    (a, b) => Number(a.key === deletion) - Number(b.key === deletion),
-  );
 }
 
 const password = 'Disposable-matrix-2026';
@@ -183,6 +195,28 @@ const token = 'a'.repeat(64);
 const uuid = '11111111-1111-4111-8111-111111111111';
 const company = 'Matrix Industries';
 const note = 'The company makes industrial equipment for manufacturers.';
+const campaign = {
+  name: 'Matrix',
+  channel: 'LinkedIn ad',
+  brand_id: 1,
+  service: 'Research',
+  lane: 'UAE SMEs',
+  headline: company,
+  intro: note,
+  consent_text: note,
+  privacy_url: 'https://matrix.example/privacy',
+  assign_to: null,
+  daily_cap: 100,
+};
+const template = { name: 'Intro', subject: company, html: note };
+const snippet = { shortcut: 'intro', title: 'Intro', body: note };
+const approvedAnswer = {
+  question: 'What do you make?',
+  answer: note,
+  tags: 'products',
+  brand_id: 1,
+  status: 'Approved',
+};
 const accounts = [
   ['Manager', 'admin'],
   ['BDA', 'researcher'],
@@ -221,7 +255,10 @@ async function fixture(t: TestContext) {
     runJobs: false,
     origin: SANDBOX_GUIDES_ORIGIN,
     guidesDir: dir,
-    generate: async () => ({ ok: true }),
+    generate: async (_, system) =>
+      system.includes('outreach email funnels')
+        ? { name: company, steps: [{ subject: company, html: note }] }
+        : { ok: true, answers: [] },
     converse: offline,
     createDecision: offline,
     listModels: offline,
@@ -338,13 +375,72 @@ async function fixture(t: TestContext) {
     'Manager (archived)': manager,
     Anonymous: undefined,
   };
-  return { db, call, sessions, routes: enumerate(app, mounts) };
+  // Make the positive probes exercise real reads and writes. Seed both projects
+  // before archiving the second one. Each probe rolls back to this state.
+  db.exec('UPDATE projects SET archived_at=NULL WHERE id=2');
+  for (const id of [1, 2]) {
+    const root = '/api/projects/' + id;
+    await call('post', root + '/campaigns', manager)
+      .send({ ...campaign, name: 'Existing' })
+      .expect(201);
+    await call('post', root + '/campaigns/' + id + '/members', manager)
+      .send({ lead_ids: [id] })
+      .expect(201);
+    await call('post', root + '/templates', manager)
+      .send(template)
+      .expect(201);
+    await call('post', root + '/templates/' + id + '/approve', manager)
+      .send({})
+      .expect(200);
+    await call('post', root + '/approved-answers', manager)
+      .send(approvedAnswer)
+      .expect(201);
+  }
+  db.prepare('UPDATE projects SET archived_at=? WHERE id=2').run(at);
+  await call('post', '/api/projects/1/templates', sessions.BDA)
+    .send({ ...template, name: 'My draft' })
+    .expect(201);
+  await call('post', '/api/projects/1/snippets', sessions.BDA).send(snippet).expect(201);
+  db.prepare(
+    `INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at)
+    VALUES(4,1,'New member','newmember',?,?)`,
+  ).run(at, at);
+  db.prepare(
+    `INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at)
+    VALUES(1,4,?,'NOTE','Manager',?)`,
+  ).run(note, at);
+  for (const [index, [caller, role]] of accounts.slice(0, 3).entries()) {
+    const owner = index + 1;
+    const thread = String(owner) + uuid.slice(1);
+    db.prepare(
+      `INSERT INTO assistant_threads(id,project_id,account_id,role,title,created_at,updated_at)
+      VALUES(?,1,?,?,'Example',?,?)`,
+    ).run(thread, owner, role, at, at);
+    db.prepare(
+      `INSERT INTO assistant_messages(id,project_id,thread_id,author,content,skill,config_key,created_at)
+      VALUES(?,1,?,'assistant','Answer','start-my-day','test',?)`,
+    ).run(owner, thread, at);
+    const session = sessions[caller];
+    await call('post', '/api/projects/1/my-tasks', session)
+      .send({ title: 'Pending', lead_id: 1 })
+      .expect(201);
+    await call('post', '/api/projects/1/saved-views', session)
+      .send({ page: 'companies', name: 'Existing' })
+      .expect(201);
+    await call('post', '/api/projects/1/leads/1/comments', session)
+      .send({ body: 'Initial' })
+      .expect(201);
+  }
+  const routes = enumerate(app, mounts);
+  assertCoverage(routes);
+  return { db, call, sessions, routes };
 }
 
-function urlFor(route: Route, id: number) {
+function urlFor(route: Route, id: number, caller: Caller) {
+  const owner = caller === 'BDA' ? 2 : caller === 'Sales' ? 3 : 1;
   const params: Record<string, string> = {
     projectId: String(id),
-    leadId: String(id),
+    leadId: id === 1 && route.path.endsWith('/sales/take') ? '4' : String(id),
     token,
     traceId: '1'.repeat(32),
     key: 'qualify_threshold',
@@ -353,7 +449,14 @@ function urlFor(route: Route, id: number) {
     image: 'example.png',
     domain: 'example.org',
   };
-  if (route.path.includes('/assistant/')) params.id = uuid;
+  if (route.path.includes('/assistant/')) {
+    params.id = String(owner) + uuid.slice(1);
+    params.messageId = String(owner);
+  }
+  if (route.path.includes('/campaigns/') || route.path.includes('/templates/'))
+    params.id = String(id);
+  if (route.method === 'put' && route.path.endsWith('/templates/:id')) params.id = '3';
+  params.taskId = params.commentId = params.viewId = String(owner);
   if (route.path.startsWith('/api/dna-questions/')) params.id = String(900 + id);
   if (route.path.startsWith('/api/users/')) params.id = '4';
   return route.path
@@ -366,6 +469,7 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
   if (route.method === 'get') {
     const query: Record<string, object> = {
       '/api/dna-questions': { project_id: id },
+      '/templates/:id/preview': { lead_id: id },
       '/saved-views': { page: 'companies' },
       '/revenue/deals': { outcome: 'WON', from: '2026-01-01', to: '2026-01-31' },
       '/assignment-rules/test': { lead_id: id },
@@ -413,19 +517,6 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
   const ids = [id];
   const revision = 1;
   const name = 'Matrix';
-  const campaign = {
-    name,
-    channel: 'LinkedIn ad',
-    brand_id: 1,
-    service: 'Research',
-    lane: 'UAE SMEs',
-    headline: name,
-    intro: note,
-    consent_text: note,
-    privacy_url: 'https://matrix.example/privacy',
-    assign_to: null,
-    daily_cap: 100,
-  };
   const funnel = {
     name,
     steps: [{ delay_days: 0, send_time: '09:00', subject: name, body: note }],
@@ -523,6 +614,14 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'post /training/suggestions/approve': { ids: [1], revision },
     'put /training/suggestions/:id': { rule_text: note },
     'post /training/duplicates/remove': { revision, ids: [1] },
+    'post /approved-answers': approvedAnswer,
+    'put /approved-answers/:id': { ...approvedAnswer, revision },
+    'post /templates': template,
+    'put /templates/:id': template,
+    'post /snippets': { ...snippet, shortcut: 'new' },
+    'put /snippets/:id': snippet,
+    'post /campaigns/:id/members': { lead_ids: [4] },
+    'patch /campaigns/:id/members/:leadId': { member_status: 'POSITIVE' },
     'post /campaigns': campaign,
     'put /campaigns/:id': campaign,
     'post /campaigns/:id/status': { status: 'PAUSED' },
@@ -639,7 +738,340 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
   return req.send(bodies[route.method + ' ' + (rel || '/')] ?? {});
 }
 
-function expected(route: Route, caller: Caller, url: string): number[] | undefined {
+// Policy uses registered method/path names, never the server's guard functions.
+// Group only methods with identical expectations for this fixture.
+function methods(entries: string[]) {
+  return new Set(
+    entries.flatMap((entry) => {
+      const [verbs, path] = entry.split(' ');
+      return verbs.split(',').map((verb) => verb + ' ' + path);
+    }),
+  );
+}
+
+// The email probe contains no handed-off video, so Sales must be refused.
+const salesAccess = methods([
+  'GET /',
+  'GET /approved-answers',
+  'GET /assignees',
+  'GET /assistant/actions',
+  'POST /assistant/actions/:id/cancel',
+  'POST /assistant/actions/:id/confirm',
+  'GET /assistant/brief',
+  'POST /assistant/messages',
+  'POST /assistant/messages/:messageId/feedback',
+  'GET /assistant/status',
+  'GET /assistant/threads',
+  'DELETE,GET /assistant/threads/:id',
+  'GET /calls',
+  'GET /campaigns',
+  'GET /campaigns/:id',
+  'GET /campaigns/:id/form-stats',
+  'GET /campaigns/:id/leads',
+  'GET /campaigns/:id/members',
+  'GET /campaigns/:id/payback',
+  'GET /changes',
+  'GET /lead-facets',
+  'GET,POST /leads',
+  'GET /leads/:leadId',
+  'GET /leads/:leadId/ai-cost',
+  'GET,POST /leads/:leadId/audit',
+  'GET /leads/:leadId/brand-suggestion',
+  'POST /leads/:leadId/call-status',
+  'POST /leads/:leadId/calls',
+  'GET /leads/:leadId/campaigns',
+  'POST /leads/:leadId/comments',
+  'DELETE,PUT /leads/:leadId/comments/:commentId',
+  'GET /leads/:leadId/contact-plan',
+  'GET /leads/:leadId/contacts',
+  'GET /leads/:leadId/crm',
+  'GET,PATCH /leads/:leadId/deal-fields',
+  'GET /leads/:leadId/dna',
+  'GET /leads/:leadId/dna/changes',
+  'GET /leads/:leadId/dna/sources',
+  'GET /leads/:leadId/handoff',
+  'GET /leads/:leadId/image',
+  'GET /leads/:leadId/incoming',
+  'GET /leads/:leadId/intake',
+  'PUT /leads/:leadId/pipeline-status',
+  'GET /leads/:leadId/research-profile',
+  'GET /leads/:leadId/sales',
+  'PATCH /leads/:leadId/sales-next-step',
+  'POST /leads/:leadId/sales/calls',
+  'POST /leads/:leadId/sales/calls/:callId/result',
+  'PUT /leads/:leadId/sales/deal',
+  'POST /leads/:leadId/sales/later',
+  'POST /leads/:leadId/sales/take',
+  'GET /leads/:leadId/tasks',
+  'GET /leads/:leadId/video',
+  'PUT /leads/:leadId/video/link',
+  'GET /leads/:leadId/video/prefill',
+  'POST,PUT /leads/:leadId/video/script',
+  'GET /leads/:leadId/whatsapp',
+  'POST /leads/:leadId/whatsapp/draft',
+  'POST /leads/:leadId/whatsapp/link',
+  'POST /leads/:leadId/whatsapp/opt-in',
+  'POST /leads/:leadId/whatsapp/opt-out',
+  'GET /leads/check-duplicate',
+  'GET,POST /my-tasks',
+  'DELETE,PATCH /my-tasks/:taskId',
+  'POST /my-tasks/:taskId/complete',
+  'POST /my-tasks/:taskId/reopen',
+  'GET /pipeline-board',
+  'GET /pipeline-summary',
+  'GET /revenue/deals',
+  'GET /sales',
+  'GET /sales/calls/:callId/invite.ics',
+  'GET /sales/reasons-summary',
+  'GET,POST /saved-views',
+  'DELETE,PATCH /saved-views/:viewId',
+  'PUT /saved-views/:viewId/pin',
+  'GET /scorecard',
+  'GET /scorecard/revenue-targets',
+  'GET /snippets',
+  'GET /templates',
+  'GET /templates/:id',
+  'GET /templates/:id/preview',
+  'GET /templates/:id/revisions',
+  'GET /today',
+]);
+
+// These routes explicitly require Manager or Sales privileges before project
+// resolution. All other project probes must hide membership with exactly 404.
+const roleFirst = methods([
+  'DELETE /',
+  'GET /api/admin/request-history/:projectId/:traceId/operations',
+  'POST /api/dna-questions',
+  'DELETE,PUT /api/dna-questions/:id',
+  'PUT /api/dna-questions/order',
+  'POST /approved-answers',
+  'PUT /approved-answers/:id',
+  'GET,POST /assignment-rules',
+  'DELETE,PUT /assignment-rules/:ruleId',
+  'POST /assignment-rules/apply',
+  'GET /assignment-rules/preview',
+  'POST /assignment-rules/reorder',
+  'GET /assignment-rules/test',
+  'POST /campaigns',
+  'PUT /campaigns/:id',
+  'GET /campaigns/:id/link',
+  'POST /campaigns/:id/members',
+  'DELETE,PATCH /campaigns/:id/members/:leadId',
+  'POST /campaigns/:id/rotate-link',
+  'POST /campaigns/:id/status',
+  'GET /campaigns/:id/submissions',
+  'DELETE /campaigns/:id/submissions/:submissionId/personal-data',
+  'GET /decision-insights',
+  'GET /deletion-summary',
+  'POST /duplicates/merge',
+  'GET /duplicates/merge-preview',
+  'POST /inquiries/escalate',
+  'POST /leads/:leadId/audit/void',
+  'POST /leads/:leadId/incoming/:messageId/remove-block',
+  'POST /leads/:leadId/sales/calls',
+  'POST /leads/:leadId/sales/calls/:callId/result',
+  'PUT /leads/:leadId/sales/deal',
+  'POST /leads/:leadId/sales/later',
+  'PUT /leads/:leadId/sales/owner',
+  'POST /leads/:leadId/sales/take',
+  'DELETE /leads/:leadId/whatsapp',
+  'GET /mailbox',
+  'GET,PUT /mailbox/email',
+  'POST /mailbox/email/test',
+  'POST /mailbox/incoming/:id/link',
+  'POST /mailbox/incoming/:id/read',
+  'GET,PUT /mailbox/settings',
+  'POST /mailbox/sync',
+  'GET /reports/check-outcomes',
+  'GET /sales',
+  'PUT /scorecard/revenue-targets',
+  'POST /templates/:id/approve',
+  'POST /templates/:id/retire',
+  'GET,POST /website-forms',
+  'DELETE,PUT /website-forms/:formId',
+  'POST /website-forms/:formId/rotate',
+  'GET /website-forms/:formId/snippet',
+]);
+
+// Additional restrictions for the unowned, unchecked lead, the missing private
+// action and the Sales-only handoff. These are denials, never successful probes.
+const bdaDenied = methods([
+  'GET /assistant/actions/:id',
+  'POST /assistant/actions/:id/cancel',
+  'POST /assistant/actions/:id/confirm',
+  'PUT /leads/:leadId/brand',
+  'PUT /leads/:leadId/came-to-us',
+  'POST /leads/:leadId/check',
+  'POST /leads/:leadId/check-decision',
+  'PATCH /leads/:leadId/deal-fields',
+  'POST /leads/:leadId/dna',
+  'POST /leads/:leadId/dna/capture',
+  'POST /leads/:leadId/handoff',
+  'PUT /leads/:leadId/lane-channel',
+  'PATCH /leads/:leadId/sales-next-step',
+  'POST /leads/:leadId/sales/calls',
+  'POST /leads/:leadId/sales/calls/:callId/result',
+  'PUT /leads/:leadId/sales/deal',
+  'POST /leads/:leadId/sales/later',
+  'POST /leads/:leadId/sales/take',
+  'POST /leads/:leadId/video/cost',
+  'GET /sales',
+]);
+const salesDenied = methods([
+  'GET /api/me/daily-progress',
+  'POST /assistant/actions/:id/cancel',
+  'POST /assistant/actions/:id/confirm',
+  'PUT /leads/:leadId/pipeline-status',
+  'PUT /leads/:leadId/video/link',
+  'GET /leads/:leadId/video/prefill',
+  'POST,PUT /leads/:leadId/video/script',
+]);
+const viewDenied = methods([
+  'GET /api/admin/audit',
+  'GET /api/admin/request-history',
+  'GET /api/admin/request-history/:projectId/:traceId/operations',
+  'GET /api/admin/request-history/capture',
+  'GET /api/workspace/exports/:id/download',
+  'GET /api/workspace/onboarding',
+  'GET /sales/calls/:callId/invite.ics',
+]);
+
+// Probes for missing child records, disabled integrations, workflow prerequisites
+// and invalid input have one specific expected error. New routes default to success.
+const missingRecord = methods([
+  'GET /api/admin/request-history/:projectId/:traceId/operations',
+  'GET /api/guides/:phase',
+  'GET /api/guides/:phase/:file',
+  'GET /api/guides/:phase/img/:image',
+  'POST /api/notifications/:id/read',
+  'POST /api/notifications/project/:id/read',
+  'DELETE,PUT /api/settings/signup-domains/:domain',
+  'GET /api/workspace/exports/:id/download',
+  'GET /api/workspace/limits',
+  'GET /api/workspace/logo',
+  'DELETE,PUT /assignment-rules/:ruleId',
+  'GET /assistant/actions/:id',
+  'POST /assistant/actions/:id/cancel',
+  'POST /assistant/actions/:id/confirm',
+  'DELETE /campaigns/:id/submissions/:submissionId/personal-data',
+  'POST /duplicates/decision',
+  'POST /duplicates/merge',
+  'GET /duplicates/merge-preview',
+  'GET /email/files/:fileId',
+  'PATCH,PUT /funnels/:funnelId',
+  'GET,POST /funnels/:funnelId/enrollments',
+  'POST /funnels/:funnelId/enrollments/:enrollmentId/pause',
+  'POST /funnels/:funnelId/enrollments/:enrollmentId/resume',
+  'POST /funnels/:funnelId/preview',
+  'POST /inbox/:messageId/handled',
+  'POST /leads/:leadId/conflicts/apply',
+  'DELETE,PATCH /leads/:leadId/contacts/:contactId',
+  'GET /leads/:leadId/contacts/:contactId/campaigns',
+  'PATCH /leads/:leadId/incoming/:messageId',
+  'POST /leads/:leadId/incoming/:messageId/analyze',
+  'POST /leads/:leadId/incoming/:messageId/remove-block',
+  'POST /leads/:leadId/incoming/:messageId/suggest-reply',
+  'POST /mailbox/incoming/:id/link',
+  'POST /mailbox/incoming/:id/read',
+  'DELETE,PUT /mailboxes/:mailboxId',
+  'POST /mailboxes/:mailboxId/check-dns',
+  'GET,PUT /mailboxes/:mailboxId/incoming',
+  'POST /mailboxes/:mailboxId/pause',
+  'POST /mailboxes/:mailboxId/resume',
+  'POST /mailboxes/:mailboxId/sync',
+  'POST /mailboxes/:mailboxId/test',
+  'PUT /outbox/:id',
+  'POST /outbox/:id/cancel',
+  'POST /qualification-jobs/:jobId/stop',
+  'GET /sales/calls/:callId/invite.ics',
+  'POST /signals/:signalId/accept',
+  'PATCH /signals/:signalId/company',
+  'POST /signals/:signalId/dismiss',
+  'POST /signals/:signalId/proposal',
+  'PATCH /signals/:signalId/workflow',
+  'DELETE,PATCH /signals/queries/:queryId',
+  'POST /signals/queries/:queryId/run',
+  'DELETE /sources/:sourceId',
+  'GET /sources/:sourceId/download',
+  'POST /tasks/:taskId/skip',
+  'PUT /training/suggestions/:id',
+  'POST /training/suggestions/:id/dismiss',
+  'POST /training/suggestions/approve',
+  'GET /training/versions/:version',
+  'DELETE,PUT /website-forms/:formId',
+  'POST /website-forms/:formId/rotate',
+  'GET /website-forms/:formId/snippet',
+]);
+const prerequisite = methods([
+  'POST /api/account/calendar/connect',
+  'PUT /api/account/slack',
+  'POST /api/settings/google-places/test',
+  'POST /api/settings/system-email/test',
+  'POST /api/settings/tavily/test',
+  'POST /api/workspace/export',
+  'POST /api/workspace/onboarding/complete',
+  'POST /archive/below-50',
+  'POST /assistant/messages',
+  'POST /leads/:leadId/audit',
+  'POST /leads/:leadId/audit/void',
+  'POST /leads/:leadId/call-status',
+  'POST /leads/:leadId/calls',
+  'POST /leads/:leadId/check',
+  'POST /leads/:leadId/check-decision',
+  'POST /leads/:leadId/dna/refresh',
+  'POST /leads/:leadId/email',
+  'DELETE,GET,PUT /leads/:leadId/email/draft',
+  'POST /leads/:leadId/email/draft-ai',
+  'POST /leads/:leadId/email/draft/approve',
+  'POST /leads/:leadId/email/improve',
+  'POST /leads/:leadId/email/preview',
+  'POST /leads/:leadId/email/schedule',
+  'POST /leads/:leadId/handoff',
+  'POST /leads/:leadId/image',
+  'PUT /leads/:leadId/pipeline-status',
+  'POST /leads/:leadId/qualify',
+  'POST /leads/:leadId/quick-decision',
+  'POST /leads/:leadId/reopen',
+  'POST /leads/:leadId/restore',
+  'POST /leads/:leadId/review',
+  'POST /leads/:leadId/sales/calls',
+  'POST /leads/:leadId/sales/calls/:callId/result',
+  'PUT /leads/:leadId/sales/deal',
+  'POST /leads/:leadId/sales/later',
+  'PUT /leads/:leadId/sales/owner',
+  'PUT /leads/:leadId/video/link',
+  'GET /leads/:leadId/video/prefill',
+  'POST,PUT /leads/:leadId/video/script',
+  'POST /leads/:leadId/whatsapp/draft',
+  'POST /leads/:leadId/whatsapp/link',
+  'POST /leads/discover',
+  'POST /leads/import/screen',
+  'POST /leads/qualify-many',
+  'POST /mailbox/email/test',
+  'PUT /mailbox/settings',
+  'POST /mailbox/sync',
+  'POST /qualification-jobs',
+  'POST /quick-decisions',
+  'POST /restore',
+  'POST /training/duplicates/remove',
+]);
+const invalidInput = methods([
+  'POST /alerts/test',
+  'POST /api/account/calendar/callback',
+  'GET /api/integrations/upwork/callback',
+  'POST /api/settings/jev/test',
+  'PUT /api/settings/system-email',
+  'POST /api/settings/upwork/oauth/start',
+  'POST /api/settings/upwork/test',
+  'POST /assignment-rules/reorder',
+  'POST /outbox/:id/restore',
+  'POST /signals/upwork/sync-services',
+  'POST /training/analyze',
+  'POST /training/publish',
+]);
+
+function expected(route: Route, caller: Caller): number[] | undefined {
+  const policyKey = route.method.toUpperCase() + ' ' + (route.path.replace(project, '') || '/');
   const { method, path, key, managerOnly } = route;
   if (publicRoutes.has(key)) return;
   if (caller === 'Anonymous') return [401];
@@ -647,6 +1079,7 @@ function expected(route: Route, caller: Caller, url: string): number[] | undefin
   const scoped = path.includes(':projectId') || dnaQuestions;
   if (caller.startsWith('View as')) {
     if (
+      viewDenied.has(policyKey) ||
       (method !== 'get' && !sessionControls.has(key)) ||
       key === callback ||
       (path.startsWith(project + '/assistant/') && !path.endsWith('/brief'))
@@ -658,22 +1091,55 @@ function expected(route: Route, caller: Caller, url: string): number[] | undefin
     if (status !== undefined) return [status];
     if (path.startsWith(project + '/assistant/')) return [409];
     if (dnaQuestions && method !== 'get') return [409];
-    if (scoped && method !== 'get') return [409, 403];
+    if (scoped && method !== 'get') return [409];
+    if (policyKey === 'GET /sales/calls/:callId/invite.ics') return [409];
   }
-  // Some routes check the role before resolving membership, others hide the project first.
-  if (caller === 'Outsider' && scoped) return [403, 404];
+  if (caller === 'Outsider' && scoped) return [roleFirst.has(policyKey) ? 403 : 404];
   if (managerOnly && ['BDA', 'Sales', 'Outsider'].includes(caller)) return [403];
-  if (caller === 'Sales' && path.startsWith(project)) {
-    const rel = url.slice('/api/projects/1'.length);
-    if (
-      (path === project + '/leads/:leadId/email' && method === 'post') ||
-      !salesAllowlist.some(
-        (entry) => entry.method === method.toUpperCase() && entry.pattern.test(rel),
-      )
-    )
-      return [403];
-  }
+  if (caller === 'BDA' && bdaDenied.has(policyKey)) return [403];
+  if (
+    caller === 'Sales' &&
+    (salesDenied.has(policyKey) || (path.startsWith(project) && !salesAccess.has(policyKey)))
+  )
+    return [403];
+  if (caller === 'Manager' && policyKey === 'POST /leads/:leadId/sales/take') return [403];
+  if (missingRecord.has(policyKey)) return [404];
+  if (prerequisite.has(policyKey)) return [409];
+  if (invalidInput.has(policyKey)) return [400];
+  if (policyKey === 'POST /api/settings/llm/detect') return [422];
+  if (
+    ['POST /approved-answers', 'POST /campaigns/:id/members', 'POST /templates'].includes(policyKey)
+  )
+    return [201];
+  if (
+    [
+      'PUT /approved-answers/:id',
+      'PATCH /campaigns/:id/members/:leadId',
+      'DELETE /campaigns/:id/members/:leadId',
+      'POST /templates/:id/approve',
+      'POST /templates/:id/retire',
+    ].includes(policyKey)
+  )
+    return [200];
+  return [200, 201, 202, 204];
 }
+
+test('matrix detects missing Manager middleware and a broken permitted handler', async () => {
+  const app = express();
+  const path = project + '/approved-answers';
+  app.post(path, (_req, res) => res.sendStatus(201)); // deliberately missing adminOnly
+  app.get(path, (_req, res) => res.sendStatus(500));
+  const routes = enumerate(app, new Map());
+  for (const route of routes) {
+    const url = urlFor(route, 1, 'BDA');
+    const res = await request(app)[route.method](url);
+    const allowed = expected(route, 'BDA');
+    assert.ok(allowed && !allowed.includes(res.status));
+    if (route.method === 'get')
+      for (const status of [403, 404, 500]) assert.ok(!allowed.includes(status));
+  }
+  assert.equal(routes.length, 2);
+});
 
 test(
   'HTTP access matrix across all registered methods and paths',
@@ -685,8 +1151,8 @@ test(
     for (const route of routes) {
       for (const caller of callers) {
         const id = caller === 'Manager (archived)' ? 2 : 1;
-        const url = urlFor(route, id);
-        const allowed = expected(route, caller, url);
+        const url = urlFor(route, id, caller);
+        const allowed = expected(route, caller);
         const label = route.key + ' | ' + caller;
         // Even point reads can update bookkeeping. Isolate every probe, including sign-out
         // and View as changes, while keeping the original session cookie and CSRF token.
@@ -700,7 +1166,7 @@ test(
             if (!allowed.includes(res.status)) {
               failures.push(label + ' expected ' + allowed.join(' or ') + ', got ' + res.status);
             }
-          } else if (res.status === 429 || (res.status === 401 && !publicRoutes.has(route.key))) {
+          } else if (res.status === 429 || res.status >= 500) {
             failures.push(label + ' unexpected ' + res.status);
           }
         } finally {

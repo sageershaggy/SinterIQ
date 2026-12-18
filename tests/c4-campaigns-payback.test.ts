@@ -166,7 +166,9 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
     const lead2 = (await admin('post', `/projects/${proj.id}/leads`, { name: 'Single Touch Co' })).body;
 
     // Add lead1 to Ad campaign first -> leads.campaign_id becomes adCamp.id ("first campaign").
-    const add1 = await bda.call('post', `/projects/${proj.id}/campaigns/${adCamp.body.id}/members`, {
+    const membersPath = `/projects/${proj.id}/campaigns/${adCamp.body.id}/members`;
+    assert.equal((await bda.call('post', membersPath, { lead_ids: [lead1.id] })).status, 403);
+    const add1 = await admin('post', `/projects/${proj.id}/campaigns/${adCamp.body.id}/members`, {
       lead_ids: [lead1.id, lead2.id],
     });
     assert.equal(add1.status, 201, add1.text);
@@ -177,7 +179,7 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
     );
 
     // Also add lead1 to Event campaign -> lead1 now belongs to BOTH campaigns, while leads.campaign_id stays adCamp.id!
-    const add2 = await bda.call('post', `/projects/${proj.id}/campaigns/${eventCamp.body.id}/members`, {
+    const add2 = await admin('post', `/projects/${proj.id}/campaigns/${eventCamp.body.id}/members`, {
       lead_ids: [lead1.id],
     });
     assert.equal(add2.status, 201, add2.text);
@@ -259,7 +261,9 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
     assert.equal(m1.member_status, 'WON');
     assert.equal(m2.member_status, 'REPLIED');
 
-    // Manual status update by BDA to POSITIVE succeeds; Sales gets 403.
+    // Only Managers can change membership or status.
+    assert.equal((await bda.call('patch', membersPath + '/' + lead2.id, { member_status: 'POSITIVE' })).status, 403);
+    assert.equal((await bda.call('delete', membersPath + '/' + lead2.id)).status, 403);
     assert.equal(
       (
         await sales.call('patch', `/projects/${proj.id}/campaigns/${adCamp.body.id}/members/${lead2.id}`, {
@@ -268,7 +272,7 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
       ).status,
       403,
     );
-    const patchStatus = await bda.call(
+    const patchStatus = await admin(
       'patch',
       `/projects/${proj.id}/campaigns/${adCamp.body.id}/members/${lead2.id}`,
       { member_status: 'POSITIVE' },

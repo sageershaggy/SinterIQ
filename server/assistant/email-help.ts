@@ -13,6 +13,24 @@ import { dnaFacts } from './company-sources';
 import { AiFailure } from './converse';
 import { privacy, textMask } from './projections';
 
+export function matchingCompanies(db: DB, projectId: number, target: string) {
+  const num = /^(?:(?:company|lead)\s*)?#?(\d+)$/i.exec(target);
+  return db
+    .prepare(
+      'SELECT id FROM leads WHERE project_id=? AND archived_at IS NULL AND ' +
+        (num ? 'id=?' : 'name=? COLLATE NOCASE') +
+        ' LIMIT 2',
+    )
+    .pluck()
+    .all(projectId, num ? Number(num[1]) : target) as number[];
+}
+
+export function resolveCompany(db: DB, projectId: number, target: string) {
+  const found = matchingCompanies(db, projectId, target);
+  if (found.length !== 1) throw new HttpError(400, 'Open one company and ask again.');
+  return found[0];
+}
+
 // Only an explicit request selects the record. Never infer a mailbox or a
 // company from previous messages, tool arguments or model output.
 export function emailRequest(db: DB, projectId: number, text: string, hint: number | null) {
@@ -31,17 +49,7 @@ export function emailRequest(db: DB, projectId: number, text: string, hint: numb
   let id = hint;
   const target = match[3]?.trim();
   if (target && !/^(?:this (?:company|lead)|them)$/i.test(target)) {
-    const num = /^(?:company\s*)?#?(\d+)$/i.exec(target);
-    const found = db
-      .prepare(
-        'SELECT id FROM leads WHERE project_id=? AND archived_at IS NULL AND ' +
-          (num ? 'id=?' : 'name=? COLLATE NOCASE') +
-          ' LIMIT 2',
-      )
-      .pluck()
-      .all(projectId, num ? Number(num[1]) : target);
-    if (found.length !== 1) throw new HttpError(400, 'Open one company and ask again.');
-    id = Number(found[0]);
+    id = resolveCompany(db, projectId, target);
   }
   if (!id) throw new HttpError(400, 'Open one company and ask again.');
   return { id, mode, instructions: match[4] ?? '' } as const;

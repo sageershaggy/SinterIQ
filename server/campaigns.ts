@@ -1049,10 +1049,7 @@ export function installCampaigns(
     res.json({ members: listCampaignMembers(project.id, campaignId) });
   });
 
-  app.post('/api/projects/:projectId/campaigns/:id/members', (req, res) => {
-    if (req.user.role === 'sales') {
-      throw new HttpError(403, 'Sales cannot add companies to a campaign.');
-    }
+  app.post('/api/projects/:projectId/campaigns/:id/members', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const campaignId = positiveId(req.params.id);
     const camp = getCampaignRow(db, project.id, campaignId);
@@ -1117,10 +1114,7 @@ export function installCampaigns(
     });
   });
 
-  app.patch('/api/projects/:projectId/campaigns/:id/members/:leadId', (req, res) => {
-    if (req.user.role === 'sales') {
-      throw new HttpError(403, 'Sales cannot edit campaign member status.');
-    }
+  app.patch('/api/projects/:projectId/campaigns/:id/members/:leadId', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const campaignId = positiveId(req.params.id);
     const leadId = positiveId(req.params.leadId);
@@ -1154,10 +1148,7 @@ export function installCampaigns(
     res.json(member);
   });
 
-  app.delete('/api/projects/:projectId/campaigns/:id/members/:leadId', (req, res) => {
-    if (req.user.role === 'sales') {
-      throw new HttpError(403, 'Sales cannot remove companies from a campaign.');
-    }
+  app.delete('/api/projects/:projectId/campaigns/:id/members/:leadId', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const campaignId = positiveId(req.params.id);
     const leadId = positiveId(req.params.leadId);

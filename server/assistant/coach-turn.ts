@@ -4,6 +4,7 @@ import { HttpError, requiredText } from '../validation';
 import type { ChangeContext, ChangePlan } from './changes';
 import type { LinkTarget } from './types';
 import { answerLookup, hasCitation } from './answers';
+import { matchingCompanies, resolveCompany } from './email-help';
 import { coachRequest } from './coach';
 import { dnaFacts } from './company-sources';
 import { AiFailure } from './converse';
@@ -57,7 +58,15 @@ function practice(
   if (previous?.skill === 'practice-complete' || lines.length >= 12)
     throw new HttpError(409, 'Practice finished. Start a new conversation.');
   const prior = previous ? (JSON.parse(previous.links_json)[0] as LinkTarget) : undefined;
-  const id = prior?.company_id ?? hint;
+  const target = practiceStart.exec(request)?.[1]?.trim();
+  if (target && /\b(?:company|lead)\s*#?\d+\b.*\b(?:company|lead)\s*#?\d+\b/i.test(request))
+    throw new HttpError(400, 'Choose one company for practice.');
+  const explicit =
+    target && !/^this (?:company|lead)$/i.test(target)
+      ? resolveCompany(db, project.id, target)
+      : null;
+  const selected = explicit ?? hint;
+  const id = prior?.company_id ?? selected;
   if (!id) throw new HttpError(400, 'Open one company to practice a call.');
   const lead = getInternalLead(db, project, id);
   if (
@@ -65,7 +74,7 @@ function practice(
     (!prior ||
       prior.company_created_at !== lead.created_at ||
       previous.config_key !== key ||
-      (hint && hint !== id))
+      (selected && selected !== id))
   )
     throw new HttpError(409, 'This practice has changed. Start a new conversation on the company.');
   if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
@@ -131,9 +140,29 @@ function practice(
   };
 }
 
+const practiceStart =
+  /^(?:start )?practi[cs]e (?:a |the |this )?(?:sales )?call\b(?:\s+(?:with|for|to)\s+([^:\n]+?)[.!?]?(?=[:\n]|$))?/i;
 const politePrefix = /^(?:(?:please|can you|could you)\s+)+/i;
 const answerLookupPattern =
   /^(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote|give|use)(?:\s+me)?\s+(?:(?:an?|the|our|my)\s+)?|what(?:'s|’s|\s+is|\s+are)\s+(?:(?:an?|the|our|my)\s+)?|(?:do we have|is there|are there)\s+(?:(?:an?|the|our|any)\s+)?)?approved answers?\b/i;
+
+// Prefer an exact project company over broad command prefixes. A search is
+// still a search even if another company's page happens to be open.
+export function companyQuestion(ctx: ChangeContext, text: string) {
+  const request = text
+    .trim()
+    .replace(politePrefix, '')
+    .replace(/[.?!]$/, '');
+  const search = /^(?:find|search(?: for)?|look up|show|get)\s+(.+)$/i.exec(request);
+  const review = /^(?:review|check|audit)\s+.*?\b(?:met by|matched by|for|about|by)\s+(.+)$/i.exec(
+    request,
+  );
+  const target = (search ?? review)?.[1]?.trim();
+  if (!target) return null;
+  const rows = matchingCompanies(ctx.db, ctx.project.id, target);
+  if (!rows.length && !/^(?:company|lead)\s*#?\d+$/i.test(target)) return null;
+  return { id: search || rows.length !== 1 ? null : rows[0] };
+}
 
 // The thread has already been checked against account, project and role.
 // A practice thread is bound to the first company, including its creation time.
@@ -164,12 +193,10 @@ export function coachTurn(
   key: string,
 ): IsolatedTurn | null {
   const request = text.trim().replace(politePrefix, '');
-  if (/^(?:start )?practi[cs]e (?:a |the |this )?(?:sales )?call\b/i.test(request))
-    return practice(ctx, hint, request, [], key);
+  if (practiceStart.test(request)) return practice(ctx, hint, request, [], key);
   const coached = coachRequest(ctx, request);
   if (coached) return coached;
-  if (answerLookupPattern.test(request))
-    return answerLookup(ctx.db, ctx.project.id, request, hint);
+  if (answerLookupPattern.test(request)) return answerLookup(ctx.db, ctx.project.id, request, hint);
   return null;
 }
 

@@ -1,3 +1,4 @@
+import { canonicalHostname } from '../shared/public-url';
 import { parseLimits, installLimits } from './limits';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
@@ -94,7 +95,7 @@ export function nameKey(name: string) {
 }
 export function websiteKey(website: string) {
   try {
-    return new URL(website).hostname.toLowerCase().replace(/^www\./, '');
+    return canonicalHostname(new URL(website).hostname).replace(/^www\./, '');
   } catch {
     return '';
   }
@@ -299,6 +300,13 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installOpportunitiesSchema(db);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);
+    // Older imports retained the DNS root dot. Keep the recorded URL intact.
+    if (!db.prepare("SELECT 1 FROM meta WHERE key='canonical_website_keys_v1'").get()) {
+      db.transaction(() => {
+        db.exec("UPDATE leads SET website_key=rtrim(website_key,'.') WHERE website_key LIKE '%.'");
+        db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('canonical_website_keys_v1',?)").run(now());
+      }).immediate();
+    }
     preserveLegacyResearch(db, legacyPath);
     adoptWorkspaceMailbox(db);
     migrateToMailboxes(db, dataDir);

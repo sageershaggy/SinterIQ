@@ -1,3 +1,4 @@
+import { canonicalHostname } from '../shared/public-url';
 import zlib from 'node:zlib';
 import { checkedUrl, extractSiteLinks, websiteText, type SiteLink, type WebsitePage } from './network';
 import { rankLinks, type RuleTerms } from './rule-search';
@@ -46,7 +47,7 @@ const notAPage = /\.(pdf|jpe?g|png|gif|svg|webp|zip|docx?|xlsx?|pptx?|mp4|mp3|xm
 
 function hostOf(url: string) {
   try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    return canonicalHostname(new URL(url).hostname).replace(/^www\./, '');
   } catch {
     return '';
   }
