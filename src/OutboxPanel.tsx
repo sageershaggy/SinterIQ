@@ -36,7 +36,7 @@ const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string; hint: string
   { id: 'SCHEDULED', label: 'Scheduled', hint: 'Emails queued to send at the chosen recipient working hour.' },
   { id: 'SENDING', label: 'Sending / unconfirmed', hint: 'Emails currently being dispatched or awaiting confirmation.' },
   { id: 'BLOCKED', label: 'Blocked', hint: 'Scheduled emails stopped by a safety check before delivery.' },
-  { id: 'SENT', label: 'Sent', hint: 'Scheduled emails that were accepted and delivered.' },
+  { id: 'SENT', label: 'Sent', hint: 'Scheduled emails accepted for sending. Delivery to the inbox is unconfirmed.' },
   { id: 'CANCELLED', label: 'Cancelled', hint: 'Scheduled emails cancelled before sending.' },
 ];
 

@@ -463,7 +463,7 @@ export function ImportModal({
   const reused = Object.values(verdicts).filter((verdict) => verdict.reused).length;
   const downloadButton = leftOutRows.length > 0 && preview && file && (
     <TipButton
-      tip="Download rows that could not be imported."
+      tip="Download rows left out by screening, including rows still unchecked."
       className="text-button"
       type="button"
       onClick={() => downloadLeftOut(file.name, preview, leftOutRows, verdicts)}
@@ -969,7 +969,7 @@ export function ImportModal({
                 >
                   {canShareEvenly && (
                     <TipButton
-                      tip="Distribute imported companies by current workload."
+                      tip="Share imported companies among active BDAs by the number waiting for a check."
                       type="button"
                       className="assign-pick-card"
                       aria-pressed={effectiveAssign === 'even'}
@@ -998,7 +998,7 @@ export function ImportModal({
                     </TipButton>
                   ))}
                   <TipButton
-                    tip="Leave imported companies unassigned for now."
+                    tip="Skip manual assignment. Project rules may still assign new companies."
                     type="button"
                     className="assign-pick-card"
                     aria-pressed={effectiveAssign === null}

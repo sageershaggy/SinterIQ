@@ -38,7 +38,7 @@ import {
 import { useViewAs } from './ViewAs';
 
 const nextStepLabels: Record<NextStep, { label: string; hint: string }> = {
-  CALL_READY: { label: 'Call ready', hint: 'Strong fit. Use the call script on the lead.' },
+  CALL_READY: { label: 'Call ready', hint: 'Strong fit. Review the company’s call script before dialling.' },
   SEND_EMAIL: { label: 'Send an email', hint: 'Good fit. Open with an email before calling.' },
   REVIEW_WITH_CLIENT: {
     label: 'Review with client',

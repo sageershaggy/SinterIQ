@@ -172,7 +172,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             )}
           </TipButton>
           <div className="login-links">
-            <TipButton tip="Request a password reset link." type="button" className="text-button" onClick={() => switchTo('forgot')}>
+            <TipButton tip="Open the password reset form." type="button" className="text-button" onClick={() => switchTo('forgot')}>
               Forgot password?
             </TipButton>
             <TipButton tip="Open the account registration form." type="button" className="text-button" onClick={() => switchTo('signup')}>
