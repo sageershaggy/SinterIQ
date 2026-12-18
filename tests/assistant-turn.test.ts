@@ -213,7 +213,7 @@ test('uses a buying role and a commercial next step when the deal fields are ins
   db.exec(`
     UPDATE leads SET sales_next_step='Price the samples for Tess Quill' WHERE project_id=1 AND id=1;
     INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role_category,source_url,evidence,created_at,created_by,buying_role)
-      VALUES(1,1,'Tess Quill','tessquill','other','','hidden-contact','${at}','manager','decision_maker');
+      VALUES(1,1,'Tess Quill','tessquill','other','','hidden-contact','${at}','manager','Decision maker');
   `);
   await send(why).expect(200);
   assert.doesNotMatch(
