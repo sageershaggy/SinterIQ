@@ -4,7 +4,7 @@ Welcome to **Innovista Marketing Tool (IMT)**. This book is your day-to-day manu
 
 It is written for all three roles in the sales team — **Manager**, **BDA**, and **Sales** — using exact IMT button and screen names. All company and people names used in examples (**Pinecrest Machinery**, **Harbor Valley Dental**, **Redwood Tooling**, **Maya Patel**, **Samir Khan**, `pinecrest.example`, `harbor.example`) are fictional.
 
-> **Companion guides:** For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md). From **Testing guides**, you can also open the **Parity Team Guide** (**Parity → Team guide**) for full step-by-step instructions by role, **Release Notes** (**Parity → Release notes**) for a quick summary of what changed, and the **Assistant guides** (**Assistant → Team guide** and **Test guide**).
+> **Companion guides:** For full step-by-step instructions on every parity feature by role, see the [Parity Team Guide](parity/user-guide.md). For a quick summary of what changed, see the [Release Notes](parity/release-notes.md). For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md) and the [Assistant guides](assistant/user-guide.md).
 
 ---
 
@@ -140,7 +140,7 @@ Every page, tab, and Settings section includes built-in guidance in plain Englis
 
 ## 3. Manager chapter
 
-As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations. For full step-by-step Manager instructions on every parity feature, see **Chapter 1: Manager** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
+As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations. For full step-by-step Manager instructions on every parity feature, see [Chapter 1 of the Parity Team Guide](parity/user-guide.md#chapter-1-manager).
 
 ### Projects, team, and targets
 
@@ -191,7 +191,7 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 ## 4. BDA chapter
 
-As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales. For full step-by-step BDA instructions on every parity feature, see **Chapter 2: BDA** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
+As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales. For full step-by-step BDA instructions on every parity feature, see [Chapter 2 of the Parity Team Guide](parity/user-guide.md#chapter-2-bda).
 
 ### Your daily routine
 
@@ -241,7 +241,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ## 5. Sales chapter
 
-As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**. For full step-by-step Sales instructions on every parity feature, see **Chapter 3: Sales** of the **Parity Team Guide** (open **Parity → Team guide** from **Testing guides**).
+As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**. For full step-by-step Sales instructions on every parity feature, see [Chapter 3 of the Parity Team Guide](parity/user-guide.md#chapter-3-sales).
 
 ### Taking hand-offs and booking calls
 
@@ -291,7 +291,7 @@ Click **Assistant** in the bottom-right corner on any active project page.
 ### Start my day vs Ask IMT
 
 - **Start my day** needs no AI and works whenever a project is active. It shows role-specific priorities plus your overdue and due-today tasks (`Show` links to **My tasks**).
-- **Ask IMT** uses your workspace's OpenAI-compatible AI provider and the model set for **Assistant chat** under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. See [Models by task](#models-by-task) and the **Assistant Team Guide** (open **Assistant → Team guide** from **Testing guides**) for the exact unlock steps.
+- **Ask IMT** uses your workspace's OpenAI-compatible AI provider and the model set for **Assistant chat** under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. See [Models by task](#models-by-task) and the [Assistant Team Guide](assistant/user-guide.md) for the exact unlock steps.
 
 ### What Ask IMT can do
 

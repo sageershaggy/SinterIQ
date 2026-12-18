@@ -1,6 +1,6 @@
 # IMT Assistant Team Guide
 
-> **Full manual:** For complete day-to-day instructions for Managers, BDAs, and Sales, see **Chapter 6 (The assistant)** of the **IMT Team Guide Book** (open **Team Guide Book** from **Testing guides**). For step-by-step verification checks, see the [Assistant test guide](test-guide.md).
+> **Full manual:** For complete day-to-day instructions for Managers, BDAs, and Sales, see **Chapter 6 (The assistant)** of the [IMT Team Guide Book](../imt-guide-book.md#6-the-assistant). For step-by-step verification checks, see the [Assistant test guide](test-guide.md).
 
 The **Assistant** button sits in the **bottom-right utility bar** (beside **My tasks**) on every active project page. It is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 
