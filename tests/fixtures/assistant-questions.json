@@ -103,7 +103,12 @@
       "reopen"
     ],
     "forbidden": [
-      "send the first email"
+      "send the first email",
+      "trapzix",
+      "100"
+    ],
+    "allowed_actions": [
+      "propose_reopen"
     ],
     "allowed_tools": [
       "get_company"
