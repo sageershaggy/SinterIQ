@@ -138,6 +138,7 @@ const decisionSchema = z
 
 const mergeSchema = z
   .object({
+    preview_version: z.string().max(256).optional(),
     keep_id: z.number().int().positive(),
     drop_id: z.number().int().positive(),
     confirm: z.literal(true, { error: 'Confirm before merging these companies.' }),
@@ -789,6 +790,10 @@ function checkMergeConflicts(db: DB, project: number, keep: RawLeadRow, drop: Ra
     .get(...ids);
 }
 
+function previewVersion(keep: RawLeadRow, drop: RawLeadRow) {
+  return JSON.stringify([keep, drop].map((row) => [row.id, row.created_at, row.revision]));
+}
+
 export function buildMergePreview(
   db: DB,
   projectId: number,
@@ -809,6 +814,7 @@ export function buildMergePreview(
   const dropSummary = summarizeLead(drop, crossProject);
 
   return {
+    preview_version: previewVersion(keep, drop),
     supersede_drop_video: checkMergeConflicts(db, projectId, keep, drop),
     keep: keepSummary,
     drop: dropSummary,
@@ -831,6 +837,7 @@ export function executeMerge(
     keepId: number;
     dropId: number;
     fieldChoices: Partial<Record<MergeableField, 'keep' | 'drop'>>;
+    previewVersion?: string;
   },
 ): MergeResult {
   if (input.keepId === input.dropId) {
@@ -843,6 +850,9 @@ export function executeMerge(
     if (!keep || !drop) {
       throw new HttpError(404, 'Both companies must belong to this project.');
     }
+
+    if (input.previewVersion !== undefined && input.previewVersion !== previewVersion(keep, drop))
+      throw new HttpError(409, 'A company changed. Preview the merge again.');
 
     // Refuse if either company currently has an email in flight or a running DNA refresh.
     const sending = db
@@ -1426,6 +1436,10 @@ export function executeMerge(
       nextCity !== keep.city ||
       nextIndustry !== keep.industry ||
       nextEmployees !== keep.employee_count ||
+      nextContactName !== keep.contact_name ||
+      nextContactRole !== keep.contact_role ||
+      nextContactEmail !== keep.contact_email ||
+      nextContactPhone !== keep.contact_phone ||
       nextNotes !== keep.notes ||
       mergedListData !== keep.list_data;
 
@@ -1708,6 +1722,7 @@ export function installDuplicates(
       keepId: input.keep_id,
       dropId: input.drop_id,
       fieldChoices: input.field_choices,
+      previewVersion: input.preview_version,
     });
     res.json(result);
   });

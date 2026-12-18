@@ -12,7 +12,7 @@ import { assertStageOpen, stageOpen } from './gate';
 import { lockedStages, type Stage } from '../shared/stages';
 import { advanceStage, currentStage, stageSql } from './stages';
 import { adminOnly } from './auth';
-import { HttpError, positiveId, requiredText, text } from './validation';
+import { calendarDay, HttpError, positiveId, requiredText, text } from './validation';
 import { getProjectMailSettings, renderEmail, type SmtpConfig } from './email';
 import { leadEffectiveBrandId } from './brands';
 import { getDefaultBrand } from './brand-schema';
@@ -1752,7 +1752,8 @@ export function createFunnels(options: {
         enrollments: rows.map((row) => ({
           ...serializeEnrollment(row),
           paused: Boolean(
-            row.paused_at && (row.paused_until == null || Number(row.paused_until) > nowMs),
+            row.status === 'QUEUED' && row.paused_at &&
+              (row.paused_until == null || Number(row.paused_until) > nowMs),
           ),
         })),
         total: (
@@ -1799,12 +1800,11 @@ export function createFunnels(options: {
         let parsedMs: number;
         if (typeof input.until === 'number') {
           parsedMs = Math.round(input.until);
-        } else if (/^\d{4}-\d{2}-\d{2}$/.test(input.until)) {
-          parsedMs = Date.parse(input.until + 'T09:00:00.000Z');
         } else {
-          parsedMs = Date.parse(input.until);
+          calendarDay.parse(input.until.slice(0, 10));
+          parsedMs = Date.parse(input.until.length === 10 ? input.until + 'T09:00:00.000Z' : input.until);
         }
-        if (!Number.isFinite(parsedMs) || parsedMs <= nowMs) {
+        if (!Number.isFinite(new Date(parsedMs).getTime()) || parsedMs <= nowMs) {
           throw new HttpError(400, 'Choose a resume date in the future.');
         }
         pausedUntil = parsedMs;

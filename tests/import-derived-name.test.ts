@@ -94,3 +94,42 @@ test('research can replace a derived import name with the company name on its ve
   assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
   assert.equal(repeated.body.created, 0);
 });
+
+test('QA 3 - conflicting company name and domain roll back the whole import', async (t) => {
+  const { post, db, projectId } = await fixture(t);
+  const upload = (rows: string) =>
+    post('/import')
+      .field('on_duplicate', 'update')
+      .attach('file', Buffer.from('Company,Website\n' + rows), 'leads.csv');
+  await upload('Maple Works,https://maple.example\nBirch Systems,https://birch.example\n').expect(
+    200,
+  );
+  const rows = () =>
+    db
+      .prepare('SELECT id,name,website,revision FROM leads WHERE project_id=? ORDER BY id')
+      .all(projectId);
+  const before = rows();
+  assert.equal(before.length, 2);
+  const result = await upload(
+    'Other,https://other.example\nMaple Works,https://www.birch.example\n',
+  ).expect(409);
+  assert.match(result.text, /duplicate/i);
+  assert.deepEqual(rows(), before);
+});
+
+test('QA 5 - selected rows preserve team notes and fill blank notes', async (t) => {
+  const { post, db, projectId } = await fixture(t);
+  await post('').send({ name: 'Auburn Glass', notes: 'Follow up in August' }).expect(201);
+  await post('').send({ name: 'Other Glass' }).expect(201);
+  await post('/import/rows')
+    .send({
+      on_duplicate: 'update',
+      list_name: 'Expo',
+      leads: ['Auburn Glass', 'Other Glass'].map((name) => ({ name, notes: 'Trade show' })),
+    })
+    .expect(200);
+  assert.deepEqual(
+    db.prepare('SELECT notes FROM leads WHERE project_id=? ORDER BY id').pluck().all(projectId),
+    ['Follow up in August', 'Trade show'],
+  );
+});

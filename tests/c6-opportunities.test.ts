@@ -597,3 +597,106 @@ test('reassigning a hand-off moves all open deals of the old owner and leaves wo
     assert.equal(edited.find((o) => o.id === deal.id)?.sales_next_step, 'New owner edit');
   }
 });
+
+test('QA 4 - independent closure after reopening replaces signed terms and locks the Sales form', async (t) => {
+  const f = await fixture(t);
+  const { url, lead } = company(f);
+  const path = f.base + '/leads/' + lead;
+  const terms = {
+    outcome: 'WON',
+    plan: 'Starter',
+    monthly_value: 850,
+    setup_fee: 50,
+    minimum_term_months: 3,
+    currency: 'USD',
+    reason_code: 'Speed',
+  };
+  await f.sales.call('put', path + '/sales/deal', terms).expect(200);
+  await f
+    .admin('put', path + '/pipeline-status', {
+      from: 'WON',
+      status: 'PROPOSAL',
+      reason: 'Return to discussions',
+    })
+    .expect(200);
+  const first = (await f.admin('get', url)).body.opportunities[0];
+  assert.equal(first.stage, 'OPEN');
+  assert.equal(first.monthly_value, null);
+  assert.equal(first.reason_code, null);
+  assert.equal((await f.admin('get', path + '/sales')).body.deal, null);
+  const edited = (
+    await f
+      .admin('patch', url, {
+        action: 'edit',
+        deal_id: first.id,
+        updated_at: first.updated_at,
+        expected_value: 950,
+      })
+      .expect(200)
+  ).body.opportunities[0];
+  await f
+    .admin('patch', url, {
+      action: 'close',
+      deal_id: first.id,
+      updated_at: edited.updated_at,
+      outcome: 'LOST',
+      reason_code: 'Timing',
+    })
+    .expect(200);
+  const sales = (await f.admin('get', path + '/sales')).body;
+  assert.equal(sales.deal.outcome, 'LOST');
+  assert.equal(sales.deal.monthly_value, 950);
+  assert.equal(sales.deal.reason_code, 'Timing');
+  assert.equal(sales.deal.setup_fee, null);
+  await f
+    .admin('put', path + '/sales/deal', {
+      ...terms,
+      updated_at: sales.deal.updated_at,
+      opportunity_updated_at: sales.opportunity_updated_at,
+    })
+    .expect(409);
+  assert.equal((await f.admin('get', url)).body.opportunities[0].stage, 'LOST');
+});
+
+test('QA 7 - deal creation retries count once and distinct submissions can match', async (t) => {
+  const f = await fixture(t);
+  const { url } = company(f);
+  const submit = (body: object) => f.sales.call('patch', url, body).expect(200);
+  await Promise.all([submit(offer), submit(offer)]);
+  assert.equal((await f.admin('get', url)).body.opportunities.length, 1);
+  const another = { ...offer, request_id: randomUUID() };
+  await Promise.all([submit(another), submit(another)]);
+  assert.equal((await f.admin('get', url)).body.opportunities.length, 2);
+  await f.sales.call('patch', url, { ...another, expected_value: 5000 }).expect(409);
+});
+
+test('QA 4 - existing mismatched Sales terms cannot override the recorded opportunity', async (t) => {
+  const f = await fixture(t);
+  const { lead } = company(f);
+  const sales = f.base + '/leads/' + lead + '/sales';
+  const terms = {
+    outcome: 'WON',
+    plan: 'Starter',
+    monthly_value: 850,
+    currency: 'USD',
+    reason_code: 'Speed',
+  };
+  await f.admin('put', sales + '/deal', terms).expect(200);
+  // Simulate the pre-fix state where the legacy link survived an independent close.
+  f.db
+    .prepare(
+      `UPDATE opportunities SET stage='LOST',monthly_value=950,reason_code='Timing',
+    updated_at='2026-12-15T08:00:00Z' WHERE project_id=? AND lead_id=?`,
+    )
+    .run(f.id, lead);
+  const current = (await f.admin('get', sales).expect(200)).body;
+  assert.equal(current.deal.outcome, 'LOST');
+  assert.equal(current.deal.monthly_value, 950);
+  await f
+    .admin('put', sales + '/deal', {
+      ...terms,
+      updated_at: current.deal.updated_at,
+      opportunity_updated_at: current.opportunity_updated_at,
+    })
+    .expect(409);
+});

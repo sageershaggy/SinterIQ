@@ -3,6 +3,7 @@ import type { DealReasonsSummary } from '../shared/sales';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB } from './database';
+import { submission } from './submissions';
 import { listSalesPeople, readDealCurrencies } from './sales';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { dealConfidences, dealTrackedFields, type LeadDealFields } from '../shared/deal-fields';
@@ -32,6 +33,7 @@ export interface Opportunity extends Pick<
   competitor_name: string;
   currency: string;
   monthly_value: number | null;
+  legacy_deal_id: number | null;
 }
 export interface DealList extends LeadDealFields {
   opportunities: Opportunity[];
@@ -53,7 +55,7 @@ const name = z.string().trim().min(1).max(120);
 const owner_id = z.number().int().positive().nullable().optional();
 const token = { deal_id: z.number().int().positive(), updated_at: z.string().min(1) };
 export const changeSchema = z.discriminatedUnion('action', [
-  fields.extend({ action: z.literal('create'), name, owner_id }),
+  fields.extend({ action: z.literal('create'), name, owner_id, request_id: z.uuid().optional() }),
   fields.extend({ action: z.literal('edit'), ...token, name: name.optional(), owner_id }),
   z
     .object({
@@ -127,6 +129,11 @@ export function saveOpportunity(
   )
     throw new HttpError(409, 'This deal changed or closed. Refresh first.');
   const stamp = monotonicIso(now, prior?.updated_at ?? null);
+  const creation =
+    input.action === 'create'
+      ? submission(db, project, lead, user.id, 'opportunity', input)
+      : undefined;
+  if (creation?.previous) return;
   if (input.action === 'close') {
     const reasons: readonly string[] =
       input.outcome === 'WON' ? WON_REASON_OPTIONS : LOST_REASON_OPTIONS;
@@ -134,8 +141,12 @@ export function saveOpportunity(
       throw new HttpError(400, 'Enter the monthly value before marking a deal won.');
     if (!reasons.includes(input.reason_code))
       throw new HttpError(400, 'Choose a reason for this outcome.');
+    // An independent close supersedes the previous signed terms. Detach first so
+    // updating the Sales projection cannot fire the legacy writer back into this deal.
+    const linked = prior?.legacy_deal_id;
     db.prepare(
       `UPDATE opportunities SET stage=?,reason_code=?,competitor_name=?,monthly_value=expected_value,
+ legacy_deal_id=NULL,plan='',setup_fee=NULL,minimum_term_months=NULL,lost_reason='',
  currency=coalesce(expected_currency,?),closed_at=?,updated_at=?
  WHERE project_id=? AND lead_id=? AND id=?`,
     ).run(
@@ -149,6 +160,16 @@ export function saveOpportunity(
       lead,
       input.deal_id,
     );
+    if (linked != null) {
+      db.prepare(
+        `UPDATE deals SET (outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,
+          lost_reason,reason_code,competitor_name,updated_at) = (
+          SELECT stage,plan,setup_fee,monthly_value,minimum_term_months,currency,
+            lost_reason,reason_code,competitor_name,updated_at FROM opportunities
+          WHERE project_id=? AND lead_id=? AND id=?
+        ), updated_by=? WHERE project_id=? AND lead_id=? AND id=?`,
+      ).run(project, lead, input.deal_id, user.name, project, lead, linked);
+    }
     audit(
       db,
       project,
@@ -218,6 +239,7 @@ export function saveOpportunity(
         .run({ ...next, project, lead, stamp }).lastInsertRowid,
     );
   }
+  creation?.record(id);
   recordDealHistory(db, project, lead, id, changes, stamp, user);
   audit(
     db,

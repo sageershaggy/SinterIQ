@@ -150,9 +150,11 @@ async function fixture(t: TestContext) {
     return { id, path: leadPath };
   }
   async function book(minutes = 10, leadPath = path) {
+    const current = await sales.req('get', leadPath + '/sales').expect(200);
     return (
       await sales
         .req('post', leadPath + '/sales/calls', {
+          replaces_call_id: current.body.open_call?.id,
           scheduled_at: new Date(now + minutes * 60000).toISOString(),
           channel: 'VIDEO',
         })

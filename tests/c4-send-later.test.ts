@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -778,4 +779,81 @@ test('schedule and edit reject addresses absent from the company', async (t) => 
   await fx.bda('post', a.email + '/schedule', { ...a.doc, to, scheduled_for: a.due }).expect(400);
   await fx.bda('put', a.url, { to }).expect(400);
   assert.equal(fx.db.prepare('SELECT to_email FROM scheduled_emails').pluck().get(), a.doc.to);
+});
+
+test('QA 2 - scheduling a draft twice reserves one Outbox item', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const lead = await fx.createQualifiedLead('Alpine Motors');
+  const base = '/projects/' + fx.proj.id;
+  const email = base + '/leads/' + lead.id + '/email';
+  const doc = {
+    to: lead.contact_email,
+    subject: 'Hello',
+    html: '<p>Quick question?</p>',
+    preview_text: '',
+  };
+  await fx.bda('put', email + '/draft', { ...doc, revision: 0 }).expect(200);
+  const schedule = () =>
+    fx
+      .bda('post', email + '/schedule', {
+        ...doc,
+        clear_draft: true,
+        scheduled_for: defaultSendLaterSlot(fx.getNow(), 'Germany').iso,
+      })
+      .expect(201);
+  const [first, retry] = await Promise.all([schedule(), schedule()]);
+  assert.equal(retry.body.id, first.body.id);
+  assert.equal((await fx.bda('get', base + '/outbox')).body.counts.SCHEDULED, 1);
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.revision, 0);
+});
+
+test('QA 11 - Outbox counts respect company, sender and all statuses', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { base, lead } = await queued(fx, 'First Company');
+  const other = await fx.createQualifiedLead('Other Company');
+  for (const caller of [fx.admin, fx.bda]) {
+    const counts = async (id: number) =>
+      (await caller('get', base + '/outbox?status=CANCELLED&lead_id=' + id)).body.counts;
+    assert.equal((await counts(other.id)).SCHEDULED, 0);
+    assert.equal((await counts(lead.id)).SCHEDULED, 1);
+  }
+});
+
+test('QA 2 - a request ID consumes only its saved draft revision and survives cancellation', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const lead = await fx.createQualifiedLead('Saved Company');
+  const base = '/projects/' + fx.proj.id;
+  const email = base + '/leads/' + lead.id + '/email';
+  const doc = {
+    to: lead.contact_email,
+    subject: 'Hello',
+    html: '<p>Quick question?</p>',
+    preview_text: '',
+  };
+  const save = (revision: number) =>
+    fx.bda('put', email + '/draft', { ...doc, revision }).expect(200);
+  await save(0);
+  const saved = await save(1);
+  const request = {
+    ...doc,
+    clear_draft: true,
+    request_id: randomUUID(),
+    draft_revision: saved.body.revision,
+    scheduled_for: defaultSendLaterSlot(fx.getNow(), 'Germany').iso,
+  };
+  const submit = (changes = {}) => fx.bda('post', email + '/schedule', { ...request, ...changes });
+  await submit({ draft_revision: 1 }).expect(409);
+  const { body } = await submit().expect(201);
+  await submit({ request_id: randomUUID() }).expect(409);
+  await submit({ subject: 'Different subject' }).expect(409);
+  await fx.bda('post', base + '/outbox/' + body.id + '/cancel', {}).expect(200);
+  await save(0);
+  const replay = (await submit().expect(201)).body;
+  assert.equal(replay.id, body.id);
+  assert.equal(replay.status, 'CANCELLED');
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.revision, 1);
+  assert.equal((await fx.bda('get', base + '/outbox')).body.counts.SCHEDULED, 0);
 });

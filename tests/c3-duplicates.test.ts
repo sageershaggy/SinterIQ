@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import Database from 'better-sqlite3';
+import { preventLeadIdReuse } from '../server/duplicates-schema';
 import { createApp } from '../server/app';
 import { nameKey, now, websiteKey } from '../server/database';
 import { currentStage, markQualified } from '../server/stages';
@@ -1123,4 +1125,121 @@ test('merge: two concurrent merges at once serialize cleanly with one success an
   ).n;
   assert.equal(commentCount, 1);
   assert.deepEqual(fx.db.pragma('foreign_key_check'), []);
+});
+
+test('QA 1 - replay cannot merge an unrelated company after deletion', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const keep = fx.insertRawLead(fx.proj1, { name: 'Green Pumps' });
+  const drop = fx.insertRawLead(fx.proj1, { name: 'Green Parts' });
+  const merge = () =>
+    fx.admin.call('post', '/projects/' + fx.proj1 + '/duplicates/merge', {
+      keep_id: keep,
+      drop_id: drop,
+      confirm: true,
+    });
+  assert.equal((await merge()).status, 200);
+  const other = fx.insertRawLead(fx.proj1, { name: 'Blue Media', industry: 'Publishing' });
+  assert.equal((await merge()).status, 404);
+  assert.ok(other > drop);
+  assert.deepEqual(
+    fx.db.prepare('SELECT name,industry FROM leads WHERE project_id=? ORDER BY id').all(fx.proj1),
+    [
+      { name: 'Green Pumps', industry: '' },
+      { name: 'Blue Media', industry: 'Publishing' },
+    ],
+  );
+});
+
+test('QA 6 - contact-only merge rejects a stale company form', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const base = '/projects/' + fx.proj1;
+  const keep = fx.insertRawLead(fx.proj1, { name: 'Forge', contact_phone: '+15558881212' });
+  const drop = fx.insertRawLead(fx.proj1, {
+    name: 'West Forge',
+    contact_phone: '+15558881212',
+    contact_name: 'June Forge',
+  });
+  const url = base + '/leads/' + keep;
+  const { revision } = (await fx.admin.call('get', url)).body;
+  assert.equal(
+    (
+      await fx.admin.call('post', base + '/duplicates/merge', {
+        keep_id: keep,
+        drop_id: drop,
+        confirm: true,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await fx.admin.call('put', url, { name: 'Forge', revision, city: 'Lima' })).status,
+    409,
+  );
+  assert.deepEqual(
+    fx.db
+      .prepare('SELECT revision,contact_name FROM leads WHERE project_id=? AND id=?')
+      .get(fx.proj1, keep),
+    { revision: revision + 1, contact_name: 'June Forge' },
+  );
+});
+
+test('QA 1 - upgrading lead IDs preserves children, indexes, triggers and custom columns', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-lead-ids-'));
+  const db = new Database(path.join(dir, 'old.db'));
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.exec(`
+    CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT NOT NULL, custom TEXT UNIQUE);
+    CREATE INDEX by_name ON leads(name);
+    CREATE TABLE children (lead_id INTEGER REFERENCES leads(id) ON DELETE CASCADE);
+    CREATE TRIGGER add_child AFTER INSERT ON leads BEGIN
+      INSERT INTO children VALUES(NEW.id);
+    END;
+    INSERT INTO leads VALUES(41,'Keep','Custom'),(42,'Drop',NULL);
+  `);
+  preventLeadIdReuse(db, dir);
+  preventLeadIdReuse(db, dir);
+  assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1);
+  db.exec("DELETE FROM leads WHERE name='Drop'; INSERT INTO leads(name) VALUES('Other')");
+  assert.deepEqual(
+    db.prepare('SELECT id,custom FROM leads INDEXED BY by_name ORDER BY name').all(),
+    [
+      { id: 41, custom: 'Custom' },
+      { id: 43, custom: null },
+    ],
+  );
+  assert.deepEqual(
+    db.prepare('SELECT lead_id FROM children ORDER BY lead_id').pluck().all(),
+    [41, 43],
+  );
+  assert.deepEqual(db.pragma('foreign_key_check'), []);
+});
+
+test('QA 1 - merge confirmation rejects a stale preview of either company', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const path = '/projects/' + fx.proj1 + '/duplicates/merge';
+  const keep = fx.insertRawLead(fx.proj1, { name: 'Keep' });
+  const drop = fx.insertRawLead(fx.proj1, { name: 'Drop' });
+  for (const id of [keep, drop]) {
+    const preview = await fx.admin.call(
+      'get',
+      path + '-preview?keep_id=' + keep + '&drop_id=' + drop,
+    );
+    assert.equal(preview.status, 200);
+    fx.db
+      .prepare('UPDATE leads SET revision=revision+1 WHERE project_id=? AND id=?')
+      .run(fx.proj1, id);
+    const response = await fx.admin.call('post', path, {
+      keep_id: keep,
+      drop_id: drop,
+      confirm: true,
+      preview_version: preview.body.preview_version,
+    });
+    assert.equal(response.status, 409);
+  }
 });

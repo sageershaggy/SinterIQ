@@ -656,3 +656,39 @@ test('sequence waits for another inbox in its project to recover', async (t) => 
   await fx.funnels.tick(fx.getNow() + 140000);
   assert.equal(fx.sent.length, 1);
 });
+
+test('QA 9 - Sales hand-off ends an indefinite pause', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { url, base, lead } = await branchFixture(fx);
+  const path = url + '/enrollments';
+  await fx.bda('post', path, { lead_ids: [lead.id] }).expect(201);
+  const read = async () => (await fx.bda('get', path)).body.enrollments[0];
+  const item = path + '/' + (await read()).id;
+  await fx.bda('post', item + '/pause', { reason: 'Waiting' }).expect(200);
+  await fx
+    .admin('post', base + '/leads/' + lead.id + '/handoff', {
+      note: 'Discuss possible repairs',
+      from_stage: 'QUALIFIED',
+      from: null,
+      to: null,
+    })
+    .expect(201);
+  const row = await read();
+  assert.equal(row.status, 'INTERESTED');
+  assert.equal(row.paused, false);
+  assert.equal(row.paused_at, null);
+  await fx.bda('post', item + '/resume', {}).expect(409);
+});
+
+test('QA 10 - sequence pause rejects impossible calendar days', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { url, lead } = await branchFixture(fx);
+  const path = url + '/enrollments';
+  await fx.bda('post', path, { lead_ids: [lead.id] }).expect(201);
+  const item = path + '/' + (await fx.bda('get', path)).body.enrollments[0].id;
+  for (const until of ['2027-02-30', '2027-02-29T08:00:00Z'])
+    await fx.bda('post', item + '/pause', { until }).expect(400);
+  await fx.bda('post', item + '/pause', { until: '2028-02-29' }).expect(200);
+});

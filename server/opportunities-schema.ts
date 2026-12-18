@@ -123,7 +123,10 @@ export function installOpportunitiesSchema(db: DB) {
  CREATE TRIGGER opportunity_reopen AFTER INSERT ON lead_status_events
  WHEN NEW.from_status IN ('WON','LOST') AND NEW.to_status NOT IN ('WON','LOST')
  BEGIN
- UPDATE opportunities SET stage='OPEN',closed_at=NULL,updated_at=NEW.created_at
+ UPDATE opportunities SET stage='OPEN',closed_at=NULL,reason_code=NULL,lost_reason='',competitor_name='',
+ plan='',monthly_value=NULL,setup_fee=NULL,minimum_term_months=NULL,
+ updated_at=CASE WHEN NEW.created_at>updated_at THEN NEW.created_at
+ ELSE strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds') END
  WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status
  AND (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)=1
  -- A migrated hand-off without signed terms inherited its close time from the company.

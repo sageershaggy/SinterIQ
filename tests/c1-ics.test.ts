@@ -242,6 +242,7 @@ test('moved call links via replaces_call_id keeping UID and raising SEQUENCE; ne
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
       {
+        replaces_call_id: call1Id,
         scheduled_at: '2026-12-16T14:00:00+04:00',
         channel: 'VIDEO',
       },
@@ -265,6 +266,7 @@ test('moved call links via replaces_call_id keeping UID and raising SEQUENCE; ne
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
       {
+        replaces_call_id: call2Id,
         scheduled_at: '2026-12-17T11:00:00+04:00',
         channel: 'VIDEO',
       },

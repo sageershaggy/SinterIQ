@@ -459,3 +459,16 @@ test('4. Task titles never go to AI; access control, validation, View as (403) a
     f.dispose();
   }
 });
+
+test('QA 10 - task dates validate the local calendar day before UTC conversion', async (t) => {
+  const f = await createFixture('2026-12-15T10:00:00.000Z');
+  t.after(f.dispose);
+  const create = (due_at: string) =>
+    f.bda.call('post', '/projects/' + f.p1.id + '/my-tasks', {
+      title: 'Send pricing',
+      due_at,
+    });
+  await create('2027-02-30T10:00:00Z').expect(400);
+  await create('2027-02-29T23:00:00-05:00').expect(400);
+  await create('2028-02-29T23:00:00-05:00').expect(201);
+});

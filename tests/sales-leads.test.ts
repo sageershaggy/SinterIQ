@@ -584,6 +584,7 @@ test('8. Schedule moves stage to CALL_BOOKED by person; second schedule marks fi
     });
 
     const second = await f.salesA.call('post', `/projects/${f.project1.id}/leads/${lead.id}/sales/calls`, {
+      replaces_call_id: firstCallId,
       scheduled_at: '2026-01-13T07:00:00.000Z',
       channel: 'VIDEO',
     });
@@ -1166,6 +1167,7 @@ test('18. Audit: each write leaves one sales.* event and no event detail contain
 
     // 4. Move call
     const moved = await f.salesA.call('post', `/projects/${f.project1.id}/leads/${lead.id}/sales/calls`, {
+      replaces_call_id: (booked.body as LeadSales).open_call!.id,
       scheduled_at: '2026-01-12T09:00:00.000Z',
       channel: 'VIDEO',
     });
@@ -1335,4 +1337,24 @@ test('21. who filters (all/mine/accountId), role change away from sales releases
   } finally {
     f.dispose();
   }
+});
+
+test('QA 8 - booking replay keeps the original call and stale moves cannot replace it', async (t) => {
+  const f = await createFixture();
+  t.after(() => f.dispose());
+  const lead = await f.giveLeadToSales(f.project1.id, 'Replay Calls');
+  const url = '/projects/' + f.project1.id + '/leads/' + lead.id + '/sales/calls';
+  const book = (body: object) => f.salesA.call('post', url, body);
+  const slot = { scheduled_at: '2026-01-12T08:00:00Z', channel: 'PHONE' };
+  const [a, b] = await Promise.all([book(slot), book(slot)]);
+  assert.equal(a.status, 201);
+  assert.equal(b.body.open_call.id, a.body.open_call.id);
+  assert.equal(b.body.calls.length, 1);
+  const later = { ...slot, scheduled_at: '2026-01-13T08:00:00Z' };
+  assert.equal((await book(later)).status, 409);
+  const move = { ...later, replaces_call_id: a.body.open_call.id };
+  const moved = await book(move);
+  assert.equal(moved.status, 201);
+  assert.equal((await book(move)).body.open_call.id, moved.body.open_call.id);
+  assert.equal((await book({ ...slot, replaces_call_id: a.body.open_call.id })).status, 409);
 });

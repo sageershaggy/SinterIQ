@@ -321,7 +321,7 @@ test('two installations isolate suppression and validate uploads atomically', as
     const mailbox = Number(
       db
         .prepare(
-          "INSERT INTO mailboxes(project_id,brand_id,from_email,created_by,created_at) VALUES(?,?,'manager@retail.example','Manager',?)",
+          "INSERT INTO mailboxes(project_id,brand_id,from_email,smtp_host,smtp_password,created_by,created_at) VALUES(?,?,'manager@retail.example','smtp.example','fixture-only','Manager',?)",
         )
         .run(projectId, brand, stamp).lastInsertRowid,
     );
