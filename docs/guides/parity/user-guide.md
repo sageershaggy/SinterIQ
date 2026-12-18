@@ -45,7 +45,7 @@ Gives the whole workspace consistent headers, compact responsive tables, custom 
   - **Project:** **Companies**, **Campaigns**, **Signals**, **Pipeline**, **My tasks**, **Sequences**, **Inbox**, **Calls**, **Sales leads**, **Training**.
   - **More:** **Overview**, **Review queue**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, **Approved answers**.
 - **Top bar:** breadcrumb path, **Search or jump to…** (`Ctrl+K` or `⌘+K`), **Analysis running** indicator, **Notifications** bell, **View as** menu, and your account menu.
-- **Refreshed screens across IMT:** **Today**, **Inbox**, **Calls**, **Signals**, **Training**, **Projects**, **Mailbox**, **Research log**, **Scorecard**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Audit history**, and **Real-time alert webhooks** all share the same page header, compact responsive tables (with mobile field labels), count badges, and row menus.
+- **Refreshed screens across IMT:** **Today**, **Inbox**, **Calls**, **Signals**, **Training**, **Projects**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Audit history**, and **Real-time alert webhooks** (plus the **Weekly scorecard** embedded in **Companies → Summary** and **Pipeline**) all share the same page header, compact responsive tables (with mobile field labels), count badges, and row menus.
 - **Companies** (`Project → Companies`): view picker (**All companies**, **Mine**, **Unassigned**, plus your pinned and shared saved views), **View actions** menu, collapsible **Summary** box, **Filters** (including **No activity for** 7, 14, or 30 days), and compact table.
 - **Company page:** compact header with six key fields (**Stage**, **Owner**, **Brand**, **Fit score**, **Lane**, **Service**), horizontal **Path** bar, collapsible **Guidance**, **Deal** / **Sales** panel, **Deals** related list, **Contacts**, **Tasks**, and **Activity** timeline.
 - **Pipeline** (`Project → Pipeline`): **What moved since Monday** + **Forecast** strip, saved view picker, inactivity/owner/sort filters, and **Kanban** / **Table** tabs.
@@ -55,15 +55,15 @@ Gives the whole workspace consistent headers, compact responsive tables, custom 
 
 1. Open **Companies**. Use the view picker next to the title to switch between **All companies**, **Mine**, **Unassigned**, or a saved view.
 2. Filter the list (for example, open **Filters** and choose **No activity for 14 days**), then open **View actions** and click **Save as new view**.
-3. Use **View actions** to adjust **Columns**, **Pin** / **Unpin** a view so it sits at the top of your list, **Save** changes, **Rename**, **Share** a private view with the whole project, or **Delete** it.
+3. Use **View actions** to adjust **Columns**, **Pin** / **Unpin** a view so it sits at the top of your list, **Save** changes, **Rename**, **Share with project** (or **Stop sharing** on a shared view), or **Delete** it.
 4. Open **Pipeline** and switch between **Kanban** and **Table**. Each **Kanban** card shows the company name, owner initials, days in stage, fit score, expected monthly value, close date (highlighted if past due), and a **Stalled** badge when inactive.
-5. To change a company's stage from **Kanban**, drag the card to an allowed column or open its move menu (**Move \<company\> to…**). Moving backward or to **Not a fit** opens **Move to \<Stage\>** so you can enter a reason (required for **Not a fit**).
+5. To change a company's stage from **Kanban**, drag the card to an allowed column or open its card menu and click **Move to…** (or **Move company…** on a deal card) to open **Move \<company\> to…**. Moving backward or to **Not a fit** opens **Move to \<Stage\>** so you can enter a reason (required for **Not a fit**).
 6. Click any company such as **Pinecrest Machinery**. Use the horizontal **Path** (**Mark as current stage**, **Move stage back**, and the **Stage history** clock icon) or open **Guidance** to see the next step.
 7. Use the bottom-right utility bar on any active project page to open **My tasks** or **Assistant**.
 
 ### What you cannot do
 
-- Only the person who created a private saved view can **Share**, **Rename**, or **Delete** it; another teammate's private view is hidden even from Managers (Managers can only unshare or delete shared views).
+- Only the person who created a private saved view can **Share with project**, **Rename**, or **Delete** it; another teammate's private view is hidden even from Managers (Managers can only **Stop sharing** or **Delete** shared views).
 - You cannot move a company to a disallowed stage from **Kanban** or **Path** (for example, skipping the check from `New`/`Assigned`, or setting `Won`, `Lost`, `Call booked`, or `Later` outside the **Sales** dialogs).
 - The bottom-right utility bar is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 - While using **View as** or inside an archived project, you cannot save views, move cards, move stages, or edit any company.
@@ -171,7 +171,7 @@ Tracks open deal forecasts (expected value, close date, confidence, next step), 
 
 ### Step by step
 
-1. Open a handed-over company such as **Pinecrest Machinery**. In the **Deal** panel on **Profile**, click the edit icon beside **Expected value**, **Currency**, **Expected close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), or **Next step**, type the new value, and save.
+1. Open a handed-over company such as **Pinecrest Machinery**. In the **Deal** panel on **Profile**, click the edit icon beside **Expected value per month**, **Currency**, **Close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), or **Next step**, type the new value, and save.
 2. Scroll to the **Deals** related list to see every deal on the company (Stage, Monthly value, Close date, Owner). Click **New deal** to add a second or renewal deal, enter **Deal name**, **Expected value per month**, **Currency**, **Expected close date**, **Confidence**, **Sales owner**, and **Next step**, and save.
 3. Click any deal name to edit an **Open** deal, or click **Mark won** / **Mark lost**. Choose a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), optionally enter **Competitor (optional)** in **Deals** (or **Competitor** in the Sales call/deal dialog when `Chose a competitor` is chosen), add a **Deal note** in the Sales dialog if helpful, and save (**Confirm won** / **Confirm lost** in **Deals**).
 4. Reassigning a company's Sales hand-off automatically moves open deals owned by the previous Sales person to the new Sales owner.
@@ -201,8 +201,8 @@ Keeps track of multiple people at a company (for example, `Maya Patel — Decisi
 ### Step by step
 
 1. Open a company such as **Harbor Valley Dental** and scroll to **Contacts**.
-2. Review Name, Title, **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`), Email, Phone, and Source (`Website` or `Added by <person>`). Click **All contacts** to see the full list if there are many.
-3. Click **New contact** (or **Edit** on an existing contact) to add or update contact details and choose a **Buying role**. If you enter a blank field for an existing website-sourced contact, IMT keeps the website value instead of erasing it.
+2. Review Name, Title, **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`), Email, Phone, and Source (`Website` or `Added by <person>`). Click **View all** to open **All contacts** if there are many.
+3. Click **New** (opening **New contact**) or **Edit** on an existing contact to add or update contact details and choose a **Buying role**. If you enter a blank field for an existing website-sourced contact, IMT keeps the website value instead of erasing it.
 4. If you change a contact's email address, IMT stops queued email sequences for that contact automatically. Erasing a contact also erases personal fields on matching campaign form submissions.
 5. Scroll to **Activity** on the same page to scan tasks, stage moves, calls, emails, and hand-offs in chronological order. Use the **Task**, **Note**, **Email**, and **Call** tabs inside **Activity** to log a follow-up right from the record.
 
@@ -228,7 +228,7 @@ Gives everyone a clean follow-up task list — standalone or linked to a company
 
 1. Open **Project → My tasks** (or click **My tasks** in the bottom-right utility bar).
 2. Use the **Task filter** dropdown to switch between **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, and **Completed**, and use **Filter by teammate** (**My tasks**, each active project teammate, or **Owner removed**) to review everyone's tasks in the project. Open tasks whose owner left the workspace display an **Owner removed** badge.
-3. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional **Due in your local time (optional)**, choose **Assigned to** (an active member of the project), and optional **Company (optional)**, then click **Add task**.
+3. Click **Add a task** on **My tasks**, click **New** on a company's **Tasks** list (opening **New task**), or use the inline **Activity → Task** tab, enter a title, optional **Due in your local time (optional)**, choose **Assigned to** (an active member of the project), and optional **Company (optional)**, then click **Add task**.
 4. Tick a task's checkbox to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete a task.
 
 ### What you cannot do
@@ -254,11 +254,11 @@ Lets teams share Manager-approved email templates with version history, insert r
 1. Open **Sequences → Templates & snippets**. Under **Templates**, filter by status (**Draft**, **Approved**, **Retired**) or purpose (**First email**, **Follow-up**, **Reply**, **Meeting**).
 2. Click **New template** (or **Save as template** from the email composer), set **Name**, **Purpose**, **Brand**, **Availability** (`Whole project` or `Only me`), subject, preview text, and body. Check the **First-email check** badge to catch links, images, or word-count issues early.
 3. Click **Preview** to test merge fields against a real company in the project, or **Revisions** to inspect saved revisions (`v1`, `v2`, …). Editing an **Approved** template automatically saves a new revision.
-4. Click **Approve** so BDAs and Sales see the template under **Approved templates** in the composer, or **Retire** when it should no longer be used. `Only me` templates stay private to their owner across all template routes.
+4. Click **Approve** so BDAs and Managers see the template under **Approved templates** in the email composer, or **Retire** when it should no longer be used. `Only me` templates stay private to their owner across all template routes.
 5. Switch to **Snippets** to create reusable text blocks with a shortcut (for example `/pricing` or `/intro`), set to `Whole project` or `Only me`. In the email editor, click **Snippet (/)** or type `/` directly in the message to pick and insert a snippet.
 6. To set up a brand's voice, go to **Settings → Brands**, expand **Voice and proof kit**, add **Tone rules**, **Approved proof points** (each with a required internal source note — source notes stay inside IMT and are never sent to AI providers), and **Banned phrases** (banned phrases are removed automatically and unverified numbers are flagged across AI email, sequence, and reply drafts), then save.
 7. To schedule an email, open the email composer on a qualified company. If the draft was created or improved by AI, review it and click **Approve AI draft** first (approval is recorded on the server for that exact saved draft; editing it clears approval until you approve it again). Click **Send later**, choose a working day and time in the recipient's estimated time zone (`Estimated <time zone>`), and confirm.
-8. Open **Sequences → Outbox** to monitor queued messages across **Scheduled**, **Sending / unconfirmed**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule** to change the time (and text for non-AI drafts; to change approved AI copy, click **Cancel to draft** and approve the revised draft before scheduling again), or **Cancel to draft** to pull a scheduled email back to drafts. For **Blocked** or **Cancelled** items, click **Restore draft** when you want to recover the text.
+8. Open **Sequences → Outbox** to monitor queued messages across **Scheduled**, **Sending / unconfirmed**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule** to change the time (and text for non-AI drafts; to change approved AI copy, click **Cancel to draft** and approve the revised draft before scheduling again), or **Cancel to draft** to pull a scheduled email back to drafts. For your own **Blocked** or **Cancelled** items, click **Restore draft** to recover the text (only the original sender can restore a blocked or cancelled message to drafts).
 
 ### What you cannot do
 
@@ -284,7 +284,7 @@ Lets you pause a single company in a sequence without stopping everyone else, ad
 1. To build a branching sequence, open **Sequences**, create or edit a sequence, and on Steps 2–4 choose an `If no reply` action: send a follow-up email, **Create a call task**, **Create a task** (follow-up research/action task), or **Stop sequence**. Steps marked `If no reply` stop and do not fire once a reply arrives.
 2. To pause just one company in a running sequence, open the sequence's enrollment table (or that company's **Outreach** tab) and click **Pause**. Optionally pick a **Resume on date** (or leave blank to pause indefinitely) and add a reason, then click **Pause company**. Click **Resume early** at any time to restart it.
 3. Open **Campaigns** and create or edit a campaign to record an optional **Actual cost** and **Currency**.
-4. Click a campaign to open its detail view. Manage **Campaign members** (add companies, update each company's **Member status**, or remove members) and review **Payback**: total leads, replies, wins, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (divided equally across every campaign a won company belongs to).
+4. Click a campaign to open its detail view. Manage **Campaign members** (add companies, update each company's **Member status**, or remove members) and review **Payback**: **Cost**, **Companies**, **Qualified**, **Replies**, **Wins**, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (divided equally across every campaign a won company belongs to).
 5. Open **Sequences → Email reports** to compare:
    - **Results by template revision** (Sent, Human replies, Positive, Calls booked, Hand-offs, Bounces, Unsubscribes, Opens approx.)
    - **Results by sequence step** (same metrics per sequence and step)
@@ -614,15 +614,15 @@ Keeps your own companies first, gives you custom saved list views and inactivity
 ### Step by step
 
 1. Open **Companies**. Your view starts on **Mine**. Switch to **Unassigned** to pick up new work using **Take it**, or open **Filters** to filter by **No activity for 7 / 14 / 30 days**.
-2. Use **View actions** to **Save as new view**, choose **Columns**, **Pin** / **Unpin**, **Rename**, **Share** your own private view with the project, or **Delete** views you own.
-3. Open **Pipeline** to inspect **Kanban** cards (with expected monthly value, close date, and **Stalled** badge). Drag a card or click **Move \<company\> to…** to move across allowed BDA stages.
+2. Use **View actions** to **Save as new view**, choose **Columns**, **Pin** / **Unpin**, **Rename**, **Share with project** (or **Stop sharing**), or **Delete** views you own.
+3. Open **Pipeline** to inspect **Kanban** cards (with expected monthly value, close date, and **Stalled** badge). Drag a card or open its card menu and click **Move to…** (or **Move company…** on a deal card) to open **Move \<company\> to…** and move across allowed BDA stages.
 4. Click **My tasks** or **Assistant** in the bottom-right utility bar on any active assigned project page.
 
 ### What you cannot do
 
 - You cannot open unassigned projects (they appear as not found).
 - You cannot see **Sales leads**, **Mailbox**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, or workspace admin sections in **Settings**.
-- You cannot **Share**, **Rename**, or **Delete** another person's private saved view.
+- You cannot **Share with project**, **Rename**, or **Delete** another person's private saved view.
 - You cannot assign a company to another teammate (you can only **Take it** when unassigned or release your own).
 - You cannot use **View as** (Manager only), or make changes / open **Assistant** in an archived project.
 
@@ -728,7 +728,7 @@ Lets you store and update multiple contacts with buying roles on a company, and 
 ### Step by step
 
 1. Qualify the company first to unlock contact emails and phone numbers.
-2. In **Contacts**, click **New contact** (or **Edit** on an existing contact) to add or update a person's name, title, **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`), email, and phone.
+2. In **Contacts**, click **New** (opening **New contact**) or **Edit** on an existing contact to add or update a person's name, title, **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`), email, and phone.
 3. Review or erase contacts as needed; changing a contact's email automatically stops queued sequences for that contact.
 4. Use the **Activity** timeline tabs (**Task**, **Note**, **Email**, **Call**) to log follow-up work straight from the company page.
 
@@ -753,7 +753,7 @@ Lets you keep personal follow-up tasks linked to companies in your assigned proj
 ### Step by step
 
 1. Open **My tasks** (full page or bottom-right dock) and filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
-2. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional due date/time, and optional linked company, then click **Add task**.
+2. Click **Add a task** on **My tasks**, click **New** on a company's **Tasks** list (opening **New task**), or use the inline **Activity → Task** tab, enter a title, optional due date/time, and optional linked company, then click **Add task**.
 3. Tick a task to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete your own tasks.
 
 ### What you cannot do
@@ -801,7 +801,7 @@ Lets you pause or resume an individual company in a sequence, work with `If no r
 ### Step by step
 
 1. On a sequence enrollment or a company's **Outreach** tab, click **Pause** to pause just that company (optional **Resume on date** and reason), or click **Resume early** to restart it.
-2. Open **Campaigns** and click a campaign to view **Campaign members** and **Payback** (leads, replies, wins, **Revenue won — First-touch** and **Revenue won — Even-split**).
+2. Open **Campaigns** and click a campaign to view **Campaign members** and **Payback** (**Cost**, **Companies**, **Qualified**, **Replies**, **Wins**, **Revenue won — First-touch**, and **Revenue won — Even-split**).
 3. Open **Sequences → Email reports** to check **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)** (estimated by country, with `too few` on small slots).
 
 ### What you cannot do
@@ -1072,7 +1072,7 @@ Gives you a clean workspace focused on **Sales leads**, **Calls**, **Companies**
 
 1. Start on **Today** or **Sales leads** to review new hand-offs and booked calls.
 2. Open **Companies** to filter or save custom views via **View actions**, or click **Add companies** for **Add an inquiry** or **Add one company**.
-3. Open **Pipeline** to inspect **Kanban** deal values, close dates, and **Stalled** badges. On a company at `Replied` or later, you can move it to **Proposal** using **Kanban** (drag or **Move \<company\> to…**) or the company page **Path** (**Mark as current stage**).
+3. Open **Pipeline** to inspect **Kanban** deal values, close dates, and **Stalled** badges. On a company at `Replied` or later, you can move it to **Proposal** using **Kanban** (drag or open its card menu and click **Move to…** / **Move company…** to open **Move \<company\> to…**) or the company page **Path** (**Mark as current stage**).
 4. Use the bottom-right utility bar on any active assigned project to open **My tasks** or **Assistant**.
 
 ### What you cannot do
@@ -1081,7 +1081,7 @@ Gives you a clean workspace focused on **Sales leads**, **Calls**, **Companies**
 - You cannot open **Inbox**, **Sequences**, **Signals**, **Training**, **Review queue**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, or workspace admin sections in **Settings**.
 - On **Companies**, you cannot **Upload a database**, **Find online**, **Archive**, **Export**, assign BDAs, run AI qualification, or delete companies.
 - On **Path** or **Kanban**, you cannot move a company before `Replied`, and you cannot set `Qualified`, `Not a fit`, `Call booked`, `Won`, `Lost`, or `Later` outside the **Sales** dialogs.
-- You cannot **Share**, **Rename**, or **Delete** another person's private saved view, use **View as** (Manager only), or make changes / open **Assistant** in an archived project.
+- You cannot **Share with project**, **Rename**, or **Delete** another person's private saved view, use **View as** (Manager only), or make changes / open **Assistant** in an archived project.
 
 ## 2. Unsubscribe handling and alerts
 
@@ -1160,8 +1160,8 @@ Lets you manage open deal forecasts, add multiple deals for one customer, close 
 
 ### Step by step
 
-1. Open **Sales leads** (or a company's **Profile → Sales** panel) and click **Take it** on an unassigned hand-off.
-2. In the **Deal** panel on **Profile**, click the edit icons to set **Expected value**, **Currency**, **Expected close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), and **Next step**.
+1. Open **Sales leads** (or a company's **Profile → Sales** panel) and click **Take** on an unassigned hand-off.
+2. In the **Deal** panel on **Profile**, click the edit icons to set **Expected value per month**, **Currency**, **Close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), and **Next step**.
 3. In the **Deals** related list, click **New deal** to add an additional opportunity for the same customer (for example, a phase-2 rollout or renewal), or click an existing open deal you own to update it or click **Mark won** / **Mark lost**.
 4. In **Call result**, **Won**, **Lost**, or **Mark won** / **Mark lost**, pick a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), optionally enter **Competitor (optional)** in **Deals** (or **Competitor** in the Sales dialog when `Chose a competitor` is picked), add a **Deal note** in the Sales dialog if helpful, and save (**Confirm won** / **Confirm lost** in **Deals**).
 5. Open **Pipeline** to review **What moved since Monday** and expand **Forecast · Monthly revenue for this month and next** (showing **Target**, **Won**, **Expected**, **Weighted**, and **No confidence** per currency across all open deals, plus `No date · N deals outside the forecast`).
@@ -1210,7 +1210,7 @@ Lets you keep personal follow-up tasks linked to companies in your assigned proj
 ### Step by step
 
 1. Open **My tasks** (full page or bottom-right dock) and filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
-2. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional due date/time, and optional linked company, then click **Add task**.
+2. Click **Add a task** on **My tasks**, click **New** on a company's **Tasks** list (opening **New task**), or use the inline **Activity → Task** tab, enter a title, optional due date/time, and optional linked company, then click **Add task**.
 3. Tick a task to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete your own tasks.
 
 ### What you cannot do
@@ -1227,7 +1227,7 @@ Gives Sales read-only access to approved project templates and snippets (for ref
 ### Where to find it
 
 - **Outreach** tab on a handed-over company at `Replied` or later for prepared video replies.
-- Read-only template and snippet lookup via the project library (Sales does not have the **Sequences** sidebar item).
+- Read-only API access (`GET /templates`, `GET /snippets`) for approved project templates and shared snippets; Sales does not have the **Sequences** screen or the regular email composer.
 
 ### Step by step
 
