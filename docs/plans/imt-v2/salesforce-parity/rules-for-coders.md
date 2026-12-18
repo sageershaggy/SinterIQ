@@ -9,7 +9,7 @@ Read [README.md](README.md) (the programme and the look-and-feel standard), then
   `npx tsx --import ./tests/env.ts --test tests/<file>.test.ts`.
 - Before you finish: `npm run lint` must be clean, your tests and every existing test you touched must pass,
   and `npm run build` must pass. Put the command output summary in your report.
-- Stay in your files. Each brief lists the files you own. Shared files (`server/app.ts`, `server/schema.ts`,
+- Stay in your files. Each brief lists the files you own. Shared files (`server/app.ts`, `server/database.ts` (schema registration), `server/roles.ts` (Sales allowlist, one route at a time), `tests/sales-role.test.ts`,
   `src/App.tsx`, `src/api.ts`, `src/index.css`, `AGENTS.md`) get small additive edits only: register a route,
   import a schema, add a prop. Put new code in new files.
 - New tables go in a new `server/<area>-schema.ts` file, added to the schema list, and to the workspace export

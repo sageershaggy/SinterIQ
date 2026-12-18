@@ -19,6 +19,19 @@ Still needs the user: paid AI tests, push, sandbox and production (asked once, t
 5. Calendar sync and the Slack app are built behind settings that need the customer's own app credentials.
    Without credentials the feature is hidden, and tests use local fakes. No real Google, Microsoft or Slack calls in tests.
 
+6. After a Codex review of this plan (21 findings, all accepted), each Wave 1 stream gets a second pass with exact fixes:
+   unsubscribe acts only on a clear request in the newly written part of a reply, never on quoted footers; one
+   recipient-specific unsubscribe operation; an audited Manager correction for wrong automatic blocks; the assistant stream owns
+   the lead filter files in Wave 1; a written forecast contract (monthly recurring value, weights 0.7 / 0.4 / 0.1); the commercial
+   next step is `sales_next_step`; calendar UIDs survive moved calls; alerts have durable delivery records.
+7. **Monday summary email:** sent by the workspace's system sender only to active members who have not turned it off in their
+   account settings, at 08:00 workspace time on Mondays, with counts and links only (no contact data). AGENTS.md is updated to allow it.
+8. **Several deals per customer (Wave 4):** forecast fields move from the hand-off to a per-deal row by a migration that copies
+   them to the first deal; close-date history and reasons attach to the deal.
+9. **Assistant privacy in later waves:** every new assistant source gets a projection (what fields, what length, what is masked)
+   written into its brief and AGENTS.md before it is built. Email bodies and call notes go to the AI only when the person asks for
+   a draft or summary of that one item, never in background tools.
+
 ## Look and feel standard ("IMT Lightning")
 Salesforce Lightning is the reference for layout and density, not for colours or branding. No Salesforce names,
 logos or icons. Keep IMT's fonts and the "Mineral & saffron" colours.
