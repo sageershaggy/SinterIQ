@@ -14,6 +14,9 @@ import { getProfile, installPublicWorkspace, installWorkspaceProfile } from './w
 import { workspaceProductName } from './workspace-profile-schema';
 import { installWorkspaceExport, maintainExports } from './workspace-export-routes';
 import { installAuth, adminOnly } from './auth';
+import { installCalendar, integrationRequest, type IntegrationRequest } from './calendar-sync';
+import { installSlack } from './slack';
+import { installExtensionStatus } from './extension-status';
 import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
@@ -315,6 +318,7 @@ export function createApp(options: {
   /** DNS TXT lookup seam for SPF/DKIM/DMARC checks (tests pass a stub). */
   resolveTxt?: ResolveTxt;
   sendWebhook?: SendWebhook;
+  integrationRequest?: IntegrationRequest;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -509,6 +513,12 @@ export function createApp(options: {
   });
   installPublicWorkspace(app, db);
   installAuth(app, db, production, { secrets, deliver, origin });
+  const integrationOptions = { db, secrets, origin, clock, request: options.integrationRequest ?? integrationRequest };
+  const integrations = {
+    calendar: installCalendar(app, integrationOptions),
+    slack: installSlack(app, integrationOptions),
+  };
+  installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
   requestTelemetry.install(app,()=>{
     const prices=getAiPriceTable(db);
@@ -3830,6 +3840,11 @@ export function createApp(options: {
     signalPulls.resume();
     dnaRefresh.resume();
     reminders.resume();
+    const integrationTimer = setInterval(() => {
+      if (!db.open) return clearInterval(integrationTimer);
+      for (const worker of Object.values(integrations)) void worker.tick().catch(() => undefined);
+    }, 15_000);
+    integrationTimer.unref();
     const dnaRetentionTimer = setInterval(() => {
       if (db.open) {
         try {
@@ -3869,5 +3884,6 @@ export function createApp(options: {
     signalPulls,
     dnaRefresh,
     reminders,
+    integrations,
   };
 }

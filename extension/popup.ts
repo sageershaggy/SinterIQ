@@ -1,5 +1,50 @@
 import { isCapturedPost } from '../shared/extension-capture';
-import { browser } from './chrome';
+import { appOrigin, browser } from './chrome';
+
+interface Company {
+  project: string;
+  company: string;
+  stage: string;
+  owner: string;
+  days: number;
+  next_step: string;
+  link: string;
+}
+async function showStatus() {
+  const panel = document.querySelector('#company')!;
+  const response = (await browser.runtime.sendMessage({ type: 'imt-status' })) as {
+    rows?: Company[];
+    pair?: boolean;
+    error?: string;
+  };
+  if (response.pair) {
+    const link = document.createElement('a');
+    link.href = appOrigin + '/#settings';
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = 'Connect in Settings to see company status';
+    panel.append(link);
+  }
+  if (response.error) panel.textContent = response.error;
+  for (const row of response.rows ?? []) {
+    const url = new URL(row.link, appOrigin);
+    if (url.origin !== appOrigin) continue;
+    const card = document.createElement('article');
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = row.company + ' · ' + row.project;
+    const details = document.createElement('p');
+    const age = row.days === 0 ? 'Today' : row.days === 1 ? '1 day ago' : row.days + ' days ago';
+    details.textContent = 'In IMT: ' + row.stage + ' · Owner ' + row.owner + ' · ' + age;
+    const next = document.createElement('small');
+    next.textContent = row.next_step;
+    card.append(link, details, next);
+    panel.append(card);
+  }
+}
+void showStatus().catch(() => undefined);
 
 const send = document.querySelector<HTMLButtonElement>('#send')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;

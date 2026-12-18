@@ -133,6 +133,13 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  calendar_config: 'Encrypted calendar app credentials',
+  calendar_connections: 'Private calendar tokens',
+  calendar_states: 'Session-bound OAuth state and PKCE verifiers',
+  calendar_outbox: 'Internal calendar event IDs and retry state',
+  slack_config: 'Encrypted Slack app credentials',
+  slack_preferences: 'Private Slack delivery choices',
+  extension_status_tokens: 'Session-bound extension token hashes and rate counters',
   alert_deliveries: 'Internal alert delivery deduplication and retry state',
   alert_reminders_sent: 'Legacy internal alert reminder deduplication state',
   auth_events: 'Authentication history and hashed client addresses',
