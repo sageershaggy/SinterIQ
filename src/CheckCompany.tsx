@@ -100,6 +100,7 @@ export function CheckCompany({
         onInspect={onInspect}
         key={latestRun.id + ':' + (lead.reviews?.[0]?.id ?? 0)}
         {...{ lead, base, threshold, stage, canDecide, readOnly, notify, onChanged, onQualified }}
+        showTrainingVersion={!isSales}
         run={latestRun}
       />
     );

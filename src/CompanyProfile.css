@@ -515,3 +515,69 @@
   display: flex;
   flex-direction: column;
 }
+
+@media (max-width: 760px) {
+  .company-workspace > .panel {
+    padding: 12px 14px;
+  }
+  .company-workspace .result-tabs.company-tab-bar,
+  .company-workspace:has(.lead-review) .company-tab-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 15;
+    margin: 0;
+    padding: 0 6px env(safe-area-inset-bottom, 0px);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+    box-shadow: 0 -2px 10px rgb(23 33 30 / 0.08);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    overflow: visible;
+  }
+  .company-workspace .result-tabs.company-tab-bar button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 48px;
+    min-width: 0;
+    padding: 6px 4px;
+    font-size: 11px;
+    line-height: 1.2;
+    border-bottom: 0;
+    border-top: 2px solid transparent;
+    margin-bottom: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .company-workspace .result-tabs.company-tab-bar button.active {
+    border-top-color: var(--brand);
+    border-bottom-color: transparent;
+  }
+  .company-workspace .result-tabs.company-tab-bar svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+  .main-shell:has(.company-tab-bar) > .ui-utilities {
+    bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+    right: 10px;
+    border-radius: 6px;
+    box-shadow: 0 2px 12px rgb(23 33 30 / 0.14);
+  }
+  .main-shell:has(.company-tab-bar) > .ui-utilities .button {
+    border-radius: 6px;
+  }
+  .main-shell:has(.company-tab-bar) .main-content {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  }
+  .main-shell:has(.company-tab-bar) .task-dock {
+    max-height: min(65dvh, calc(100dvh - 150px));
+  }
+  .app-shell:has(.company-tab-bar) .toast.ui-toast {
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+}

@@ -25,6 +25,7 @@ export function GuidedDecision({
   onQualified,
   notify,
   onInspect,
+  showTrainingVersion = true,
 }: {
   run: Run;
   lead: Lead;
@@ -37,6 +38,7 @@ export function GuidedDecision({
   onQualified: (updated: Lead) => void;
   onInspect?: (section: 'evidence' | 'history') => void;
   notify: (s: string) => void;
+  showTrainingVersion?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
   const [choice, pick] = useState<Decision | null>(null);
@@ -118,7 +120,8 @@ export function GuidedDecision({
           <div>
             <h3>{label(ai)}</h3>
             <small>
-              Fit threshold {threshold} · Training v{run.training_version}
+              Fit threshold {threshold}
+              {showTrainingVersion ? ` · Training v${run.training_version}` : ''}
             </small>
           </div>
         </div>

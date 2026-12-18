@@ -629,7 +629,8 @@ export default function Leads({
       summary={summary}
       active={countView(facets, !query && status === 'ALL')}
       onPick={showCount}
-      trainingVersion={ready ? project.active_version : null}
+      trainingVersion={!isSales && ready ? project.active_version : null}
+      hideTraining={isSales}
     />
   );
   return (
@@ -1345,7 +1346,7 @@ export default function Leads({
                   {shown.includes('score') && (
                     <td data-label="Fit score">
                       <div>
-                        <FitQualification lead={lead} />
+                        <FitQualification lead={lead} showTrainingVersion={!isSales} />
                       </div>
                     </td>
                   )}
@@ -2096,7 +2097,7 @@ function LeadDetail({
     <section className="company-workspace">
       <button className="text-button company-back" onClick={onClose}>
         <ChevronLeft size={16} />
-        Back to leads
+        Back to companies
       </button>
       {editing && lead && (
         <LeadForm
