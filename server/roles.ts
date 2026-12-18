@@ -222,6 +222,11 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'POST', path: '/assistant/messages', pattern: /^\/assistant\/messages$/i },
+  {
+    method: 'POST',
+    path: '/assistant/messages/:messageId/feedback',
+    pattern: new RegExp(`^/assistant/messages/${id}/feedback$`, 'i'),
+  },
   { method: 'GET', path: '/scorecard', pattern: /^\/scorecard$/i },
   {
     method: 'GET',

@@ -26,6 +26,7 @@ import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { AssistantSettings } from './AssistantSettings';
 import './AssistantSettings.css';
+import { AssistantQuality } from './AssistantQuality';
 import { CostPlanner } from './CostPlanner';
 import { RequestHistory } from './RequestHistory';
 import { AuditLog } from './AuditLog';
@@ -150,6 +151,8 @@ export default function Settings({
       document.getElementById('settings-mailboxes')?.scrollIntoView({ behavior: 'smooth' });
     } else if (section === 'audit') {
       document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (section === 'assistant-quality') {
+      document.getElementById('settings-assistant-quality')?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [user.role]);
 
@@ -541,6 +544,17 @@ export default function Settings({
           >
             Audit history
           </a>
+          <a
+            className="button secondary"
+            href="#settings?section=assistant-quality"
+            onClick={() =>
+              document
+                .getElementById('settings-assistant-quality')
+                ?.scrollIntoView({ behavior: 'smooth' })
+            }
+          >
+            Assistant quality
+          </a>
           <CostPlanner />
         </>
       )}
@@ -641,6 +655,7 @@ export default function Settings({
               readOnlyTip={readOnlyTip}
             />
           )}
+          {user.role === 'admin' && <AssistantQuality />}
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && !readOnly && <RequestHistory projects={projects} />}
           {user.role === 'admin' && !readOnly && <AuditLog projects={projects} />}
