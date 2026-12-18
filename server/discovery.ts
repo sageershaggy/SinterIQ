@@ -15,7 +15,7 @@ import type {
 } from '../shared/discovery';
 import { discoveryPlan, discoveryQueryLimit, isServiceProviderTitle } from '../shared/discovery';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
-import { assertWithinMonthlyCap, recordApiUsage, remainingMonthlyBudget } from './api-usage';
+import { assertWithinMonthlyCap, withApiReservation, remainingMonthlyBudget } from './api-usage';
 import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
 import {
@@ -333,6 +333,7 @@ export function installDiscovery(
     user: User,
     raw: unknown,
     onSource?: (website: string, page: string) => void,
+    approval?: { executionId: string; checkPrice: () => void },
   ) {
     const input = discoverSchema.parse(raw);
     const tavilyKey = getTavilyConfig(db, secrets).key;
@@ -466,22 +467,20 @@ export function installDiscovery(
       }[] = [];
       const maxPerSearch = Math.min(20, input.max_results);
       for (const { zone, query } of plan) {
-        assertWithinMonthlyCap(db, 'tavily');
-        const hits = await tavilySearch({
-          apiKey: tavilyKey,
-          query,
-          maxResults: maxPerSearch,
-          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
-        });
-        creditsUsed++;
-        recordApiUsage(db, {
+        const hits = await withApiReservation(db, {
           provider: 'tavily',
           action: 'discovery',
           units: 1,
           projectId: project.id,
           actor: user.name,
           detail: query,
-        });
+        }, () => tavilySearch({
+          apiKey: tavilyKey,
+          query,
+          maxResults: maxPerSearch,
+          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
+        }), approval);
+        creditsUsed++;
         for (const hit of hits)
           ranked.push({ zone, hit, rank: buyerEvidenceRank(hit.title, hit.content, zone) });
       }
@@ -677,22 +676,23 @@ export function installDiscovery(
     const places: Awaited<ReturnType<GooglePlacesSearchFn>> = [];
     let requestsUsed = 0;
     for (const zone of zones) {
-      const hits = await searchPlaces({
+      let pages = 0;
+      const pageCount = (rows: typeof places) => pages || Math.max(1, Math.ceil(rows.length / 20));
+      const hits = await withApiReservation(db, {
+        provider: 'google_places',
+        action: 'discovery',
+        units: Math.ceil(maxPerZone / 20),
+        projectId: project.id,
+        actor: user.name,
+        detail: input.query.trim() + ' · ' + zone,
+      }, () => searchPlaces({
+        onPage: () => { pages++; },
         apiKey: placesKey,
         query: input.query,
         location: zone,
         maxResults: maxPerZone,
-      });
-      const pagesThisZone = Math.max(1, Math.ceil(hits.length / 20));
-      requestsUsed += pagesThisZone;
-      recordApiUsage(db, {
-        provider: 'google_places',
-        action: 'discovery',
-        units: pagesThisZone,
-        projectId: project.id,
-        actor: user.name,
-        detail: `${input.query.trim()} · ${zone}`,
-      });
+      }), approval, pageCount);
+      requestsUsed += pageCount(hits);
       places.push(...hits);
     }
 

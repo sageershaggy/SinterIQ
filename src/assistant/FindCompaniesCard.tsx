@@ -1,4 +1,6 @@
+import { closedCompanyRun } from '../../shared/assistant';
 import { useState } from 'react';
+import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
 import { Alert } from '../ui';
@@ -14,12 +16,13 @@ const labels = {
 const usd = (micros: number | null) =>
   micros === null ? 'Price unavailable' : formatUsd(micros / 1e6);
 function Source({ url }: { url: string }) {
-  return url ? (
+  const link = publicUrl(url);
+  return link ? (
     <a href={url} target="_blank" rel="noreferrer">
-      {new URL(url).hostname}
+      {link.hostname}
     </a>
   ) : (
-    <>Google Places</>
+    <>Source unavailable</>
   );
 }
 
@@ -36,7 +39,7 @@ export function FindCompaniesCard({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
-  const [qualify, setQualify] = useState(false);
+  const [changes, setChanges] = useState<string[]>([]);
   const current = action.status === 'waiting' ? (saved ?? action) : action;
   const c = current.company!;
   const waiting = current.status === 'waiting';
@@ -47,14 +50,20 @@ export function FindCompaniesCard({
       ? 'Choose companies to import'
       : 'Find companies'
     : 'Fill in missing details';
-  const count = search ? selected.length : c.details.filter((d) => d.changes.length).length;
+  const chosen = search ? [] : (c.selected ?? changes);
+  const count = search ? selected.length : new Set(chosen.map((key) => key.split('/')[0])).size;
+  function toggle(keys: string[], checked: boolean) {
+    setChanges((prev) =>
+      checked ? [...new Set([...prev, ...keys])] : prev.filter((key) => !keys.includes(key)),
+    );
+  }
   async function settle(verb: 'confirm' | 'cancel') {
     if (busy) return;
     setError('');
     setBusy(true);
     try {
       const body =
-        verb === 'cancel' || !review ? {} : search ? { selected, qualify } : { apply: true };
+        verb === 'cancel' || !review ? {} : search ? { selected } : { selected: changes };
       const result = await api<{ action: Action }>(base + '/actions/' + action.id + '/' + verb, {
         method: 'POST',
         body: json(body),
@@ -62,7 +71,9 @@ export function FindCompaniesCard({
       setSaved(result.action);
       if (result.action.status === 'done') onChanged();
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(message);
+      if (message.endsWith(closedCompanyRun)) setSaved({ ...current, status: 'failed' });
     } finally {
       setBusy(false);
     }
@@ -105,24 +116,6 @@ export function FindCompaniesCard({
                   {row.elsewhere && <p>Also in another project you can access</p>}
                 </div>
               ))}
-              {waiting && (
-                <>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={qualify}
-                      onChange={(e) => setQualify(e.target.checked)}
-                    />
-                    Start first checks after import
-                  </label>
-                  {qualify && (
-                    <p>
-                      Estimated AI cost for {count} companies ·{' '}
-                      {usd(c.check_micros === null ? null : c.check_micros * count)}
-                    </p>
-                  )}
-                </>
-              )}
             </fieldset>
           )}
           {c.imported && (
@@ -130,8 +123,6 @@ export function FindCompaniesCard({
               <p>
                 Imported {c.imported.created_ids.length} · Skipped {c.imported.skipped_count}
               </p>
-              {c.imported.job_id && <p>First checks queued.</p>}
-              {c.imported.qualify_warning && <Alert>{c.imported.qualify_warning}</Alert>}
             </>
           )}
         </>
@@ -139,36 +130,81 @@ export function FindCompaniesCard({
         <>
           <p>
             {c.details.length} selected ·{' '}
-            {review ? count + ' with verified details' : 'Check public company websites'}
+            {review ? count + ' companies with selected changes' : 'Check public company websites'}
           </p>
           <ul>
             {c.details.map((item) => (
               <li key={item.id}>
-                <strong>{item.name}</strong>
+                {review && item.changes.length ? (
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={busy || !waiting}
+                      checked={item.changes.every((change) =>
+                        chosen.includes(item.id + '/' + change.field),
+                      )}
+                      onChange={(e) =>
+                        toggle(
+                          item.changes.map((change) => item.id + '/' + change.field),
+                          e.target.checked,
+                        )
+                      }
+                    />
+                    <strong>{item.name}</strong>
+                  </label>
+                ) : (
+                  <strong>{item.name}</strong>
+                )}
                 {!review ? (
                   <p>{item.wanted.map((f) => labels[f]).join(', ') || 'Nothing missing'}</p>
                 ) : item.changes.length ? (
                   item.changes.map((change) => (
                     <p key={change.field}>
-                      {labels[change.field]} · {change.before || 'Empty'} → {change.value} →{' '}
-                      <Source url={change.source_url} />
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={busy || !waiting}
+                          checked={chosen.includes(item.id + '/' + change.field)}
+                          onChange={(e) => toggle([item.id + '/' + change.field], e.target.checked)}
+                        />
+                        {labels[change.field]} · {change.before || 'Empty'} → {change.value}
+                      </label>{' '}
+                      → <Source url={change.source_url} />
                     </p>
                   ))
                 ) : (
-                  <p>No new verified details</p>
+                  <p>
+                    {c.remaining_ids?.includes(item.id)
+                      ? 'Research incomplete'
+                      : 'No new verified details'}
+                  </p>
                 )}
               </li>
             ))}
           </ul>
+          {c.remaining_ids?.length ? (
+            <Alert>
+              Research stopped. You can save the selected results below. Remaining company IDs are{' '}
+              {c.remaining_ids.join(', ')}.
+              {c.remaining_estimate && (
+                <>
+                  {' '}
+                  Estimated maximum for a new run is {usd(c.remaining_estimate.ai_micros)} (
+                  {c.remaining_estimate.tokens.toLocaleString()} tokens).
+                </>
+              )}{' '}
+              Ask for a new proposal and confirm separately.
+            </Alert>
+          ) : null}
           <p>Services are saved as research evidence. Personal details stay unchanged.</p>
         </>
       )}
       <p>
-        Estimated AI cost · {usd(c.ai_micros)} · {c.tokens.toLocaleString()} tokens
+        Maximum estimated AI cost · {usd(c.ai_micros)} · {c.tokens.toLocaleString()} tokens
       </p>
-      {!search && c.actual_micros !== undefined && <p>Recorded AI cost ? {usd(c.actual_micros)}</p>}
+      {!search && c.actual_micros !== undefined && <p>Recorded AI cost · {usd(c.actual_micros)}</p>}
       <p>{c.tokens_left.toLocaleString()} assistant tokens left this month</p>
-      {error && <Alert>{error}</Alert>}
+      {(error || c.failure) && <Alert>{error || c.failure}</Alert>}
       {waiting && (
         <div className="assistant-row">
           <button
@@ -178,7 +214,9 @@ export function FindCompaniesCard({
             onClick={() => void settle('confirm')}
           >
             {review
-              ? (search ? 'Confirm import' : 'Confirm updates') + ' (' + count + ')'
+              ? search
+                ? 'Confirm import (' + count + ')'
+                : 'Confirm updates (' + count + ' companies, ' + chosen.length + ' changes)'
               : search
                 ? 'Confirm search'
                 : 'Confirm research'}
@@ -196,13 +234,17 @@ export function FindCompaniesCard({
       <p role="status">
         {busy
           ? 'Working…'
-          : waiting
-            ? 'Open · Expires 15 minutes after creation'
-            : current.status === 'done'
-              ? 'Done'
-              : current.status === 'expired'
-                ? 'Expired'
-                : 'Cancelled'}
+          : current.status === 'processing'
+            ? 'Processing'
+            : current.status === 'failed'
+              ? 'Failed'
+              : waiting
+                ? 'Open · Expires 15 minutes after creation'
+                : current.status === 'done'
+                  ? 'Done'
+                  : current.status === 'expired'
+                    ? 'Expired'
+                    : 'Cancelled'}
       </p>
     </section>
   );

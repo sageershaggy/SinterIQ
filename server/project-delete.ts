@@ -242,6 +242,8 @@ export function installProjectDeletion(
         FROM email_messages m WHERE m.project_id=? AND m.status='SENT'
         AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)`,
       ).run(id);
+      // Preserve workspace cap consumption, without retaining project details.
+      db.prepare("UPDATE api_usage_events SET project_id=NULL,actor='',detail='' WHERE project_id=?").run(id);
       db.prepare(
         'UPDATE email_deliveries SET message_id=NULL,mailbox_id=NULL,lead_id=0,project_id=0 WHERE project_id=?',
       ).run(id);

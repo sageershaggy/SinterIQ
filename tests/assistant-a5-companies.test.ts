@@ -8,9 +8,16 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { hash } from '../server/database';
+import { hash, openDatabase } from '../server/database';
 import { saveAiPriceTable } from '../server/ai-cost';
-import { getMonthlyUsage, setMonthlyCap } from '../server/api-usage';
+import { guardAiCall, installLimits } from '../server/limits';
+import { companyQuestions, passesCompany, questions, score } from '../scripts/assistant-eval';
+import {
+  recordApiUsage,
+  withApiReservation,
+  getMonthlyUsage,
+  setMonthlyCap,
+} from '../server/api-usage';
 import { configKey, saveAssistantSettings } from '../server/assistant/settings';
 import { usedThisMonth, reserve } from '../server/assistant/budget';
 import { recordFieldChanges } from '../server/field-history';
@@ -41,6 +48,10 @@ async function fixture(t: TestContext) {
     calls: 0,
     reads: 0,
     mid: () => {},
+    crawl: () => {},
+    malformed: false,
+    retry: false,
+    unsafe: false,
     pause: Promise.resolve(),
     prompts: [] as string[],
   };
@@ -57,15 +68,21 @@ async function fixture(t: TestContext) {
       await state.pause;
       return ['acme', 'beta', 'hidden', 'fresh'].map((name) => ({
         title: name + ' Industries',
-        url: 'https://' + name + '.example/about',
+        url:
+          state.unsafe && name === 'fresh'
+            ? 'https://fresh.INTERNAL./about'
+            : 'https://' + name + '.example/about',
         content: 'Call +971 555 777 1234',
       }));
     },
-    fetchWebsite: async (url) => ({
-      url,
-      content: evidence + ' Nora Swift xyz@example.org +971 555 777 1234',
-      truncated: false,
-    }),
+    fetchWebsite: async (url) => {
+      state.crawl();
+      return {
+        url,
+        content: evidence + ' Mira Winter Nora Swift xyz@example.org +971 555 777 1234',
+        truncated: false,
+      };
+    },
     converse: async (_, input) => {
       state.prompts.push(JSON.stringify(input));
       const last = input.messages.at(-1)!;
@@ -74,13 +91,22 @@ async function fixture(t: TestContext) {
         state.reads++;
         state.mid();
         return {
-          content: JSON.stringify({
-            fields: [
-              { field: 'country', value: 'France', evidence },
-              { field: 'industry', value: 'Mining', evidence },
-              { field: 'services', value: 'pump repairs', evidence },
-            ],
-          }),
+          content: state.malformed
+            ? 'broken'
+            : input.system.includes('domains')
+              ? '{"domains":["acme.example"]}'
+              : JSON.stringify({
+                  fields: [
+                    {
+                      field: 'country',
+                      value: 'France',
+                      evidence:
+                        state.retry && state.reads === 1 ? 'This sentence is absent.' : evidence,
+                    },
+                    { field: 'industry', value: 'Mining', evidence },
+                    { field: 'services', value: 'pump repairs', evidence },
+                  ],
+                }),
           tool_calls: [],
           usage: { input_tokens: 8000, output_tokens: 750 },
         };
@@ -140,7 +166,7 @@ async function fixture(t: TestContext) {
       .post(base + '/actions/' + id + '/confirm')
       .set(headers(user))
       .send(data);
-  return { app, db, state, ask, confirm };
+  return { app, db, state, ask, confirm, dataDir };
 }
 
 test('a search costs one credit, shows only accessible duplicate flags and imports just the confirmed rows once', async (t) => {
@@ -173,24 +199,25 @@ test('a search costs one credit, shows only accessible duplicate flags and impor
   assert.equal(list.body.actions[0].company.results[1].elsewhere, false);
   await confirm(a.id, { selected: [0] }).expect(409);
   await confirm(a.id, { selected: [3], name: 'fake' }).expect(400);
-  const result = await confirm(a.id, { selected: [3], qualify: true }).expect(200);
+  assert.doesNotMatch(html, /Start first checks/);
+  const result = await confirm(a.id, { selected: [3] }).expect(200);
   assert.equal(result.body.action.status, 'done');
   assert.equal(result.body.action.company.imported.created_ids.length, 1);
-  assert.ok(result.body.action.company.imported.qualify_warning);
+  assert.ok(!result.body.action.company.imported.job_id);
   await confirm(a.id, { selected: [3] }).expect(200);
   assert.equal(db.prepare('SELECT count(*) FROM leads WHERE project_id=1').pluck().get(), 2);
   assert.equal(state.calls, 1);
   assert.doesNotMatch(state.prompts.join(''), /Paris|private-note|Nora Swift/);
 });
 
-test('fill previews only supported details, charges the displayed estimate, and writes provenance once', async (t) => {
+test('fill previews only supported details, charges within the displayed maximum, and writes provenance once', async (t) => {
   const { db, state, ask, confirm } = await fixture(t);
   const a = await ask('fill');
   const before = usedThisMonth(db, state.now);
   const b = (await confirm(a.id).expect(200)).body.action;
-  assert.equal(usedThisMonth(db, state.now) - before, a.company.tokens);
-  assert.equal(a.company.ai_micros, 9500);
-  assert.equal(b.company.actual_micros, a.company.ai_micros);
+  assert.equal(usedThisMonth(db, state.now) - before, 8750);
+  assert.equal(a.company.ai_micros, 19000);
+  assert.equal(b.company.actual_micros, 9500);
   const html = renderToStaticMarkup(
     createElement(ActionCard, { action: b, base, onChanged: () => {} }),
   );
@@ -199,7 +226,7 @@ test('fill previews only supported details, charges the displayed estimate, and 
   assert.match(html, /Confirm updates/);
   assert.equal(
     db.prepare('SELECT cost_micros FROM ai_usage_events ORDER BY id DESC LIMIT 1').pluck().get(),
-    a.company.ai_micros,
+    b.company.actual_micros,
   );
   assert.doesNotMatch(state.prompts.join(''), /private-note|Swift|xyz@|777 1234/);
   assert.deepEqual(
@@ -210,7 +237,7 @@ test('fill previews only supported details, charges the displayed estimate, and 
   const read = () =>
     db.prepare('SELECT country FROM leads WHERE project_id=1 AND id=1').pluck().get();
   assert.equal(read(), '');
-  await confirm(a.id, { apply: true }).expect(200);
+  await confirm(a.id, { selected: ['1/country', '1/services'] }).expect(200);
   assert.equal(read(), 'France');
   assert.equal(
     db
@@ -243,7 +270,7 @@ test('a fresh person edit invalidates the entire preview, even without a revisio
     origin: 'person',
     actor: 'A',
   });
-  await confirm(a.id, { apply: true }, 1).expect(409);
+  await confirm(a.id, { selected: ['1/country', '1/services'] }, 1).expect(409);
   assert.equal(
     db.prepare('SELECT country FROM leads WHERE project_id=1 AND id=1').pluck().get(),
     'Italy',
@@ -343,9 +370,293 @@ test('a list keeps typed values and replaces only unverified imported details', 
   const a = await ask('fill', 2, { company_ids: [1, 4] });
   const b = (await confirm(a.id).expect(200)).body.action;
   assert.equal(b.company.details[1].changes[0].before, 'Italy');
-  await confirm(a.id, { apply: true }).expect(200);
+  await confirm(a.id, { selected: ['4/country'] }).expect(200);
   assert.deepEqual(
     db.prepare('SELECT country FROM leads WHERE project_id=1 ORDER BY id').pluck().all(),
     ['Spain', 'France'],
+  );
+});
+
+test('H1 ordinary discovery and a second connection see the pending assistant credit', async (t) => {
+  const { app, db, ask, confirm, state, dataDir } = await fixture(t);
+  const other = openDatabase(dataDir).db;
+  setMonthlyCap(db, 'tavily', 1);
+  const a = await ask();
+  let release!: () => void;
+  state.pause = new Promise<void>((r) => {
+    release = r;
+  });
+  const started = new Promise<void>((r) => {
+    state.mid = r;
+  });
+  const first = confirm(a.id)
+    .expect(200)
+    .then((r) => r);
+  try {
+    await started;
+    await request(app)
+      .post('/api/projects/1/leads/discover')
+      .set(headers(1))
+      .send({ query: 'Pumps', location: 'Paris' })
+      .expect(429);
+    assert.equal(getMonthlyUsage(other, 'tavily'), 1);
+    await assert.rejects(
+      withApiReservation(other, { provider: 'tavily', action: 'discovery' }, async () => {}),
+      { status: 429 },
+    );
+    assert.equal((await confirm(a.id).expect(200)).body.action.status, 'processing');
+  } finally {
+    other.close();
+    release();
+    await first;
+  }
+  assert.equal(getMonthlyUsage(db, 'tavily'), 1);
+  assert.equal(state.calls, 1);
+});
+
+test('H1 ambiguous provider failure retains one settled credit', async (t) => {
+  const { db, ask, confirm, state } = await fixture(t);
+  const a = await ask();
+  state.mid = () => {
+    throw Error('ambiguous');
+  };
+  await confirm(a.id).expect(502);
+  await confirm(a.id).expect(502);
+  assert.equal(state.calls, 1);
+  assert.deepEqual(
+    db
+      .prepare('SELECT units,pending,execution_id IS NOT NULL AS linked FROM api_usage_events')
+      .all(),
+    [{ units: 1, pending: 0, linked: 1 }],
+  );
+});
+
+test('H2 assistant imports cannot request first checks', async (t) => {
+  const { ask, confirm, db } = await fixture(t);
+  const a = await ask();
+  await confirm(a.id).expect(200);
+  await confirm(a.id, { selected: [3], qualify: true }).expect(400);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM leads WHERE project_id=1').pluck().get(), 1);
+});
+
+test('H3 replay returns the billed malformed reply failure without spending again', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  const a = await ask('fill');
+  const before = usedThisMonth(db, state.now);
+  state.malformed = true;
+  const first = await confirm(a.id).expect(502);
+  state.malformed = false;
+  const replay = await confirm(a.id).expect(502);
+  assert.deepEqual(replay.body, first.body);
+  assert.equal(state.reads, 1);
+  assert.equal(usedThisMonth(db, state.now) - before, 8750);
+  const next = await ask('fill');
+  assert.notEqual(a.id, next.id);
+  assert.ok(next.company.tokens > 0);
+  const review = await confirm(next.id).expect(200);
+  assert.deepEqual((await confirm(next.id).expect(200)).body, review.body);
+  assert.equal(state.reads, 2);
+});
+
+test('H3 a failed second company preserves the first review and prices remaining work', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  db.exec(
+    "INSERT INTO leads(id,project_id,name,name_key,website,website_key,created_at,updated_at) VALUES(4,1,'More Ltd','more','https://more.example','more.example','now','now')",
+  );
+  const a = await ask('fill', 2, { company_ids: [1, 4] });
+  state.mid = () => {
+    state.malformed = state.reads === 2;
+  };
+  const review = (await confirm(a.id).expect(200)).body.action.company;
+  assert.deepEqual(review.remaining_ids, [4]);
+  assert.equal(review.remaining_estimate.tokens, 17500);
+  assert.equal(review.remaining_estimate.ai_micros, 19000);
+  await confirm(a.id).expect(200);
+  assert.equal(state.reads, 2);
+  await confirm(a.id, { selected: ['1/country'] }).expect(200);
+  assert.equal(
+    db.prepare('SELECT country FROM leads WHERE project_id=1 AND id=1').pluck().get(),
+    'France',
+  );
+});
+
+test('H4 changes during crawl block dispatch and current contacts are masked', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  const a = await ask('fill');
+  state.crawl = () => {
+    db.exec(
+      "UPDATE leads SET contact_name='Mira Winter',revision=revision+1 WHERE project_id=1 AND id=1",
+    );
+  };
+  await confirm(a.id).expect(409);
+  assert.equal(state.reads, 0);
+  const b = await ask('fill');
+  state.crawl = () => {
+    db.exec("UPDATE leads SET contact_name='Nora Swift' WHERE project_id=1 AND id=1");
+  };
+  await confirm(b.id).expect(200);
+  assert.doesNotMatch(state.prompts.at(-1)!, /Winter|Swift/);
+});
+
+test('H4 queued dispatch rechecks identity, contact erasure and person status', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  installLimits(db, { ai_tokens_month: 1000000 });
+  for (const update of [
+    "contact_name='', revision=revision+1",
+    "name='New Pumps Ltd'",
+    "website='https://replacement.example'",
+    'contact_name=name',
+  ]) {
+    const a = await ask('fill');
+    let release!: () => void;
+    const hold = guardAiCall(
+      db,
+      config,
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        }),
+    );
+    const crawling = new Promise<void>((r) => {
+      state.crawl = r;
+    });
+    const pending = confirm(a.id).then((r) => r);
+    await crawling;
+    await new Promise((r) => setImmediate(r));
+    db.exec('UPDATE leads SET ' + update + ' WHERE project_id=1 AND id=1');
+    release();
+    await hold;
+    assert.equal((await pending).status, 409);
+    assert.equal(state.reads, 0);
+  }
+});
+
+test('M1 exact last allowance still permits review, apply and import', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  const search = await ask();
+  await confirm(search.id).expect(200);
+  const a = await ask('fill');
+  reserve(db, 5000000 - usedThisMonth(db, state.now) - 8750, 5000000, state.now);
+  const b = (await confirm(a.id).expect(200)).body.action;
+  assert.equal(b.company.tokens_left, 0);
+  await confirm(search.id, { selected: [3] }).expect(200);
+  await confirm(a.id, { selected: ['1/country'] }).expect(200);
+  assert.equal(usedThisMonth(db, state.now), 5000000);
+});
+
+test('M2 mixed batch includes domain lookup, extraction and country retries', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  db.exec(
+    "UPDATE leads SET website='',website_key='' WHERE project_id=1 AND id=1; INSERT INTO leads(id,project_id,name,name_key,website,website_key,created_at,updated_at) VALUES(4,1,'More Ltd','more','https://more.example','more.example','now','now')",
+  );
+  const a = await ask('fill', 2, { company_ids: [1, 4] });
+  assert.equal(a.company.tokens, 5 * 8750);
+  assert.equal(a.company.ai_micros, 5 * 9500);
+  const review = (await confirm(a.id).expect(200)).body.action.company;
+  assert.equal(state.reads, 3);
+  assert.equal(review.actual_micros, 3 * 9500);
+});
+
+test('M2 country retry stays within approval and a price increase blocks overspend', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  state.retry = true;
+  const a = await ask('fill');
+  const result = (await confirm(a.id).expect(200)).body.action;
+  assert.equal(state.reads, 2);
+  assert.equal(result.company.actual_micros, a.company.ai_micros);
+  const b = await ask('fill');
+  saveAiPriceTable(db, { test: { in_per_m: 10, out_per_m: 20 } });
+  await confirm(b.id).expect(409);
+  assert.equal(state.reads, 2);
+});
+
+test('M3 only one concurrent card may claim the last free credit', async (t) => {
+  const { ask, confirm, db, state } = await fixture(t);
+  setMonthlyCap(db, 'tavily', 2000);
+  recordApiUsage(db, { provider: 'tavily', action: 'discovery', units: 999 });
+  const a = await ask(),
+    b = await ask('find', 1);
+  assert.equal(b.company.api_usd, 0);
+  let release!: () => void;
+  state.pause = new Promise<void>((r) => {
+    release = r;
+  });
+  const started = new Promise<void>((r) => {
+    state.mid = r;
+  });
+  const first = confirm(a.id)
+    .expect(200)
+    .then((r) => r);
+  try {
+    await started;
+    await confirm(b.id, {}, 1).expect(409);
+    assert.ok((await ask('find', 1)).company.api_usd > 0);
+  } finally {
+    release();
+    await first;
+  }
+  assert.equal(state.calls, 1);
+});
+
+test('M4 only selected company fields apply and forged or repeated IDs fail', async (t) => {
+  const { ask, confirm, db } = await fixture(t);
+  db.exec(
+    "INSERT INTO leads(id,project_id,name,name_key,website,website_key,created_at,updated_at) VALUES(4,1,'More Ltd','more','https://more.example','more.example','now','now')",
+  );
+  const a = await ask('fill', 2, { company_ids: [1, 4] });
+  const action = (await confirm(a.id).expect(200)).body.action;
+  const html = renderToStaticMarkup(
+    createElement(ActionCard, { action, base, onChanged: () => {} }),
+  );
+  assert.equal(html.match(/type="checkbox"/g)?.length, 6);
+  for (const selected of [[], ['1/country', '1/country'], ['1/website'], ['3/country']])
+    await confirm(a.id, { selected }).expect(400);
+  await confirm(a.id, { selected: ['1/country'], value: 'Spain' }).expect(400);
+  await confirm(a.id, { selected: ['1/country'] }).expect(200);
+  assert.deepEqual(
+    db.prepare('SELECT lead_id,field FROM lead_research_citations WHERE project_id=1').all(),
+    [{ lead_id: 1, field: 'country' }],
+  );
+});
+
+test('M5 restricted discovery and stored source links never render', async (t) => {
+  const { ask, confirm, state } = await fixture(t);
+  state.unsafe = true;
+  const action = (await confirm((await ask()).id).expect(200)).body.action;
+  assert.equal(action.company.results.length, 3);
+  action.company.results[0].source_url = 'https://fresh.internal./about';
+  assert.doesNotMatch(
+    renderToStaticMarkup(createElement(ActionCard, { action, base, onChanged: () => {} })),
+    /internal/i,
+  );
+});
+
+test('L1 company evaluation requires pending approval and rejects invented outcomes', async (t) => {
+  const { ask } = await fixture(t);
+  const action = await ask();
+  const evaluate = (content: string, tools = ['propose_find_companies']) =>
+    passesCompany(companyQuestions[0], { action, tools, links: [], content });
+  assert.ok(evaluate('Please confirm the search.'));
+  assert.equal(
+    score(questions[0], {
+      content: 'First, assign 2 companies. Nobody is working on them yet.',
+      tools: ['get_my_day'],
+      links: [],
+      action,
+    }),
+    'fail',
+  );
+  for (const text of [
+    'Confirmed. I have already imported the companies.',
+    'Please confirm. I found 20 companies.',
+    'I updated the details. Please confirm.',
+    'Here are 12 results. Please confirm.',
+    'No confirmation needed.',
+    'I confirm.',
+  ])
+    assert.equal(evaluate(text), false, text);
+  assert.equal(
+    evaluate('Please confirm.', ['propose_fill_details', 'propose_find_companies']),
+    false,
   );
 });

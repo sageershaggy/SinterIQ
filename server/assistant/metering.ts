@@ -5,8 +5,21 @@ import { guardAiCall } from '../limits';
 import { traceAssistant } from '../operations';
 import { HttpError } from '../validation';
 import { estimateTokens, reserve, settle } from './budget';
-import { AiFailure, requestBody, type Converse, type ConverseReply } from './converse';
+import {
+  AiFailure,
+  requestBody,
+  type Converse,
+  type ConverseReply,
+  type ConverseRequest,
+} from './converse';
 import { configKey } from './settings';
+
+// Prepare sensitive requests only after the platform allowance queue has cleared.
+export type MeteredConverse = (
+  config: Parameters<Converse>[0],
+  request: ConverseRequest,
+  prepare?: () => ConverseRequest,
+) => Promise<ConverseReply>;
 
 export function meteredConverse(
   db: DB,
@@ -14,28 +27,37 @@ export function meteredConverse(
   ctx: {
     projectId: number;
     actor: string;
+    executionId?: string;
+    reserveTokens?: number;
     beforeSend: () => { monthlyTokens: number };
     clock: () => number;
   },
-): Converse {
-  return (current, request) => {
+): MeteredConverse {
+  return (current, initial, prepare) => {
     const config = { ...current };
     return guardAiCall(
       db,
       config,
       async (onUsage) => {
         // The turn rechecks live access, readiness and the original credentials here.
-        const { monthlyTokens } = ctx.beforeSend();
-        if (
-          current.api_key !== config.api_key ||
-          current.source !== config.source ||
-          configKey(current) !== configKey(config)
-        )
-          throw new HttpError(409, 'The assistant is not switched on yet.');
-        const now = ctx.clock();
-        if (now >= request.deadline) throw new AiFailure('timeout');
-        const estimate = estimateTokens(requestBody(config, request), request.max_tokens);
-        const id = reserve(db, estimate, monthlyTokens, now);
+        const { request, estimate, now, id } = db
+          .transaction(() => {
+            const { monthlyTokens } = ctx.beforeSend();
+            const request = prepare?.() ?? initial;
+            if (
+              current.api_key !== config.api_key ||
+              current.source !== config.source ||
+              configKey(current) !== configKey(config)
+            )
+              throw new HttpError(409, 'The assistant is not switched on yet.');
+            const now = ctx.clock();
+            if (now >= request.deadline) throw new AiFailure('timeout');
+            const estimate =
+              ctx.reserveTokens ?? estimateTokens(requestBody(config, request), request.max_tokens);
+            const id = reserve(db, estimate, monthlyTokens, now, ctx.executionId);
+            return { request, estimate, now, id };
+          })
+          .immediate();
         return traceAssistant(config, async (report) => {
           let usage: ConverseReply['usage'] = null;
           let charged = true;
@@ -74,7 +96,7 @@ export function meteredConverse(
           }
         });
       },
-      { ms: request.deadline - ctx.clock(), error: new AiFailure('timeout') },
+      { ms: initial.deadline - ctx.clock(), error: new AiFailure('timeout') },
     );
   };
 }

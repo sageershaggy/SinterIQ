@@ -7,12 +7,13 @@ import {
 } from '../../shared/discovery';
 import { plannerDefaults } from '../../shared/cost-planner';
 import type { Project, User } from '../../shared/types';
-import { assertWithinMonthlyCap, remainingMonthlyBudget } from '../api-usage';
+import { remainingMonthlyBudget } from '../api-usage';
 import { computeCostMicros, getAiPriceTable } from '../ai-cost';
 import { websiteKey, type DB } from '../database';
 import type { installDiscovery } from '../discovery';
 import { findCrossProjectDomains } from '../duplicates';
 import { safeWebsiteUrl } from '../enrich';
+import { publicUrl } from '../../shared/public-url';
 import { findDuplicate } from '../lead-import';
 import { getInternalLead } from '../lead-query';
 import { HttpError } from '../validation';
@@ -42,20 +43,14 @@ export type Search = {
   api_usd: number | null;
   tokens: number;
   ai_micros: number | null;
-  check_micros: number | null;
-  check_tokens: number;
   results?: Candidate[];
   imported?: DiscoveryImportResponse;
   selected?: number[];
 };
 
-export function estimate(
-  db: DB,
-  model: string,
-  name: 'Extra research' | 'Research + qualification',
-  count: number,
-) {
-  const row = defaults.features.find((r) => r.name === name)!;
+export const researchCall = defaults.features.find((r) => r.name === 'Extra research')!;
+export function estimate(db: DB, model: string, count: number) {
+  const row = researchCall;
   const price = computeCostMicros(row.input, row.output, model, getAiPriceTable(db));
   return {
     tokens: (row.input + row.output) * count,
@@ -76,7 +71,6 @@ export function planSearch(
   ctx: CompanyContext & { companyId: number | null },
   args: z.infer<typeof searchInput>,
   provider: DiscoveryProvider,
-  model: string,
 ): Search {
   const { db, project } = ctx;
   const id = args.company_id ?? ctx.companyId;
@@ -108,7 +102,6 @@ export function planSearch(
     [location, query, services].some((s) => s.includes('[redacted]') || s.length > 120)
   )
     throw new HttpError(400, 'Give a short business type and location without personal details.');
-  const check = estimate(db, model, 'Research + qualification', 1);
   return {
     kind: 'find_companies',
     query: plan.query,
@@ -124,8 +117,6 @@ export function planSearch(
     ...apiCost(db, provider),
     tokens: 0,
     ai_micros: 0,
-    check_micros: check.ai_micros,
-    check_tokens: check.tokens,
   };
 }
 
@@ -141,31 +132,35 @@ export function checkSeed({ db, project }: CompanyContext, search: Search) {
   }
 }
 
-// The provider ledger is written when a search returns. Include outstanding assistant
-// calls when checking whether the last monthly credit is still available.
-const pending = new WeakMap<DB, Map<DiscoveryProvider, number>>();
-export async function discover(ctx: CompanyContext, search: Search, ops: Discovery) {
+export function sourceLink(raw: string) {
+  return publicUrl(raw) ? safeWebsiteUrl(raw) : '';
+}
+
+export async function discover(
+  ctx: CompanyContext,
+  search: Search,
+  ops: Discovery,
+  executionId: string,
+) {
   const { db, project, user } = ctx;
   checkSeed(ctx, search);
   if (ops.provider() !== search.provider)
     throw new HttpError(409, 'Check the discovery provider in Settings and ask again.');
-  const counts = pending.get(db) ?? new Map<DiscoveryProvider, number>();
-  const waiting = counts.get(search.provider) ?? 0;
-  assertWithinMonthlyCap(db, search.provider, search.units + waiting);
-  const current = apiCost(db, search.provider);
-  if (current.api_usd !== search.api_usd)
-    throw new HttpError(409, 'The search cost changed. Ask again.');
-  pending.set(db, counts);
-  counts.set(search.provider, waiting + search.units);
   const sources = new Map<string, string>();
-  let response;
-  try {
-    response = await ops.preview(project, user, search.input, (site, page) =>
-      sources.set(site, page),
-    );
-  } finally {
-    counts.set(search.provider, counts.get(search.provider)! - search.units);
-  }
+  const response = await ops.preview(
+    project,
+    user,
+    search.input,
+    (site, page) => sources.set(site, page),
+    {
+      executionId,
+      checkPrice() {
+        const current = apiCost(db, search.provider);
+        if (ops.provider() !== search.provider || current.api_usd !== search.api_usd)
+          throw new HttpError(409, 'The search cost changed. Ask again.');
+      },
+    },
+  );
   if (!('candidates' in response) || response.provider !== search.provider)
     throw new HttpError(409, 'Search unavailable.');
   search.remaining = response.usage!.remaining;
@@ -187,8 +182,8 @@ export async function discover(ctx: CompanyContext, search: Search, ops: Discove
       }) => ({
         place_id,
         name,
-        source_url: safeWebsiteUrl(sources.get(website) ?? (google_maps_url || website)),
-        website: safeWebsiteUrl(website),
+        source_url: sourceLink(sources.get(website) ?? (google_maps_url || website)),
+        website: sourceLink(website),
         city,
         country,
         industry,
@@ -213,8 +208,8 @@ export function searchCard(db: DB, projectId: number, user: User, search: Search
     max_results: input.max_results,
     results: results?.map((c) => ({
       name: c.name,
-      source_url: c.source_url,
-      website: c.website,
+      source_url: sourceLink(c.source_url),
+      website: sourceLink(c.website),
       industry: c.industry,
       city: c.city,
       country: c.country,
@@ -224,18 +219,12 @@ export function searchCard(db: DB, projectId: number, user: User, search: Search
   };
 }
 
-export function importSelection(
-  ctx: CompanyContext,
-  search: Search,
-  ops: Discovery,
-  raw: unknown,
-  left: number,
-) {
+export function importSelection(ctx: CompanyContext, search: Search, ops: Discovery, raw: unknown) {
   const { db, project, user } = ctx;
-  const { selected, qualify } = z
+  const { selected } = z
     .strictObject({
       selected: z.array(z.int().nonnegative()).min(1).max(20),
-      qualify: z.boolean().default(false),
+      qualify: z.literal(false).optional(),
     })
     .parse(raw);
   if (new Set(selected).size !== selected.length)
@@ -247,8 +236,6 @@ export function importSelection(
     const { source_url, ...candidate } = c;
     return candidate;
   });
-  if (qualify && search.check_tokens * leads.length > left)
-    throw new HttpError(409, 'Not enough assistant tokens this month for these checks.');
   search.selected = selected;
-  search.imported = ops.importSelected(project, user, { leads, qualify });
+  search.imported = ops.importSelected(project, user, { leads, qualify: false });
 }

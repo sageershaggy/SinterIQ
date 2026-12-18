@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
 import type { TavilySettings } from '../shared/api-usage';
 import { adminOnly } from './auth';
-import { recordApiUsage, assertWithinMonthlyCap } from './api-usage';
+import { withApiReservation, assertWithinMonthlyCap } from './api-usage';
 import { audit, hash, type DB, type Secrets } from './database';
 import { publicRequest, type NetworkResponse } from './network';
 import { HttpError } from './validation';
@@ -215,18 +215,17 @@ export function installTavilySettings(
     assertWithinMonthlyCap(db, 'tavily');
     const checkedAt = new Date().toISOString();
     try {
-      const results = await search({
-        apiKey: key,
-        query: 'Dubai Chamber of Commerce official website',
-        maxResults: 1,
-      });
-      recordApiUsage(db, {
+      const results = await withApiReservation(db, {
         provider: 'tavily',
         action: 'test',
         units: 1,
         actor: req.user.name,
         detail: 'Connection test',
-      });
+      }, () => search({
+        apiKey: key,
+        query: 'Dubai Chamber of Commerce official website',
+        maxResults: 1,
+      }));
       recordStatus(db, key, {
         ok: true,
         message: results.length

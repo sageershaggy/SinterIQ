@@ -1,3 +1,5 @@
+import { closedCompanyRun } from '../../shared/assistant';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { User } from '../../shared/types';
 import type { DB } from '../database';
@@ -16,6 +18,8 @@ import {
   searchCard,
   searchInput,
   type Search,
+  researchCall,
+  sourceLink,
 } from './find-companies';
 import { applyFill, checkTargets, fillInput, planFill, research, type Fill } from './fill-details';
 
@@ -24,6 +28,8 @@ export type CompanyPlan = {
   role: User['role'];
   company: Search | Fill;
   key: string;
+  executionId?: string;
+  failure?: { status: number; message: string };
 };
 const registry = {
   find_companies: {
@@ -50,7 +56,7 @@ export function companyTool(kind: CompanyPlan['kind']) {
         const { model, key, discovery } = ctx.companyOps;
         const company =
           kind === 'find_companies'
-            ? planSearch(ctx, searchInput.parse(args), discovery.provider() ?? 'tavily', model)
+            ? planSearch(ctx, searchInput.parse(args), discovery.provider() ?? 'tavily')
             : planFill(ctx, fillInput.parse(args), model);
         const plan: CompanyPlan = { kind, role: ctx.user.role, company, key };
         return {
@@ -84,7 +90,19 @@ function left(db: DB, now: number) {
 export function companyCard(db: DB, pid: number, user: User, plan: CompanyPlan, now: number) {
   const c = plan.company;
   return {
-    ...(c.kind === 'find_companies' ? searchCard(db, pid, user, c) : c),
+    ...(c.kind === 'find_companies'
+      ? searchCard(db, pid, user, c)
+      : {
+          ...c,
+          details: c.details.map(({ fingerprint, ...d }) => ({
+            ...d,
+            changes: d.changes.map((change) => ({
+              ...change,
+              source_url: sourceLink(change.source_url),
+            })),
+          })),
+        }),
+    ...(plan.failure && { failure: plan.failure.message }),
     tokens_left: left(db, now),
   };
 }
@@ -107,17 +125,30 @@ export async function confirmCompany(
     get.get(project.id, user.id, user.role, id) as
       { plan_json: string; expires_at: number; status: string } | undefined;
   const row = read();
-  if (!row || row.status !== 'waiting') return;
+  if (!row) return;
   const plan = JSON.parse(row.plan_json) as CompanyPlan;
   if (user.role === 'sales' || user.role !== plan.role)
     throw new HttpError(403, 'Change unavailable.');
+  if (row.status === 'failed' && plan.failure)
+    throw new HttpError(plan.failure.status, plan.failure.message);
+  if (row.status !== 'waiting') return;
+  const c = plan.company;
+  const preview = c.kind === 'find_companies' ? !c.results : !c.review;
+  // An empty Confirm always means the first stage, including after its response was lost.
+  if (!preview && z.strictObject({}).safeParse(body ?? {}).success) return;
+  let expected = row.plan_json;
+  let processing = false;
   const config = { ...deps.getConfig() };
   const deadline = row.expires_at;
   const check = () => {
     const ctx = { db, clock, ...access() };
     const current = read();
     if (clock() >= deadline) throw new HttpError(409, 'This change expired. Ask again.');
-    if (!current || current.status !== 'waiting' || current.plan_json !== row.plan_json)
+    if (
+      !current ||
+      current.status !== (processing ? 'processing' : 'waiting') ||
+      current.plan_json !== expected
+    )
       throw new HttpError(409, 'The proposal changed. Reload it.');
     const live = deps.getConfig();
     if (
@@ -127,31 +158,53 @@ export async function confirmCompany(
       config.source !== live.source
     )
       throw new HttpError(409, 'Assistant settings changed. Ask again.');
-    if (!left(db, clock()))
-      throw new HttpError(409, "The assistant has reached this month's limit.");
     return ctx;
   };
-  const ctx = check();
-  const c = plan.company;
-  const preview = c.kind === 'find_companies' ? !c.results : !c.review;
+  const ctx = { db, clock, ...access() };
   if (active.has(user.id)) throw new HttpError(409, 'Wait for the current answer.');
   active.set(user.id, project.id);
   try {
     if (preview) {
       z.strictObject({}).parse(body ?? {});
-      if (c.tokens > left(db, clock()))
-        throw new HttpError(
-          409,
-          'Not enough assistant tokens left this month. Try fewer companies.',
-        );
+      const executionId = randomUUID();
+      const claimed = db
+        .transaction(() => {
+          // Another connection may have claimed or completed this same Confirm since read().
+          const latest = read();
+          if (latest && (latest.status !== 'waiting' || latest.plan_json !== expected)) {
+            const previous = JSON.parse(latest.plan_json) as CompanyPlan;
+            if (latest.status === 'failed' && previous.failure)
+              throw new HttpError(previous.failure.status, previous.failure.message);
+            return false;
+          }
+          const fresh = check();
+          if (c.kind === 'find_companies') checkSeed(fresh, c);
+          else checkTargets(fresh, c);
+          if (
+            left(db, clock()) <
+            (c.kind === 'find_companies' ? 1 : researchCall.input + researchCall.output)
+          )
+            throw new HttpError(409, "The assistant has reached this month's limit.");
+          plan.executionId = executionId;
+          expected = JSON.stringify(plan);
+          db.prepare(
+            "UPDATE assistant_actions SET status='processing',plan_json=? WHERE project_id=? AND account_id=? AND id=? AND status='waiting'",
+          ).run(expected, project.id, user.id, id);
+          return true;
+        })
+        .immediate();
+      if (!claimed) return;
+      processing = true;
       if (c.kind === 'find_companies') {
         if (!deps.discovery) throw new HttpError(409, 'Discovery unavailable.');
-        await discover(ctx, c, deps.discovery());
+        await discover(ctx, c, deps.discovery(), executionId);
       } else {
         if (!deps.fetchWebsite) throw new HttpError(409, 'Research unavailable.');
         const send = meteredConverse(db, boundedConverse(deps), {
           projectId: project.id,
           actor: user.name,
+          executionId,
+          reserveTokens: researchCall.input + researchCall.output,
           clock,
           beforeSend() {
             check();
@@ -167,7 +220,7 @@ export async function confirmCompany(
       else checkTargets(fresh, c);
       if (!preview) {
         if (c.kind === 'fill_details') applyFill(fresh, c, body);
-        else importSelection(fresh, c, deps.discovery!(), body, left(db, clock()));
+        else importSelection(fresh, c, deps.discovery!(), body);
       }
       const done =
         !preview ||
@@ -185,6 +238,29 @@ export async function confirmCompany(
         id,
       );
     }).immediate();
+  } catch (error) {
+    if (!processing) throw error;
+    // Never persist partial provider replies or raw errors after losing access or freshness.
+    const failed = JSON.parse(expected) as CompanyPlan;
+    failed.failure = {
+      status: error instanceof HttpError ? error.status : 502,
+      message:
+        (error instanceof HttpError ? error.message : 'The request failed.') +
+        ' ' +
+        closedCompanyRun,
+    };
+    db.prepare(
+      `UPDATE assistant_actions SET status='failed',plan_json=?,settled_at=?
+      WHERE project_id=? AND account_id=? AND id=? AND status='processing' AND plan_json=?`,
+    ).run(
+      JSON.stringify(failed),
+      new Date(clock()).toISOString(),
+      project.id,
+      user.id,
+      id,
+      expected,
+    );
+    throw new HttpError(failed.failure.status, failed.failure.message);
   } finally {
     active.delete(user.id);
   }

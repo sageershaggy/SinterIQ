@@ -1,14 +1,15 @@
 import { z } from 'zod';
 import { computeCostMicros, getAiPriceTable } from '../ai-cost';
 import type { AiConfig } from '../ai';
-import { audit, now, websiteKey } from '../database';
+import { audit, hash, now, websiteKey } from '../database';
 import { researchMissing, safeWebsiteUrl, sameSite } from '../enrich';
 import { currentOrigin, recordFieldChanges } from '../field-history';
 import { getInternalLead } from '../lead-query';
 import { checkedUrl, type fetchWebsite } from '../network';
 import { HttpError, leadSchema } from '../validation';
-import { estimate, type CompanyContext } from './find-companies';
-import { AiFailure, type Converse } from './converse';
+import { estimate, researchCall, type CompanyContext } from './find-companies';
+import { AiFailure, requestBody, type ConverseRequest } from './converse';
+import type { MeteredConverse } from './metering';
 import { privacy } from './projections';
 
 const fields = ['website', 'industry', 'country', 'employee_count', 'services'] as const;
@@ -19,6 +20,7 @@ type Target = {
   name: string;
   created_at: string;
   revision: number;
+  fingerprint: string;
   wanted: Field[];
   changes: Change[];
 };
@@ -28,6 +30,9 @@ export type Fill = {
   tokens: number;
   ai_micros: number | null;
   review?: boolean;
+  selected?: string[];
+  remaining_ids?: number[];
+  remaining_estimate?: ReturnType<typeof estimate>;
   actual_micros?: number | null;
 };
 export const fillInput = z.strictObject({
@@ -57,6 +62,9 @@ function target({ db, project }: CompanyContext, id: number): Target {
     name: lead.name,
     created_at: lead.created_at,
     revision: lead.revision,
+    fingerprint: hash(
+      JSON.stringify([lead.website, lead.city, lead.country, lead.industry, lead.employee_count]),
+    ),
     wanted,
     changes: [],
   };
@@ -71,15 +79,27 @@ export function planFill(
   if (!ids.length || ids.length > 50 || new Set(ids).size !== ids.length)
     throw new HttpError(400, 'Choose 1 to 50 different companies.');
   const details = ids.map((id) => target(ctx, id));
-  const count = details.filter((d) => d.wanted.length).length;
+  const count = details.reduce((total, d) => total + callsFor(d), 0);
   if (!count) throw new HttpError(409, 'No missing or unverified details.');
-  return { kind: 'fill_details', details, ...estimate(ctx.db, model, 'Extra research', count) };
+  return { kind: 'fill_details', details, ...estimate(ctx.db, model, count) };
 }
+
+// One domain lookup if needed, one extraction and at most one country correction.
+function callsFor({ wanted }: Target) {
+  return (
+    Number(wanted.includes('website')) +
+    Number(wanted.some((f) => f !== 'website')) +
+    Number(wanted.includes('country'))
+  );
+}
+
+function checkTarget(ctx: CompanyContext, item: Target) {
+  const current = target(ctx, item.id);
+  if (JSON.stringify(current) !== JSON.stringify({ ...item, changes: [] })) throw stale();
+}
+
 export function checkTargets(ctx: CompanyContext, plan: Fill) {
-  for (const item of plan.details) {
-    const current = target(ctx, item.id);
-    if (JSON.stringify(current) !== JSON.stringify({ ...item, changes: [] })) throw stale();
-  }
+  for (const item of plan.details) checkTarget(ctx, item);
 }
 
 const fieldReply = z.object({
@@ -102,7 +122,7 @@ export async function research(
   ctx: CompanyContext,
   plan: Fill,
   config: AiConfig,
-  send: Converse,
+  send: MeteredConverse,
   read: typeof fetchWebsite,
   check: () => void,
   deadline: number,
@@ -110,12 +130,16 @@ export async function research(
   const { db, project } = ctx;
   checkTargets(ctx, plan);
   plan.actual_micros = 0;
+  let spent = 0;
+  let authorizedCost = 0;
+  const unit = researchCall.input + researchCall.output;
   for (const item of plan.details) {
     if (!item.wanted.length) continue;
     check();
+    checkTarget(ctx, item);
     const lead = getInternalLead(db, project, item.id);
-    const { clean } = privacy(db, lead);
-    const company = clean(lead.name).slice(0, 160);
+    const original = privacy(db, lead);
+    let calls = 0;
     const wanted = item.wanted.filter((f) => f !== 'website');
     const input = {
       ...lead,
@@ -135,14 +159,13 @@ export async function research(
       findContacts: false,
       fetchPage: async (url) => {
         check();
+        checkTarget(ctx, item);
         const page = await read(url);
         if (lead.website && !sameSite(new URL(lead.website).hostname, page.url)) throw stale();
         return page;
       },
       onPages: (items) => {
-        pages = items
-          .slice(0, 8)
-          .map(({ page }, i) => clean(page.content).slice(0, i ? 6000 : 20000));
+        pages = items.slice(0, 8).map(({ page }) => page.content);
       },
       // Only this projection leaves IMT. The original pages stay local for researchMissing's quote checks.
       generate: async (_config, _system, raw) => {
@@ -150,20 +173,57 @@ export async function research(
           check();
           const reading = !!(raw as { pages?: unknown }).pages;
           if (reading && !wanted.length) return { fields: [] };
-          const data = reading
-            ? { company, requested_fields: wanted, pages }
-            : {
-                company,
-                city: clean(lead.city).slice(0, 120),
-                country: clean(lead.country).slice(0, 120),
-                industry: clean(lead.industry).slice(0, 120),
-              };
-          const reply = await send(config, {
+          const request: ConverseRequest = {
             system: reading ? extract : domains,
-            messages: [{ role: 'user', content: JSON.stringify(data) }],
+            messages: [],
             tools: [],
-            max_tokens: 1200,
+            max_tokens: researchCall.output,
             deadline,
+          };
+          const reply = await send(config, request, () => {
+            checkTarget(ctx, item);
+            const fresh = getInternalLead(db, project, item.id);
+            const mask = privacy(db, fresh);
+            if (mask.person) throw stale();
+            const clean = (s: string) => mask.clean(original.clean(s));
+            const company = clean(fresh.name).slice(0, 160);
+            const excerpts = pages.map((p, i) => clean(p).slice(0, i ? 6000 : 20000));
+            const data = reading
+              ? { company, requested_fields: wanted, pages: excerpts }
+              : {
+                  company,
+                  city: clean(fresh.city).slice(0, 120),
+                  country: clean(fresh.country).slice(0, 120),
+                  industry: clean(fresh.industry).slice(0, 120),
+                };
+            const price = estimate(db, config.model, 1).ai_micros;
+            if (
+              ++calls > callsFor(item) ||
+              spent + unit > plan.tokens ||
+              (plan.ai_micros !== null &&
+                (price === null || authorizedCost + price > plan.ai_micros))
+            )
+              throw new HttpError(409, 'Research would exceed the confirmed cost.');
+            // Bound the entire encoded prompt in bytes, leaving room for chat framing.
+            // Mask the original text before trimming it to the confirmed input allowance.
+            for (;;) {
+              request.messages = [{ role: 'user', content: JSON.stringify(data) }];
+              if (Buffer.byteLength(requestBody(config, request)) + 256 <= researchCall.input)
+                break;
+              const longest = excerpts.reduce(
+                (a, s, i) => (s.length > excerpts[a].length ? i : a),
+                0,
+              );
+              if (!reading || !excerpts[longest])
+                throw new HttpError(409, 'Research input exceeds the confirmed limit.');
+              excerpts[longest] = excerpts[longest].slice(
+                0,
+                Math.floor(excerpts[longest].length * 0.8),
+              );
+            }
+            spent += unit;
+            authorizedCost += price ?? 0;
+            return request;
           });
           check();
           const cost = reply.usage
@@ -176,6 +236,11 @@ export async function research(
             : null;
           plan.actual_micros =
             cost === null || plan.actual_micros == null ? null : plan.actual_micros + cost;
+          if (reply.usage)
+            spent += Math.max(0, reply.usage.input_tokens + reply.usage.output_tokens - unit);
+          if (cost !== null) authorizedCost = Math.max(authorizedCost, plan.actual_micros ?? 0);
+          checkTarget(ctx, item);
+          const { clean } = privacy(db, getInternalLead(db, project, item.id));
           if (reply.tool_calls.length) throw new AiFailure('reply');
           let result: unknown;
           try {
@@ -203,13 +268,15 @@ export async function research(
           throw e;
         }
       },
+    }).catch((error) => {
+      if (!stopped) throw error;
+      return null;
     });
     // Enrichment can recover from an optional country retry. Access and budget failures must still stop the card.
-    if (stopped) throw stopped;
     check();
-    const service = outcome.opportunities?.[0];
+    const service = outcome?.opportunities?.[0];
     for (const proposal of [
-      ...outcome.proposals,
+      ...(outcome?.proposals ?? []),
       ...(service
         ? [
             {
@@ -232,15 +299,38 @@ export async function research(
       if (before.toLowerCase() !== value.toLowerCase())
         item.changes.push({ field, value, before, evidence: proposal.evidence, source_url });
     }
+    if (stopped) {
+      // Keep verified fields from completed calls, including a successful extraction
+      // followed by a refused correction. An empty replay only reopens this review.
+      if (!plan.details.some((d) => d.changes.length)) throw stopped;
+      const remaining = plan.details
+        .slice(plan.details.indexOf(item))
+        .filter((d) => d.wanted.length);
+      plan.remaining_ids = remaining.map((d) => d.id);
+      plan.remaining_estimate = estimate(
+        db,
+        config.model,
+        remaining.reduce((n, d) => n + callsFor(d), 0),
+      );
+      break;
+    }
   }
   plan.review = true;
 }
 
 export function applyFill(ctx: CompanyContext, plan: Fill, body: unknown) {
-  z.strictObject({ apply: z.literal(true) }).parse(body);
+  const { selected } = z
+    .strictObject({ selected: z.array(z.string().max(48)).min(1).max(250) })
+    .parse(body);
+  const known = new Set(plan.details.flatMap((d) => d.changes.map((c) => d.id + '/' + c.field)));
+  const chosen = new Set(selected);
+  if (chosen.size !== selected.length || selected.some((key) => !known.has(key)))
+    throw new HttpError(400, 'Choose each available change once.');
+  plan.selected = selected;
   const { db, project, user } = ctx;
   const pid = project.id;
-  for (const { id, changes } of plan.details) {
+  for (const { id, changes: proposals } of plan.details) {
+    const changes = proposals.filter((c) => chosen.has(id + '/' + c.field));
     if (!changes.length) continue;
     const current = getInternalLead(db, project, id);
     for (const { field, before, value, source_url, evidence } of changes) {

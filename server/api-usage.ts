@@ -41,7 +41,8 @@ const PROVIDER_META: Record<
   openrouter_web: {
     label: 'OpenRouter Web Search (Fallback)',
     unit_label: 'searches',
-    free_tier_hint: 'Paid fallback (~$0.02/search) used only if Tavily is off or reaches its monthly cap.',
+    free_tier_hint:
+      'Paid fallback (~$0.02/search) used only if Tavily is off or reaches its monthly cap.',
   },
 };
 
@@ -63,6 +64,13 @@ export function installApiUsageSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS api_usage_month_project
       ON api_usage_events(month, project_id);
   `);
+  db.transaction(() => {
+    const columns = db.prepare('PRAGMA table_info(api_usage_events)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'pending'))
+      db.exec('ALTER TABLE api_usage_events ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
+    if (!columns.some((c) => c.name === 'execution_id'))
+      db.exec('ALTER TABLE api_usage_events ADD COLUMN execution_id TEXT');
+  }).immediate();
 }
 
 export function currentUsageMonth(date = new Date()): string {
@@ -72,9 +80,8 @@ export function currentUsageMonth(date = new Date()): string {
 const capSettingKey = (provider: ApiUsageProvider) => `api_cap_${provider}`;
 
 export function getMonthlyCap(db: DB, provider: ApiUsageProvider): number {
-  const row = db
-    .prepare('SELECT value FROM settings WHERE key=?')
-    .get(capSettingKey(provider)) as { value: string } | undefined;
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(capSettingKey(provider)) as
+    { value: string } | undefined;
   const parsed = Number(row?.value);
   const saved = Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MONTHLY_CAPS[provider];
   const limit = searchLimit(db);
@@ -115,11 +122,7 @@ export function remainingMonthlyBudget(
 }
 
 /** Throws 429 if spending `units` would exceed the configured monthly hard stop cap. */
-export function assertWithinMonthlyCap(
-  db: DB,
-  provider: ApiUsageProvider,
-  units = 1,
-): void {
+export function assertWithinMonthlyCap(db: DB, provider: ApiUsageProvider, units = 1): void {
   const { used, cap } = remainingMonthlyBudget(db, provider);
   assertCanAdd(db, 'search_calls_month', units);
   if (cap > 0 && used + units > cap) {
@@ -131,40 +134,69 @@ export function assertWithinMonthlyCap(
   }
 }
 
-export function canSpendWithinCap(
-  db: DB,
-  provider: ApiUsageProvider,
-  units = 1,
-): boolean {
+export function canSpendWithinCap(db: DB, provider: ApiUsageProvider, units = 1): boolean {
   const { used, cap } = remainingMonthlyBudget(db, provider);
   return searchRemaining(db) >= units && (cap <= 0 || used + units <= cap);
 }
 
-export function recordApiUsage(
-  db: DB,
-  event: {
-    provider: ApiUsageProvider;
-    action: ApiUsageAction;
-    units?: number;
-    projectId?: number | null;
-    actor?: string;
-    detail?: string;
-  },
-) {
+type ApiEvent = {
+  provider: ApiUsageProvider;
+  action: ApiUsageAction;
+  units?: number;
+  projectId?: number | null;
+  actor?: string;
+  detail?: string;
+};
+
+export function recordApiUsage(db: DB, event: ApiEvent, pending = false, executionId?: string) {
   const units = Math.max(1, Math.round(event.units ?? 1));
-  db.prepare(
-    `INSERT INTO api_usage_events (month,provider,action,project_id,units,actor,detail,created_at)
-     VALUES (?,?,?,?,?,?,?,?)`,
-  ).run(
-    currentUsageMonth(),
-    event.provider,
-    event.action,
-    event.projectId ?? null,
-    units,
-    (event.actor || '').slice(0, 120),
-    (event.detail || '').slice(0, 200),
-    now(),
-  );
+  return db
+    .prepare(
+      `INSERT INTO api_usage_events (month,provider,action,project_id,units,actor,detail,created_at,pending,execution_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      currentUsageMonth(),
+      event.provider,
+      event.action,
+      event.projectId ?? null,
+      units,
+      (event.actor || '').slice(0, 120),
+      (event.detail || '').slice(0, 200),
+      now(),
+      Number(pending),
+      executionId ?? null,
+    ).lastInsertRowid;
+}
+
+// Charge the maximum up front in the same ledger used for provider and workspace caps.
+// A crash or ambiguous failure retains the charge in the original UTC month.
+export async function withApiReservation<T>(
+  db: DB,
+  event: ApiEvent,
+  run: () => Promise<T>,
+  approval?: { executionId: string; checkPrice: () => void },
+  actualUnits?: (result: T) => number,
+): Promise<T> {
+  const units = event.units ?? 1;
+  const id = db
+    .transaction(() => {
+      assertWithinMonthlyCap(db, event.provider, units);
+      approval?.checkPrice();
+      return recordApiUsage(db, event, true, approval?.executionId);
+    })
+    .immediate();
+  let charged = units;
+  try {
+    const result = await run();
+    if (actualUnits) charged = Math.max(1, Math.min(units, actualUnits(result)));
+    return result;
+  } finally {
+    db.prepare('UPDATE api_usage_events SET pending=0, units=? WHERE id=? AND pending=1').run(
+      charged,
+      id,
+    );
+  }
 }
 
 export function apiUsageSummary(db: DB, month = currentUsageMonth()): ApiUsageSummary {

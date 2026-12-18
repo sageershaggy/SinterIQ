@@ -16,12 +16,18 @@ export function usedThisMonth(db: DB, now: number): number {
     .get(month) as number;
 }
 
-export function reserve(db: DB, estimate: number, limit: number, now: number): string {
+export function reserve(
+  db: DB,
+  estimate: number,
+  limit: number,
+  now: number,
+  executionId?: string,
+): string {
   return db
     .transaction(() => {
       if (usedThisMonth(db, now) + estimate > limit)
         throw new HttpError(409, "The assistant has reached this month's limit.");
-      const id = randomUUID();
+      const id = executionId ? executionId + '/' + randomUUID() : randomUUID();
       const at = new Date(now).toISOString();
       db.prepare('INSERT INTO assistant_budget(id,month,reserved,created_at) VALUES(?,?,?,?)').run(
         id,

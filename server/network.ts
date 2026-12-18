@@ -3,8 +3,8 @@ import { profileSiteInfo } from '../shared/dna';
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns/promises';
-import net from 'node:net';
-import ipaddr from 'ipaddr.js';
+import { isPublicIp, publicUrl } from '../shared/public-url';
+export { isPublicIp };
 import { HttpError } from './validation';
 import { categorize, readablePath } from './crawl';
 import {
@@ -13,32 +13,9 @@ import {
   type SiteHealthMeasurements,
 } from './site-health';
 
-export function isPublicIp(address: string): boolean {
-  try {
-    return ipaddr.process(address).range() === 'unicast';
-  } catch {
-    return false;
-  }
-}
 export function checkedUrl(raw: string): URL {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new HttpError(400, 'Enter a valid public website URL.');
-  }
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    (url.port && !['80', '443'].includes(url.port)) ||
-    host === 'localhost' ||
-    /\.(localhost|local|internal|test|invalid)$/i.test(host) ||
-    (net.isIP(host) && !isPublicIp(host))
-  ) {
-    throw new HttpError(400, 'Only public HTTP(S) websites on standard ports are supported.');
-  }
+  const url = publicUrl(raw);
+  if (!url) throw new HttpError(400, 'Only public HTTP(S) websites on standard ports are supported.');
   return url;
 }
 export interface NetworkResponse {

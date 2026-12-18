@@ -129,6 +129,8 @@ export function readThread(
 
 const outcomes = {
   waiting: 'waiting for Confirm',
+  processing: 'processing',
+  failed: 'failed',
   done: 'confirmed',
   cancelled: 'cancelled',
   expired: 'expired',

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
 import type { GooglePlacesSettings } from '../shared/discovery';
 import { adminOnly } from './auth';
-import { recordApiUsage, assertWithinMonthlyCap } from './api-usage';
+import { withApiReservation, assertWithinMonthlyCap } from './api-usage';
 import { audit, hash, type DB, type Secrets } from './database';
 import { publicRequest, type NetworkResponse } from './network';
 import { HttpError } from './validation';
@@ -51,6 +51,7 @@ export type GooglePlacesSearchFn = (params: {
   query: string;
   location: string;
   maxResults: number;
+  onPage?: () => void;
 }) => Promise<PlaceResult[]>;
 
 export function getGooglePlacesConfig(db: DB, secrets: Secrets) {
@@ -100,7 +101,7 @@ export function googlePlacesSettings(db: DB, secrets: Secrets): GooglePlacesSett
 }
 
 export async function searchGooglePlaces(
-  params: { apiKey: string; query: string; location: string; maxResults: number },
+  params: Parameters<GooglePlacesSearchFn>[0],
   request: (
     raw: string,
     options?: Parameters<typeof publicRequest>[1],
@@ -122,6 +123,7 @@ export async function searchGooglePlaces(
     };
     if (pageToken) payload.pageToken = pageToken;
 
+    params.onPage?.();
     const response = await request(PLACES_SEARCH_URL, {
       method: 'POST',
       headers: {
@@ -224,19 +226,18 @@ export function installGooglePlacesSettings(
     assertWithinMonthlyCap(db, 'google_places');
     const checkedAt = new Date().toISOString();
     try {
-      const places = await search({
-        apiKey: key,
-        query: 'coffee',
-        location: 'London',
-        maxResults: 1,
-      });
-      recordApiUsage(db, {
+      const places = await withApiReservation(db, {
         provider: 'google_places',
         action: 'test',
         units: 1,
         actor: req.user.name,
         detail: 'Connection test',
-      });
+      }, () => search({
+        apiKey: key,
+        query: 'coffee',
+        location: 'London',
+        maxResults: 1,
+      }));
       recordStatus(db, key, {
         ok: true,
         message: places.length

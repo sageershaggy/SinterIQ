@@ -35,7 +35,7 @@ export type Action = {
   kind: Plan['kind'];
   company?: ReturnType<typeof companyCard>;
   change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
-  status: 'waiting' | 'expired' | 'done' | 'cancelled';
+  status: Saved['status'] | 'expired';
   groups: (Person & { companies: { id: number; name: string }[] })[];
   choices: Person[];
   left_out: number;
@@ -182,13 +182,15 @@ export function saveAction(
 
 export type Saved = {
   id: string;
-  status: 'waiting' | 'cancelled' | 'done';
+  status: 'waiting' | 'processing' | 'failed' | 'cancelled' | 'done';
   expires_at: number;
   plan_json: string;
 };
 
 export function statusOf(row: Pick<Saved, 'status' | 'expires_at'>, now: number): Action['status'] {
-  return row.status === 'waiting' && now >= row.expires_at ? 'expired' : row.status;
+  return (row.status === 'waiting' || row.status === 'processing') && now >= row.expires_at
+    ? 'expired'
+    : row.status;
 }
 
 // Resolve display names only for the screen. The plan stores IDs and versions.
@@ -388,6 +390,7 @@ export function settleAction(
   const now = clock();
   const status = statusOf(row, now);
   if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
+  if (status === 'processing' && verb === 'cancel') throw new HttpError(409, 'Already processing.');
   if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
   if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
     if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');

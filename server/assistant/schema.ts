@@ -45,7 +45,7 @@ export function installAssistantSchema(db: DB) {
         'find_companies','fill_details','training'
       )),
       plan_json TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('waiting','done','cancelled')),
+      status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled')),
       expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
       FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
     );`;
@@ -56,7 +56,9 @@ export function installAssistantSchema(db: DB) {
       .get();
     if (
       typeof sql === 'string' &&
-      (!sql.includes("'fill_details'") || !sql.includes("'training'"))
+      (!sql.includes("'fill_details'") ||
+        !sql.includes("'training'") ||
+        !sql.includes("'processing'"))
     ) {
       db.exec('ALTER TABLE assistant_actions RENAME TO assistant_actions_v1');
       db.exec(actions);
@@ -64,5 +66,5 @@ export function installAssistantSchema(db: DB) {
         'INSERT INTO assistant_actions SELECT * FROM assistant_actions_v1; DROP TABLE assistant_actions_v1',
       );
     } else db.exec(actions);
-  })();
+  }).immediate();
 }
