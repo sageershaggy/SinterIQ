@@ -43,7 +43,9 @@ Inside the **Assistant** panel are two tools:
 
 ## Chat model rule and how a Manager unlocks Ask IMT
 
-**Ask IMT** uses the model selected on the **Assistant chat** row in **Settings → Models by task** (or **Workspace default** if no custom model is set for **Assistant chat**). It shares the same workspace AI provider, endpoint, and encrypted key saved under **Settings → AI provider**.
+**Ask IMT** uses the model selected on the **Assistant chat** row in **Settings → Models by task** (or **Workspace default** if no custom model is set for **Assistant chat**). It shares the same workspace AI provider, endpoint, and encrypted key saved under **Settings → AI provider**. See [Models by task](../imt-guide-book.md#models-by-task) for full task model guidance.
+
+On OpenAI, **Assistant chat** needs a model that can call tools with reasoning off. `gpt-6-luna`, `gpt-6-sol`, and `gpt-6.1-terra` work. `gpt-6.1-sol`, `gpt-6.2-sol`, and Astra models cannot use Assistant tools and show **`The selected AI model cannot use Assistant tools. Choose another model for Assistant chat.`**
 
 Chat stays locked until that **exact** provider, endpoint, and **Assistant chat** model passes the server-side Assistant AI test. Clicking **Test** in **Models by task** or **Check connection** in **AI provider** checks connectivity only — it never unlocks chat.
 
