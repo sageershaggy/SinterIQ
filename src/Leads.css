@@ -57,7 +57,7 @@
   min-width: min(200px, 100%);
 }
 .leads-panel .table-toolbar .button {
-  min-height: 32px;
+  min-height: var(--ui-control);
   border-radius: 5px;
   padding: 4px 10px;
   font-size: 13px;
@@ -140,7 +140,7 @@
 }
 .company-grid .ui-trigger {
   padding: 3px 6px;
-  min-height: 28px;
+  min-height: calc(var(--ui-control) - 4px);
 }
 .company-grid table th.company-quick-actions {
   z-index: 3;

@@ -1,4 +1,4 @@
-/* App shell: crisp light sidebar with v2 workspace + project navigation and clean topbar.
+/* App shell: deep sidebar with v2 workspace + project navigation and clean topbar.
    This file loads before index.css, so rules that adjust an existing selector are written one
    step more specific (.app-shell) rather than relying on order. */
 
@@ -6,10 +6,25 @@
   display: flex;
   flex-direction: column;
   background: var(--rail);
-  color: var(--ink);
-  border-right: 1px solid var(--line);
+  color: var(--rail-ink);
+  border-right: 1px solid var(--rail-line);
   padding: 8px 10px 0;
   overflow: hidden;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.app-shell .sidebar-scroll {
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.app-shell .sidebar::-webkit-scrollbar-thumb,
+.app-shell .sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.app-shell .sidebar::-webkit-scrollbar-thumb:hover,
+.app-shell .sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
 }
 
 .sidebar-brand-btn {
@@ -20,13 +35,19 @@
   padding: 6px 8px;
   margin: 0 0 10px;
   border-radius: var(--r-control);
+  color: var(--rail-ink);
   text-align: left;
   flex-shrink: 0;
   transition: background 120ms var(--ease-out);
 }
 
 .sidebar-brand-btn:hover {
-  background: var(--panel-2);
+  background: var(--rail-hover);
+}
+
+.sidebar-brand-btn:focus-visible {
+  outline: 2px solid var(--rail-active-ink);
+  outline-offset: -2px;
 }
 
 .sidebar-brand-btn .brand {
@@ -34,7 +55,17 @@
 }
 
 .sidebar-brand-btn .brand strong {
-  color: var(--ink);
+  color: var(--rail-active-ink);
+}
+
+.sidebar-brand-btn .brand small {
+  color: var(--rail-muted);
+  opacity: 1;
+}
+
+.app-shell .sidebar .brand-mark {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--rail-line);
 }
 
 /* Only the links scroll. Keep the brand, search and account controls outside that viewport. */
@@ -79,8 +110,12 @@
 .sidebar-divider {
   height: 1px;
   margin: 10px 6px;
-  background: var(--line, #e2e8f0);
+  background: var(--rail-line);
   flex-shrink: 0;
+}
+
+.app-shell .sidebar .nav-caption {
+  color: var(--rail-muted);
 }
 
 /* Collapsible "More" section at the end of the project list */
@@ -96,8 +131,8 @@
 }
 
 .nav-more-indicators > svg {
-  color: var(--muted, #64748b);
-  transition: transform 0.16s ease;
+  color: var(--rail-muted);
+  transition: transform 0.16s ease, color 120ms var(--ease-out);
   transform: rotate(-90deg);
 }
 
@@ -128,7 +163,7 @@
   padding: 5px 9px;
   margin-bottom: 0;
   border-radius: var(--r-control);
-  color: var(--ink-2);
+  color: var(--rail-ink);
   font-size: var(--fs-13);
   font-weight: 500;
   text-align: left;
@@ -146,28 +181,29 @@
 
 .app-shell .sidebar .nav-item > svg {
   flex-shrink: 0;
-  color: var(--muted);
+  color: var(--rail-muted);
   transition: color 120ms var(--ease-out);
 }
 
 .app-shell .sidebar .nav-item:hover {
-  background: var(--panel-2);
-  color: var(--ink);
+  background: var(--rail-hover);
+  color: var(--rail-active-ink);
 }
 
-.app-shell .sidebar .nav-item:hover > svg {
-  color: var(--ink);
+.app-shell .sidebar .nav-item:hover > svg,
+.app-shell .sidebar .nav-item:hover .nav-more-indicators > svg {
+  color: var(--rail-active-ink);
 }
 
 .app-shell .sidebar .nav-item:focus-visible {
-  outline: 2px solid var(--action);
+  outline: 2px solid var(--rail-active-ink);
   outline-offset: -2px;
 }
 
 .app-shell .sidebar .nav-item.active {
-  background: var(--panel);
-  color: var(--ink);
-  box-shadow: var(--shadow-panel);
+  background: var(--rail-active-bg);
+  color: var(--rail-active-ink);
+  box-shadow: inset 3px 0 0 var(--signal);
   font-weight: 600;
 }
 
@@ -175,17 +211,18 @@
   content: none;
 }
 
-.app-shell .sidebar .nav-item.active > svg {
-  color: var(--action);
+.app-shell .sidebar .nav-item.active > svg,
+.app-shell .sidebar .nav-item.active .nav-more-indicators > svg {
+  color: var(--rail-active-ink);
 }
 
 .app-shell .sidebar .nav-count {
   margin-left: auto;
   padding: 1px 7px;
   border-radius: var(--r-tag);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  color: var(--ink-2);
+  background: var(--rail-hover);
+  border: 1px solid var(--rail-line);
+  color: var(--rail-ink);
   font-size: var(--fs-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -194,9 +231,15 @@
 }
 
 .app-shell .sidebar .nav-item.active .nav-count {
-  background: var(--action-soft);
-  border-color: transparent;
-  color: var(--action);
+  background: var(--rail-active-bg);
+  border-color: var(--rail-line);
+  color: var(--rail-active-ink);
+}
+
+.app-shell .sidebar .new-badge {
+  background: var(--rail-active-bg);
+  border-color: var(--rail-line);
+  color: var(--rail-active-ink);
 }
 
 .nav-status-dot {
@@ -214,16 +257,20 @@
   background: var(--action);
 }
 
+.app-shell .sidebar .nav-status-dot.is-brand {
+  background: var(--signal);
+}
+
 .nav-status-dot.is-warn {
   background: var(--signal);
 }
 
-/* Bottom-left search button above account card */
+/* Bottom-left account footer (global search button below is reused in the topbar) */
 .app-shell .sidebar-account {
   margin: auto -10px 0;
   padding: 10px 12px 12px;
   background: var(--rail);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--rail-line);
 }
 
 .sidebar-search-btn {
@@ -252,6 +299,22 @@
   color: var(--ink);
 }
 
+.app-shell .sidebar .sidebar-search-btn {
+  background: var(--rail-hover);
+  border-color: var(--rail-line);
+  color: var(--rail-muted);
+}
+
+.app-shell .sidebar .sidebar-search-btn:hover {
+  background: var(--rail-active-bg);
+  color: var(--rail-active-ink);
+}
+
+.app-shell .sidebar .sidebar-search-btn:focus-visible {
+  outline: 2px solid var(--rail-active-ink);
+  outline-offset: -2px;
+}
+
 .sidebar-search-btn > span:first-of-type {
   min-width: 0;
   overflow: hidden;
@@ -273,14 +336,20 @@
   flex-shrink: 0;
 }
 
+.app-shell .sidebar .sidebar-kbd-hint {
+  background: var(--rail-hover);
+  border-color: var(--rail-line);
+  color: var(--rail-muted);
+}
+
 /* Empty project hint in sidebar */
 .sidebar-empty-project {
   margin: 4px 4px 6px;
   padding: 12px;
   border-radius: var(--r-control);
-  background: var(--panel);
-  border: 1px dashed var(--line-strong);
-  color: var(--muted);
+  background: var(--rail-hover);
+  border: 1px dashed var(--rail-line);
+  color: var(--rail-muted);
   font-size: var(--fs-12);
   line-height: 1.5;
 }
@@ -296,14 +365,21 @@
   gap: 6px;
   padding: 6px 10px;
   border-radius: var(--r-control);
-  background: var(--action);
-  color: var(--action-ink);
+  background: var(--rail-active-bg);
+  border: 1px solid var(--rail-line);
+  color: var(--rail-active-ink);
   font-size: var(--fs-12);
   font-weight: 600;
+  transition: background 120ms var(--ease-out);
 }
 
 .sidebar-empty-cta:hover {
-  background: var(--action-hover);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.sidebar-empty-cta:focus-visible {
+  outline: 2px solid var(--rail-active-ink);
+  outline-offset: 2px;
 }
 
 /* Clean topbar */
@@ -349,7 +425,7 @@
   flex-shrink: 0;
 }
 .app-shell .global-search {
-  min-height: 32px;
+  min-height: var(--ui-control);
   flex: 1 1 290px;
   max-width: 420px;
   min-width: 32px;
@@ -364,10 +440,69 @@
 .app-shell .sidebar :is(.nav-item, .sidebar-brand-btn) {
   border-radius: 5px;
 }
-.app-shell .sidebar .nav-item.active {
-  background: var(--action-soft);
-  color: var(--action);
-  box-shadow: inset 3px 0 var(--action);
+
+/* Project colour branding: stripe, badge and chip */
+.project-stripe {
+  display: block;
+  width: 100%;
+  height: 4px;
+  background: var(--project-colour);
+  flex-shrink: 0;
+}
+
+.project-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-tag);
+  background: var(--project-colour);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.project-badge:has(> img) {
+  background: #ffffff;
+  border: 1px solid var(--line-soft);
+}
+
+.project-badge > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #ffffff;
+  padding: 2px;
+}
+
+.app-shell .sidebar .project-badge {
+  box-shadow: inset 0 0 0 1px var(--rail-line);
+}
+
+.app-shell .sidebar .project-badge:has(> img) {
+  border-color: var(--rail-line);
+  box-shadow: none;
+}
+
+.project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chip-colour, var(--project-colour)) 14%, transparent);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 .main-shell:has(> .ui-utilities) > .assistant-panel {
   padding-bottom: 54px;

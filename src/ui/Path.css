@@ -24,7 +24,7 @@
   min-height: 32px;
   padding: 0 16px;
   color: var(--ink-2);
-  background: var(--rail);
+  background: var(--panel-2);
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
   margin-left: -6px;
 }

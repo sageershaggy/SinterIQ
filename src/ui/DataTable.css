@@ -15,13 +15,13 @@
   background: var(--panel-2);
   font-size: 12px;
   font-weight: 600;
-  padding: 7px 9px;
+  padding: var(--ui-table-th-y) var(--ui-table-x);
   border-bottom: 1px solid var(--line);
   text-align: left;
 }
 .ui-table table td {
   height: var(--ui-row);
-  padding: 3px 9px;
+  padding: var(--ui-table-td-y) var(--ui-table-x);
   font-size: 13px;
   border-bottom: 1px solid var(--line-soft);
 }
