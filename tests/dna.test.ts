@@ -1241,6 +1241,47 @@ test('6. Capture & DNA access rules (owner BDA 201, Manager 201, non-owner BDA 4
     .expect(400);
 });
 
+test('delta: DNA keeps question keys when masking a contact called Will Offer', async (t) => {
+  const ws = await setupWorkspace({ generate: makeEchoAi() });
+  t.after(() => ws.cleanup());
+  const project = await ws.createProject('Test project');
+  const lead = await ws.createLead(project.id, {
+    name: 'Machine Co',
+    notes: 'Machine Co produces pumps. Will Offer',
+    contact_name: 'Will Offer',
+  });
+  await collectSources(ws.db, project.id, lead.id, {});
+  const run = await runDna(
+    ws.db,
+    project.id,
+    lead.id,
+    { id: ws.adminId, name: 'Manager' },
+    {
+      generate: makeEchoAi({
+        overrideAnswers: (questions, sources) => {
+          assert.doesNotMatch(sources, /Will Offer/);
+          const id = Number(/<source id="(\d+)"/.exec(sources)?.[1]);
+          return questions.map((q) => ({
+            key: q.key,
+            answer: 'Pumps',
+            found: true,
+            evidence: [{ source_id: id, quote: 'Machine Co produces pumps.' }],
+          }));
+        },
+      }),
+      config: {
+        provider: 'gemini',
+        preset: 'gemini',
+        model: 'test',
+        api_key: 'fake',
+        base_url: '',
+        source: 'test',
+      },
+    },
+  );
+  assert.equal(run.answers[4].found, true);
+});
+
 test('7. runDna puts active questions in order and wraps sources in <source> tags; prompt injection changes nothing', async (t) => {
   let capturedSystem = '';
   let capturedInput: unknown = null;

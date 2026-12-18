@@ -131,7 +131,7 @@ export function saveOpportunity(
   const stamp = monotonicIso(now, prior?.updated_at ?? null);
   const creation =
     input.action === 'create'
-      ? submission(db, project, lead, user.id, 'opportunity', input)
+      ? submission(db, project, lead, user.id, 'opportunity', input, now)
       : undefined;
   if (creation?.previous) return;
   if (input.action === 'close') {

@@ -129,6 +129,7 @@ export function installProjectDeletion(
     getProject: (db: DB, id: number, user: User) => Project;
     /** True while an incoming-mail poll for that project is in flight. */
     mailboxSyncing?: (projectId: number) => boolean;
+    recoverDeliveries?: () => void;
     assistantBusy?: (projectId: number) => boolean;
   },
 ) {
@@ -172,6 +173,9 @@ export function installProjectDeletion(
 
   /** Nothing may be half-sent when its history disappears. */
   function assertIdle(project: Project) {
+    // An archived project may have no running scheduler. Resolve timed-out
+    // reservations before checking for live workers and taking the snapshot.
+    if (project.archived_at) options.recoverDeliveries?.();
     if (
       db
         .prepare(

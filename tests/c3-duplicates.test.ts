@@ -1202,6 +1202,8 @@ test('QA 1 - upgrading lead IDs preserves children, indexes, triggers and custom
     INSERT INTO leads VALUES(41,'Keep','Custom'),(42,'Drop',NULL);
   `);
   preventLeadIdReuse(db, dir);
+  const next = Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='leads'").pluck().get()) + 1;
+  assert.ok(next > 42);
   preventLeadIdReuse(db, dir);
   assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1);
   db.exec("DELETE FROM leads WHERE name='Drop'; INSERT INTO leads(name) VALUES('Other')");
@@ -1209,12 +1211,12 @@ test('QA 1 - upgrading lead IDs preserves children, indexes, triggers and custom
     db.prepare('SELECT id,custom FROM leads INDEXED BY by_name ORDER BY name').all(),
     [
       { id: 41, custom: 'Custom' },
-      { id: 43, custom: null },
+      { id: next, custom: null },
     ],
   );
   assert.deepEqual(
     db.prepare('SELECT lead_id FROM children ORDER BY lead_id').pluck().all(),
-    [41, 43],
+    [41, next],
   );
   assert.deepEqual(db.pragma('foreign_key_check'), []);
 });
@@ -1241,5 +1243,74 @@ test('QA 1 - merge confirmation rejects a stale preview of either company', asyn
       preview_version: preview.body.preview_version,
     });
     assert.equal(response.status, 409);
+  }
+});
+
+test('delta: upgrade and repair reserve IDs from deleted companies and retained history', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-historical-ids-'));
+  const db = new Database(path.join(dir, 'old.db'));
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.exec(`
+    CREATE TABLE leads(id INTEGER PRIMARY KEY);
+    INSERT INTO leads VALUES(1),(2);
+    DELETE FROM leads WHERE id=2;
+    CREATE TABLE email_deliveries(lead_id INTEGER);
+    INSERT INTO email_deliveries VALUES(2);
+    CREATE TABLE lead_field_history(evidence TEXT);
+    INSERT INTO lead_field_history VALUES('Merged from duplicate company #40');
+    CREATE TABLE audit_events(action TEXT, detail TEXT);
+    INSERT INTO audit_events VALUES('leads.merged','Merged "Old" (#51) into "Kept" (#1).');
+    CREATE TABLE lead_status_events(lead_id INTEGER,reason TEXT);
+    INSERT INTO lead_status_events VALUES(1,'Merged duplicate company #55');
+    CREATE TABLE qualification_jobs(current_lead_id INTEGER);
+    INSERT INTO qualification_jobs VALUES(60);
+  `);
+  preventLeadIdReuse(db, dir);
+  assert.ok(Number(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid) > 60);
+  // Reproduce a database on which the previous AUTOINCREMENT migration already ran.
+  db.exec(`DELETE FROM leads WHERE id>1;
+    UPDATE sqlite_sequence SET seq=1 WHERE name='leads';
+    INSERT INTO audit_events VALUES('sales.opportunity_closed','Company #95, deal #100, WON');`);
+  preventLeadIdReuse(db, dir);
+  const seq = () =>
+    Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='leads'").pluck().get());
+  assert.ok(seq() >= 95);
+  const high = seq();
+  preventLeadIdReuse(db, dir);
+  assert.equal(seq(), high);
+  assert.equal(db.pragma('quick_check', { simple: true }), 'ok');
+});
+
+test('delta: an upgraded workspace reserves each historical reference independently', () => {
+  // Use IDs above the fallback gap so it cannot mask a missed reference.
+  for (const [column, value] of [
+    ['audit_events.detail', 'Merged "Gone" (#1700004) into "Kept" (#1).'],
+    ['lead_status_events.reason', 'Merged duplicate company #1700004'],
+    ['lead_field_history.evidence', 'Merged from duplicate company #1700004 (Gone)'],
+    ['assistant_actions.plan_json', '{"company":{"details":[{"id":1700004}]}}'],
+    ['assistant_messages.links_json', '[{"company_id":1700004}]'],
+    ['rule_suggestions.lead_ids_json', '{"negative":[1700004]}'],
+    ['email_deliveries.lead_id', 1700004],
+  ] as const) {
+    const db = new Database(':memory:');
+    try {
+      const [table, field] = column.split('.');
+      db.exec(`
+        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);
+        INSERT INTO meta VALUES('initialized','1');
+        CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO leads VALUES(1);
+        CREATE TABLE ${table}(${field} ${typeof value === 'number' ? 'INTEGER' : 'TEXT'});
+      `);
+      db.prepare(`INSERT INTO ${table} VALUES(?)`).run(value);
+      preventLeadIdReuse(db, '.');
+      preventLeadIdReuse(db, '.');
+      assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 1700005, column);
+    } finally {
+      db.close();
+    }
   }
 });

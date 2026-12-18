@@ -750,6 +750,7 @@ export function createSendLater(options: {
     running = true;
     try {
       // Recover stale SENDING rows (>10 minutes old) against the durable delivery ledger.
+      outreach.recover(time);
       const staleCutoff = new Date(time - 10 * 60_000).toISOString();
       const staleRows = db
         .prepare(

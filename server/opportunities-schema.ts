@@ -48,6 +48,36 @@ export function migrateOpportunities(db: DB) {
     .immediate();
 }
 
+const reopenFields = `stage='OPEN',closed_at=NULL,reason_code=NULL,lost_reason='',competitor_name='',
+ plan='',monthly_value=NULL,setup_fee=NULL,minimum_term_months=NULL`;
+
+// A migrated forecast can inherit a company closure without a signed deal.
+// Match the exact closing event and a subsequent reopen. Independent closes
+// have their own reason and must survive changes to the company stage.
+function reconcileReopened(db: DB) {
+  if (db.prepare("SELECT 1 FROM meta WHERE key='opportunities_reopen_v1'").get()) return;
+  db.exec(`
+    UPDATE opportunities AS o SET ${reopenFields},
+      updated_at=coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds'),updated_at)
+    WHERE (stage='OPEN' AND (closed_at IS NOT NULL OR reason_code IS NOT NULL
+      OR lost_reason<>'' OR competitor_name<>'' OR plan<>'' OR monthly_value IS NOT NULL
+      OR setup_fee IS NOT NULL OR minimum_term_months IS NOT NULL))
+    OR (stage IN ('WON','LOST') AND reason_code IS NULL AND legacy_deal_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM lead_status_events c
+        WHERE c.project_id=o.project_id AND c.lead_id=o.lead_id AND c.to_status=o.stage
+        AND c.created_at=o.closed_at AND EXISTS (
+          SELECT 1 FROM lead_status_events r
+          WHERE r.project_id=c.project_id AND r.lead_id=c.lead_id AND r.id>c.id
+            AND r.from_status=c.to_status AND r.to_status NOT IN ('WON','LOST'))
+        AND NOT EXISTS (
+          SELECT 1 FROM lead_status_events n
+          WHERE n.project_id=c.project_id AND n.lead_id=c.lead_id AND n.id>c.id
+            AND n.to_status IN ('WON','LOST'))));
+    INSERT INTO meta(key,value) VALUES('opportunities_reopen_v1','1');
+  `);
+}
+
 export function installOpportunitiesSchema(db: DB) {
   db.transaction(() => {
     db.exec(`
@@ -87,6 +117,7 @@ export function installOpportunitiesSchema(db: DB) {
       migrateOpportunities(db);
       db.exec("INSERT INTO meta(key,value) VALUES('opportunities_v1','1')");
     }
+    reconcileReopened(db);
     // Legacy routes write terms before appending the stage event. An edit of
     // the same outcome must retain the original close time.
     db.exec(`
@@ -123,8 +154,7 @@ export function installOpportunitiesSchema(db: DB) {
  CREATE TRIGGER opportunity_reopen AFTER INSERT ON lead_status_events
  WHEN NEW.from_status IN ('WON','LOST') AND NEW.to_status NOT IN ('WON','LOST')
  BEGIN
- UPDATE opportunities SET stage='OPEN',closed_at=NULL,reason_code=NULL,lost_reason='',competitor_name='',
- plan='',monthly_value=NULL,setup_fee=NULL,minimum_term_months=NULL,
+ UPDATE opportunities SET ${reopenFields},
  updated_at=CASE WHEN NEW.created_at>updated_at THEN NEW.created_at
  ELSE strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds') END
  WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status

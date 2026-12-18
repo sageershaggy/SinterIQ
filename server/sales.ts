@@ -1,4 +1,5 @@
 import { salesFilters } from './sales-filters';
+import { submission } from './submissions';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -82,6 +83,8 @@ const ownerBodySchema = z
 
 const scheduleBodySchema = z
   .object({
+    request_id: z.uuid().optional(),
+    updated_at: z.string().nullable().optional(),
     replaces_call_id: z.number().int().positive().optional(),
     scheduled_at: z.string().min(1),
     channel: z.enum(salesCallChannels),
@@ -1349,6 +1352,13 @@ export function installSales(
         callerId = caller.id;
       }
 
+      const booking = submission(db, project.id, lead.id, req.user.id, 'booking', input);
+      // Return the current projection, including the original call's final status.
+      // Never move a call back or enqueue a second calendar notification on retry.
+      if (booking.previous)
+        return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
+      if (input.updated_at !== undefined && input.updated_at !== handoff.updated_at)
+        throw new HttpError(409, 'Sales details changed. Refresh before booking.');
       const stage = currentStage(db, project.id, lead.id);
       if (stage === 'WON' || stage === 'LOST') {
         throw new HttpError(409, 'This company is closed. Open the deal to change it.');
@@ -1358,6 +1368,8 @@ export function installSales(
       }
 
       const hours = readWorkingHours(db);
+      if (handoff.later_on && handoff.later_on > calendarDayInWorkingHours(clock(), hours))
+        throw new HttpError(409, 'This company is set to Later. Refresh before booking.');
       const scheduledIso = validateScheduledSlot(input.scheduled_at, clock(), hours);
       const previousOpen = db
         .prepare(
@@ -1369,6 +1381,7 @@ export function installSales(
         previousOpen && previousOpen.scheduled_at === scheduledIso &&
         previousOpen.channel === input.channel && previousOpen.caller_id === callerId
       ) {
+        booking.record(previousOpen.id);
         return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
       }
       if (previousOpen?.id !== input.replaces_call_id)
@@ -1446,6 +1459,7 @@ export function installSales(
         movedCount > 0 ? 'sales.call_moved' : 'sales.call_scheduled',
         `${lead.name}: ${input.channel} at ${scheduledIso}`,
       );
+      booking.record(newCallId);
       return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId };
     }).immediate();
     if (updated.newCallId) options?.onCallBooked?.(updated.newCallId);

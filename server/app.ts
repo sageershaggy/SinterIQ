@@ -956,6 +956,7 @@ export function createApp(options: {
     dataDir: options.dataDir,
     getProject,
     mailboxSyncing: mailbox.syncing,
+    recoverDeliveries: outreach.recover,
     assistantBusy: (id) => assistant.busy(id) || !!options.assistantBusy?.(id),
   });
   const upload = multer({

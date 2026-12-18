@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { migrateOpportunities } from '../server/opportunities-schema';
+import { installOpportunitiesSchema, migrateOpportunities } from '../server/opportunities-schema';
 import type { Opportunity } from '../server/opportunities';
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 type Caller = (method: Method, url: string, body?: object) => request.Test;
@@ -699,4 +699,94 @@ test('QA 4 - existing mismatched Sales terms cannot override the recorded opport
       opportunity_updated_at: current.opportunity_updated_at,
     })
     .expect(409);
+});
+
+for (const signed of [false, true]) {
+  test(
+    'delta: reconcile pre-upgrade reopen ' + (signed ? 'with signed terms' : 'without terms'),
+    async (t) => {
+      const f = await fixture(t);
+      const { db, id } = f;
+      const { lead } = company(f);
+      const independent = company(f, 'Independent').lead;
+      db.exec(`
+      DELETE FROM meta WHERE key='opportunities_reopen_v1';
+      DROP TRIGGER opportunity_reopen;
+      DROP TRIGGER opportunity_on_deal_insert;
+      UPDATE sales_handoffs SET expected_value=900 WHERE project_id=${id};
+      INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause)
+      SELECT project_id,id,'PROPOSAL','WON','Team','2026-11-04','person' FROM leads WHERE project_id=${id};
+    `);
+      if (signed)
+        db.prepare(
+          `INSERT INTO deals(project_id,lead_id,outcome,plan,monthly_value,currency,
+      setup_fee,minimum_term_months,reason_code,created_by_id,created_by,created_at,updated_at)
+      VALUES(?,?,'WON','Support',500,'AED',25,3,'Speed',?,'Manager','2026-11-04','2026-11-04')`,
+        ).run(id, lead, f.manager);
+      assert.equal(migrateOpportunities(db), 2);
+      db.prepare(
+        "UPDATE opportunities SET reason_code='Speed' WHERE project_id=? AND lead_id=?",
+      ).run(id, independent);
+      db.exec(`
+      INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause)
+      SELECT project_id,id,'WON','PROPOSAL','Team','2026-11-06','person' FROM leads WHERE project_id=${id};
+    `);
+      if (signed)
+        db.prepare(
+          "UPDATE opportunities SET stage='OPEN',closed_at=NULL WHERE project_id=? AND lead_id=?",
+        ).run(id, lead);
+      const rows = () =>
+        db
+          .prepare('SELECT * FROM opportunities WHERE project_id=? ORDER BY lead_id')
+          .all(id) as (Opportunity & {
+          plan: string;
+          setup_fee: number | null;
+          minimum_term_months: number | null;
+        })[];
+      const original = rows()[1];
+      installOpportunitiesSchema(db);
+      const after = rows();
+      installOpportunitiesSchema(db);
+      assert.deepEqual(rows(), after);
+      assert.deepEqual(after[1], original);
+      const row = after[0];
+      assert.equal(row.stage, 'OPEN');
+      assert.equal(row.closed_at, null);
+      assert.equal(row.expected_value, 900);
+      assert.equal(row.plan, '');
+      assert.equal(row.monthly_value, null);
+      assert.equal(row.reason_code, null);
+      assert.equal(row.setup_fee, null);
+      assert.equal(row.minimum_term_months, null);
+      if (signed)
+        assert.equal(
+          db
+            .prepare('SELECT plan FROM deals WHERE project_id=? AND lead_id=?')
+            .pluck()
+            .get(id, lead),
+          'Support',
+        );
+      assert.deepEqual(db.pragma('foreign_key_check'), []);
+    },
+  );
+}
+
+test('delta: legacy creation deduplication expires and closes with the original deal', async (t) => {
+  const f = await fixture(t);
+  const { url } = company(f);
+  const create = async () => (await f.admin('patch', url, offer).expect(200)).body.opportunities;
+  const [first] = await create();
+  await f
+    .admin('patch', url, {
+      action: 'close',
+      deal_id: first.id,
+      updated_at: first.updated_at,
+      outcome: 'WON',
+      reason_code: 'Speed',
+    })
+    .expect(200);
+  assert.equal((await create()).length, 2);
+  assert.equal((await create()).length, 2);
+  f.setClock('2026-12-15T04:00:00Z');
+  assert.equal((await create()).length, 3);
 });

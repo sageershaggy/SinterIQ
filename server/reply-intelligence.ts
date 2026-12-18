@@ -542,14 +542,38 @@ const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meine
 
 export function replyBodyForAi(body: string) {
   const lines = extractNewReplyText(body).split('\n');
-  const end = lines.findIndex((raw) => {
+  const end = lines.findIndex((raw, index) => {
     const line = raw.trim();
     if (/^--+$/.test(line) || mobileFooter.test(line)) return true;
     const closing = signOff.exec(line);
     if (!closing) return false;
-    const suffix = line.slice(closing[0].length).trim();
-    // A closing may share a line with a name. Keep sentences like "Thanks for the quote".
-    return !suffix || /^[,!.:-]/.test(suffix) || /^\p{Lu}[\p{L}\p{M}.' -]{0,80}$/u.test(suffix);
+    // A closing may share a line with a name. Punctuation alone does not end
+    // a reply, especially when the next line contains the actual request.
+    const suffix = line.slice(closing[0].length).replace(/^[\s,!.:-]+/, '');
+    const tail = lines
+      .slice(index + 1)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const looksLikeName = (s: string) =>
+      /^(?:\p{Lu}[\p{L}\p{M}.'-]*)(?: +\p{Lu}[\p{L}\p{M}.'-]*){0,4}$/u.test(s);
+    if (tail.length > 8 || (suffix && !looksLikeName(suffix))) return false;
+    if (
+      /^thank/i.test(closing[0]) &&
+      !suffix &&
+      tail.length &&
+      !looksLikeName(tail[0]) &&
+      !/@|https?:|www\.|\d{3}|^--/i.test(tail[0])
+    )
+      return false;
+    return !tail.some(
+      (s) =>
+        !mobileFooter.test(s) &&
+        !/@|https?:|www\./i.test(s) &&
+        (/[?!]|[a-z]\.$/.test(s) ||
+          /^(?:please|can|could|will you|would|when|where|what|how|we|i|send|let['’]s|do you)\b/i.test(
+            s,
+          )),
+    );
   });
   return (end < 0 ? lines : lines.slice(0, end)).join('\n');
 }

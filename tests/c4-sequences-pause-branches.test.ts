@@ -595,7 +595,7 @@ test('locked enrollment hides the address in search, list, pause, resume and com
   );
 });
 
-test('archived projects keep expired pauses and stale sending rows unchanged', async (t) => {
+test('archived projects keep expired pauses and block stale sends without dispatch', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);
   const { url, lead } = await branchFixture(fx);
@@ -615,10 +615,19 @@ test('archived projects keep expired pauses and stale sending rows unchanged', a
   const rows = () =>
     fx.db
       .prepare('SELECT * FROM funnel_enrollments WHERE project_id=? ORDER BY id')
-      .all(fx.proj.id);
+      .all(fx.proj.id) as { status: string; reason: string; updated_at: string }[];
   const before = rows();
   await fx.funnels.tick();
-  assert.deepEqual(rows(), before);
+  assert.deepEqual(rows(), [
+    before[0],
+    {
+      ...before[1],
+      status: 'BLOCKED',
+      reason: 'Delivery interrupted; check the mailbox before contacting again.',
+      updated_at: new Date(fx.getNow()).toISOString(),
+    },
+  ]);
+  assert.equal(fx.sent.length, 0);
 });
 
 test('sequence waits for another inbox in its project to recover', async (t) => {
