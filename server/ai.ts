@@ -1,4 +1,5 @@
 import { staticInstruction } from './inspection-prompts';
+import { assertSafeModel } from './ai-model';
 import type { UnreadLink } from './crawl';
 import { omission } from './rule-search';
 import { expandRuleIds, qualificationFormat, ruleChecklist } from './qualification-format';
@@ -61,16 +62,12 @@ export function presetForBase(base_url: string): ProviderPreset {
     )?.id || 'custom'
   );
 }
-export function getAiConfig(db: DB, secrets: Secrets): AiConfig {
-  const saved = Object.fromEntries(
-    (
-      db.prepare('SELECT key,value FROM settings').all() as Array<{
-        key: string;
-        value: string;
-      }>
-    ).map((r) => [r.key, r.value]),
-  );
-  const provider =
+function readAiSettings(db: DB) {
+  const rows = db
+    .prepare("SELECT key,value FROM settings WHERE key IN ('provider','preset','model','base_url','api_key')")
+    .all() as Array<{ key: string; value: string }>;
+  const saved = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const provider: AiConfig['provider'] =
     saved.provider === 'openai_compatible'
       ? 'openai_compatible'
       : saved.provider === 'gemini'
@@ -80,10 +77,6 @@ export function getAiConfig(db: DB, secrets: Secrets): AiConfig {
           : process.env.LLM_API_KEY || process.env.OPENAI_API_KEY
             ? 'openai_compatible'
             : 'gemini';
-  const fallback =
-    provider === 'gemini'
-      ? process.env.GEMINI_API_KEY
-      : process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
   const base_url = saved.base_url || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
   const chosen = providerPresetIds.find((id) => id === saved.preset);
   const preset: ProviderPreset =
@@ -92,6 +85,20 @@ export function getAiConfig(db: DB, secrets: Secrets): AiConfig {
       : chosen && chosen !== 'gemini'
         ? chosen
         : presetForBase(base_url);
+  return { saved, provider, preset, base_url };
+}
+
+export function aiProviderIdentity(db: DB) {
+  const { provider, preset, base_url } = readAiSettings(db);
+  return { provider, preset, base_url };
+}
+
+export function getAiConfig(db: DB, secrets: Secrets): AiConfig {
+  const { saved, provider, preset, base_url } = readAiSettings(db);
+  const fallback =
+    provider === 'gemini'
+      ? process.env.GEMINI_API_KEY
+      : process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
   return {
     provider,
     preset,
@@ -149,6 +156,7 @@ export type Generate = (
   options?: GenerateOptions,
 ) => Promise<unknown>;
 export const generate: Generate = async (config, system, input, options = {}) => {
+  assertSafeModel(config.model, config.api_key);
   if (!config.api_key)
     throw new HttpError(409, 'Configure an AI provider in Settings before running analysis.');
   try {

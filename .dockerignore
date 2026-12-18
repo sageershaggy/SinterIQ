@@ -59,8 +59,23 @@ docs/design/imt-prototype/**
 
 # Allow only reviewed guide content through the build context.
 !docs/guides
-!docs/guides/**
-docs/guides/**/*.mjs
+docs/guides/**
+!docs/guides/phase-[1-6]
+docs/guides/phase-[1-6]/**
+!docs/guides/phase-[1-6]/user-guide.md
+!docs/guides/phase-[1-6]/test-guide.md
+!docs/guides/phase-[1-6]/test-companies.csv
+!docs/guides/phase-[1-6]/img
+docs/guides/phase-[1-6]/img/**
+!docs/guides/phase-[1-6]/img/*.png
+!docs/guides/assistant/user-guide.md
+!docs/guides/assistant/test-guide.md
+!docs/guides/assistant/test-companies.csv
+!docs/guides/assistant/img/*.png
+!docs/guides/imt-guide-book.md
+!docs/guides/parity/user-guide.md
+!docs/guides/parity/test-guide.md
+!docs/guides/parity/release-notes.md
 
 # Docker / deploy files themselves
 Dockerfile

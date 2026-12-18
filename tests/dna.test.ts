@@ -1797,6 +1797,52 @@ test('11. No route response contains html_gz, raw HTML from a stored page, or a 
   }
 });
 
+test('DNA without sources or active questions saves a run without a usage event', async (t) => {
+  const ws = await setupWorkspace({});
+  t.after(() => ws.cleanup());
+  const { id: project } = await ws.createProject('Skipped calls');
+  const { id: lead } = await ws.createLead(project, { name: 'Factory' });
+  const check = () => runDna(ws.db, project, lead, { id: ws.adminId, name: 'Manager' }, {
+    generate: async () => assert.fail('unexpected generation'),
+    config: {
+      provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+    },
+  });
+  assert.ok((await check()).answers.length > 0);
+  ws.db.prepare("UPDATE leads SET notes='Makes valves' WHERE project_id=? AND id=?").run(project, lead);
+  ws.db.exec('UPDATE dna_questions SET active=0');
+  assert.equal((await check()).answers.length, 0);
+  assert.equal(ws.db.prepare('SELECT COUNT(*) FROM dna_runs').pluck().get(), 2);
+  assert.equal(ws.db.prepare('SELECT COUNT(*) FROM ai_usage_events').pluck().get(), 0);
+});
+
+test('removing a note during generation rejects the DNA save but keeps one charge', async (t) => {
+  let removeNote = () => {};
+  const ws = await setupWorkspace({
+    generate: makeEchoAi({
+      usage: { input_tokens: 120, output_tokens: 40 },
+      onCall: (_, input) => {
+        if (JSON.stringify(input).includes('ValveProduction')) removeNote();
+      },
+    }),
+  });
+  t.after(() => ws.cleanup());
+  const { id: project } = await ws.createProject('Changed note');
+  const { id: lead } = await ws.createLead(project, { name: 'Factory', notes: 'ValveProduction' });
+  removeNote = () => {
+    ws.db.prepare("UPDATE leads SET notes='' WHERE project_id=? AND id=?").run(project, lead);
+  };
+  const result = await ws.admin.post(`/api/projects/${project}/leads/${lead}/dna`)
+    .set(ws.adminHeaders).send({}).expect(409);
+  assert.match(result.body.error, /note was removed/);
+  assert.equal(ws.db.prepare('SELECT COUNT(*) FROM dna_runs').pluck().get(), 0);
+  assert.deepEqual(
+    ws.db.prepare(`SELECT task,input_tokens,output_tokens FROM ai_usage_events
+      WHERE feature='dna' AND project_id=? AND lead_id=?`).all(project, lead),
+    [{ task: 'dna', input_tokens: 120, output_tokens: 40 }],
+  );
+});
+
 test('12. Token usage is recorded on dna_runs and in ai_usage_events with feature dna', async (t) => {
   const site = await startFakeSite({
     'tokens.example/': htmlPage(

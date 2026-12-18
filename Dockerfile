@@ -46,11 +46,14 @@ ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
 RUN mkdir /app/sandbox-guides && if [ "$INNOVISTA_ORIGIN" = "https://imt.sb.zengineeringapp.com" ]; then \
     test -s docs/guides/phase-1/test-guide.md && test -s docs/guides/phase-2/user-guide.md && \
     test -s docs/guides/assistant/user-guide.md && test -s docs/guides/assistant/test-guide.md && \
+    test -s docs/guides/imt-guide-book.md && test -s docs/guides/parity/release-notes.md && \
+    test -s docs/guides/parity/user-guide.md && test -s docs/guides/parity/test-guide.md && \
     cd docs/guides && \
     for file in phase-[1-6]/user-guide.md phase-[1-6]/test-guide.md \
                 phase-[1-6]/test-companies.csv phase-[1-6]/img/*.png \
                 assistant/user-guide.md assistant/test-guide.md \
-                assistant/test-companies.csv assistant/img/*.png; do \
+                assistant/test-companies.csv assistant/img/*.png \
+                imt-guide-book.md parity/user-guide.md parity/test-guide.md parity/release-notes.md; do \
       [ -f "$file" ] || continue; \
       cp --parents "$file" /app/sandbox-guides/ || exit 1; \
     done; fi

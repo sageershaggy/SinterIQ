@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, HelpCircle } from 'lucide-react';
+import { showTestingGuides } from '../../shared/guides';
 import { pageHelp, type PageHelpEntry, type PageHelpId } from '../../shared/page-help';
 import { roleLabels, type Role } from '../../shared/roles';
 import { useViewAs } from '../viewAsContext';
@@ -94,7 +95,7 @@ export function PageHelp({
                 <strong>{roleLabels[activeRole]} note:</strong> {roleNote}
               </p>
             )}
-            {entry.guide && (
+            {entry.guide && showTestingGuides() && (
               <p className="ui-page-help-guide-wrap">
                 <a
                   className="ui-page-help-guide"

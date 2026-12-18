@@ -13,7 +13,8 @@ import {
   type ProviderPreset,
 } from '../shared/ai-providers';
 import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
+import type { AssistantSettingsResponse } from './AssistantSettings';
+import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner } from './ui';
 import './AiProviderSettings.css';
 
 /** Attributes that keep password managers from treating the key as a site password. */
@@ -39,6 +40,92 @@ type Connection =
   | { state: 'connecting'; label: string }
   | { state: 'done'; status: ConnectionStatus };
 
+export function wouldProviderSaveLockAssistant(options: {
+  settings: Pick<AiSettings, 'preset' | 'base_url' | 'model'> | null;
+  preset: ProviderPreset;
+  baseUrl: string;
+  model: string;
+  assistantInheritsDefault: boolean;
+  assistantStatus: AssistantSettingsResponse | null;
+}): boolean {
+  const { settings, preset, baseUrl, model, assistantInheritsDefault, assistantStatus } = options;
+  if (!settings) return false;
+  const switchingProvider =
+    settings.preset !== preset ||
+    (preset === 'custom' && baseUrl.trim() !== settings.base_url.trim());
+  const nextModel = model.trim();
+  const changingModel = Boolean(nextModel && nextModel !== settings.model.trim());
+  const affectsAssistant = switchingProvider || (assistantInheritsDefault && changingModel);
+  if (!affectsAssistant) return false;
+  if (!assistantStatus) return assistantInheritsDefault;
+  return (
+    assistantStatus.reason === null ||
+    assistantStatus.reason === 'off' ||
+    assistantStatus.enabled
+  );
+}
+
+export function providerAssistantLockMessage(switchingProvider: boolean): string {
+  if (switchingProvider) {
+    return 'Switching the AI provider affects Assistant chat. Assistant chat may stay locked until this model passes the AI test.';
+  }
+  return 'Assistant chat inherits the workspace default model. Changing it may lock Assistant chat until this model passes the AI test.';
+}
+
+export function AiProviderAssistantLockModal({
+  switchingProvider,
+  providerLabel,
+  currentModel,
+  nextModel,
+  saving = false,
+  onCancel,
+  onConfirm,
+}: {
+  switchingProvider: boolean;
+  providerLabel: string;
+  currentModel: string;
+  nextModel: string;
+  saving?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Modal
+      title={switchingProvider ? 'Change AI provider?' : 'Change workspace default model?'}
+      onClose={onCancel}
+    >
+      <div className="form-stack">
+        <p>
+          {switchingProvider ? (
+            <>
+              Saving switches the AI provider to <strong>{providerLabel}</strong> (
+              <strong>{nextModel}</strong>).
+            </>
+          ) : (
+            <>
+              Saving changes the workspace default model from{' '}
+              <strong>{currentModel || 'current model'}</strong> to <strong>{nextModel}</strong>,
+              which Assistant chat inherits.
+            </>
+          )}
+        </p>
+        <p className="muted">
+          Assistant chat may stay locked until this model passes the AI test and the server is
+          updated with its test key.
+        </p>
+        <div className="form-actions">
+          <button type="button" className="button secondary" disabled={saving} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="button primary" disabled={saving} onClick={onConfirm}>
+            {saving ? <Spinner text="Saving…" /> : 'Save and connect'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /**
  * Settings → AI provider. Paste a key and the provider is recognised from it, its models are
  * listed and a good one is chosen; saving connects straight away and says whether it worked.
@@ -48,10 +135,14 @@ export function AiProviderSettings({
   notify,
   onSaved,
   hasTaskOverrides = false,
+  assistantInheritsDefault = false,
+  assistantStatus = null,
 }: {
   notify: (message: string) => void;
   onSaved?: () => void;
   hasTaskOverrides?: boolean;
+  assistantInheritsDefault?: boolean;
+  assistantStatus?: AssistantSettingsResponse | null;
 }) {
   const [settings, setSettings] = useState<AiSettings | null>(null),
     [preset, setPreset] = useState<ProviderPreset>('gemini'),
@@ -65,6 +156,7 @@ export function AiProviderSettings({
       { state: 'idle' } | { state: 'checking' } | { state: 'found'; text: string } | { state: 'error'; text: string }
     >({ state: 'idle' }),
     [connection, setConnection] = useState<Connection>({ state: 'idle' }),
+    [confirmingAssistantChange, setConfirmingAssistantChange] = useState(false),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
   const detectRun = useRef(0);
@@ -205,9 +297,9 @@ export function AiProviderSettings({
     }
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    if (!settings) return;
+  async function commitSave() {
+    if (!settings || busy) return;
+    setConfirmingAssistantChange(false);
     setBusy('save');
     setError('');
     const info = presetInfo(preset);
@@ -237,6 +329,16 @@ export function AiProviderSettings({
     }
   }
 
+  function save(e: FormEvent) {
+    e.preventDefault();
+    if (!settings || busy) return;
+    if (assistantLockWarning) {
+      setConfirmingAssistantChange(true);
+      return;
+    }
+    void commitSave();
+  }
+
   const info = presetInfo(preset);
   const typed = cleanKey(key);
   const guessed = typed ? presetsForKey(typed) : [];
@@ -247,6 +349,14 @@ export function AiProviderSettings({
       (settings.preset !== preset ||
         (preset === 'custom' && baseUrl.trim() !== settings.base_url.trim())),
   );
+  const assistantLockWarning = wouldProviderSaveLockAssistant({
+    settings,
+    preset,
+    baseUrl,
+    model,
+    assistantInheritsDefault,
+    assistantStatus,
+  });
   const status =
     connection.state === 'done' ? connection.status : null;
   const badge =
@@ -447,6 +557,11 @@ export function AiProviderSettings({
               returns to the workspace default.
             </p>
           )}
+          {assistantLockWarning && (
+            <p className="fine-print ai-warning" role="status">
+              {providerAssistantLockMessage(switchingProvider)}
+            </p>
+          )}
           {settings.source === 'database' && (
             <label className="checkbox-label">
               <input
@@ -518,6 +633,17 @@ export function AiProviderSettings({
               </button>
             </ActionWithTip>
           </div>
+          {confirmingAssistantChange && (
+            <AiProviderAssistantLockModal
+              switchingProvider={switchingProvider}
+              providerLabel={info.label}
+              currentModel={settings.model}
+              nextModel={model.trim()}
+              saving={busy === 'save'}
+              onCancel={() => setConfirmingAssistantChange(false)}
+              onConfirm={() => void commitSave()}
+            />
+          )}
         </form>
       )}
     </section>

@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SANDBOX_GUIDES_ORIGIN } from '../shared/guides';
 
 /**
  * Authenticated sandbox-only delivery of IMT team and testing guides (GET /api/guides).
@@ -9,10 +10,10 @@ import { fileURLToPath } from 'node:url';
  * Strictly gated on the exact server-configured sandbox origin (never request headers) and
  * mounted after installAuth so all three signed-in roles (Manager, BDA, Sales) may read guides
  * on the sandbox while anonymous callers receive 401 and non-sandbox deployments receive 404.
- * Only the reviewed allowlist under docs/guides/phase-[1-6] and docs/guides/assistant is ever discovered or served.
+ * Only the team book and allowlisted files in the reviewed guide directories are served.
  */
 
-export const SANDBOX_GUIDES_ORIGIN = 'https://imt.sb.zengineeringapp.com';
+export { SANDBOX_GUIDES_ORIGIN };
 
 const DEFAULT_GUIDES_DIR = fileURLToPath(new URL('../docs/guides', import.meta.url));
 const ALLOWED_PHASES = [
@@ -23,10 +24,18 @@ const ALLOWED_PHASES = [
   'phase-5',
   'phase-6',
   'assistant',
+  'parity',
 ] as const;
 type AllowedPhase = (typeof ALLOWED_PHASES)[number];
 
-const PHASE_RE = /^(?:phase-[1-6]|assistant)$/;
+function isAllowedPhase(phase: string): phase is AllowedPhase {
+  return ALLOWED_PHASES.some((allowed) => allowed === phase);
+}
+
+function allowsAssets(phase: string): boolean {
+  return phase !== 'parity' && isAllowedPhase(phase);
+}
+
 const SIMPLE_PNG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png$/;
 const LOCAL_IMAGE_TARGET_RE = /^(?:\.\/)?img\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png)$/;
 const ANCHOR_RE = /^#[a-zA-Z0-9_-]{1,80}$/;
@@ -55,6 +64,7 @@ function routeParam(value: string | string[] | undefined): string {
 
 function phaseLabel(phase: string): string {
   if (phase === 'assistant') return 'Assistant';
+  if (phase === 'parity') return 'Parity';
   const num = phase.slice('phase-'.length);
   return `Phase ${num}`;
 }
@@ -84,11 +94,13 @@ function resolveContainedFile(guidesDir: string, segments: string[]): string | n
 
 function readGuideText(
   guidesDir: string,
-  phase: string,
-  filename: 'user-guide.md' | 'test-guide.md' | 'test-companies.csv',
+  ...segments:
+    | ['imt-guide-book.md']
+    | [AllowedPhase, 'user-guide.md' | 'test-guide.md' | 'test-companies.csv' | 'release-notes.md']
 ): string | null {
-  if (!PHASE_RE.test(phase)) return null;
-  const resolved = resolveContainedFile(guidesDir, [phase, filename]);
+  if (segments[1] === 'release-notes.md' && segments[0] !== 'parity') return null;
+  if (segments[1] === 'test-companies.csv' && !allowsAssets(segments[0])) return null;
+  const resolved = resolveContainedFile(guidesDir, segments);
   if (!resolved) return null;
   try {
     return fs.readFileSync(resolved, 'utf8');
@@ -98,7 +110,7 @@ function readGuideText(
 }
 
 function readGuidePng(guidesDir: string, phase: string, imageName: string): Buffer | null {
-  if (!PHASE_RE.test(phase) || !SIMPLE_PNG_RE.test(imageName)) return null;
+  if (!allowsAssets(phase) || !SIMPLE_PNG_RE.test(imageName)) return null;
   const resolved = resolveContainedFile(guidesDir, [phase, 'img', imageName]);
   if (!resolved) return null;
   try {
@@ -117,6 +129,7 @@ interface PhaseEntry {
   title: string;
   hasUserGuide: boolean;
   hasTestGuide: boolean;
+  hasReleaseNotes: boolean;
   hasCsv: boolean;
 }
 
@@ -131,21 +144,20 @@ function discoverPhases(guidesDir: string): PhaseEntry[] {
   for (const phase of ALLOWED_PHASES) {
     const userPath = resolveContainedFile(guidesDir, [phase, 'user-guide.md']);
     const testPath = resolveContainedFile(guidesDir, [phase, 'test-guide.md']);
-    const csvPath = resolveContainedFile(guidesDir, [phase, 'test-companies.csv']);
-    if (!userPath && !testPath && !csvPath) continue;
+    const csvPath = allowsAssets(phase) && resolveContainedFile(guidesDir, [phase, 'test-companies.csv']);
+    const notesPath = phase === 'parity' && resolveContainedFile(guidesDir, [phase, 'release-notes.md']);
+    if (!userPath && !testPath && !csvPath && !notesPath) continue;
 
-    const primaryText = userPath
-      ? readGuideText(guidesDir, phase, 'user-guide.md')
-      : testPath
-        ? readGuideText(guidesDir, phase, 'test-guide.md')
-        : null;
     const label = phaseLabel(phase);
+    const primary = userPath ? 'user-guide.md' : testPath ? 'test-guide.md' : null;
+    const title = primary && phase !== 'parity' && extractHeading(readGuideText(guidesDir, phase, primary));
     entries.push({
       phase,
       label,
-      title: extractHeading(primaryText) || `${label} Guides`,
+      title: title || `${label} Guides`,
       hasUserGuide: Boolean(userPath),
       hasTestGuide: Boolean(testPath),
+      hasReleaseNotes: Boolean(notesPath),
       hasCsv: Boolean(csvPath),
     });
   }
@@ -159,9 +171,15 @@ function resolveAllowedLink(
   const trimmed = target.trim();
   if (!trimmed || /[\s\\<>]/.test(trimmed)) return null;
   if (ANCHOR_RE.test(trimmed)) return { href: trimmed, download: false };
-  if (!PHASE_RE.test(phase)) return null;
+  if (phase === 'book' && trimmed === 'parity/test-guide.md') {
+    return { href: '/api/guides/parity/test-guide', download: false };
+  }
+  if (phase === 'parity' && trimmed === '../imt-guide-book.md') {
+    return { href: '/api/guides/book', download: false };
+  }
+  if (!isAllowedPhase(phase)) return null;
   const cleaned = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
-  if (cleaned === 'test-companies.csv') {
+  if (allowsAssets(phase) && cleaned === 'test-companies.csv') {
     return { href: `/api/guides/${phase}/test-companies.csv`, download: true };
   }
   if (cleaned === 'user-guide.md') {
@@ -171,7 +189,7 @@ function resolveAllowedLink(
     return { href: `/api/guides/${phase}/test-guide`, download: false };
   }
   const imgMatch = LOCAL_IMAGE_TARGET_RE.exec(trimmed);
-  if (imgMatch) {
+  if (allowsAssets(phase) && imgMatch) {
     return { href: `/api/guides/${phase}/img/${imgMatch[1]}`, download: false };
   }
   return null;
@@ -284,7 +302,7 @@ function renderInline(raw: string, phase: string, depth = 0): string {
     if (ch === '!' && raw[i + 1] === '[') {
       const parsed = parseBracketLink(raw, i + 1);
       if (parsed) {
-        const imgMatch = PHASE_RE.test(phase)
+        const imgMatch = allowsAssets(phase)
           ? LOCAL_IMAGE_TARGET_RE.exec(parsed.target.trim())
           : null;
         if (imgMatch) {
@@ -394,10 +412,9 @@ function slugifyHeading(raw: string, used: Set<string>): string {
   const base =
     raw
       .toLowerCase()
-      .replace(/`+/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 64) || 'section';
+      .replace(/[^a-z0-9\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-') || 'section';
   let slug = base;
   let n = 2;
   while (used.has(slug)) {
@@ -450,9 +467,8 @@ export function renderGuideMarkdown(
     if (headingMatch) {
       const level = headingMatch[1].length;
       const text = headingMatch[2];
-      const idAttr =
-        level >= 2 && level <= 4 ? ` id="${slugifyHeading(text, usedSlugs)}"` : '';
-      blocks.push(`<h${level}${idAttr}>${renderInline(text, phase)}</h${level}>`);
+      const id = slugifyHeading(text, usedSlugs);
+      blocks.push(`<h${level} id="${id}">${renderInline(text, phase)}</h${level}>`);
       i++;
       continue;
     }
@@ -462,7 +478,7 @@ export function renderGuideMarkdown(
     if (imgMatch) {
       const alt = imgMatch[1];
       const target = imgMatch[2];
-      const allowedImg = PHASE_RE.test(phase)
+      const allowedImg = allowsAssets(phase)
         ? LOCAL_IMAGE_TARGET_RE.exec(target.trim())
         : null;
       if (allowedImg) {
@@ -761,7 +777,9 @@ body {
   padding: 28px 32px;
   overflow-wrap: anywhere;
 }
+.guide-prose [id], .phase-card { scroll-margin-top: 5rem; }
 @media (max-width: 680px) {
+  .guide-prose [id], .phase-card { scroll-margin-top: 9rem; }
   .guide-prose { padding: 20px 16px; }
 }
 .guide-prose h1 {
@@ -894,7 +912,7 @@ function htmlShell(title: string, topbar: string, body: string): string {
   ].join('\n');
 }
 
-function renderIndexPage(phases: PhaseEntry[]): string {
+function renderIndexPage(phases: PhaseEntry[], hasBook: boolean): string {
   const topbar = [
     '<div class="guide-crumb">',
     '<span class="guide-badge">Sandbox only</span>',
@@ -906,8 +924,13 @@ function renderIndexPage(phases: PhaseEntry[]): string {
   ].join('');
 
   const cards =
-    phases.length > 0
+    hasBook || phases.length > 0
       ? '<div class="phase-grid">' +
+        (hasBook
+          ? '<section class="phase-card" id="book">' +
+            '<div class="phase-card-head"><h2>Team Guide Book</h2></div>' +
+            '<a class="btn btn-primary" href="/api/guides/book">Open book</a></section>'
+          : '') +
         phases
           .map((entry) => {
             const links: string[] = [];
@@ -925,6 +948,12 @@ function renderIndexPage(phases: PhaseEntry[]): string {
               );
               links.push(
                 `<a class="btn" href="/api/guides/${entry.phase}/test-guide.md" download>Test guide (.md)</a>`,
+              );
+            }
+            if (entry.hasReleaseNotes) {
+              links.push(
+                '<a class="btn btn-primary" href="/api/guides/parity/release-notes">Release notes</a>',
+                '<a class="btn" href="/api/guides/parity/release-notes.md" download>Release notes (.md)</a>',
               );
             }
             if (entry.hasCsv) {
@@ -957,33 +986,39 @@ function renderIndexPage(phases: PhaseEntry[]): string {
   return htmlShell('Testing guides', topbar, body);
 }
 
+const docLabels = {
+  book: 'Team Guide Book',
+  'user-guide': 'Team guide',
+  'test-guide': 'Test guide',
+  'release-notes': 'Release notes',
+};
+
 function renderGuidePage(options: {
-  phase: string;
-  doc: 'user-guide' | 'test-guide';
+  phase: AllowedPhase | 'book';
+  doc: keyof typeof docLabels;
   markdown: string;
-  hasSibling: boolean;
-  hasCsv: boolean;
+  sibling?: 'user-guide' | 'test-guide';
+  hasCsv?: boolean;
 }): string {
-  const { phase, doc, markdown, hasSibling, hasCsv } = options;
-  const label = phaseLabel(phase);
-  const docLabel = doc === 'user-guide' ? 'Team guide' : 'Test guide';
-  const siblingDoc = doc === 'user-guide' ? 'test-guide' : 'user-guide';
-  const siblingLabel = doc === 'user-guide' ? 'Test guide' : 'Team guide';
-  const title = extractHeading(markdown) || `${label} ${docLabel}`;
+  const { phase, doc, markdown, sibling, hasCsv } = options;
+  const label = phase === 'book' ? '' : phaseLabel(phase);
+  const docLabel = docLabels[doc];
+  const title = extractHeading(markdown) || `${label} ${docLabel}`.trim();
 
   const topbar = [
     '<nav class="guide-crumb" aria-label="Breadcrumb">',
     '<a href="/api/guides">Testing guides</a>',
     '<span aria-hidden="true">/</span>',
-    `<span>${escapeHtml(label)}</span>`,
-    '<span aria-hidden="true">/</span>',
+    label ? `<span>${escapeHtml(label)}</span><span aria-hidden="true">/</span>` : '',
     `<strong>${escapeHtml(docLabel)}</strong>`,
     '</nav>',
     '<div class="guide-actions">',
-    hasSibling
-      ? `<a class="btn" href="/api/guides/${phase}/${siblingDoc}">${escapeHtml(siblingLabel)}</a>`
+    sibling
+      ? `<a class="btn" href="/api/guides/${phase}/${sibling}">${docLabels[sibling]}</a>`
       : '',
-    `<a class="btn" href="/api/guides/${phase}/${doc}.md" download>Download Markdown</a>`,
+    doc !== 'book'
+      ? `<a class="btn" href="/api/guides/${phase}/${doc}.md" download>Download Markdown</a>`
+      : '',
     hasCsv
       ? `<a class="btn" href="/api/guides/${phase}/test-companies.csv" download>Download CSV</a>`
       : '',
@@ -1025,7 +1060,8 @@ export function installGuides(
 
   router.get('/', (_req, res) => {
     const phases = discoverPhases(guidesDir);
-    res.type('text/html; charset=utf-8').send(renderIndexPage(phases));
+    const hasBook = Boolean(resolveContainedFile(guidesDir, ['imt-guide-book.md']));
+    res.type('text/html; charset=utf-8').send(renderIndexPage(phases, hasBook));
   });
 
   router.get('/styles.css', (_req, res) => {
@@ -1034,7 +1070,16 @@ export function installGuides(
 
   router.get('/:phase', (req, res) => {
     const phase = routeParam(req.params.phase);
-    if (!PHASE_RE.test(phase)) {
+    if (phase === 'book') {
+      const markdown = readGuideText(guidesDir, 'imt-guide-book.md');
+      if (markdown === null) {
+        res.status(404).json({ error: 'Guide not found.' });
+        return;
+      }
+      res.type('text/html; charset=utf-8').send(renderGuidePage({ phase, doc: 'book', markdown }));
+      return;
+    }
+    if (!isAllowedPhase(phase)) {
       res.status(404).json({ error: 'Guide not found.' });
       return;
     }
@@ -1049,35 +1094,27 @@ export function installGuides(
   router.get('/:phase/:file', (req, res) => {
     const phase = routeParam(req.params.phase);
     const file = routeParam(req.params.file);
-    if (!PHASE_RE.test(phase)) {
+    if (!isAllowedPhase(phase)) {
       res.status(404).json({ error: 'Guide not found.' });
       return;
     }
 
-    if (file === 'user-guide' || file === 'test-guide') {
-      const mdFile = file === 'user-guide' ? 'user-guide.md' : 'test-guide.md';
-      const siblingFile = file === 'user-guide' ? 'test-guide.md' : 'user-guide.md';
-      const markdown = readGuideText(guidesDir, phase, mdFile);
+    const doc = file.endsWith('.md') ? file.slice(0, -3) : file;
+    if (doc === 'user-guide' || doc === 'test-guide' || (phase === 'parity' && doc === 'release-notes')) {
+      const markdown = readGuideText(guidesDir, phase, `${doc}.md`);
       if (markdown === null) {
         res.status(404).json({ error: 'Guide not found.' });
         return;
       }
-      const hasSibling = Boolean(resolveContainedFile(guidesDir, [phase, siblingFile]));
-      const hasCsv = Boolean(resolveContainedFile(guidesDir, [phase, 'test-companies.csv']));
-      res
-        .type('text/html; charset=utf-8')
-        .send(renderGuidePage({ phase, doc: file, markdown, hasSibling, hasCsv }));
-      return;
-    }
-
-    if (file === 'user-guide.md' || file === 'test-guide.md') {
-      const markdown = readGuideText(guidesDir, phase, file);
-      if (markdown === null) {
-        res.status(404).json({ error: 'Guide not found.' });
+      if (file !== doc) {
+        res.setHeader('Content-Disposition', `attachment; filename="${phase}-${file}"`);
+        res.type('text/markdown; charset=utf-8').send(markdown);
         return;
       }
-      res.setHeader('Content-Disposition', `attachment; filename="${phase}-${file}"`);
-      res.type('text/markdown; charset=utf-8').send(markdown);
+      const other = doc === 'user-guide' ? 'test-guide' : 'user-guide';
+      const sibling = resolveContainedFile(guidesDir, [phase, `${other}.md`]) ? other : undefined;
+      const hasCsv = allowsAssets(phase) && Boolean(resolveContainedFile(guidesDir, [phase, 'test-companies.csv']));
+      res.type('text/html; charset=utf-8').send(renderGuidePage({ phase, doc, markdown, sibling, hasCsv }));
       return;
     }
 
