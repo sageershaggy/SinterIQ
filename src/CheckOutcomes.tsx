@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BarChart3 } from 'lucide-react';
+import type {
+  CheckOutcomeRate,
+  CheckOutcomeRow,
+  CheckOutcomesReport,
+} from '../shared/check-outcomes';
+import { formatRevenueList } from '../shared/revenue';
+import { api } from './api';
+import { Alert, Spinner } from './ui';
+import './CheckOutcomes.css';
+
+type BreakdownTab = 'score_band' | 'training_version' | 'service' | 'source' | 'month';
+
+const TABS: ReadonlyArray<{ id: BreakdownTab; label: string }> = [
+  { id: 'score_band', label: 'Score band' },
+  { id: 'training_version', label: 'Training version' },
+  { id: 'service', label: 'Service' },
+  { id: 'source', label: 'Source' },
+  { id: 'month', label: 'Month' },
+];
+
+function RateCell({ metric, denominator }: { metric: CheckOutcomeRate; denominator: number }) {
+  if (denominator === 0 || metric.rate === null) {
+    return <span className="co-muted">—</span>;
+  }
+  return (
+    <span className="co-rate">
+      <strong>{metric.rate}%</strong>{' '}
+      <span className="co-count">
+        ({metric.count}/{denominator})
+      </span>
+    </span>
+  );
+}
+
+export function CheckOutcomes({ projectId }: { projectId: number }) {
+  const [report, setReport] = useState<CheckOutcomesReport | null>(null);
+  const [tab, setTab] = useState<BreakdownTab>('score_band');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadReport = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api<CheckOutcomesReport>(`/projects/${projectId}/reports/check-outcomes`);
+      setReport(res);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadReport();
+  }, [loadReport]);
+
+  function currentRows(): CheckOutcomeRow[] {
+    if (!report) return [];
+    switch (tab) {
+      case 'score_band':
+        return report.by_score_band;
+      case 'training_version':
+        return report.by_training_version;
+      case 'service':
+        return report.by_service;
+      case 'source':
+        return report.by_source;
+      case 'month':
+        return report.by_month;
+    }
+  }
+
+  return (
+    <section className="co-page">
+      <header className="co-header">
+        <div className="co-title-group">
+          <span className="co-icon" aria-hidden="true">
+            <BarChart3 size={18} />
+          </span>
+          <div>
+            <p className="co-eyebrow">Manager report</p>
+            <h2>Do our checks find good customers?</h2>
+            <p className="co-subtitle">
+              See which checks, scores, services, and sources turn into replies, calls, and won
+              revenue. Companies younger than 30 days are counted separately as "too new".
+            </p>
+          </div>
+        </div>
+      </header>
+
+      {error && <Alert>{error}</Alert>}
+
+      {loading ? (
+        <Spinner text="Loading check outcomes…" />
+      ) : report ? (
+        <>
+          <div className="co-summary-band" aria-label="Overall check outcomes">
+            <div className="co-stat">
+              <span className="co-stat-label">Checked (30+ days)</span>
+              <strong className="co-stat-value">{report.summary.checked}</strong>
+              {report.summary.too_few_to_tell && (
+                <span className="co-pill-warn">Too few to tell</span>
+              )}
+            </div>
+            <div className="co-stat">
+              <span className="co-stat-label">Too new (&lt; 30 days)</span>
+              <strong className="co-stat-value">{report.summary.too_new}</strong>
+            </div>
+            <div className="co-stat">
+              <span className="co-stat-label">Qualified by person</span>
+              <strong className="co-stat-value">
+                <RateCell
+                  metric={report.summary.qualified_by_person}
+                  denominator={report.summary.checked}
+                />
+              </strong>
+            </div>
+            <div className="co-stat">
+              <span className="co-stat-label">Positive replies</span>
+              <strong className="co-stat-value">
+                <RateCell
+                  metric={report.summary.positive_reply}
+                  denominator={report.summary.checked}
+                />
+              </strong>
+            </div>
+            <div className="co-stat">
+              <span className="co-stat-label">Won</span>
+              <strong className="co-stat-value">
+                <RateCell metric={report.summary.won} denominator={report.summary.checked} />
+              </strong>
+            </div>
+            <div className="co-stat">
+              <span className="co-stat-label">Revenue won</span>
+              <strong className="co-stat-value">
+                {formatRevenueList(report.summary.revenue_won)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="co-tabs" role="tablist" aria-label="Breakdown by">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`co-tab ${tab === t.id ? 'is-active' : ''}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="co-panel">
+            {currentRows().length === 0 ? (
+              <p className="co-muted">No checked companies in this project yet.</p>
+            ) : (
+              <table className="co-table">
+                <thead>
+                  <tr>
+                    <th>{TABS.find((t) => t.id === tab)?.label}</th>
+                    <th>Checked</th>
+                    <th>Too new</th>
+                    <th>Qualified by person</th>
+                    <th>Replied</th>
+                    <th>Positive reply</th>
+                    <th>Call booked</th>
+                    <th>Won</th>
+                    <th>Revenue won</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {currentRows().map((row) => (
+                    <tr key={row.key}>
+                      <td data-label="Group">
+                        <div className="co-group-cell">
+                          <strong>{row.label}</strong>
+                          {row.too_few_to_tell && (
+                            <span className="co-pill-warn">Too few to tell</span>
+                          )}
+                        </div>
+                      </td>
+                      <td data-label="Checked">{row.checked}</td>
+                      <td data-label="Too new">{row.too_new}</td>
+                      <td data-label="Qualified by person">
+                        <RateCell metric={row.qualified_by_person} denominator={row.checked} />
+                      </td>
+                      <td data-label="Replied">
+                        <RateCell metric={row.replied} denominator={row.checked} />
+                      </td>
+                      <td data-label="Positive reply">
+                        <RateCell metric={row.positive_reply} denominator={row.checked} />
+                      </td>
+                      <td data-label="Call booked">
+                        <RateCell metric={row.call_booked} denominator={row.checked} />
+                      </td>
+                      <td data-label="Won">
+                        <RateCell metric={row.won} denominator={row.checked} />
+                      </td>
+                      <td data-label="Revenue won">{formatRevenueList(row.revenue_won)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}

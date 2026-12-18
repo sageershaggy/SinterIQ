@@ -20,6 +20,11 @@ export interface LeadIntakeRow {
   campaign_name: string;
   submission_id: number | null;
   detail: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
   created_by_id: number | null;
   created_by_name: string;
   created_at: string;

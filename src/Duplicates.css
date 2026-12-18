@@ -1,0 +1,255 @@
+.dup-page {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--ink);
+  font-size: var(--fs-14);
+}
+
+.dup-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dup-title-group {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.dup-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  background: var(--action-soft);
+  color: var(--action);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dup-eyebrow {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dup-header h2 {
+  margin: 2px 0 4px;
+  font-size: 20px;
+}
+
+.dup-subtitle,
+.dup-meta {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+
+.dup-header-actions,
+.dup-actions,
+.dup-merge-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.dup-merge-footer {
+  margin-top: 14px;
+}
+
+.dup-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.dup-panel h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.dup-panel h4 {
+  margin: 12px 0 8px;
+  font-size: var(--fs-13);
+}
+
+.dup-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  font-size: var(--fs-13);
+}
+
+.dup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dup-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.dup-btn:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.dup-btn-primary {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--action-ink);
+}
+
+.dup-btn-primary:hover:not(:disabled) {
+  background: var(--action-hover);
+}
+
+.dup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.dup-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+
+.dup-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.dup-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+
+.dup-table tr.is-conflict td {
+  background: rgba(224, 165, 38, 0.08);
+}
+
+.dup-company-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dup-reason-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.dup-cross-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.dup-merge-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dup-moves-box {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.dup-moves-box ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 16px;
+  font-size: var(--fs-13);
+}
+
+.dup-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.dup-empty {
+  color: var(--muted);
+  font-size: var(--fs-13);
+}
+
+@media (max-width: 720px) {
+  .dup-table thead {
+    display: none;
+  }
+  .dup-table tr {
+    display: block;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    margin-bottom: 10px;
+    padding: 8px;
+  }
+  .dup-table td {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border: 0;
+    padding: 4px 0;
+  }
+  .dup-table td::before {
+    content: attr(data-label);
+    font-size: var(--fs-12);
+    color: var(--muted);
+    font-weight: 500;
+  }
+}

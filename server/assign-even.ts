@@ -42,6 +42,34 @@ export function listBdaPeople(db: DB, projectId: number) {
     .all(projectId) as Array<{ id: number; name: string }>;
 }
 
+/**
+ * Picks the candidate with the fewest open companies in `loads`, breaking ties by
+ * case-insensitive name then account id. Returns null when `candidates` is empty.
+ */
+export function pickFewestOpen(
+  candidates: ReadonlyArray<{ id: number; name: string }>,
+  loads: ReadonlyMap<number, number>,
+): { id: number; name: string } | null {
+  if (candidates.length === 0) return null;
+  let best = candidates[0];
+  let bestLoad = loads.get(best.id) ?? 0;
+  let bestName = best.name.toLowerCase();
+  for (let i = 1; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const candLoad = loads.get(cand.id) ?? 0;
+    const candName = cand.name.toLowerCase();
+    if (
+      candLoad < bestLoad ||
+      (candLoad === bestLoad && (candName < bestName || (candName === bestName && cand.id < best.id)))
+    ) {
+      best = cand;
+      bestLoad = candLoad;
+      bestName = candName;
+    }
+  }
+  return best;
+}
+
 /** Decide an owner for each lead. Never writes. */
 export function shareEvenly(
   db: DB,

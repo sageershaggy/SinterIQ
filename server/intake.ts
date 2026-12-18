@@ -32,14 +32,24 @@ export function recordIntake(
     submissionId?: number | null;
     actorId?: number | null;
     at?: string;
+    utm?: {
+      utm_source?: string;
+      utm_medium?: string;
+      utm_campaign?: string;
+      utm_content?: string;
+      utm_term?: string;
+    };
   },
 ): void {
   const stamp = input.at ?? now();
   const detail = (input.detail ?? '').trim().slice(0, 1000);
+  const cleanUtm = (v?: string) => (v ?? '').trim().slice(0, 120);
   db.prepare(
     `INSERT INTO lead_intake
-       (project_id, lead_id, how, campaign_id, submission_id, detail, created_by_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (project_id, lead_id, how, campaign_id, submission_id, detail,
+        utm_source, utm_medium, utm_campaign, utm_content, utm_term,
+        created_by_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.projectId,
     input.leadId,
@@ -47,6 +57,11 @@ export function recordIntake(
     input.campaignId ?? null,
     input.submissionId ?? null,
     detail,
+    cleanUtm(input.utm?.utm_source),
+    cleanUtm(input.utm?.utm_medium),
+    cleanUtm(input.utm?.utm_campaign),
+    cleanUtm(input.utm?.utm_content),
+    cleanUtm(input.utm?.utm_term),
     input.actorId ?? null,
     stamp,
   );
@@ -138,6 +153,11 @@ export function installIntakeRoutes(
            COALESCE(c.name, '') AS campaign_name,
            i.submission_id,
            i.detail,
+           i.utm_source,
+           i.utm_medium,
+           i.utm_campaign,
+           i.utm_content,
+           i.utm_term,
            i.created_by_id,
            COALESCE(a.name, '') AS created_by_name,
            i.created_at
