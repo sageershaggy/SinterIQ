@@ -1,3 +1,4 @@
+import type { AssistantDeps } from './routes';
 import { recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
 import { guardAiCall } from '../limits';
@@ -75,5 +76,26 @@ export function meteredConverse(
       },
       { ms: request.deadline - ctx.clock(), error: new AiFailure('timeout') },
     );
+  };
+}
+
+// Keep the timeout inside metering so a stalled provider cannot leave the queue
+// occupied or write usage a second time when its late reply arrives.
+export function boundedConverse({ converse, clock }: AssistantDeps): Converse {
+  return async (config, request) => {
+    const remaining = request.deadline - clock();
+    if (remaining <= 0) throw new AiFailure('timeout');
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new AiFailure('timeout', true)), remaining);
+    });
+    try {
+      return await Promise.race([converse(config, request), timeout]);
+    } catch (error) {
+      if (error instanceof AiFailure) throw error;
+      throw new AiFailure('network', true);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }

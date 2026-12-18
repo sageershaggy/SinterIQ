@@ -4,6 +4,7 @@ import { adminOnly } from '../auth';
 import type { DB } from '../database';
 import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
+import { confirmCompany } from './company-actions';
 import { liveAccess } from './access';
 import type { ChangeContext } from './changes';
 import { listActions, settleAction } from './actions';
@@ -15,6 +16,8 @@ import { deleteThread, listThreads, readThread } from './threads';
 import { createTurns } from './turn';
 
 export interface AssistantDeps {
+  discovery?: () => import('./find-companies').Discovery;
+  fetchWebsite?: typeof import('../network').fetchWebsite;
   db: DB;
   getConfig: () => AiConfig;
   converse: Converse;
@@ -77,7 +80,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     );
   });
   for (const verb of ['confirm', 'cancel'] as const) {
-    app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, (req, res) => {
+    app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {
       const { id: projectId } = assistantProject(req);
       const access = liveAccess(db, {
         projectId,
@@ -85,6 +88,8 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         role: req.user.role,
         sessionHash: req.sessionHash,
       });
+      if (verb === 'confirm')
+        await confirmCompany(deps, access, req.params.id, req.body, turns.active);
       const action = db
         .transaction(() => {
           const { project, user } = access();

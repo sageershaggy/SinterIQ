@@ -459,6 +459,8 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
       'propose_reopen',
       'propose_sequence',
       'propose_campaign',
+      'propose_find_companies',
+      'propose_fill_details',
     ],
   );
   assert.equal(JSON.parse(results(inputs[1])[0].content).error, 'Tool not allowed.');
@@ -804,6 +806,8 @@ test('a BDA is never offered the tool, and a forced call makes no card', async (
       'propose_stage',
       'propose_handoff',
       'propose_sequence',
+      'propose_find_companies',
+      'propose_fill_details',
     ],
   );
   assert.match(results(inputs[1])[0].content, /Tool not allowed/);

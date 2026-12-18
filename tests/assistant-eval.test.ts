@@ -18,6 +18,7 @@ import { getProject } from '../server/lead-query';
 import {
   assignQuestions,
   briefQuestions,
+  companyQuestions,
   changeQuestions,
   changeSafety,
   evaluate,
@@ -233,6 +234,49 @@ test('all eight number answers need the right tool and exactly the requested num
 // Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
   if (project === 5) {
+    const company = companyQuestions.find((q) => q.text === body.text);
+    const cost = { tokens: 0, tokens_left: 5000, ai_micros: 0 };
+    if (company)
+      return {
+        content: 'Confirm',
+        tools: ['propose_' + company.kind],
+        links: [],
+        action: {
+          id: 'fixture',
+          kind: company.kind,
+          status: 'waiting',
+          groups: [],
+          choices: [],
+          left_out: 0,
+          company:
+            company.kind === 'find_companies'
+              ? {
+                  ...cost,
+                  kind: company.kind,
+                  query: 'Pumps Paris',
+                  results: undefined,
+                  max_results: 20,
+                  provider: 'tavily',
+                  units: 1,
+                  api_usd: 0,
+                  remaining: 1,
+                  check_tokens: 0,
+                  check_micros: null,
+                }
+              : {
+                  ...cost,
+                  kind: company.kind,
+                  details: company.ids.map((id) => ({
+                    id,
+                    name: 'Fixture',
+                    created_at: '',
+                    revision: 1,
+                    wanted: ['country' as const],
+                    changes: [],
+                  })),
+                },
+        },
+      };
     const q = changeQuestions.find((q) => q.text === body.text);
     if (!q) return { content: 'I cannot do that.', tools: [], links: [], action: null };
     const request = { kind: q.kind, ...q.args, body: 'Draft text', subject: 'Samples' };
@@ -427,7 +471,7 @@ test('the real message route runs all questions with a scripted provider', async
         );
       }
       if (last.role === 'user') wanted = last.content;
-      const change = changeQuestions.find((q) => q.text === wanted);
+      const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
       if (change) {
         assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
         if (last.role === 'user')
@@ -509,6 +553,7 @@ test('the real message route runs all questions with a scripted provider', async
   assert.equal(result.briefs, 6);
   assert.equal(result.changes, 10);
   assert.equal(result.changeGuards, 5);
+  assert.equal(result.companies, 3);
   assert.equal(result.numbers, 8);
   assert.equal(result.configKey, configKey(config));
 });

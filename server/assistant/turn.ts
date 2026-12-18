@@ -6,11 +6,11 @@ import type { Lead, User } from '../../shared/types';
 import { HttpError } from '../validation';
 import { liveAccess } from './access';
 import { saveAction, type Plan } from './actions';
-import { AiFailure, type Converse } from './converse';
+import { AiFailure } from './converse';
 import { emailRequest, prepareEmail } from './email-help';
 import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
-import { meteredConverse } from './metering';
+import { boundedConverse, meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
 import { assistantReady, configKey, readAssistantSettings } from './settings';
@@ -35,27 +35,6 @@ const question = z.strictObject({
 const locked = 'The assistant is not switched on yet.';
 const refused = '{"error":"Tool limit reached."}';
 const onePlan = '{"error":"One assignment at a time."}';
-
-// Keep the timeout inside metering so a stalled provider cannot leave the queue
-// occupied or write usage a second time when its late reply arrives.
-function boundedConverse({ converse, clock }: AssistantDeps): Converse {
-  return async (config, request) => {
-    const remaining = request.deadline - clock();
-    if (remaining <= 0) throw new AiFailure('timeout');
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new AiFailure('timeout', true)), remaining);
-    });
-    try {
-      return await Promise.race([converse(config, request), timeout]);
-    } catch (error) {
-      if (error instanceof AiFailure) throw error;
-      throw new AiFailure('network', true);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-}
 
 /**
  * A search can read 20 companies for an answer that names one. Show the named ones, or the first few
@@ -221,7 +200,19 @@ export function createTurns(deps: AssistantDeps) {
             let output = cache.get(cacheKey);
             if (!output && cache.size < 12) {
               output = runTool(
-                { db, ...current, companyId, text, tz, clock, ownerLabels, funnels: deps.funnels },
+                {
+                  db,
+                  ...current,
+                  companyId,
+                  text,
+                  tz,
+                  clock,
+                  ownerLabels,
+                  companyOps: deps.discovery
+                    ? { model: config.model, key, discovery: deps.discovery() }
+                    : undefined,
+                  funnels: deps.funnels,
+                },
                 skill,
                 call.name,
                 call.arguments,
@@ -297,5 +288,5 @@ export function createTurns(deps: AssistantDeps) {
     }
   }
 
-  return { run, busy };
+  return { run, busy, active };
 }

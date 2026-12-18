@@ -370,9 +370,10 @@ function Conversation({
               ) : (
                 <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
                   <Answer {...message} />
-                  {message.action && (canAssign || message.action.change) && (
-                    <ActionCard action={message.action} base={base} onChanged={onChanged} />
-                  )}
+                  {message.action &&
+                    (canAssign || message.action.change || message.action.company) && (
+                      <ActionCard action={message.action} base={base} onChanged={onChanged} />
+                    )}
                 </div>
               ),
             )}

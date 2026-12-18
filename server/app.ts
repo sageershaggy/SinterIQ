@@ -843,6 +843,7 @@ export function createApp(options: {
   installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
   installArchive(app, { db, getProject });
   const assistant = installAssistant(app, {
+    discovery: () => discovery, fetchWebsite: readWebsite,
     operations: () => ({
       setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
       classifyIncoming, giveToSales, enrollPrimary,
@@ -2964,7 +2965,7 @@ export function createApp(options: {
     search: googlePlacesSearch,
     limit: upworkPullLimit,
   });
-  installDiscovery(app, {
+  const discovery = installDiscovery(app, {
     screeningConfig: () => {
       const config = getAiConfig(db, secrets);
       return config.api_key || options.generate ? config : null;

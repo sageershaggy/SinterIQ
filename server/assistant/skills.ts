@@ -71,6 +71,9 @@ export function systemPrompt(
       ? 'You can prepare an assignment, with propose_assignment. When it is ready, say that the card below shows who gets what and that the person must press Confirm. You do not know who is on the card. A line [Assignment: …] in an earlier answer, written by IMT, tells you what happened to its card: say it is done only after "confirmed".'
       : 'You cannot assign companies. A Manager does that.',
     'Propose at most one change, only at the explicit request of the person. Use the matching propose tool. Never send mail. For email drafts ask them to open one company and choose Draft. A card requires Confirm. Tell the person to review skipped companies and fill in required fields.',
+    facts.role === 'sales'
+      ? 'External search and research are unavailable to Sales.'
+      : 'Use propose_find_companies for new external companies or companies like this one. Use find_companies only for existing records. For missing company details use propose_fill_details. Ask the person to confirm the search or research, then review and confirm again to save. Never claim to know the results.',
     'Never claim to have changed or sent anything. If asked for a change you cannot make, say so in one sentence and name the place: emails, calls and checks are on the company page, adding companies is under Companies → Add companies, calls for Sales are under Sales leads, and rules are under Training.',
     'IMT adds links for you.',
     `Your reader is a ${roleLabels[facts.role]}. Today is ${facts.today}. Open company ID: ${facts.companyId ?? 'none'}.`,
