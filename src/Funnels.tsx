@@ -191,6 +191,8 @@ const opensNote =
 const percent = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%');
 
 interface StepDraft {
+  template_id?: number;
+  template_revision?: number;
   channel: FunnelStepChannel;
   condition?: 'if_no_reply';
   delay_days: number;
@@ -1168,6 +1170,8 @@ function FunnelEditor({
     [trackOpens, setTrackOpens] = useState(initial?.track_opens ?? true);
   const [steps, setSteps] = useState<StepDraft[]>(() =>
     (initial?.steps || starterSteps).map((step, idx) => ({
+      template_id: step.template_id,
+      template_revision: step.template_revision,
       channel: step.channel ?? 'email',
       condition: idx > 0 ? step.condition ?? 'if_no_reply' : undefined,
       delay_days: step.delay_days,
@@ -1211,7 +1215,7 @@ function FunnelEditor({
     const ids = [...new Set((initial?.steps || []).flatMap((step) => step.attachment_ids || []))];
     Promise.all([
       api<{ templates: EmailTemplate[]; merge_fields: string[] }>(
-        base.replace(/\/funnels$/, '') + '/email/templates',
+        base.replace(/\/funnels$/, '') + '/email/templates?composer=1',
       ),
       ids.length
         ? api<EmailFile[]>(base.replace(/\/funnels$/, '') + '/email/files?ids=' + ids.join(','))
@@ -1633,6 +1637,8 @@ function FunnelEditor({
                       body: htmlToText(step.html.replace(imageToken, '')).slice(0, 10000),
                       ...(companyImage ? { attach_company_image: true } : {}),
                       html: step.html,
+                      template_id: step.template_id,
+                      template_revision: step.template_revision,
                       attachment_ids: step.attachments.map((file) => file.id),
                       ...(step.ab_enabled && subjectB ? { subject_b: subjectB } : {}),
                       ...(step.ab_enabled && textB
@@ -2023,6 +2029,10 @@ function FunnelEditor({
                             role="option"
                             onClick={() => {
                               update(i, {
+                                template_id: template.custom
+                                  ? Number(String(template.id).replace('project-', ''))
+                                  : undefined,
+                                template_revision: template.revision,
                                 subject: template.subject,
                                 html: template.html || blocksToHtml(template.blocks),
                               });

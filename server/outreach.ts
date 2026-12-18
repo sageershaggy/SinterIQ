@@ -1,3 +1,4 @@
+import { recipientZone } from '../shared/send-later';
 import { workspaceFooter } from './workspace-profile-schema';
 import { firstEmailProblems, isFirstEmail, placeholderProblems } from './first-email-guards';
 import crypto from 'node:crypto';
@@ -34,16 +35,16 @@ const escapeHtml = (value: string) =>
   );
 export const recipientKey = (value: string) => assertAddress(value, 'Recipient').toLowerCase();
 
-export function remainingSends(db: DB, recipient: string) {
+export function remainingSends(db: DB, recipient: string, excludeKey: string | null = null) {
   // Old messages predate the ledger. Exclude those already linked to a delivery.
   const { count } = db
     .prepare(
       `SELECT
-    (SELECT COUNT(*) FROM email_deliveries WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN')) +
+    (SELECT COUNT(*) FROM email_deliveries WHERE recipient=? AND delivery_key IS NOT ? AND status IN ('SENDING','SENT','UNKNOWN')) +
     (SELECT COUNT(*) FROM email_messages m WHERE lower(trim(m.to_email))=? AND m.status='SENT'
       AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)) AS count`,
     )
-    .get(recipient, recipient) as { count: number };
+    .get(recipient, excludeKey, recipient) as { count: number };
   return Math.max(0, 3 - count);
 }
 
@@ -389,7 +390,7 @@ export function applyReplyUnsubscribe(
   });
 }
 
-export function assertCanContact(db: DB, recipient: string) {
+export function assertCanContact(db: DB, recipient: string, excludeKey: string | null = null) {
   const suppressed = db
     .prepare('SELECT reason FROM email_suppressions WHERE recipient=?')
     .get(recipient) as { reason: string } | undefined;
@@ -400,7 +401,7 @@ export function assertCanContact(db: DB, recipient: string) {
         ? 'Email to this address bounced. No further email can be sent to it.'
         : 'This recipient has opted out. No further email can be sent.',
     );
-  if (!remainingSends(db, recipient))
+  if (!remainingSends(db, recipient, excludeKey))
     throw new HttpError(409, 'The three-email limit for this recipient has been reached.');
 }
 
@@ -438,6 +439,9 @@ export function createOutreach(
     text: string;
     html: string;
     deliveryKey?: string;
+    templateId?: number | null;
+    templateRevision?: number | null;
+    recipientZone?: string;
     beforeSend?: () => void;
     inReplyTo?: string;
     files?: OutgoingFile[];
@@ -460,8 +464,8 @@ export function createOutreach(
       throw new HttpError(400, 'Use a subject of 1–400 characters.');
     // from_email is recorded so history still says who sent it after a project's mailbox changes.
     const record = db.prepare(`INSERT INTO email_messages
-      (project_id,lead_id,to_email,subject,body,status,error,created_by_id,created_by,created_at,from_email,mailbox_id,sent_by_account_id,kind)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      (project_id,lead_id,to_email,subject,body,status,error,created_by_id,created_by,created_at,from_email,mailbox_id,sent_by_account_id,kind,recipient_zone,template_id,template_revision)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     let pendingMessageId: number | undefined;
     const log = (status: 'SENT' | 'FAILED', error = '') => {
       if (
@@ -497,6 +501,15 @@ export function createOutreach(
           mailboxId,
           sentByAccountId,
           mailKind,
+          options.recipientZone ||
+            recipientZone(
+              (db
+                .prepare('SELECT country FROM leads WHERE project_id=? AND id=?')
+                .pluck()
+                .get(options.projectId, options.leadId) as string) || '',
+            ),
+          options.templateId ?? null,
+          options.templateRevision ?? null,
         ).lastInsertRowid,
       );
     };

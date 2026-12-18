@@ -1,3 +1,4 @@
+import { eraseScheduledContact } from './send-later-schema';
 import express, { type ErrorRequestHandler } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -3490,6 +3491,12 @@ export function createApp(options: {
     ]);
     const stamp = now();
     db.transaction(() => {
+      // The displayed lead may already have a locked contact.
+      const erasedEmail = db
+        .prepare('SELECT contact_email FROM leads WHERE project_id=? AND id=?')
+        .pluck()
+        .get(project.id, lead.id) as string;
+      eraseScheduledContact(db, project.id, lead.id, erasedEmail);
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           updated_at=? WHERE id=? AND project_id=?`,

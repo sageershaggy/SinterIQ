@@ -415,3 +415,118 @@ test('sequence simple branches: if no reply after N days -> email / call task / 
     fx.dispose();
   }
 });
+
+async function branchFixture(fx: Awaited<ReturnType<typeof createFixture>>) {
+  const lead = await fx.addEligibleLead('Branch Motors');
+  const base = `/projects/${fx.proj.id}`;
+  const created = await fx
+    .admin('post', base + '/funnels', {
+      name: 'Reply check',
+      stop_on_reply: false,
+      skip_weekends: false,
+      steps: [
+        {
+          channel: 'email',
+          delay_days: 0,
+          subject: 'Opening note',
+          body: 'Would you like more details about our service?',
+        },
+        {
+          channel: 'email',
+          delay_days: 2,
+          subject: 'Second note',
+          condition: 'if_no_reply',
+          body: 'Can I send you any further information?',
+        },
+      ],
+    })
+    .expect(201);
+  const url = base + '/funnels/' + created.body.id;
+  await fx.admin('patch', url, { status: 'ACTIVE', revision: created.body.revision }).expect(200);
+  return { lead, base, url, funnel_id: created.body.id };
+}
+
+test('7 · an explicit no-reply step stops even with stop-on-reply off', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { url, lead } = await branchFixture(fx);
+  await fx.bda('post', url + '/enrollments', { lead_ids: [lead.id] }).expect(201);
+  await fx.funnels.tick(fx.getNow() + 1000);
+  assert.equal(fx.sent.length, 1);
+  const stamp = new Date(fx.getNow() + 3000).toISOString();
+  fx.db
+    .prepare(
+      `INSERT INTO incoming_messages
+ (mailbox_project_id,account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,reply_category,created_at)
+ VALUES (?,'a','1',1,'<a@test>','[]',?,'Sender','team@example.org','Re','Yes',?,?,?,'QUESTION',?)`,
+    )
+    .run(fx.proj.id, lead.contact_email, stamp, fx.proj.id, lead.id, stamp);
+  fx.setNow(fx.getNow() + 4 * DAY_MS);
+  await fx.funnels.tick();
+  assert.equal(fx.sent.length, 1);
+  assert.equal(
+    fx.db
+      .prepare('SELECT stop_cause FROM funnel_enrollments WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(fx.proj.id, lead.id),
+    'REPLIED',
+  );
+});
+
+test('10 · follow-ups must follow the scheduled opener on create and edit', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { lead, base, funnel_id } = await branchFixture(fx);
+  const url = base + '/leads/' + lead.id + '/email/schedule';
+  const doc = {
+    funnel_id,
+    to: lead.contact_email,
+    subject: 'First note',
+    html: '<p>Would you like a short overview?</p>',
+    scheduled_for: fx.getNow() + 2 * DAY_MS,
+  };
+  const invalid = [new Date(fx.getNow() + DAY_MS).toISOString()];
+  await fx.bda('post', url, { ...doc, followups: invalid }).expect(400);
+  const scheduled = await fx.bda('post', url, doc).expect(201);
+  await fx.bda('put', base + '/outbox/' + scheduled.body.id, { followups: invalid }).expect(400);
+});
+
+test('12 · a sequence keeps the selected approved template revision through delivery', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const lead = await fx.addEligibleLead('Attribution Motors');
+  const base = `/projects/${fx.proj.id}`;
+  const template = await fx
+    .admin('post', base + '/templates', {
+      name: 'Intro',
+      subject: 'Intro note',
+      html: '<p>Would a quick introduction be useful?</p>',
+    })
+    .expect(201);
+  const steps = [
+    {
+      delay_days: 0,
+      subject: template.body.subject,
+      html: template.body.html,
+      template_id: template.body.id,
+      template_revision: 1,
+    },
+  ];
+  await fx.admin('post', base + '/funnels', { name: 'Intro sequence', steps }).expect(404);
+  await fx.admin('post', base + '/templates/' + template.body.id + '/approve').expect(200);
+  const created = await fx
+    .admin('post', base + '/funnels', { name: 'Intro sequence', steps })
+    .expect(201);
+  const url = base + '/funnels/' + created.body.id;
+  await fx.admin('patch', url, { status: 'ACTIVE', revision: created.body.revision }).expect(200);
+  await fx.bda('post', url + '/enrollments', { lead_ids: [lead.id] }).expect(201);
+  await fx.funnels.tick(fx.getNow() + 1000);
+  assert.deepEqual(
+    fx.db
+      .prepare(
+        "SELECT template_id,template_revision FROM email_messages WHERE project_id=? AND lead_id=? AND status='SENT'",
+      )
+      .get(fx.proj.id, lead.id),
+    { template_id: template.body.id, template_revision: 1 },
+  );
+});

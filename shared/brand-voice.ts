@@ -145,32 +145,40 @@ export function stripBannedPhrasesFromHtml(
   const nodes = parseEmailHtml(html, { projectId });
   const removedSet = new Set<string>();
 
-  const walk = (list: EmailNode[]): EmailNode[] =>
-    list.map((node) => {
+  // Build one visible string across inline tags and map matches back to their original
+  // nodes. Spaces keep indices stable during subsequent matches and leave attributes alone.
+  const spans: { node: Extract<EmailNode, { type: 'text' }>; start: number }[] = [];
+  let visible = '';
+  function walk(list: EmailNode[]) {
+    for (const node of list) {
       if (node.type === 'text') {
-        let value = node.text;
-        let touched = false;
-        for (const phrase of sorted) {
-          const re = buildPhraseRegex(phrase);
-          if (re.test(value)) {
-            removedSet.add(phrase);
-            re.lastIndex = 0;
-            value = value.replace(re, ' ');
-            touched = true;
-          }
-        }
-        if (touched) {
-          value = value.replace(/[ \t]{2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1');
-        }
-        return { type: 'text', text: value };
+        spans.push({ node, start: visible.length });
+        visible += node.text;
+      } else {
+        const block = ['br', 'p', 'div', 'li', 'blockquote', 'h1', 'h2', 'h3'].includes(node.tag);
+        if (block) visible += '\n';
+        walk(node.children);
+        if (block) visible += '\n';
       }
-      return { ...node, children: walk(node.children) };
-    });
-
-  const cleaned = walk(nodes);
+    }
+  }
+  walk(nodes);
+  let previous;
+  do {
+    previous = visible;
+    for (const phrase of sorted) {
+      visible = visible.replace(buildPhraseRegex(phrase), (match) => {
+        removedSet.add(phrase);
+        return ' '.repeat(match.length);
+      });
+    }
+  } while (previous !== visible);
+  for (const { node, start } of spans) {
+    node.text = visible.slice(start, start + node.text.length).replace(/[ \t]{2,}/g, ' ');
+  }
   if (!removedSet.size) return { html, removed: [] };
   return {
-    html: serializeEmailHtml(cleaned),
+    html: serializeEmailHtml(nodes),
     removed: [...removedSet],
   };
 }
@@ -288,7 +296,7 @@ export function enforceVoiceKitOnEmail(options: {
 
   const allowedTexts: string[] = [
     ...kit.tone_rules,
-    ...kit.proof_points.flatMap((p) => [p.claim, p.source_note]),
+    ...kit.proof_points.map((p) => p.claim),
     ...options.verifiedFacts,
   ];
 

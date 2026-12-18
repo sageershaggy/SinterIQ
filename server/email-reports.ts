@@ -8,7 +8,7 @@ import {
   type SequenceStepMetrics,
   type TemplateRevisionMetrics,
 } from '../shared/email-reports';
-import { recipientLocalParts, recipientOffsetHours } from '../shared/send-later';
+import { recipientLocalParts, recipientZone } from '../shared/send-later';
 import type { FunnelStep } from '../shared/funnels';
 import type { Project, User } from '../shared/types';
 
@@ -34,7 +34,11 @@ function inWindow(ms: number, startMs: number, endMs: number): boolean {
   return Number.isFinite(ms) && ms >= startMs && ms < endMs;
 }
 
-export function computeEmailPerformanceReport(db: DB, projectId: number): EmailPerformanceReport {
+export function computeEmailPerformanceReport(
+  db: DB,
+  projectId: number,
+  viewerId?: number,
+): EmailPerformanceReport {
   // Preload project-scoped outcome signals once into memory for fast, exact window attribution.
   const incomingByLead = new Map<number, IncomingRow[]>();
   const rawIncoming = db
@@ -113,19 +117,31 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
   const suppressionsByRecipient = new Map<string, number[]>();
   for (const r of db
     .prepare(
-      "SELECT lower(trim(recipient)) AS recipient, created_at FROM email_suppressions WHERE source<>'bounce'",
+      // A workspace suppression is counted once, on the last delivery to this
+      // address. An inbound message, when available, determines its project and lead.
+      `SELECT lower(trim(s.recipient)) AS recipient,s.created_at,m.lead_id
+       FROM email_suppressions s JOIN email_messages m ON m.id=(
+         SELECT x.id FROM email_messages x WHERE x.status='SENT'
+           AND lower(trim(x.to_email))=s.recipient AND x.created_at<=s.created_at
+           AND (s.incoming_message_id IS NULL OR EXISTS(
+             SELECT 1 FROM incoming_messages i WHERE i.id=s.incoming_message_id AND i.project_id=x.project_id AND i.lead_id=x.lead_id))
+         ORDER BY x.created_at DESC,x.id DESC LIMIT 1)
+       WHERE m.project_id=? AND s.source NOT IN ('bounce','import')`,
     )
-    .all() as Array<{ recipient: string; created_at: string }>) {
+    .all(projectId) as Array<{ lead_id: number; recipient: string; created_at: string }>) {
     const ms = Date.parse(r.created_at);
     if (!Number.isFinite(ms)) continue;
-    const list = suppressionsByRecipient.get(r.recipient) ?? [];
+    const list = suppressionsByRecipient.get(`${r.lead_id}:${r.recipient}`) ?? [];
     list.push(ms);
-    suppressionsByRecipient.set(r.recipient, list);
+    suppressionsByRecipient.set(`${r.lead_id}:${r.recipient}`, list);
   }
 
   const outreachEventsByLead = new Map<number, TimeEvent[]>();
   for (const r of db
-    .prepare('SELECT lead_id, outcome, created_at FROM outreach_events WHERE project_id=?')
+    .prepare(
+      `SELECT lead_id, outcome, created_at FROM outreach_events o WHERE project_id=?
+      AND (outcome<>'UNSUBSCRIBED' OR NOT EXISTS(SELECT 1 FROM email_suppressions s WHERE s.created_at=o.created_at))`,
+    )
     .all(projectId) as Array<{ lead_id: number; outcome: string; created_at: string }>) {
     const ms = Date.parse(r.created_at);
     if (!Number.isFinite(ms)) continue;
@@ -157,12 +173,12 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
   const sentMessages = db
     .prepare(
       `SELECT m.id, m.lead_id, lower(trim(m.to_email)) AS recipient, m.created_at,
-              m.kind, m.template_id, COALESCE(m.template_revision, 1) AS template_revision,
+              m.recipient_zone,m.kind, m.template_id, COALESCE(m.template_revision, 1) AS template_revision,
               COALESCE(l.country, '') AS country
        FROM email_messages m
        LEFT JOIN leads l ON l.id = m.lead_id AND l.project_id = m.project_id
        WHERE m.project_id=? AND m.status='SENT'
-       ORDER BY m.lead_id ASC, lower(trim(m.to_email)) ASC, m.created_at ASC, m.id ASC`,
+       ORDER BY m.created_at DESC, m.id DESC`,
     )
     .all(projectId) as Array<{
     id: number;
@@ -172,19 +188,21 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     kind: string;
     template_id: number | null;
     template_revision: number;
+    recipient_zone: string;
     country: string;
   }>;
 
-  // Build next-sent upper bound per (lead_id, recipient) so each event attributes to at most one send.
-  const sentWithBounds = sentMessages.map((msg, idx) => {
+  // Descending (time,id) gives even simultaneous sends a deterministic winner.
+  const nextCompany = new Map<number, number>();
+  const nextAddress = new Map<string, number>();
+  const sentWithBounds = sentMessages.map((msg) => {
     const startMs = Date.parse(msg.created_at);
-    const next = sentMessages[idx + 1];
-    const nextSame =
-      next && next.lead_id === msg.lead_id && next.recipient === msg.recipient
-        ? Date.parse(next.created_at)
-        : Number.POSITIVE_INFINITY;
-    const endMs = Number.isFinite(nextSame) && nextSame > startMs ? nextSame : Number.POSITIVE_INFINITY;
-    return { ...msg, startMs, endMs };
+    const key = `${msg.lead_id}:${msg.recipient}`;
+    const endMs = nextAddress.get(key) ?? Infinity;
+    const companyEnd = nextCompany.get(msg.lead_id) ?? Infinity;
+    nextAddress.set(key, startMs);
+    nextCompany.set(msg.lead_id, startMs);
+    return { ...msg, startMs, endMs, companyEnd };
   });
 
   // 1) By template revision
@@ -194,6 +212,16 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     .all(projectId) as Array<{ id: number; name: string; purpose: string; status: string }>) {
     tplMeta.set(t.id, t);
   }
+  const privateRevisions = new Set(
+    db
+      .prepare(
+        `SELECT r.template_id||':'||r.revision FROM email_template_revisions r
+      JOIN project_email_templates t ON t.id=r.template_id AND t.project_id=r.project_id
+      WHERE r.project_id=? AND (r.availability='me' OR t.availability='me') AND t.owner_id IS NOT ?`,
+      )
+      .pluck()
+      .all(projectId, viewerId ?? -1) as string[],
+  );
   const tplRevNames = new Map<string, string>();
   for (const r of db
     .prepare('SELECT template_id, revision, name FROM email_template_revisions WHERE project_id=?')
@@ -221,7 +249,10 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
   >();
 
   // 3) Best send times accumulator (only kind='outreach')
-  const sendTimeMap = new Map<string, { weekday: number; hour: number; sent: number; replies: number }>();
+  const sendTimeMap = new Map<
+    string,
+    { weekday: number; hour: number; sent: number; replies: number }
+  >();
 
   for (const msg of sentWithBounds) {
     if (!Number.isFinite(msg.startMs)) continue;
@@ -243,22 +274,24 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
       events.some(
         (e) =>
           (e.outcome === 'INTERESTED' || e.outcome === 'CONVERTED') &&
-          inWindow(e.ms, msg.startMs, msg.endMs),
+          inWindow(e.ms, msg.startMs, msg.companyEnd),
       );
     const callBooked = (callsBookedByLead.get(msg.lead_id) ?? []).some((ms) =>
-      inWindow(ms, msg.startMs, msg.endMs),
+      inWindow(ms, msg.startMs, msg.companyEnd),
     );
     const handoff = (handoffsByLead.get(msg.lead_id) ?? []).some((ms) =>
-      inWindow(ms, msg.startMs, msg.endMs),
+      inWindow(ms, msg.startMs, msg.companyEnd),
     );
     const bounced = (bouncesByLead.get(msg.lead_id) ?? []).some(
       (b) => b.recipient === msg.recipient && inWindow(b.ms, msg.startMs, msg.endMs),
     );
     const unsubscribed =
-      (suppressionsByRecipient.get(msg.recipient) ?? []).some((ms) =>
+      (suppressionsByRecipient.get(`${msg.lead_id}:${msg.recipient}`) ?? []).some((ms) =>
         inWindow(ms, msg.startMs, msg.endMs),
       ) ||
-      events.some((e) => e.outcome === 'UNSUBSCRIBED' && inWindow(e.ms, msg.startMs, msg.endMs));
+      events.some(
+        (e) => e.outcome === 'UNSUBSCRIBED' && inWindow(e.ms, msg.startMs, msg.companyEnd),
+      );
 
     const dKey = deliveryKeyByMessageId.get(msg.id);
     let opened = false;
@@ -267,7 +300,10 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
       if (m && opensByEnrollmentStep.has(`${m[1]}:${m[2]}`)) opened = true;
     }
 
-    if (msg.template_id !== null) {
+    if (
+      msg.template_id !== null &&
+      !privateRevisions.has(`${msg.template_id}:${msg.template_revision}`)
+    ) {
       const key = `${msg.template_id}:${msg.template_revision}`;
       let bucket = tplBuckets.get(key);
       if (!bucket) {
@@ -275,8 +311,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
         bucket = {
           template_id: msg.template_id,
           template_revision: msg.template_revision,
-          template_name:
-            tplRevNames.get(key) || meta?.name || `Template #${msg.template_id}`,
+          template_name: tplRevNames.get(key) || meta?.name || `Template #${msg.template_id}`,
           purpose: meta?.purpose || 'first_email',
           status: meta?.status || 'DRAFT',
           sent: 0,
@@ -301,8 +336,10 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     }
 
     if (msg.kind === 'outreach') {
-      const { offsetHours } = recipientOffsetHours(msg.country);
-      const local = recipientLocalParts(msg.startMs, offsetHours);
+      const local = recipientLocalParts(
+        msg.startMs,
+        msg.recipient_zone || recipientZone(msg.country),
+      );
       const cellKey = `${local.isoWeekday}:${local.hour}`;
       let cell = sendTimeMap.get(cellKey);
       if (!cell) {
@@ -366,8 +403,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     }
     steps.forEach((s, idx) => {
       const channel = s.channel ?? 'email';
-      const label =
-        (channel === 'email' ? s.subject : s.title || s.note) || `Step ${idx + 1}`;
+      const label = (channel === 'email' ? s.subject : s.title || s.note) || `Step ${idx + 1}`;
       stepBuckets.set(`${f.id}:${idx}`, {
         funnel_id: f.id,
         funnel_name: f.name,
@@ -437,17 +473,28 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     return chosen;
   };
 
+  // Compare all touches at the company for company outcomes, and only the
+  // recipient's touches for address outcomes. A later enrollment closes the window.
+  const touches = new Map<number, { id: number; recipient: string; ms: number }[]>();
   for (const enr of enrollments) {
-    const sentSteps = [...(deliveriesByEnrollment.get(enr.id) ?? [])];
-    // Composer-started sequences have schedule_json set and step 0 sent at created_at.
-    if (enr.schedule_json && !sentSteps.some((s) => s.step === 0)) {
-      const createdMs = Date.parse(enr.created_at);
-      if (Number.isFinite(createdMs)) {
-        sentSteps.push({ step: 0, startedAt: createdMs });
-      }
-    }
+    const steps = deliveriesByEnrollment.get(enr.id) ?? [];
+    if (enr.schedule_json && !steps.some((s) => s.step === 0))
+      steps.push({ step: 0, startedAt: Date.parse(enr.created_at) });
+    steps.sort((a, b) => a.startedAt - b.startedAt || a.step - b.step);
+    deliveriesByEnrollment.set(enr.id, steps);
+    const list = touches.get(enr.lead_id) ?? [];
+    for (const step of steps)
+      list.push({ id: enr.id, recipient: enr.recipient, ms: step.startedAt });
+    touches.set(enr.lead_id, list);
+  }
+  for (const list of touches.values()) list.sort((a, b) => b.ms - a.ms || b.id - a.id);
+  for (const enr of enrollments) {
+    const sentSteps = deliveriesByEnrollment.get(enr.id)!;
     if (!sentSteps.length) continue;
-    sentSteps.sort((a, b) => a.startedAt - b.startedAt || a.step - b.step);
+    const owns = (ms: number, company = false) =>
+      touches
+        .get(enr.lead_id)
+        ?.find((t) => t.ms <= ms && (company || t.recipient === enr.recipient))?.id === enr.id;
 
     for (const s of sentSteps) {
       const bucket = stepBuckets.get(`${enr.funnel_id}:${s.step}`);
@@ -458,7 +505,6 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
       }
     }
 
-    const firstSentMs = sentSteps[0].startedAt;
     const updatedMs = Date.parse(enr.updated_at);
 
     // Human reply: attribute to the latest step sent before the first human reply after joining.
@@ -467,13 +513,13 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
         (i) =>
           i.from_email === enr.recipient &&
           i.reply_category !== 'OUT_OF_OFFICE' &&
-          i.received_ms >= firstSentMs,
+          owns(i.received_ms),
       )
       .sort((a, b) => a.received_ms - b.received_ms);
     let replyStep: number | null = null;
     if (inc.length) {
       replyStep = latestStepBefore(sentSteps, inc[0].received_ms);
-    } else if (['REPLIED', 'INTERESTED', 'CONVERTED'].includes(enr.status) && Number.isFinite(updatedMs)) {
+    } else if (['REPLIED', 'INTERESTED', 'CONVERTED'].includes(enr.status) && owns(updatedMs)) {
       replyStep = latestStepBefore(sentSteps, updatedMs);
     }
     if (replyStep !== null) {
@@ -488,7 +534,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     let posStep: number | null = null;
     if (posInc) {
       posStep = latestStepBefore(sentSteps, posInc.received_ms);
-    } else if (['INTERESTED', 'CONVERTED'].includes(enr.status) && Number.isFinite(updatedMs)) {
+    } else if (['INTERESTED', 'CONVERTED'].includes(enr.status) && owns(updatedMs)) {
       posStep = latestStepBefore(sentSteps, updatedMs);
     }
     if (posStep !== null) {
@@ -498,7 +544,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
 
     // Calls booked
     const firstCallMs = (callsBookedByLead.get(enr.lead_id) ?? [])
-      .filter((ms) => ms >= firstSentMs)
+      .filter((ms) => owns(ms, true))
       .sort((a, b) => a - b)[0];
     if (firstCallMs !== undefined) {
       const st = latestStepBefore(sentSteps, firstCallMs);
@@ -510,7 +556,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
 
     // Hand-offs
     const firstHandoffMs = (handoffsByLead.get(enr.lead_id) ?? [])
-      .filter((ms) => ms >= firstSentMs)
+      .filter((ms) => owns(ms, true))
       .sort((a, b) => a - b)[0];
     if (firstHandoffMs !== undefined) {
       const st = latestStepBefore(sentSteps, firstHandoffMs);
@@ -522,13 +568,13 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
 
     // Bounces
     const firstBounceMs = (bouncesByLead.get(enr.lead_id) ?? [])
-      .filter((b) => b.recipient === enr.recipient && b.ms >= firstSentMs)
+      .filter((b) => b.recipient === enr.recipient && owns(b.ms))
       .map((b) => b.ms)
       .sort((a, b) => a - b)[0];
     const bounceStep =
       firstBounceMs !== undefined
         ? latestStepBefore(sentSteps, firstBounceMs)
-        : enr.stop_cause === 'BOUNCED' && Number.isFinite(updatedMs)
+        : enr.stop_cause === 'BOUNCED' && owns(updatedMs)
           ? latestStepBefore(sentSteps, updatedMs)
           : null;
     if (bounceStep !== null) {
@@ -537,15 +583,10 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     }
 
     // Unsubscribes
-    const firstUnsubMs = (suppressionsByRecipient.get(enr.recipient) ?? [])
-      .filter((ms) => ms >= firstSentMs)
+    const firstUnsubMs = (suppressionsByRecipient.get(`${enr.lead_id}:${enr.recipient}`) ?? [])
+      .filter((ms) => owns(ms))
       .sort((a, b) => a - b)[0];
-    const unsubStep =
-      firstUnsubMs !== undefined
-        ? latestStepBefore(sentSteps, firstUnsubMs)
-        : (enr.stop_cause === 'OPTED_OUT' || enr.status === 'UNSUBSCRIBED') && Number.isFinite(updatedMs)
-          ? latestStepBefore(sentSteps, updatedMs)
-          : null;
+    const unsubStep = firstUnsubMs !== undefined ? latestStepBefore(sentSteps, firstUnsubMs) : null;
     if (unsubStep !== null) {
       const b = stepBuckets.get(`${enr.funnel_id}:${unsubStep}`);
       if (b) b.unsubscribes++;
@@ -561,10 +602,7 @@ export function computeEmailPerformanceReport(db: DB, projectId: number): EmailP
     open_rate: rate(b.opens, b.sent),
   }));
 
-  const { cells, top } = buildSendTimeCells(
-    [...sendTimeMap.values()],
-    BEST_SEND_TIME_MIN_SAMPLE,
-  );
+  const { cells, top } = buildSendTimeCells([...sendTimeMap.values()], BEST_SEND_TIME_MIN_SAMPLE);
 
   return {
     by_template_revision: byTemplateRevision,
@@ -591,6 +629,6 @@ export function installEmailReports(
       throw new HttpError(403, 'Sales cannot view outreach performance reports.');
     }
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(computeEmailPerformanceReport(db, project.id));
+    res.json(computeEmailPerformanceReport(db, project.id, req.user.id));
   });
 }

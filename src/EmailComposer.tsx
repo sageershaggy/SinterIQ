@@ -1,3 +1,4 @@
+import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
@@ -146,11 +147,17 @@ interface Offer {
   subject: string;
   body: string;
   to: string;
-  saved: { revision: number; document: EmailDraftDocument | null; updated_at: string | null };
+  saved: {
+    voice_flags?: VoiceKitFlags;
+    revision: number;
+    document: EmailDraftDocument | null;
+    updated_at: string | null;
+  };
   ai_unapproved?: boolean;
   ai_approved_at?: string | null;
   blocked_reason?: string;
   default_send_later?: {
+    zone: string;
     scheduled_for: number;
     iso: string;
     local_date: string;
@@ -266,7 +273,7 @@ export function EmailComposer({
   } | null>(null);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [aiUnapproved, setAiUnapproved] = useState(false);
-  const [aiOrigin, setAiOrigin] = useState(false);
+  const [voiceFlags, setVoiceFlags] = useState<VoiceKitFlags>();
   const [approvingAi, setApprovingAi] = useState(false);
   const [leadScheduled, setLeadScheduled] = useState<ScheduledEmailItem[]>([]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -284,6 +291,7 @@ export function EmailComposer({
     html: '',
   });
   const [attachments, setAttachments] = useState<EmailFile[]>([]);
+  const [customDates, setCustomDates] = useState(false);
   const [followups, setFollowups] = useState<Followup[]>([]);
   const [error, setError] = useState(''),
     [sendError, setSendError] = useState('');
@@ -388,13 +396,24 @@ export function EmailComposer({
         setMergeFields(library.merge_fields || []);
         setOffer(loaded);
         setAiUnapproved(Boolean(loaded.ai_unapproved));
-        setAiOrigin(Boolean(loaded.ai_unapproved || loaded.ai_approved_at));
+        setVoiceFlags(loaded.saved.voice_flags);
         if (loaded.default_send_later) {
           setScheduleDate(loaded.default_send_later.local_date);
           setScheduleTime(loaded.default_send_later.local_time);
         }
         revision.current = loaded.saved.revision;
         const saved = loaded.saved.document;
+        setSelectedTemplate(
+          saved?.template_id && saved.template_revision
+            ? {
+                id: saved.template_id,
+                revision: saved.template_revision,
+                name:
+                  library.templates.find((t) => t.id === saved.template_id)?.name ||
+                  'Saved template',
+              }
+            : null,
+        );
         if (saved) {
           const restored: Doc = {
             to: saved.to,
@@ -407,6 +426,7 @@ export function EmailComposer({
           setCampaignId(id);
           setAttachments(loaded.files);
           const chosen = loaded.campaigns.find((item) => item.id === id);
+          setCustomDates(!!saved.followups?.length);
           const times = (saved.followups || []).map((value) => Date.parse(value));
           setFollowups(
             chosen && times.length === chosen.steps.length - 1 && times.every(Number.isFinite)
@@ -438,9 +458,11 @@ export function EmailComposer({
     : [];
   const draftDocument: EmailDraftDocument = {
     ...doc,
+    template_id: selectedTemplate?.id,
+    template_revision: selectedTemplate?.revision,
     funnel_id: campaignId,
     attachment_ids: attachments.map((file) => file.id),
-    followups: followupIso,
+    followups: customDates ? followupIso : [],
   };
   const documentJson = JSON.stringify(draftDocument);
   /** Saves run one after another, so each one carries the revision the last one returned. */
@@ -450,11 +472,18 @@ export function EmailComposer({
       if (body === savedJson.current) return;
       setSaveState('Saving…');
       try {
-        const result = await api<{ revision: number; updated_at: string }>(base + '/email/draft', {
+        const result = await api<{
+          revision: number;
+          updated_at: string;
+          ai_unapproved: boolean;
+          voice_flags?: VoiceKitFlags;
+        }>(base + '/email/draft', {
           method: 'PUT',
           body: json({ ...JSON.parse(body), revision: revision.current }),
         });
         revision.current = result.revision;
+        setAiUnapproved(result.ai_unapproved);
+        setVoiceFlags(result.voice_flags);
         savedJson.current = body;
         setSaveState(
           'Draft saved ' +
@@ -532,6 +561,7 @@ export function EmailComposer({
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
     if (!offer) return;
+    setCustomDates(false);
     // Until someone writes anything, the campaign's own first message follows the choice.
     if (!touched) await seed(id, offer, templates);
     else {
@@ -573,7 +603,13 @@ export function EmailComposer({
     setApprovingAi(true);
     setError('');
     try {
-      await api(base + '/email/draft/approve', { method: 'POST' });
+      save(documentJson);
+      await saving.current;
+      if (savedJson.current !== documentJson) return;
+      await api(base + '/email/draft/approve', {
+        method: 'POST',
+        body: json({ revision: revision.current }),
+      });
       setAiUnapproved(false);
       setSaveState('AI draft approved');
     } catch (e) {
@@ -587,12 +623,15 @@ export function EmailComposer({
     setScheduling(true);
     setSendError('');
     try {
-      const offsetHours = offer.default_send_later?.offset_hours ?? 0;
-      const utcMs = recipientLocalToUtcMs(scheduleDate, scheduleTime, offsetHours);
+      const zone = offer.default_send_later?.zone ?? 'UTC';
+      const utcMs = recipientLocalToUtcMs(scheduleDate, scheduleTime, zone);
       if (utcMs === null) {
         setSendError('Choose a valid date and time.');
         return;
       }
+      save(documentJson);
+      await saving.current;
+      if (savedJson.current !== documentJson) return;
       const created = await api<ScheduledEmailItem>(base + '/email/schedule', {
         method: 'POST',
         body: json({
@@ -602,8 +641,7 @@ export function EmailComposer({
           html: doc.html,
           attachment_ids: attachments.map((file) => file.id),
           scheduled_for: new Date(utcMs).toISOString(),
-          ai_origin: aiOrigin,
-          ai_approved: !aiUnapproved,
+
           clear_draft: true,
           ...(selectedTemplate
             ? {
@@ -611,7 +649,9 @@ export function EmailComposer({
                 template_revision: selectedTemplate.revision,
               }
             : {}),
-          ...(campaign ? { funnel_id: campaign.id, followups: followupIso } : {}),
+          ...(campaign
+            ? { funnel_id: campaign.id, followups: customDates ? followupIso : [] }
+            : {}),
         }),
       });
       revision.current = 0;
@@ -1010,10 +1050,9 @@ export function EmailComposer({
       </div>
       {!offer.mailbox && <Alert>{mailboxError}</Alert>}
       {offer.blocked_reason && (
-        <Alert>
-          Your scheduled email was returned to drafts: {offer.blocked_reason}
-        </Alert>
+        <Alert>Your scheduled email was returned to drafts: {offer.blocked_reason}</Alert>
       )}
+      <VoiceWarnings flags={voiceFlags} />
       {aiUnapproved && (
         <div className="compose-ai-approval-bar" role="status">
           <span>
@@ -1270,8 +1309,8 @@ export function EmailComposer({
                       subject: suggestion.subject,
                       html: suggestion.html,
                     }));
-                    setAiOrigin(true);
-                    setAiUnapproved(false);
+                    setVoiceFlags(suggestion.voice_flags);
+                    setAiUnapproved(true);
                     setSuggestion(null);
                   }}
                 >
@@ -1376,13 +1415,14 @@ export function EmailComposer({
                       <input
                         type="date"
                         value={followups[index]?.date || ''}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setCustomDates(true);
                           setFollowups((list) =>
                             list.map((item, n) =>
                               n === index ? { ...item, date: e.target.value } : item,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </label>
                     <label>
@@ -1390,13 +1430,14 @@ export function EmailComposer({
                       <input
                         type="time"
                         value={followups[index]?.time || ''}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setCustomDates(true);
                           setFollowups((list) =>
                             list.map((item, n) =>
                               n === index ? { ...item, time: e.target.value } : item,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </label>
                   </li>
@@ -1588,6 +1629,12 @@ export function EmailComposer({
               <strong>{offer.default_send_later?.timezone_label || 'UTC'}</strong>). Default is next
               working day at 09:00. Every sending gate is checked again at send time.
             </p>
+            {campaign && !customDates && (
+              <p>
+                Follow-up dates will be calculated from this opening email using the sequence
+                delays.
+              </p>
+            )}
             <div className="compose-schedule-fields">
               <label>
                 Date (recipient time)

@@ -181,7 +181,11 @@ export function computeCampaignAttribution(
       }
     }
     if (amount > 0 && uniqueCampaigns.length > 0) {
-      evenMap.set(currency, (evenMap.get(currency) ?? 0) + amount / uniqueCampaigns.length);
+      const cents = Math.round(amount * 100);
+      const rank = uniqueCampaigns.sort((a, b) => a - b).indexOf(targetCampaignId);
+      const share =
+        Math.floor(cents / uniqueCampaigns.length) + Number(rank < cents % uniqueCampaigns.length);
+      evenMap.set(currency, (evenMap.get(currency) ?? 0) + share / 100);
     }
   }
 

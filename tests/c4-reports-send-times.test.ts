@@ -53,7 +53,7 @@ test('sample-size rule: cells below 20 sends return too_few and null reply_rate;
   assert.equal(top[0].hour, 14);
 });
 
-test('email performance report: by template revision, by sequence step, best send times in recipient timezone, role boundaries', async () => {
+test('13 · one company outcome per latest touch, email performance report: by template revision, by sequence step, best send times in recipient timezone, role boundaries', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-rep-'));
   const instance = createApp({ dataDir: dir, origin: ORIGIN, runJobs: false, generate: noAi });
   try {
@@ -317,6 +317,37 @@ test('email performance report: by template revision, by sequence step, best sen
     assert.equal(wed9.reply_rate, null);
     assert.equal(wed9.label, 'too few');
 
+    // One company outcome after a newer touch to a different recipient.
+    instance.db
+      .prepare(
+        `INSERT INTO email_messages
+      (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,kind,template_id,template_revision)
+      VALUES (?,?,'second@de.example','Subj','Body','SENT','','Team','2026-12-15T09:00:00.000Z','outreach',?,2)`,
+      )
+      .run(proj.id, leadIds[0], tpl.id);
+    const again = await admin('get', `/projects/${proj.id}/reports/email-performance`).expect(200);
+    const rows = again.body.by_template_revision;
+    assert.equal(
+      rows.reduce((n: number, r: { calls_booked: number }) => n + r.calls_booked, 0),
+      1,
+    );
+    assert.equal(
+      rows.find((r: { template_revision: number }) => r.template_revision === 2).handoffs,
+      1,
+    );
+
+    instance.db
+      .prepare(
+        `UPDATE email_messages SET created_at='2026-07-06T15:30:00.000Z',recipient_zone='Europe/Berlin' WHERE project_id=? AND to_email='second@de.example'`,
+      )
+      .run(proj.id);
+    const summer = await admin('get', `/projects/${proj.id}/reports/email-performance`).expect(200);
+    assert.ok(
+      summer.body.best_send_times.some(
+        (cell: { weekday: number; hour: number; sent: number }) =>
+          cell.weekday === 1 && cell.hour === 17 && cell.sent === 1,
+      ),
+    );
     // View as can still read the report.
     await admin('post', '/admin/view-as', { account_id: bda.id });
     assert.equal((await admin('get', `/projects/${proj.id}/reports/email-performance`)).status, 200);
@@ -325,4 +356,11 @@ test('email performance report: by template revision, by sequence step, best sen
     if (instance.db.open) instance.db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('14 · German working hours and defaults follow daylight saving', async () => {
+  const { defaultSendLaterSlot, validateSendLaterTime } = await import('../shared/send-later');
+  const now = Date.parse('2026-03-27T08:00Z');
+  assert.equal(defaultSendLaterSlot(now, 'Germany').iso, '2026-03-30T07:00:00.000Z');
+  assert.equal(validateSendLaterTime(Date.parse('2026-06-15T16:30Z'), now, 'Germany').ok, false);
 });

@@ -1,5 +1,3 @@
-import { countryTimezoneOffsetHours } from './schedule';
-
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
@@ -37,38 +35,192 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function formatOffsetLabel(offsetHours: number): string {
-  const sign = offsetHours >= 0 ? '+' : '-';
-  const abs = Math.abs(offsetHours);
-  const h = Math.floor(abs);
-  const m = Math.round((abs - h) * 60);
-  return m ? `UTC${sign}${h}:${pad2(m)}` : `UTC${sign}${h}`;
+// Country alone is an estimate, particularly for countries spanning several zones.
+const zones: Record<string, string> = {
+  ae: 'Asia/Dubai',
+  uae: 'Asia/Dubai',
+  'united arab emirates': 'Asia/Dubai',
+  dubai: 'Asia/Dubai',
+  'abu dhabi': 'Asia/Dubai',
+  om: 'Asia/Muscat',
+  oman: 'Asia/Muscat',
+  sa: 'Asia/Riyadh',
+  ksa: 'Asia/Riyadh',
+  'saudi arabia': 'Asia/Riyadh',
+  qa: 'Asia/Qatar',
+  qatar: 'Asia/Qatar',
+  kw: 'Asia/Kuwait',
+  kuwait: 'Asia/Kuwait',
+  bh: 'Asia/Bahrain',
+  bahrain: 'Asia/Bahrain',
+  tr: 'Europe/Istanbul',
+  turkey: 'Europe/Istanbul',
+  turkiye: 'Europe/Istanbul',
+  il: 'Asia/Jerusalem',
+  israel: 'Asia/Jerusalem',
+  eg: 'Africa/Cairo',
+  egypt: 'Africa/Cairo',
+  gb: 'Europe/London',
+  uk: 'Europe/London',
+  'united kingdom': 'Europe/London',
+  'great britain': 'Europe/London',
+  england: 'Europe/London',
+  scotland: 'Europe/London',
+  wales: 'Europe/London',
+  ie: 'Europe/Dublin',
+  ireland: 'Europe/Dublin',
+  pt: 'Europe/Lisbon',
+  portugal: 'Europe/Lisbon',
+  de: 'Europe/Berlin',
+  germany: 'Europe/Berlin',
+  deutschland: 'Europe/Berlin',
+  fr: 'Europe/Paris',
+  france: 'Europe/Paris',
+  nl: 'Europe/Amsterdam',
+  netherlands: 'Europe/Amsterdam',
+  'the netherlands': 'Europe/Amsterdam',
+  holland: 'Europe/Amsterdam',
+  it: 'Europe/Rome',
+  italy: 'Europe/Rome',
+  es: 'Europe/Madrid',
+  spain: 'Europe/Madrid',
+  ch: 'Europe/Zurich',
+  switzerland: 'Europe/Zurich',
+  at: 'Europe/Vienna',
+  austria: 'Europe/Vienna',
+  be: 'Europe/Brussels',
+  belgium: 'Europe/Brussels',
+  se: 'Europe/Stockholm',
+  sweden: 'Europe/Stockholm',
+  pl: 'Europe/Warsaw',
+  poland: 'Europe/Warsaw',
+  no: 'Europe/Oslo',
+  norway: 'Europe/Oslo',
+  dk: 'Europe/Copenhagen',
+  denmark: 'Europe/Copenhagen',
+  cz: 'Europe/Prague',
+  czechia: 'Europe/Prague',
+  'czech republic': 'Europe/Prague',
+  hu: 'Europe/Budapest',
+  hungary: 'Europe/Budapest',
+  lu: 'Europe/Luxembourg',
+  luxembourg: 'Europe/Luxembourg',
+  sk: 'Europe/Bratislava',
+  slovakia: 'Europe/Bratislava',
+  si: 'Europe/Ljubljana',
+  slovenia: 'Europe/Ljubljana',
+  hr: 'Europe/Zagreb',
+  croatia: 'Europe/Zagreb',
+  fi: 'Europe/Helsinki',
+  finland: 'Europe/Helsinki',
+  gr: 'Europe/Athens',
+  greece: 'Europe/Athens',
+  ro: 'Europe/Bucharest',
+  romania: 'Europe/Bucharest',
+  bg: 'Europe/Sofia',
+  bulgaria: 'Europe/Sofia',
+  ee: 'Europe/Tallinn',
+  estonia: 'Europe/Tallinn',
+  lv: 'Europe/Riga',
+  latvia: 'Europe/Riga',
+  lt: 'Europe/Vilnius',
+  lithuania: 'Europe/Vilnius',
+  za: 'Africa/Johannesburg',
+  'south africa': 'Africa/Johannesburg',
+  ke: 'Africa/Nairobi',
+  kenya: 'Africa/Nairobi',
+  ng: 'Africa/Lagos',
+  nigeria: 'Africa/Lagos',
+  ma: 'Africa/Casablanca',
+  morocco: 'Africa/Casablanca',
+  us: 'America/New_York',
+  usa: 'America/New_York',
+  'united states': 'America/New_York',
+  'united states of america': 'America/New_York',
+  ca: 'America/Toronto',
+  canada: 'America/Toronto',
+  mx: 'America/Mexico_City',
+  mexico: 'America/Mexico_City',
+  co: 'America/Bogota',
+  colombia: 'America/Bogota',
+  pe: 'America/Lima',
+  peru: 'America/Lima',
+  br: 'America/Sao_Paulo',
+  brazil: 'America/Sao_Paulo',
+  ar: 'America/Argentina/Buenos_Aires',
+  argentina: 'America/Argentina/Buenos_Aires',
+  cl: 'America/Santiago',
+  chile: 'America/Santiago',
+  pk: 'Asia/Karachi',
+  pakistan: 'Asia/Karachi',
+  in: 'Asia/Kolkata',
+  india: 'Asia/Kolkata',
+  lk: 'Asia/Colombo',
+  'sri lanka': 'Asia/Colombo',
+  bd: 'Asia/Dhaka',
+  bangladesh: 'Asia/Dhaka',
+  th: 'Asia/Bangkok',
+  thailand: 'Asia/Bangkok',
+  vn: 'Asia/Ho_Chi_Minh',
+  vietnam: 'Asia/Ho_Chi_Minh',
+  id: 'Asia/Jakarta',
+  indonesia: 'Asia/Jakarta',
+  sg: 'Asia/Singapore',
+  singapore: 'Asia/Singapore',
+  my: 'Asia/Kuala_Lumpur',
+  malaysia: 'Asia/Kuala_Lumpur',
+  hk: 'Asia/Hong_Kong',
+  'hong kong': 'Asia/Hong_Kong',
+  cn: 'Asia/Shanghai',
+  china: 'Asia/Shanghai',
+  tw: 'Asia/Taipei',
+  taiwan: 'Asia/Taipei',
+  ph: 'Asia/Manila',
+  philippines: 'Asia/Manila',
+  jp: 'Asia/Tokyo',
+  japan: 'Asia/Tokyo',
+  kr: 'Asia/Seoul',
+  korea: 'Asia/Seoul',
+  'south korea': 'Asia/Seoul',
+  au: 'Australia/Sydney',
+  australia: 'Australia/Sydney',
+  nz: 'Pacific/Auckland',
+  'new zealand': 'Pacific/Auckland',
+};
+
+export function recipientZone(country: string) {
+  const key = country.trim().toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ');
+  return Object.hasOwn(zones, key) ? zones[key] : 'UTC';
 }
 
-export function recipientOffsetHours(
-  country: string,
-  fallbackOffsetHours = 0,
-): { offsetHours: number; known: boolean; label: string } {
-  const fromCountry = country ? countryTimezoneOffsetHours(country) : null;
-  if (fromCountry !== null) {
-    return {
-      offsetHours: fromCountry,
-      known: true,
-      label: `${country.trim()} (${formatOffsetLabel(fromCountry)})`,
-    };
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function offsetAt(ms: number, zone: string | number) {
+  if (typeof zone === 'number') return zone;
+  let fmt = formatters.get(zone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' });
+    formatters.set(zone, fmt);
   }
+  const value = fmt.formatToParts(ms).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const match = /GMT([+-])(\d+):(\d+)/.exec(value);
+  return match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) + Number(match[3]) / 60) : 0;
+}
+export function recipientOffsetHours(country: string, fallback = 0, at = Date.now()) {
+  const { zone, localZone, label } = zoneInfo(country, fallback);
+  return { zone, label, known: zone !== 'UTC', offsetHours: offsetAt(at, localZone) };
+}
+
+function zoneInfo(country: string, fallback = 0) {
+  const zone = recipientZone(country);
   return {
-    offsetHours: fallbackOffsetHours,
-    known: false,
-    label: formatOffsetLabel(fallbackOffsetHours),
+    zone,
+    localZone: zone === 'UTC' ? fallback : zone,
+    label: zone === 'UTC' ? `Estimated UTC${fallback || ''}` : `Estimated ${zone}`,
   };
 }
 
-/**
- * Converts a UTC millisecond timestamp into recipient local calendar parts using fixed country
- * offset (or fallback offset when country is unknown).
- */
-export function recipientLocalParts(utcMs: number, offsetHours: number) {
+export function recipientLocalParts(utcMs: number, zone: string | number) {
+  const offsetHours = offsetAt(utcMs, zone);
   const shifted = new Date(utcMs + offsetHours * HOUR_MS);
   const jsDow = shifted.getUTCDay(); // 0=Sun..6=Sat
   const isoWeekday = jsDow === 0 ? 7 : jsDow; // 1=Mon..7=Sun
@@ -95,7 +247,7 @@ export function recipientLocalParts(utcMs: number, offsetHours: number) {
 export function recipientLocalToUtcMs(
   dateStr: string,
   timeStr: string,
-  offsetHours: number,
+  zone: string | number,
 ): number | null {
   const dMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   const tMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeStr.trim());
@@ -109,7 +261,13 @@ export function recipientLocalToUtcMs(
   if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m || check.getUTCDate() !== d) {
     return null;
   }
-  return check.getTime() - offsetHours * HOUR_MS;
+  // Round trip both sides of a possible DST transition. Reject missing local times.
+  for (const ms of [check.getTime() - DAY_MS, check.getTime() + DAY_MS]) {
+    const result = check.getTime() - offsetAt(ms, zone) * HOUR_MS;
+    const local = recipientLocalParts(result, zone);
+    if (local.date === dateStr.trim() && local.time === timeStr.trim()) return result;
+  }
+  return null;
 }
 
 /**
@@ -122,14 +280,14 @@ export function defaultSendLaterSlot(
 ) {
   const hours = options?.workingHours ?? DEFAULT_RECIPIENT_WORKING_HOURS;
   const days = new Set(hours.days.length ? hours.days : [1, 2, 3, 4, 5]);
-  const { offsetHours, label } = recipientOffsetHours(country, options?.fallbackOffsetHours ?? 0);
+  const { zone, localZone, label } = zoneInfo(country, options?.fallbackOffsetHours ?? 0);
 
   const startMin = parseHm(hours.start);
   const endMin = parseHm(hours.end);
   const defaultHour = 9 >= startMin.h && 9 < endMin.h ? 9 : startMin.h;
   const defaultMinute = defaultHour === 9 ? 0 : startMin.m;
 
-  const localNow = recipientLocalParts(nowMs, offsetHours);
+  const localNow = recipientLocalParts(nowMs, localZone);
   const baseUtcDay = Date.UTC(localNow.year, localNow.month - 1, localNow.day);
 
   // Strictly next working day (at least +1 local calendar day).
@@ -144,19 +302,10 @@ export function defaultSendLaterSlot(
   const chosen = new Date(candidateDayMs);
   const dateStr = `${chosen.getUTCFullYear()}-${pad2(chosen.getUTCMonth() + 1)}-${pad2(chosen.getUTCDate())}`;
   const timeStr = `${pad2(defaultHour)}:${pad2(defaultMinute)}`;
-  const scheduledFor =
-    Date.UTC(
-      chosen.getUTCFullYear(),
-      chosen.getUTCMonth(),
-      chosen.getUTCDate(),
-      defaultHour,
-      defaultMinute,
-      0,
-      0,
-    ) -
-    offsetHours * HOUR_MS;
-
+  const scheduledFor = recipientLocalToUtcMs(dateStr, timeStr, localZone)!;
+  const offsetHours = offsetAt(scheduledFor, localZone);
   return {
+    zone,
     scheduled_for: scheduledFor,
     iso: new Date(scheduledFor).toISOString(),
     local_date: dateStr,
@@ -175,7 +324,9 @@ export function validateSendLaterTime(
   nowMs: number,
   country: string,
   options?: { workingHours?: WorkingHoursWindow; fallbackOffsetHours?: number },
-): { ok: true; offsetHours: number; timezoneLabel: string } | { ok: false; error: string } {
+):
+  | { ok: true; zone: string; offsetHours: number; timezoneLabel: string }
+  | { ok: false; error: string } {
   if (!Number.isFinite(scheduledForMs)) {
     return { ok: false, error: 'Choose a valid send date and time.' };
   }
@@ -188,7 +339,8 @@ export function validateSendLaterTime(
 
   const hours = options?.workingHours ?? DEFAULT_RECIPIENT_WORKING_HOURS;
   const days = new Set(hours.days.length ? hours.days : [1, 2, 3, 4, 5]);
-  const { offsetHours, label } = recipientOffsetHours(country, options?.fallbackOffsetHours ?? 0);
+  const { zone, localZone, label } = zoneInfo(country, options?.fallbackOffsetHours ?? 0);
+  const offsetHours = offsetAt(scheduledForMs, localZone);
   const local = recipientLocalParts(scheduledForMs, offsetHours);
 
   if (!days.has(local.isoWeekday)) {
@@ -210,10 +362,14 @@ export function validateSendLaterTime(
     };
   }
 
-  return { ok: true, offsetHours, timezoneLabel: label };
+  return { ok: true, zone, offsetHours, timezoneLabel: label };
 }
 
 export interface ScheduledEmailItem {
+  can_restore?: boolean;
+  revision: number;
+  contact_locked: boolean;
+  recipient_zone: string;
   id: number;
   project_id: number;
   lead_id: number;

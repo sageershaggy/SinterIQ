@@ -250,15 +250,21 @@ export function readSendingPolicy(db: DB): SendingPolicy {
  * Counts deliveries sent or in-flight today (in `tz`) for one mailbox.
  * SENDING, SENT and UNKNOWN count; FAILED and BLOCKED do not.
  */
-export function sentToday(db: DB, mailboxId: number, nowMs: number, tz: string): number {
+export function sentToday(
+  db: DB,
+  mailboxId: number,
+  nowMs: number,
+  tz: string,
+  excludeKey: string | null = null,
+): number {
   const { startMs, endMs } = workspaceDayBounds(nowMs, tz);
   const row = db
     .prepare(
       `SELECT COUNT(*) AS count FROM email_deliveries
-       WHERE mailbox_id=? AND status IN ('SENDING','SENT','UNKNOWN')
+       WHERE mailbox_id=? AND delivery_key IS NOT ? AND status IN ('SENDING','SENT','UNKNOWN')
          AND started_at>=? AND started_at<?`,
     )
-    .get(mailboxId, startMs, endMs) as { count: number };
+    .get(mailboxId, excludeKey, startMs, endMs) as { count: number };
   return row.count;
 }
 

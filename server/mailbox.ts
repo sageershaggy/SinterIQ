@@ -1,3 +1,5 @@
+import { contactNames } from './email-projection';
+import { recordGeneration } from './draft-review';
 import { traceInbox } from './operations';
 import { tracedJob } from './request-telemetry';
 import type { Express, Request } from 'express';
@@ -936,6 +938,7 @@ export function createMailbox(options: {
         const draft = await suggestReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
+            privateNames: [...contactNames(db, lead), message.from_name],
             inbound_subject: message.subject,
             inbound_body: message.body,
             reply_category: message.reply_category || '',
@@ -958,6 +961,15 @@ export function createMailbox(options: {
             brand_voice_kit: voiceKit,
             verified_facts: verifiedFacts,
           },
+        );
+        recordGeneration(
+          db,
+          project.id,
+          lead.id,
+          req.user.id,
+          'suggest-reply',
+          { body: draft.reply },
+          draft.voice_flags,
         );
         res.json(draft);
       },

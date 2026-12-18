@@ -1,3 +1,6 @@
+import { contactNames, providerKit, screenDraftInput } from './email-projection';
+import { endGeneration, recordGeneration } from './draft-review';
+import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
 import { rateLimit } from 'express-rate-limit';
@@ -29,11 +32,7 @@ import {
   type VoiceKitFlags,
 } from './brand-voice';
 import { defaultSendLaterSlot } from '../shared/send-later';
-import {
-  pickMailbox,
-  summaryMailboxForCaller,
-  tryPickMailboxForPreview,
-} from './mailbox-pick';
+import { pickMailbox, summaryMailboxForCaller, tryPickMailboxForPreview } from './mailbox-pick';
 import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import {
   countImagesInNodes,
@@ -227,10 +226,8 @@ export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
       country: lead.country,
       website: lead.website,
     },
-    contact_role: lead.contact_role,
     project: {
       name: project.name,
-      description: project.description,
       summary: rubric?.summary || '',
       categories: (rubric?.categories || []).map((c) => ({
         name: c.name,
@@ -271,9 +268,9 @@ function hasSpecificEvidence(
     Array.isArray(value) ? value.length > 0 : typeof value === 'string' && value.trim() !== '';
   return Boolean(
     signal ||
-      filled(qual.why_qualified) ||
-      filled(qual.opportunity_summary) ||
-      filled(qual.site_health_findings),
+    filled(qual.why_qualified) ||
+    filled(qual.opportunity_summary) ||
+    filled(qual.site_health_findings),
   );
 }
 
@@ -377,13 +374,6 @@ export function installCompose(
           )
           .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
       : undefined;
-    const draftMeta = db
-      .prepare(
-        'SELECT ai_unapproved, ai_approved_at FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
-      )
-      .get(project.id, lead.id, req.user.id) as
-      | { ai_unapproved: number; ai_approved_at: string | null }
-      | undefined;
     res.json({
       ...draftFor(lead, qual.why_qualified, qual.call_script, {
         bestService: qual.best_service,
@@ -394,8 +384,8 @@ export function installCompose(
       }),
       to: lead.contact_email,
       saved,
-      ai_unapproved: Boolean(draftMeta?.ai_unapproved),
-      ai_approved_at: draftMeta?.ai_approved_at ?? null,
+      ai_unapproved: saved.ai_unapproved,
+      ai_approved_at: saved.ai_approved_at,
       blocked_reason: document?.blocked_reason || '',
       default_send_later: defaultSendLaterSlot(clock(), lead.country),
       mailbox: offerMailbox,
@@ -410,6 +400,7 @@ export function installCompose(
   app.delete(lead('/draft'), (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
+    endGeneration(db, project.id, lead.id, req.user.id);
     db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
       project.id,
       lead.id,
@@ -430,16 +421,9 @@ export function installCompose(
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
-    let resolvedTemplateId: number | null = null;
-    let resolvedTemplateRevision: number | null = null;
-    if (input.template_id) {
-      const tplRow = db
-        .prepare('SELECT id, revision FROM project_email_templates WHERE id=? AND project_id=?')
-        .get(input.template_id, project.id) as { id: number; revision: number } | undefined;
-      if (!tplRow) throw new HttpError(400, 'Selected template was not found in this project.');
-      resolvedTemplateId = tplRow.id;
-      resolvedTemplateRevision = input.template_revision ?? tplRow.revision ?? 1;
-    }
+    const tpl = approvedTemplate(db, project.id, req.user, input);
+    const resolvedTemplateId = tpl?.id ?? null;
+    const resolvedTemplateRevision = tpl?.revision ?? null;
     const video = input.video_id
       ? videoDelivery(
           db,
@@ -465,8 +449,7 @@ export function installCompose(
           'SELECT internet_message_id,from_email,mailbox_id FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
         )
         .get(project.id, lead.id, input.reply_to_message_id) as
-        | { internet_message_id: string; from_email: string; mailbox_id: number | null }
-        | undefined;
+        { internet_message_id: string; from_email: string; mailbox_id: number | null } | undefined;
       if (!incoming) throw new HttpError(404, 'Reply message not found for this lead.');
       if (incoming.from_email.toLowerCase() !== to.toLowerCase())
         throw new HttpError(400, 'Send this reply to the original sender.');
@@ -659,50 +642,48 @@ export function installCompose(
       })),
     ];
     video?.start(built.bodyHtml);
-    const id = await outreach.send({
-      deliveryKey: video?.key,
-      projectId: project.id,
-      leadId: lead.id,
-      actor: req.user.name,
-      sentByAccountId: req.user.id,
-      kind: mailKind,
-      actorId: req.user.id,
-      config,
-      to,
-      subject,
-      text: built.text,
-      html: built.html,
-      inReplyTo,
-      files,
-      nowMs: sendNowMs,
-      beforeSend: () => {
-        const account = db
-          .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
-          .get(req.user.id) as User | undefined;
-        if (!account) throw new HttpError(409, 'Your account is no longer active.');
-        if (account.role === 'sales' && (!video || req.user.role !== 'sales'))
-          throw new HttpError(
-            409,
-            'The person who started this sequence can no longer send outreach.',
-          );
-        getProject(db, project.id, account);
-        const current = getLead(db, project, lead.id);
-        video?.verify(current,account);
-        if (current.revision !== lead.revision)
-          throw new HttpError(409, 'Lead details changed. Review the message again.');
-      },
-    }).catch(error => {
-      video?.fail();
-      throw error;
-    });
+    const id = await outreach
+      .send({
+        deliveryKey: video?.key,
+        projectId: project.id,
+        leadId: lead.id,
+        actor: req.user.name,
+        sentByAccountId: req.user.id,
+        kind: mailKind,
+        actorId: req.user.id,
+        config,
+        to,
+        subject,
+        text: built.text,
+        html: built.html,
+        inReplyTo,
+        files,
+        nowMs: sendNowMs,
+        templateId: resolvedTemplateId,
+        templateRevision: resolvedTemplateRevision,
+        beforeSend: () => {
+          const account = db
+            .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
+            .get(req.user.id) as User | undefined;
+          if (!account) throw new HttpError(409, 'Your account is no longer active.');
+          if (account.role === 'sales' && (!video || req.user.role !== 'sales'))
+            throw new HttpError(
+              409,
+              'The person who started this sequence can no longer send outreach.',
+            );
+          getProject(db, project.id, account);
+          const current = getLead(db, project, lead.id);
+          video?.verify(current, account);
+          if (current.revision !== lead.revision)
+            throw new HttpError(409, 'Lead details changed. Review the message again.');
+        },
+      })
+      .catch((error) => {
+        video?.fail();
+        throw error;
+      });
     video?.finish(id);
-    if (resolvedTemplateId !== null) {
-      db.prepare('UPDATE email_messages SET template_id=?, template_revision=? WHERE id=?').run(
-        resolvedTemplateId,
-        resolvedTemplateRevision,
-        id,
-      );
-    }
+    if (input.clear_draft) endGeneration(db, project.id, lead.id, req.user.id);
     if (input.clear_draft)
       db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
         project.id,
@@ -753,9 +734,23 @@ export function installCompose(
       ? applyMerge(input.preview_text, context).merged
       : '';
     const firstEmail = isFirstEmail(db, project.id, lead.id);
-    const address=(input.to??lead.contact_email).trim().toLowerCase();
-    const known=address===lead.contact_email.trim().toLowerCase()||db.prepare("SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?").get(project.id,lead.id,address);
-    const recipient_has_sent=!!(address&&known&&db.prepare("SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1").get(address));
+    const address = (input.to ?? lead.contact_email).trim().toLowerCase();
+    const known =
+      address === lead.contact_email.trim().toLowerCase() ||
+      db
+        .prepare(
+          'SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?',
+        )
+        .get(project.id, lead.id, address);
+    const recipient_has_sent = !!(
+      address &&
+      known &&
+      db
+        .prepare(
+          "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1",
+        )
+        .get(address)
+    );
     const guardsFor = (
       bodyText: string,
       bodyHtml: string | null,
@@ -811,7 +806,8 @@ export function installCompose(
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
         warnings: checkHtml(rendered, subject.merged),
         block_problems: [],
-        first_email: firstEmail, recipient_has_sent,
+        first_email: firstEmail,
+        recipient_has_sent,
         word_count: countWords(bodyText),
         guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
       });
@@ -851,7 +847,8 @@ export function installCompose(
         missing_merge_fields: missing,
         warnings,
         block_problems: [],
-        first_email: firstEmail, recipient_has_sent,
+        first_email: firstEmail,
+        recipient_has_sent,
         word_count: countWords(body.merged),
         guard_problems: guardsFor(body.merged, null, 0, false),
       });
@@ -864,7 +861,8 @@ export function installCompose(
         text: '',
         warnings: [],
         block_problems: problems,
-        first_email: firstEmail, recipient_has_sent,
+        first_email: firstEmail,
+        recipient_has_sent,
         word_count: 0,
         guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
       });
@@ -875,7 +873,8 @@ export function installCompose(
       missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
       warnings: checkBlocks(blocks, rendered, subject.merged),
       block_problems: problems,
-      first_email: firstEmail, recipient_has_sent,
+      first_email: firstEmail,
+      recipient_has_sent,
       word_count: countWords(rendered.bodyText),
       guard_problems: guardsFor(rendered.bodyText, null, 0, true),
     });
@@ -901,14 +900,21 @@ export function installCompose(
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
-    })(getAiConfig(db, secrets), buildImprovePrompt(firstEmail), {
-      subject: input.subject,
-      html: serializeEmailHtml(nodes),
-      first_email: firstEmail,
-      brand_voice_kit: voiceKit,
-      ...evidence,
-      merge_fields: mergeFields,
-    });
+    })(
+      getAiConfig(db, secrets),
+      buildImprovePrompt(firstEmail),
+      screenDraftInput(
+        {
+          subject: input.subject,
+          html: emailText(nodes),
+          first_email: firstEmail,
+          brand_voice_kit: providerKit(voiceKit),
+          ...evidence,
+          merge_fields: mergeFields,
+        },
+        contactNames(db, lead),
+      ),
+    );
     const parsed = suggestionSchema.safeParse(raw);
     if (!parsed.success)
       throw new HttpError(502, 'The AI returned an unusable suggestion. Nothing was changed.');
@@ -939,8 +945,10 @@ export function installCompose(
     });
     if (!hasContent(enforced.html))
       throw new HttpError(502, 'The AI returned an empty suggestion. Nothing was changed.');
+    if (!enforced.subject) throw new HttpError(502, 'The subject was empty after voice checks.');
+    recordGeneration(db, project.id, lead.id, req.user.id, 'improve', enforced, enforced.flags);
     res.json({
-      subject: (enforced.subject || rawSubject).slice(0, 200),
+      subject: enforced.subject.slice(0, 200),
       html: enforced.html,
       notes: parsed.data.notes,
       warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
@@ -964,13 +972,20 @@ export function installCompose(
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
-    })(getAiConfig(db, secrets), buildDraftAiPrompt(firstEmail), {
-      angle: input.angle,
-      first_email: firstEmail,
-      brand_voice_kit: voiceKit,
-      ...evidence,
-      merge_fields: mergeFields,
-    });
+    })(
+      getAiConfig(db, secrets),
+      buildDraftAiPrompt(firstEmail),
+      screenDraftInput(
+        {
+          angle: input.angle,
+          first_email: firstEmail,
+          brand_voice_kit: providerKit(voiceKit),
+          ...evidence,
+          merge_fields: mergeFields,
+        },
+        contactNames(db, lead),
+      ),
+    );
     const parsed = suggestionSchema.safeParse(raw);
     if (!parsed.success)
       throw new HttpError(502, 'The AI returned an unusable draft. Nothing was changed.');
@@ -988,8 +1003,10 @@ export function installCompose(
     });
     if (!hasContent(enforced.html))
       throw new HttpError(502, 'The AI returned an empty draft. Nothing was changed.');
+    if (!enforced.subject) throw new HttpError(502, 'The subject was empty after voice checks.');
+    recordGeneration(db, project.id, lead.id, req.user.id, 'draft-ai', enforced, enforced.flags);
     res.json({
-      subject: (enforced.subject || 'Quick note').slice(0, 200),
+      subject: enforced.subject.slice(0, 200),
       html: enforced.html,
       notes: parsed.data.notes,
       warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
@@ -1011,35 +1028,17 @@ export function installCompose(
 
     // Optional base template (project template "project:<id>" or built-in starter template id).
     let baseTemplate: { name: string; subject: string; html: string } | null = null;
-    if (input.template_id) {
-      if (input.template_id.startsWith('project:')) {
-        const tplId = Number(input.template_id.slice('project:'.length));
-        if (Number.isInteger(tplId) && tplId > 0) {
-          const row = db
-            .prepare(
-              'SELECT name,subject,html,blocks_json FROM project_email_templates WHERE id=? AND project_id=?',
-            )
-            .get(tplId, project.id) as
-            | { name: string; subject: string; html?: string | null; blocks_json?: string | null }
-            | undefined;
-          if (row) {
-            let tplHtml = row.html || '';
-            if (!tplHtml && row.blocks_json) {
-              try {
-                tplHtml = blocksToHtml(JSON.parse(row.blocks_json));
-              } catch {
-                tplHtml = '';
-              }
-            }
-            baseTemplate = { name: row.name, subject: row.subject, html: tplHtml };
-          }
-        }
-      } else {
-        const starter = starterTemplates.find((t) => t.id === input.template_id);
-        if (starter) {
-          baseTemplate = { name: starter.name, subject: starter.subject, html: starter.html };
-        }
-      }
+    let attribution: { template_id: number; template_revision: number } | undefined;
+    if (input.template_id.startsWith('project:')) {
+      const tpl = approvedTemplate(db, project.id, req.user, {
+        template_id: positiveId(input.template_id.slice(8)),
+      })!;
+      baseTemplate = { name: tpl.name, subject: tpl.subject, html: tpl.html };
+      attribution = { template_id: tpl.id, template_revision: tpl.revision };
+    } else {
+      const starter = starterTemplates.find((t) => t.id === input.template_id);
+      if (starter)
+        baseTemplate = { name: starter.name, subject: starter.subject, html: starter.html };
     }
 
     const drafts: Array<{
@@ -1054,6 +1053,8 @@ export function installCompose(
       status: 'generated' | 'existing' | 'skipped' | 'failed';
       reason?: string;
       warning?: string;
+      template_id?: number | null;
+      template_revision?: number | null;
       voice_flags?: VoiceKitFlags;
       error?: string;
     }> = [];
@@ -1128,6 +1129,9 @@ export function installCompose(
           html: existingHtml,
           notes: 'Loaded existing saved draft.',
           draft_revision: existing.revision,
+          template_id: existingDoc.template_id,
+          template_revision: existingDoc.template_revision,
+          voice_flags: existing.voice_flags,
           status: 'existing',
         });
         continue;
@@ -1143,15 +1147,29 @@ export function installCompose(
           projectId: project.id,
           leadId: leadRow.id,
           actor: req.user.name,
-        })(aiConfig, buildBatchDraftAiPrompt(firstEmail), {
-          angle: input.angle,
-          first_email: firstEmail,
-          brand_voice_kit: voiceKit,
-          ...(baseTemplate ? { base_template: baseTemplate } : {}),
-          ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
-          ...leadEvidence,
-          merge_fields: mergeFields,
-        });
+        })(
+          aiConfig,
+          buildBatchDraftAiPrompt(firstEmail),
+          screenDraftInput(
+            {
+              angle: input.angle,
+              first_email: firstEmail,
+              brand_voice_kit: providerKit(voiceKit),
+              ...(baseTemplate
+                ? {
+                    base_template: {
+                      ...baseTemplate,
+                      html: emailText(parseEmailHtml(baseTemplate.html, { projectId: project.id })),
+                    },
+                  }
+                : {}),
+              ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
+              ...leadEvidence,
+              merge_fields: mergeFields,
+            },
+            contactNames(db, leadRow),
+          ),
+        );
         const parsed = suggestionSchema.safeParse(raw);
         if (!parsed.success) {
           drafts.push({
@@ -1196,25 +1214,47 @@ export function installCompose(
           continue;
         }
         const html = enforced.html;
-        const subject = (enforced.subject || 'Quick note').slice(0, 200);
+        if (!enforced.subject)
+          throw new HttpError(502, 'The subject was empty after voice checks.');
+        const subject = enforced.subject.slice(0, 200);
+        recordGeneration(
+          db,
+          project.id,
+          leadRow.id,
+          req.user.id,
+          'batch',
+          enforced,
+          enforced.flags,
+        );
         const nextDoc: EmailDraftDocument = {
+          ...attribution,
           to: defaultTo,
           subject,
           preview_text: '',
           html,
           attachment_ids: [],
         };
+        if (savedDraft(db, project.id, leadRow.id, req.user.id).revision !== existing.revision)
+          throw new HttpError(409, 'This draft changed during generation. Reload it before editing.');
         const nextRevision = existing.revision + 1;
         db.prepare(
-          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at)
-           VALUES (?,?,?,?,?,?,1,NULL)
+          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json)
+           VALUES (?,?,?,?,?,?,1,NULL,?)
            ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET
              revision=excluded.revision,
              document_json=excluded.document_json,
              updated_at=excluded.updated_at,
              ai_unapproved=1,
-             ai_approved_at=NULL`,
-        ).run(project.id, leadRow.id, req.user.id, nextRevision, JSON.stringify(nextDoc), now());
+             ai_approved_at=NULL,approval_hash=NULL,voice_flags_json=excluded.voice_flags_json`,
+        ).run(
+          project.id,
+          leadRow.id,
+          req.user.id,
+          nextRevision,
+          JSON.stringify(nextDoc),
+          now(),
+          JSON.stringify(enforced.flags),
+        );
         drafts.push({
           lead_id: leadRow.id,
           lead_name: leadRow.name,
@@ -1224,6 +1264,7 @@ export function installCompose(
           html,
           notes: parsed.data.notes,
           draft_revision: nextRevision,
+          ...attribution,
           status: 'generated',
           voice_flags: enforced.flags,
           ...(leadEvidence.specific_evidence ? {} : { warning: thinEvidenceWarning }),

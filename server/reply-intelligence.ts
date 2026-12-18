@@ -1,9 +1,11 @@
+import { providerKit, screenDraftInput } from './email-projection';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
 import { stripPersonal } from './signals';
 import { HttpError, requiredText, text } from './validation';
 import { replyCategories, type ReplyCategory } from '../shared/mailbox';
-import { countryTimezoneOffsetHours, scheduleNextSend } from '../shared/schedule';
+import { recipientZone, offsetAt } from '../shared/send-later';
+import { scheduleNextSend } from '../shared/schedule';
 import {
   emptyVoiceKit,
   enforceVoiceKitOnEmail,
@@ -498,7 +500,8 @@ export function snoozeTargetForDate(
   const year = Number(parts[1]);
   const month = Number(parts[2]) - 1;
   const dayNum = Number(parts[3]);
-  const offsetHours = country ? countryTimezoneOffsetHours(country) : null;
+  const zone = recipientZone(country);
+  const offsetHours = zone === 'UTC' ? null : offsetAt(Date.UTC(year, month, dayNum), zone);
   const dayStartMs =
     offsetHours !== null
       ? Date.UTC(year, month, dayNum, 0, 0, 0) - offsetHours * hourMs
@@ -591,23 +594,31 @@ export async function suggestReplyWithAi(
     why_qualified: string;
     best_service: string;
     booking_link: string;
+    privateNames?: string[];
     brand_voice_kit?: BrandVoiceKit;
     verified_facts?: readonly string[];
   },
 ): Promise<{ reply: string; notes: string; voice_flags: VoiceKitFlags }> {
   const kit = input.brand_voice_kit ?? emptyVoiceKit();
-  const raw = await deps.generate(deps.aiConfig, suggestPrompt, {
-    inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
-    inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
-    reply_category: input.reply_category,
-    project: input.project,
-    company: input.company,
-    contact_role: input.contact_role,
-    why_qualified: input.why_qualified,
-    best_service: input.best_service,
-    booking_link: input.booking_link,
-    brand_voice_kit: kit,
-  });
+  const raw = await deps.generate(
+    deps.aiConfig,
+    suggestPrompt,
+    screenDraftInput(
+      {
+        inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
+        inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
+        reply_category: input.reply_category,
+        project: { name: input.project.name, summary: input.project.summary },
+        company: input.company,
+
+        why_qualified: input.why_qualified,
+        best_service: input.best_service,
+        booking_link: input.booking_link,
+        brand_voice_kit: providerKit(kit),
+      },
+      input.privateNames,
+    ),
+  );
   const parsed = suggestSchema.safeParse(raw);
   if (!parsed.success)
     throw new HttpError(502, 'The AI returned an unusable reply draft.');

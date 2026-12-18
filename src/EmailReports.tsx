@@ -178,8 +178,9 @@ export function EmailReports({ projectId }: { projectId: number }) {
       <section className="panel" aria-label="Best send times">
         <h3 style={{ marginTop: 0 }}>Best send times (recipient time zone)</h3>
         <p className="c4-note-secondary" style={{ marginBottom: 10 }}>
-          Reply rate by weekday and hour in each recipient’s local time zone. Only slots with at
-          least {report.min_sample} sends show a rate; smaller slots are marked “too few”.
+          Reply rate by weekday and hour in the estimated local time zone for each recipient’s
+          country. Only slots with at least {report.min_sample} sends show a rate; smaller slots are
+          marked “too few”.
         </p>
 
         {report.top_send_times.length > 0 && (

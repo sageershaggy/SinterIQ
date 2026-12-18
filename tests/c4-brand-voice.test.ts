@@ -32,7 +32,10 @@ test('pure voice kit enforcement strips banned phrases without breaking HTML and
     kit: {
       tone_rules: ['Write plain short sentences.'],
       proof_points: [
-        { claim: 'Average onboarding takes 14 days for manufacturing teams.', source_note: '2026 client log' },
+        {
+          claim: 'Average onboarding takes 14 days for manufacturing teams.',
+          source_note: '2026 client log',
+        },
       ],
       banned_phrases: ['synergy', 'game-changing', 'revolutionary'],
     },
@@ -55,7 +58,7 @@ test('pure voice kit enforcement strips banned phrases without breaking HTML and
   assert.ok(res.flags.flagged_numbers.includes('42%'));
 });
 
-test('brand voice kit: validation caps, Manager-only writes, View as blocked, wired into draft-ai, improve, batch, funnel generate, and suggest-reply', async () => {
+test('5 and 15 · voice kit authorization and all five drafting paths', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-voice-'));
   const capturedPayloads: Array<{ system: string; input: Record<string, unknown> }> = [];
   const fakeAi: Generate = async (_cfg, system, input) => {
@@ -108,7 +111,9 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
 
     // Configure fake AI key so getAiConfig passes.
     instance.db
-      .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('provider','openai_compatible'),('model','fake-model'),('api_key',?)")
+      .prepare(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('provider','openai_compatible'),('model','fake-model'),('api_key',?)",
+      )
       .run(instance.secrets.encrypt('sk-fake-test-key-12345'));
 
     const p = (await admin('post', '/projects', { name: 'Voice Project' })).body;
@@ -183,7 +188,10 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
     const savedKit = await admin('put', `/brands/${brand.id}/voice-kit`, {
       tone_rules: ['Be direct and plain.', 'Keep paragraphs short.'],
       proof_points: [
-        { claim: 'Delivered 30% faster launches for EU manufacturers.', source_note: 'Q3 2026 study' },
+        {
+          claim: 'Delivered 30% faster launches for EU manufacturers.',
+          source_note: 'LOCAL_SENTINEL secret@internal.example',
+        },
       ],
       banned_phrases: ['game-changing', 'synergy'],
     });
@@ -212,12 +220,12 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
         country: 'Germany',
         employee_count: '180',
         contact_name: 'Lars Holm',
+        contact_role: 'ROLE_SENTINEL',
+        notes: 'NOTES_SENTINEL',
         contact_email: 'lars@nordic.example',
       })
     ).body;
-    instance.db
-      .prepare('UPDATE leads SET brand_id=? WHERE id=?')
-      .run(brand.id, lead.id);
+    instance.db.prepare('UPDATE leads SET brand_id=? WHERE id=?').run(brand.id, lead.id);
     instance.db
       .prepare(
         `INSERT INTO lead_status_events
@@ -242,7 +250,7 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
     // 2) improve path
     const improveRes = await admin('post', `/projects/${p.id}/leads/${lead.id}/email/improve`, {
       subject: 'Hello',
-      html: '<p>Initial draft for Nordic Valves.</p>',
+      html: '<p>Initial draft for Lars <strong>Holm</strong> at private@other.example or +49 170 1234567.</p>',
     });
     assert.equal(improveRes.status, 200, improveRes.text);
     assert.ok(!improveRes.body.subject.toLowerCase().includes('game-changing'));
@@ -259,6 +267,12 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
     assert.ok(!batchRes.body.drafts[0].subject.toLowerCase().includes('game-changing'));
     assert.ok(batchRes.body.drafts[0].voice_flags.flagged_numbers.includes('55%'));
 
+    const reopened = await admin('get', `/projects/${p.id}/leads/${lead.id}/email/draft`).expect(
+      200,
+    );
+    await t.test('15 · batch warnings survive reopening', () => {
+      assert.deepEqual(reopened.body.saved.voice_flags, batchRes.body.drafts[0].voice_flags);
+    });
     // 4) sequence drafting in funnels/generate
     const genRes = await admin('post', `/projects/${p.id}/funnels/generate`, {
       brand_id: brand.id,
@@ -296,13 +310,32 @@ test('brand voice kit: validation caps, Manager-only writes, View as blocked, wi
     assert.ok(!replyRes.body.voice_flags.flagged_numbers.includes('30%'));
 
     // Verify no contact PII was sent to AI in any of the 5 calls.
-    for (const call of capturedPayloads) {
-      const dumped = JSON.stringify(call.input);
-      assert.ok(!dumped.includes('lars@nordic.example'), 'contact email leaked to AI');
-      assert.ok(!dumped.includes('Lars Holm'), 'contact name leaked to AI');
-    }
+    await t.test('5 · all five provider payloads exclude private details', () => {
+      assert.equal(capturedPayloads.length, 5);
+      for (const call of capturedPayloads) {
+        const dumped = JSON.stringify(call.input);
+        assert.doesNotMatch(
+          dumped,
+          /source_note|LOCAL_SENTINEL|ROLE_SENTINEL|NOTES_SENTINEL|private@other|1234567/,
+        );
+        assert.ok(!dumped.includes('lars@nordic.example'), 'contact email leaked to AI');
+        assert.ok(!dumped.includes('Lars Holm'), 'contact name leaked to AI');
+      }
+    });
   } finally {
     if (instance.db.open) instance.db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('11 · voice checks span inline markup without damaging links', () => {
+  const result = enforceVoiceKitOnEmail({
+    verifiedFacts: [],
+    subject: 'Game changer',
+    html: '<p>A game <b>chan</b>ger with <a href="https://example.org/info">details</a></p>',
+    kit: { tone_rules: [], proof_points: [], banned_phrases: ['game changer'] },
+  });
+  assert.equal(result.subject, '');
+  assert.doesNotMatch(result.html, /game|chan/);
+  assert.match(result.html, /https:\/\/example.org\/info/);
 });

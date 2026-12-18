@@ -11,12 +11,13 @@ const hasColumn = (db: DB, table: string, column: string) =>
  * Additive and idempotent.
  */
 export function installTemplateLibrarySchema(db: DB) {
+  const legacy = !hasColumn(db, 'project_email_templates', 'status');
   for (const [column, definition] of [
     ['brand_id', 'INTEGER REFERENCES brands(id)'],
     ['purpose', "TEXT NOT NULL DEFAULT 'first_email'"],
     ['service', "TEXT NOT NULL DEFAULT ''"],
     ['owner_id', 'INTEGER REFERENCES accounts(id)'],
-    ['status', "TEXT NOT NULL DEFAULT 'APPROVED'"],
+    ['status', "TEXT NOT NULL DEFAULT 'DRAFT'"],
     ['revision', 'INTEGER NOT NULL DEFAULT 1'],
     ['availability', "TEXT NOT NULL DEFAULT 'project'"],
     ['updated_at', "TEXT NOT NULL DEFAULT ''"],
@@ -30,6 +31,7 @@ export function installTemplateLibrarySchema(db: DB) {
     }
   }
 
+  if (legacy) db.exec("UPDATE project_email_templates SET status='APPROVED'");
   // Backfill purpose and updated_at on legacy template rows.
   db.exec(`
     UPDATE project_email_templates
@@ -66,6 +68,8 @@ export function installTemplateLibrarySchema(db: DB) {
       saved_at TEXT NOT NULL,
       UNIQUE(template_id, revision)
     );
+    UPDATE email_template_revisions SET availability=status,status='APPROVED'
+      WHERE availability='APPROVED' AND status IN ('me','project');
     CREATE INDEX IF NOT EXISTS email_template_revisions_project
       ON email_template_revisions(project_id, template_id, revision DESC);
 

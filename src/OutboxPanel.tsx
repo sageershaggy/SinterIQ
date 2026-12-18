@@ -3,7 +3,7 @@ import { CalendarClock, Pencil, RefreshCw, XCircle } from 'lucide-react';
 import {
   recipientLocalParts,
   recipientLocalToUtcMs,
-  recipientOffsetHours,
+  recipientZone,
   type ScheduledEmailItem,
   type ScheduledEmailStatus,
 } from '../shared/send-later';
@@ -15,6 +15,7 @@ import './C4EmailTools.css';
 
 const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string }> = [
   { id: 'SCHEDULED', label: 'Scheduled' },
+  { id: 'SENDING', label: 'Sending / unconfirmed' },
   { id: 'BLOCKED', label: 'Blocked' },
   { id: 'SENT', label: 'Sent' },
   { id: 'CANCELLED', label: 'Cancelled' },
@@ -42,7 +43,7 @@ export function OutboxPanel({
   const [editHtml, setEditHtml] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('09:00');
-  const [editOffset, setEditOffset] = useState(0);
+  const [editOffset, setEditOffset] = useState('UTC');
 
   async function load(targetStatus = status) {
     setLoading(true);
@@ -65,7 +66,7 @@ export function OutboxPanel({
   }, [projectId, status]);
 
   function openEdit(item: ScheduledEmailItem) {
-    const { offsetHours } = recipientOffsetHours(item.lead_country);
+    const offsetHours = item.recipient_zone || recipientZone(item.lead_country);
     const local = recipientLocalParts(item.scheduled_for, offsetHours);
     setEditing(item);
     setEditSubject(item.subject);
@@ -89,8 +90,8 @@ export function OutboxPanel({
       const updated = await api<ScheduledEmailItem>(`${base}/outbox/${editing.id}`, {
         method: 'PUT',
         body: json({
-          subject: editSubject,
-          html: editHtml,
+          revision: editing.revision,
+          ...(editing.ai_origin ? {} : { subject: editSubject, html: editHtml }),
           scheduled_for: new Date(utcMs).toISOString(),
         }),
       });
@@ -104,16 +105,40 @@ export function OutboxPanel({
     }
   }
 
+  async function restoreItem(item: ScheduledEmailItem) {
+    setBusy('restore-' + item.id);
+    try {
+      const { saved } = await api<{ saved: { revision: number } }>(
+        `${base}/leads/${item.lead_id}/email/draft`,
+      );
+      if (saved.revision && !window.confirm('Replace your current draft with this Outbox message?'))
+        return;
+      await api(`${base}/outbox/${item.id}/restore`, {
+        method: 'POST',
+        body: json({ revision: saved.revision }),
+      });
+      notify?.('Message restored to drafts');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function cancelItem(item: ScheduledEmailItem, restoreDraft: boolean) {
     if (readOnly) return;
     setBusy('cancel-' + item.id);
     setError('');
     try {
-      await api(`${base}/outbox/${item.id}/cancel`, {
+      const result = await api<{ restored: boolean }>(`${base}/outbox/${item.id}/cancel`, {
         method: 'POST',
-        body: json({ restore_draft: restoreDraft }),
+        body: json({ revision: item.revision, restore_draft: restoreDraft }),
       });
-      notify?.(restoreDraft ? 'Cancelled and restored to draft' : 'Scheduled email cancelled');
+      notify?.(
+        result.restored
+          ? 'Cancelled and restored to draft'
+          : 'Cancelled. Your existing draft is unchanged.',
+      );
       await load(status);
     } catch (err) {
       setError((err as Error).message);
@@ -192,7 +217,7 @@ export function OutboxPanel({
                 </td>
                 <td data-label="Recipient">{item.to_email}</td>
                 <td data-label="Subject">
-                  {item.subject}
+                  {item.contact_locked ? 'Contact locked' : item.subject}
                   {item.blocked_reason && (
                     <span className="c4-blocked-reason">{item.blocked_reason}</span>
                   )}
@@ -217,7 +242,7 @@ export function OutboxPanel({
                       <button
                         type="button"
                         className="text-button"
-                        disabled={readOnly || Boolean(busy)}
+                        disabled={item.contact_locked || readOnly || Boolean(busy)}
                         title={readOnly ? readOnlyTip : 'Edit or reschedule'}
                         onClick={() => openEdit(item)}
                       >
@@ -233,6 +258,17 @@ export function OutboxPanel({
                         <XCircle size={13} /> Cancel to draft
                       </button>
                     </div>
+                  ) : item.can_restore &&
+                    !item.contact_locked &&
+                    ['BLOCKED', 'CANCELLED'].includes(item.status) ? (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={readOnly || !!busy}
+                      onClick={() => void restoreItem(item)}
+                    >
+                      Restore draft
+                    </button>
                   ) : (
                     <span className="muted">—</span>
                   )}
@@ -270,22 +306,28 @@ export function OutboxPanel({
                 />
               </label>
             </div>
-            <label>
-              Subject
-              <input
-                required
-                maxLength={200}
-                value={editSubject}
-                onChange={(e) => setEditSubject(e.target.value)}
-              />
-            </label>
-            <RichEmailEditor
-              value={editHtml}
-              onChange={setEditHtml}
-              projectId={projectId}
-              mergeFields={[]}
-              onError={setError}
-            />
+            {editing.ai_origin ? (
+              <p>To edit approved AI copy, cancel to draft and approve the revised message.</p>
+            ) : (
+              <>
+                <label>
+                  Subject
+                  <input
+                    required
+                    maxLength={200}
+                    value={editSubject}
+                    onChange={(e) => setEditSubject(e.target.value)}
+                  />
+                </label>
+                <RichEmailEditor
+                  value={editHtml}
+                  onChange={setEditHtml}
+                  projectId={projectId}
+                  mergeFields={[]}
+                  onError={setError}
+                />
+              </>
+            )}
             <div className="form-actions">
               <button
                 type="button"

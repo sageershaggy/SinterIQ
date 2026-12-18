@@ -1,3 +1,4 @@
+import { recipientZone, offsetAt, recipientLocalToUtcMs } from './send-later';
 const day = 86_400_000;
 const hour = 3_600_000;
 const clockPattern = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -194,7 +195,8 @@ export function scheduleNextSend(
   const targetMs = fromMs + Math.max(0, delayDays) * day;
   const hasTime = Boolean(sendTime && clockPattern.test(sendTime));
   const skipWeekends = Boolean(options?.skipWeekends);
-  const offsetHours = options?.country ? countryTimezoneOffsetHours(options.country) : null;
+  const zone = recipientZone(options?.country ?? '');
+  const offsetHours = zone === 'UTC' ? null : offsetAt(targetMs, zone);
 
   if (offsetHours !== null) {
     const offsetMs = offsetHours * hour;
@@ -211,7 +213,13 @@ export function scheduleNextSend(
         shifted.setUTCHours(hours, minutes, 0, 0);
       }
     }
-    const due = shifted.getTime() - offsetMs;
+    if (!hasTime && shifted.getTime() === targetMs + offsetMs) return Math.max(fromMs, targetMs);
+    const due =
+      recipientLocalToUtcMs(
+        shifted.toISOString().slice(0, 10),
+        shifted.toISOString().slice(11, 16),
+        zone,
+      ) ?? shifted.getTime() - offsetMs;
     return due <= fromMs ? fromMs : due;
   }
 

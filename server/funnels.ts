@@ -1,3 +1,5 @@
+import { providerKit, screenDraftInput } from './email-projection';
+import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createCompanyImage } from './company-image';
@@ -1139,7 +1141,9 @@ export function createFunnels(options: {
     followups: string[] | undefined,
     config: SmtpConfig,
     sender: string,
+    scheduledStart?: number,
   ) {
+    const start = scheduledStart ?? clock();
     const funnel = getFunnel(project.id, funnelId);
     const reason = blockedReason(project, leadId, funnel);
     if (reason) throw new HttpError(409, reason);
@@ -1160,18 +1164,20 @@ export function createFunnels(options: {
         compose(stepForVariant(step, 'B'), lead, config, sender, 'check');
       }
     }
-    const start = clock();
     let times: number[];
     if (followups === undefined) {
       times = [];
       let previous = start;
       for (const step of funnel.steps.slice(1)) {
         const sendTime = step.send_time || (isNonEmailStep(step) ? '09:00' : '');
-        previous = scheduleNextSend(previous, step.delay_days, sendTime, {
-          skipWeekends: funnel.skip_weekends,
-          country: lead.country,
-        });
-        times.push(previous);
+        const settings = { skipWeekends: funnel.skip_weekends, country: lead.country };
+        let next = scheduleNextSend(previous, step.delay_days, sendTime, settings);
+        if (scheduledStart !== undefined && next - previous < 12 * hour)
+          next = scheduleNextSend(previous, step.delay_days + 1, sendTime, settings);
+        if (scheduledStart !== undefined && (next - previous < 12 * hour || next - start > 180 * day))
+          throw new HttpError(400, 'Choose follow-up dates at least 12 hours apart within 180 days.');
+        times.push(next);
+        previous = next;
       }
     } else {
       if (followups.length !== funnel.steps.length - 1)
@@ -1223,8 +1229,8 @@ export function createFunnels(options: {
         JSON.stringify(plan.schedule),
         mailboxId,
         variant,
-        now(),
-        now(),
+        new Date(clock()).toISOString(),
+        new Date(clock()).toISOString(),
       );
       touch(project.id, plan.funnel.id);
       audit(
@@ -1346,8 +1352,8 @@ export function createFunnels(options: {
         user.name,
         schedule[0],
         variant,
-        now(),
-        now(),
+        new Date(clock()).toISOString(),
+        new Date(clock()).toISOString(),
       );
       touch(project.id, funnel.id);
       // Counted, not named: a person's name stays out of the audit trail.
@@ -1437,31 +1443,35 @@ export function createFunnels(options: {
         feature: 'drafts',
         projectId: p.id,
         actor: req.user.name,
-      })(getAiConfig(db, secrets), generateFunnelPrompt, {
-        project: {
-          name: p.name,
-          description: p.description,
-          website: p.website,
-          summary: rubric?.summary || '',
-          services: (rubric?.categories || []).map((c) => ({
-            name: c.name,
-            description: c.description,
-          })),
-          criteria: (rubric?.criteria || []).slice(0, 10),
-        },
-        brand_voice_kit: voiceKit,
-        request: {
-          service_focus: input.service_focus || 'All project services',
-          audience: input.audience || 'Qualified B2B leads',
-          angle: input.angle,
-          step_count: input.step_count,
-          include_ab_test: input.include_ab_test,
-          greeting_style: input.greeting_style,
-          fit_band: input.fit_band,
-          has_booking_link: hasBookingLink,
-        },
-        allowed_merge_fields: allowedMergeFields,
-      });
+      })(
+        getAiConfig(db, secrets),
+        generateFunnelPrompt,
+        screenDraftInput({
+          project: {
+            name: p.name,
+
+            website: p.website,
+            summary: rubric?.summary || '',
+            services: (rubric?.categories || []).map((c) => ({
+              name: c.name,
+              description: c.description,
+            })),
+            criteria: (rubric?.criteria || []).slice(0, 10),
+          },
+          brand_voice_kit: providerKit(voiceKit),
+          request: {
+            service_focus: input.service_focus || 'All project services',
+            audience: input.audience || 'Qualified B2B leads',
+            angle: input.angle,
+            step_count: input.step_count,
+            include_ab_test: input.include_ab_test,
+            greeting_style: input.greeting_style,
+            fit_band: input.fit_band,
+            has_booking_link: hasBookingLink,
+          },
+          allowed_merge_fields: allowedMergeFields,
+        }),
+      );
 
       const parsed = generatedFunnelResponseSchema.safeParse(raw);
       if (!parsed.success)
@@ -1497,7 +1507,7 @@ export function createFunnels(options: {
         for (const phrase of enforced.flags.removed_banned_phrases) removedBannedSet.add(phrase);
         for (const num of enforced.flags.flagged_numbers) flaggedNumbersSet.add(num);
 
-        const subject = cleanSubject(enforced.subject || rawSubj);
+        const subject = cleanSubject(enforced.subject);
         const html = enforced.html;
         if (!subject || !hasContent(html)) {
           throw new HttpError(
@@ -1539,7 +1549,7 @@ export function createFunnels(options: {
           });
           for (const phrase of enforcedB.flags.removed_banned_phrases) removedBannedSet.add(phrase);
           for (const num of enforcedB.flags.flagged_numbers) flaggedNumbersSet.add(num);
-          const subjectB = rawSubjectB ? cleanSubject(enforcedB.subject || rawSubjectB) : '';
+          const subjectB = rawSubjectB ? cleanSubject(enforcedB.subject) : '';
           const htmlB = rawHtmlB ? enforcedB.html : '';
           if (subjectB) checkTokens(subjectB);
           if (htmlB && hasContent(htmlB)) checkTokens(htmlB);
@@ -1602,6 +1612,10 @@ export function createFunnels(options: {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       assertDesignedSteps(req.body);
       const input = funnelSchema.parse(req.body);
+      for (const step of input.steps) {
+        const tpl = approvedTemplate(db, p.id, req.user, step);
+        if (tpl) step.template_revision = tpl.revision;
+      }
       const steps = storedSteps(p.id, input.steps);
       const createdAt = now();
       const id = Number(
@@ -1639,6 +1653,10 @@ export function createFunnels(options: {
         );
       assertDesignedSteps(body);
       const input = funnelSchema.parse(body);
+      for (const step of input.steps) {
+        const tpl = approvedTemplate(db, p.id, req.user, step);
+        if (tpl) step.template_revision = tpl.revision;
+      }
       const steps = storedSteps(p.id, input.steps);
       db.prepare(
         'UPDATE funnels SET name=?,audience=?,steps_json=?,stop_on_reply=?,skip_weekends=?,track_opens=?,fit_band=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?',
@@ -1960,8 +1978,8 @@ export function createFunnels(options: {
               country: lead.country,
             }),
             variant,
-            now(),
-            now(),
+            new Date(clock()).toISOString(),
+            new Date(clock()).toISOString(),
           );
           count++;
         }
@@ -2059,6 +2077,25 @@ export function createFunnels(options: {
     ) {
       throw new HttpError(409, 'This company is paused in this sequence.');
     }
+    const step = f.steps[job.next_step];
+    if (step) approvedTemplate(db, p.id, account, step);
+    // A false branch ends the enrollment, including task, call and stop steps.
+    // Mailbox-generated outcome events also include automatic replies, so use the classified messages.
+    if (
+      step?.condition === 'if_no_reply' &&
+      db
+        .prepare(
+          `
+      SELECT 1 FROM funnel_enrollments e WHERE e.project_id=? AND e.id=? AND (
+        EXISTS(SELECT 1 FROM incoming_messages i WHERE i.project_id=e.project_id AND i.lead_id=e.lead_id
+          AND i.received_at>=e.created_at AND coalesce(i.reply_category,'')<>'OUT_OF_OFFICE')
+        OR EXISTS(SELECT 1 FROM outreach_events o WHERE o.project_id=e.project_id AND o.lead_id=e.lead_id
+          AND o.created_at>=e.created_at AND o.created_by<>'Mailbox' AND o.outcome IN ('REPLIED','INTERESTED','CONVERTED'))
+      )`,
+        )
+        .get(p.id, job.id)
+    )
+      throw new SequenceStop('REPLIED', 'A reply was received before this conditional step.');
     // With stop-on-reply turned off, a reply keeps the sequence going. Every other
     // recorded response, an opt-out or a bounce still stops it.
     const lead = eligible(p, job.lead_id, {
@@ -2434,9 +2471,8 @@ export function createFunnels(options: {
                 step: job.next_step,
               })
             : null;
-        let sentMsgId: number;
         try {
-          sentMsgId = await outreach.send({
+          await outreach.send({
             projectId: job.project_id,
             leadId: job.lead_id,
             actor: job.created_by,
@@ -2450,6 +2486,8 @@ export function createFunnels(options: {
             html: open ? withOpenPixel(html, open.url) : html,
             files: built.files,
             deliveryKey,
+            templateId: step.template_id,
+            templateRevision: step.template_revision,
             nowMs: time,
             beforeSend: () => {
               // Do not call assertCanContact here: outreach already reserved a SENDING row,
@@ -2466,13 +2504,6 @@ export function createFunnels(options: {
         } catch (error) {
           if (open) discardOpenToken(db, open.tokenHash, deliveryKey);
           throw error;
-        }
-        if (step.template_id) {
-          db.prepare('UPDATE email_messages SET template_id=?, template_revision=? WHERE id=?').run(
-            step.template_id,
-            step.template_revision ?? 1,
-            sentMsgId,
-          );
         }
         const next = job.next_step + 1;
         const nextStep = f.steps[next];

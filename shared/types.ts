@@ -506,6 +506,7 @@ export type EmailBlock =
   | { type: 'spacer'; size: 'small' | 'medium' | 'large' }
   | { type: 'quote'; text: string; cite: string };
 export interface EmailTemplate {
+  revision?: number;
   custom?: boolean;
   id: string;
   name: string;

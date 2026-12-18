@@ -1,3 +1,4 @@
+import { canViewTemplate, visibleRevision } from './template-access';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -13,7 +14,7 @@ import {
   firstEmailProblems,
   isFirstEmail,
 } from './first-email-guards';
-import { starterTemplates } from './email-templates';
+import { starterTemplates, templateCategories } from './email-templates';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
   blocksToHtml,
@@ -154,7 +155,7 @@ function serializeTemplate(row: RawTemplateRow): LibraryTemplate {
     : categoryToPurpose(row.category);
   const status = (templateStatuses as readonly string[]).includes(row.status)
     ? (row.status as TemplateStatus)
-    : 'APPROVED';
+    : 'DRAFT';
   const availability: TemplateAvailability = row.availability === 'me' ? 'me' : 'project';
   const guard = evaluateFirstEmailGuard(row.project_id, row.subject, html);
 
@@ -186,22 +187,6 @@ function serializeTemplate(row: RawTemplateRow): LibraryTemplate {
     updated_at: row.updated_at || row.created_at,
     ...guard,
   };
-}
-
-function canViewTemplate(row: LibraryTemplate, user: User, forComposer: boolean): boolean {
-  if (row.availability === 'me' && row.owner_id !== user.id) {
-    return false;
-  }
-  if (user.role === 'sales') {
-    return row.status === 'APPROVED' && row.availability === 'project';
-  }
-  if (forComposer && user.role !== 'admin') {
-    return row.status === 'APPROVED';
-  }
-  if (forComposer && user.role === 'admin') {
-    return row.status === 'APPROVED';
-  }
-  return true;
 }
 
 function assertBrandExists(db: DB, brandId: number | null) {
@@ -246,42 +231,63 @@ export function installTemplateLibrary(
   }
 
   // GET /api/projects/:projectId/templates
-  app.get('/api/projects/:projectId/templates', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const forComposer = req.query.composer === '1' || req.query.composer === 'true';
-    const purposeFilter = typeof req.query.purpose === 'string' ? req.query.purpose.trim() : '';
-    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
-    const brandFilter = req.query.brand_id ? positiveId(req.query.brand_id) : null;
+  app.get(
+    ['/api/projects/:projectId/templates', '/api/projects/:projectId/email/templates'],
+    (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const legacy = req.path.endsWith('/email/templates');
+      const forComposer =
+        (legacy && req.user.role !== 'admin') ||
+        req.query.composer === '1' ||
+        req.query.composer === 'true';
+      const purposeFilter = typeof req.query.purpose === 'string' ? req.query.purpose.trim() : '';
+      const statusFilter =
+        typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
+      const brandFilter = req.query.brand_id ? positiveId(req.query.brand_id) : null;
 
-    const rows = db
-      .prepare(`${TEMPLATE_SELECT} WHERE t.project_id=? ORDER BY t.updated_at DESC, t.id DESC LIMIT 200`)
-      .all(project.id) as RawTemplateRow[];
+      const rows = db
+        .prepare(
+          `${TEMPLATE_SELECT} WHERE t.project_id=? ORDER BY t.updated_at DESC, t.id DESC LIMIT 200`,
+        )
+        .all(project.id) as RawTemplateRow[];
 
-    let templates = rows
-      .map(serializeTemplate)
-      .filter((t) => canViewTemplate(t, req.user, forComposer));
+      let templates = rows
+        .map(serializeTemplate)
+        .filter((t) => canViewTemplate(t, req.user, forComposer));
 
-    if (purposeFilter && (templatePurposes as readonly string[]).includes(purposeFilter)) {
-      templates = templates.filter((t) => t.purpose === purposeFilter);
-    }
-    if (statusFilter && (templateStatuses as readonly string[]).includes(statusFilter)) {
-      templates = templates.filter((t) => t.status === statusFilter);
-    }
-    if (brandFilter !== null) {
-      templates = templates.filter((t) => t.brand_id === null || t.brand_id === brandFilter);
-    }
+      if (purposeFilter && (templatePurposes as readonly string[]).includes(purposeFilter)) {
+        templates = templates.filter((t) => t.purpose === purposeFilter);
+      }
+      if (statusFilter && (templateStatuses as readonly string[]).includes(statusFilter)) {
+        templates = templates.filter((t) => t.status === statusFilter);
+      }
+      if (brandFilter !== null) {
+        templates = templates.filter((t) => t.brand_id === null || t.brand_id === brandFilter);
+      }
 
-    const starters = starterTemplates.map((s) => ({
-      ...s,
-      ...evaluateFirstEmailGuard(project.id, s.subject, s.html),
-    }));
+      const starters = starterTemplates.map((s) => ({
+        ...s,
+        ...evaluateFirstEmailGuard(project.id, s.subject, s.html),
+      }));
 
-    res.json({
-      templates,
-      starters,
-      merge_fields: mergeFields,
-    });
-  });
+      if (legacy) {
+        res.json({
+          templates: [
+            ...templates.map((t) => ({ ...t, id: 'project-' + t.id, custom: true })),
+            ...starters,
+          ],
+          categories: templateCategories,
+          merge_fields: mergeFields,
+        });
+        return;
+      }
+      res.json({
+        templates,
+        starters,
+        merge_fields: mergeFields,
+      });
+    },
+  );
 
   // GET /api/projects/:projectId/templates/:id
   app.get('/api/projects/:projectId/templates/:id', (req, res) => {
@@ -312,7 +318,10 @@ export function installTemplateLibrary(
          ORDER BY r.revision DESC`,
       )
       .all(project.id, tpl.id) as TemplateRevision[];
-    res.json({ template_id: tpl.id, revisions: rows });
+    res.json({
+      template_id: tpl.id,
+      revisions: rows.filter((r) => visibleRevision(tpl, r, req.user)),
+    });
   });
 
   // GET /api/projects/:projectId/templates/:id/preview?lead_id=123&revision=1
@@ -334,12 +343,21 @@ export function installTemplateLibrary(
     if (requestedRev !== null) {
       const revRow = db
         .prepare(
-          'SELECT revision, subject, preview_text, html, blocks_json FROM email_template_revisions WHERE project_id=? AND template_id=? AND revision=?',
+          'SELECT revision, availability,status, subject, preview_text, html, blocks_json FROM email_template_revisions WHERE project_id=? AND template_id=? AND revision=?',
         )
         .get(project.id, tpl.id, requestedRev) as
-        | { revision: number; subject: string; preview_text: string; html: string; blocks_json: string }
+        | {
+            revision: number;
+            availability: string;
+            status: string;
+            subject: string;
+            preview_text: string;
+            html: string;
+            blocks_json: string;
+          }
         | undefined;
-      if (!revRow) throw new HttpError(404, 'Template revision not found.');
+      if (!revRow || !visibleRevision(tpl, revRow, req.user))
+        throw new HttpError(404, 'Template revision not found.');
       subjectSource = revRow.subject;
       previewTextSource = revRow.preview_text;
       htmlSource = revRow.html || blocksToHtml(parseBlocks(revRow.blocks_json));
@@ -348,17 +366,13 @@ export function installTemplateLibrary(
 
     const stage = currentStage(db, project.id, lead.id);
     const contactLocked = !stageOpen(stage);
-    const safeLead: Lead = contactLocked
-      ? { ...lead, contact_email: '', contact_phone: '' }
-      : lead;
+    const safeLead: Lead = contactLocked ? { ...lead, contact_email: '', contact_phone: '' } : lead;
 
     const mbRow = db
       .prepare(
         'SELECT from_name, from_email, signature FROM mailboxes WHERE project_id=? AND active=1 ORDER BY id LIMIT 1',
       )
-      .get(project.id) as
-      | { from_name: string; from_email: string; signature: string }
-      | undefined;
+      .get(project.id) as { from_name: string; from_email: string; signature: string } | undefined;
     const senderName = (mbRow?.from_name || '').trim() || req.user.name;
     const ctx = mergeContext(db, safeLead, senderName);
     const mergedSubject = applyMerge(subjectSource, ctx);
@@ -393,7 +407,9 @@ export function installTemplateLibrary(
       subject: mergedSubject.merged,
       html: rendered.html,
       text: bodyText,
-      missing_merge_fields: [...new Set([...mergedSubject.missing, ...rendered.missingMergeFields])],
+      missing_merge_fields: [
+        ...new Set([...mergedSubject.missing, ...rendered.missingMergeFields]),
+      ],
       word_count: countWords(bodyText),
       is_first_email: firstEmail,
       first_email_blocked: firstProblems.some((p) => p.severity === 'error'),
@@ -404,94 +420,105 @@ export function installTemplateLibrary(
   });
 
   // POST /api/projects/:projectId/templates
-  app.post('/api/projects/:projectId/templates', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = templateInputSchema.parse(req.body ?? {});
-    assertBrandExists(db, input.brand_id);
+  app.post(
+    ['/api/projects/:projectId/templates', '/api/projects/:projectId/email/templates'],
+    (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const input = templateInputSchema.parse(req.body ?? {});
+      assertBrandExists(db, input.brand_id);
 
-    const html =
-      input.html !== undefined
-        ? sanitizeEmailHtml(input.html, { projectId: project.id })
-        : blocksToHtml(input.blocks || []);
-    assertTemplateImages(db, project.id, html);
+      const html =
+        input.html !== undefined
+          ? sanitizeEmailHtml(input.html, { projectId: project.id })
+          : blocksToHtml(input.blocks || []);
+      assertTemplateImages(db, project.id, html);
 
-    const count = (
-      db
-        .prepare('SELECT COUNT(*) total FROM project_email_templates WHERE project_id=?')
-        .get(project.id) as { total: number }
-    ).total;
-    if (count >= 200) {
-      throw new HttpError(409, 'This project already has 200 saved templates.');
-    }
-
-    const purpose: TemplatePurpose =
-      input.purpose ?? categoryToPurpose(input.category ?? 'outreach');
-    const category: TemplateCategory = input.category ?? purposeToCategory(purpose);
-    const blocks = input.blocks || [];
-    const stamp = now();
-
-    const created = db.transaction(() => {
-      const id = Number(
+      const count = (
         db
-          .prepare(
-            `INSERT INTO project_email_templates
+          .prepare('SELECT COUNT(*) total FROM project_email_templates WHERE project_id=?')
+          .get(project.id) as { total: number }
+      ).total;
+      if (count >= 200) {
+        throw new HttpError(409, 'This project already has 200 saved templates.');
+      }
+
+      const purpose: TemplatePurpose =
+        input.purpose ?? categoryToPurpose(input.category ?? 'outreach');
+      const category: TemplateCategory = input.category ?? purposeToCategory(purpose);
+      const blocks = input.blocks || [];
+      const stamp = now();
+
+      const created = db.transaction(() => {
+        const id = Number(
+          db
+            .prepare(
+              `INSERT INTO project_email_templates
               (project_id, name, category, description, subject, preview_text, blocks_json, html,
                brand_id, purpose, service, owner_id, status, revision, availability,
                created_by, created_at, updated_at)
              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',1,?,?,?,?)`,
-          )
-          .run(
-            project.id,
-            input.name,
-            category,
-            input.description,
-            input.subject,
-            input.preview_text,
-            JSON.stringify(blocks),
-            html,
-            input.brand_id,
-            purpose,
-            input.service,
-            req.user.id,
-            input.availability,
-            req.user.name,
-            stamp,
-            stamp,
-          ).lastInsertRowid,
-      );
-      db.prepare(
-        `INSERT INTO email_template_revisions
+            )
+            .run(
+              project.id,
+              input.name,
+              category,
+              input.description,
+              input.subject,
+              input.preview_text,
+              JSON.stringify(blocks),
+              html,
+              input.brand_id,
+              purpose,
+              input.service,
+              req.user.id,
+              input.availability,
+              req.user.name,
+              stamp,
+              stamp,
+            ).lastInsertRowid,
+        );
+        db.prepare(
+          `INSERT INTO email_template_revisions
           (project_id, template_id, revision, name, brand_id, purpose, service, subject,
            preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at)
          VALUES (?,?,1,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?)`,
-      ).run(
-        project.id,
-        id,
-        input.name,
-        input.brand_id,
-        purpose,
-        input.service,
-        input.subject,
-        input.preview_text,
-        html,
-        JSON.stringify(blocks),
-        input.availability,
-        req.user.id,
-        req.user.name,
-        stamp,
-      );
-      audit(db, project.id, req.user.name, 'email.template_created', input.name);
-      return readTemplate(project.id, id);
-    })();
+        ).run(
+          project.id,
+          id,
+          input.name,
+          input.brand_id,
+          purpose,
+          input.service,
+          input.subject,
+          input.preview_text,
+          html,
+          JSON.stringify(blocks),
+          input.availability,
+          req.user.id,
+          req.user.name,
+          stamp,
+        );
+        audit(db, project.id, req.user.name, 'email.template_created', input.name);
+        return readTemplate(project.id, id);
+      })();
 
-    res.status(201).json(created);
-  });
+      res
+        .status(201)
+        .json(
+          req.path.endsWith('/email/templates')
+            ? { ...created, id: 'project-' + created.id, custom: true }
+            : created,
+        );
+    },
+  );
 
   // PUT /api/projects/:projectId/templates/:id
   app.put('/api/projects/:projectId/templates/:id', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const templateId = positiveId(req.params.id);
     const existing = readTemplate(project.id, templateId);
+    if (!canViewTemplate(existing, req.user, false))
+      throw new HttpError(404, 'Template not found.');
 
     if (req.user.role !== 'admin') {
       if (existing.owner_id !== req.user.id || existing.status !== 'DRAFT') {
@@ -519,7 +546,8 @@ export function installTemplateLibrary(
 
     const updated = db.transaction(() => {
       // Saving an Approved template creates a new revision; all old revisions stay readable.
-      const nextRevision = existing.status === 'APPROVED' ? existing.revision + 1 : existing.revision;
+      const nextRevision =
+        existing.status === 'APPROVED' ? existing.revision + 1 : existing.revision;
       db.prepare(
         `UPDATE project_email_templates
          SET name=?, category=?, description=?, subject=?, preview_text=?, blocks_json=?, html=?,
@@ -548,7 +576,7 @@ export function installTemplateLibrary(
           `INSERT INTO email_template_revisions
             (project_id, template_id, revision, name, brand_id, purpose, service, subject,
              preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'APPROVED',?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,'APPROVED',?,?,?,?)`,
         ).run(
           project.id,
           existing.id,
@@ -608,6 +636,8 @@ export function installTemplateLibrary(
   app.post('/api/projects/:projectId/templates/:id/approve', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const existing = readTemplate(project.id, positiveId(req.params.id));
+    if (!canViewTemplate(existing, req.user, false))
+      throw new HttpError(404, 'Template not found.');
     const stamp = now();
     const updated = db.transaction(() => {
       db.prepare(
@@ -635,6 +665,8 @@ export function installTemplateLibrary(
   app.post('/api/projects/:projectId/templates/:id/retire', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const existing = readTemplate(project.id, positiveId(req.params.id));
+    if (!canViewTemplate(existing, req.user, false))
+      throw new HttpError(404, 'Template not found.');
     const stamp = now();
     const updated = db.transaction(() => {
       db.prepare(
@@ -735,7 +767,15 @@ export function installTemplateLibrary(
     db.prepare(
       `UPDATE email_snippets SET shortcut=?, title=?, body=?, availability=?, updated_at=?
        WHERE id=? AND project_id=?`,
-    ).run(input.shortcut, input.title, input.body, input.availability, now(), existing.id, project.id);
+    ).run(
+      input.shortcut,
+      input.title,
+      input.body,
+      input.availability,
+      now(),
+      existing.id,
+      project.id,
+    );
     audit(db, project.id, req.user.name, 'email.snippet_updated', '/' + input.shortcut);
     res.json(readSnippet(project.id, existing.id));
   });
@@ -746,7 +786,10 @@ export function installTemplateLibrary(
     if (req.user.role !== 'admin' && existing.owner_id !== req.user.id) {
       throw new HttpError(403, 'Only the snippet owner or a Manager can delete this snippet.');
     }
-    db.prepare('DELETE FROM email_snippets WHERE id=? AND project_id=?').run(existing.id, project.id);
+    db.prepare('DELETE FROM email_snippets WHERE id=? AND project_id=?').run(
+      existing.id,
+      project.id,
+    );
     audit(db, project.id, req.user.name, 'email.snippet_deleted', '/' + existing.shortcut);
     res.json({ deleted: true, id: existing.id });
   });

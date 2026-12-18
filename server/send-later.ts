@@ -1,7 +1,12 @@
+import { endGeneration, checkApproval, generatedFlags, snapshot } from './draft-review';
+import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB, type Secrets } from './database';
-import { assertStageOpen } from './gate';
+import { currentStage } from './stages';
+import { effectiveCap, readSendingPolicy, sentToday } from './sending-policy';
+import { isMailboxUsable } from './mailbox-pick';
+import { assertStageOpen, stageOpen } from './gate';
 import { assertAddress, renderEmail } from './email';
 import { leadEffectiveBrandId, readBrandName } from './brands';
 import { pickMailbox } from './mailbox-pick';
@@ -15,6 +20,7 @@ import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
+  textToHtml,
   emailText,
   fileIds,
   hasContent,
@@ -48,14 +54,16 @@ const scheduleSchema = z
     template_revision: z.number().int().positive().nullable().optional(),
     reply_to_message_id: z.number().int().positive().optional(),
     scheduled_for: scheduledTimeSchema,
-    ai_origin: z.boolean().default(false),
-    ai_approved: z.boolean().default(false),
+    // Accepted for older clients. Only saved server provenance and approval are authoritative.
+    ai_origin: z.unknown().optional(),
+    ai_approved: z.unknown().optional(),
     clear_draft: z.boolean().default(false),
   })
   .strict();
 
 const editScheduledSchema = z
   .object({
+    revision: z.number().int().positive().optional(),
     to: requiredText(200).optional(),
     subject: requiredText(200).min(3).optional(),
     preview_text: text(200).optional(),
@@ -70,11 +78,14 @@ const editScheduledSchema = z
 
 const cancelSchema = z
   .object({
+    revision: z.number().int().positive().optional(),
     restore_draft: z.boolean().default(false),
   })
   .strict();
 
 interface ScheduledRow {
+  revision: number;
+  recipient_zone: string;
   id: number;
   project_id: number;
   lead_id: number;
@@ -100,6 +111,7 @@ interface ScheduledRow {
   status: ScheduledEmailStatus;
   blocked_reason: string;
   sent_message_id: number | null;
+  approval_hash: string | null;
   ai_origin: number;
   ai_approved_at: string | null;
   ai_approved_by_id: number | null;
@@ -119,6 +131,22 @@ function parseJsonArray<T>(raw: string | null | undefined): T[] {
 
 function parseScheduledForMs(value: string | number): number {
   return typeof value === 'number' ? Math.round(value) : Date.parse(value);
+}
+
+function scheduledDocument(row: ScheduledRow) {
+  return {
+    to: row.to_email,
+    subject: row.subject,
+    preview_text: row.preview_text,
+    html: row.html,
+    body: row.body,
+    attachment_ids: parseJsonArray<number>(row.attachment_ids_json),
+    funnel_id: row.funnel_id,
+    followups: parseJsonArray<string>(row.followups_json),
+    template_id: row.template_id,
+    template_revision: row.template_revision,
+    reply_to_message_id: row.reply_to_message_id,
+  };
 }
 
 function isRecipientOnLead(db: DB, projectId: number, lead: Lead, email: string): boolean {
@@ -144,7 +172,11 @@ function serializeScheduled(db: DB, row: ScheduledRow): ScheduledEmailItem {
           name: `Company #${row.lead_id}`,
           country: '',
         });
+  const locked = !stageOpen(currentStage(db, row.project_id, row.lead_id));
   return {
+    revision: row.revision,
+    recipient_zone: row.recipient_zone,
+    contact_locked: locked,
     id: row.id,
     project_id: row.project_id,
     lead_id: row.lead_id,
@@ -152,13 +184,13 @@ function serializeScheduled(db: DB, row: ScheduledRow): ScheduledEmailItem {
     lead_country: lead.country,
     account_id: row.account_id,
     created_by: row.created_by,
-    to_email: row.to_email,
-    subject: row.subject,
-    preview_text: row.preview_text,
-    html: row.html,
-    attachment_ids: parseJsonArray<number>(row.attachment_ids_json),
+    to_email: locked ? '' : row.to_email,
+    subject: locked ? '' : row.subject,
+    preview_text: locked ? '' : row.preview_text,
+    html: locked ? '' : row.html || textToHtml(row.body),
+    attachment_ids: locked ? [] : parseJsonArray<number>(row.attachment_ids_json),
     funnel_id: row.funnel_id,
-    followups: parseJsonArray<string>(row.followups_json),
+    followups: locked ? [] : parseJsonArray<string>(row.followups_json),
     template_id: row.template_id,
     template_revision: row.template_revision,
     brand_id: row.brand_id,
@@ -167,7 +199,7 @@ function serializeScheduled(db: DB, row: ScheduledRow): ScheduledEmailItem {
     scheduled_iso: new Date(row.scheduled_for).toISOString(),
     recipient_tz_label: row.recipient_tz_label,
     status: row.status,
-    blocked_reason: row.blocked_reason,
+    blocked_reason: locked ? '' : row.blocked_reason,
     sent_message_id: row.sent_message_id,
     ai_origin: Boolean(row.ai_origin),
     ai_approved_at: row.ai_approved_at,
@@ -181,13 +213,15 @@ function writeDraftForBlocked(
   row: ScheduledRow,
   reason: string,
   stamp: string,
+  previousRevision = 0,
 ) {
   const existing = savedDraft(db, row.project_id, row.lead_id, row.account_id);
+  if (existing.document || !row.to_email) return false;
   const nextDoc: EmailDraftDocument = {
     to: row.to_email,
     subject: row.subject,
     preview_text: row.preview_text,
-    html: row.html,
+    html: row.html || textToHtml(row.body),
     attachment_ids: parseJsonArray<number>(row.attachment_ids_json),
     funnel_id: row.funnel_id,
     followups: parseJsonArray<string>(row.followups_json),
@@ -195,22 +229,26 @@ function writeDraftForBlocked(
     template_revision: row.template_revision,
     blocked_reason: reason,
   };
-  db.prepare(
-    `INSERT INTO email_drafts
-      (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at)
-     VALUES (?,?,?,?,?,?,0,?)
-     ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET
-       revision=excluded.revision,
-       document_json=excluded.document_json,
-       updated_at=excluded.updated_at`,
-  ).run(
-    row.project_id,
-    row.lead_id,
-    row.account_id,
-    existing.revision + 1,
-    JSON.stringify(nextDoc),
-    stamp,
-    row.ai_approved_at,
+  return (
+    db
+      .prepare(
+        `INSERT INTO email_drafts
+      (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json)
+     VALUES (?,?,?,?,?,?,?,NULL,?)
+     ON CONFLICT(project_id,lead_id,account_id) DO NOTHING`,
+      )
+      .run(
+        row.project_id,
+        row.lead_id,
+        row.account_id,
+        previousRevision + 1,
+        JSON.stringify(nextDoc),
+        stamp,
+        row.ai_origin,
+        JSON.stringify(
+          generatedFlags(db, row.project_id, row.lead_id, row.account_id, nextDoc) ?? {},
+        ),
+      ).changes === 1
   );
 }
 
@@ -251,6 +289,7 @@ export function createSendLater(options: {
     funnelId?: number | null;
     followups?: string[];
     nowMs: number;
+    firstSendMs?: number;
   }) {
     const to = assertAddress(params.to, 'The recipient address');
     let inReplyTo: string | undefined;
@@ -263,8 +302,7 @@ export function createSendLater(options: {
           'SELECT internet_message_id,from_email,mailbox_id FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
         )
         .get(params.project.id, params.lead.id, params.replyToMessageId) as
-        | { internet_message_id: string; from_email: string; mailbox_id: number | null }
-        | undefined;
+        { internet_message_id: string; from_email: string; mailbox_id: number | null } | undefined;
       if (!incoming) throw new HttpError(404, 'Reply message not found for this lead.');
       if (incoming.from_email.toLowerCase() !== to.toLowerCase()) {
         throw new HttpError(400, 'Send this reply to the original sender.');
@@ -307,6 +345,7 @@ export function createSendLater(options: {
           params.followups,
           config,
           sender,
+          params.firstSendMs,
         )
       : null;
 
@@ -452,12 +491,42 @@ export function createSendLater(options: {
     const leadName = leadRow?.name || `Company #${row.lead_id}`;
 
     db.transaction(() => {
-      db.prepare(
-        `UPDATE scheduled_emails
+      const delivery = db
+        .prepare(
+          `SELECT status,message_id FROM email_deliveries
+        WHERE project_id=? AND lead_id=? AND delivery_key=?`,
+        )
+        .get(row.project_id, row.lead_id, `scheduled:${row.id}`) as
+        { status: string; message_id: number | null } | undefined;
+      if (delivery?.status === 'SENT') {
+        finish(row, delivery.message_id, stamp);
+        return;
+      }
+      if (delivery && ['UNKNOWN', 'SENDING'].includes(delivery.status)) {
+        db.prepare(
+          `UPDATE scheduled_emails SET blocked_reason='Delivery unconfirmed. Check the mailbox before contacting again.'
+          WHERE project_id=? AND id=? AND status='SENDING' AND blocked_reason=''`,
+        ).run(row.project_id, row.id);
+        return;
+      }
+      // Erasure during DNS resolution invalidates this claim. Never copy the old address back.
+      if (
+        db
+          .prepare(
+            "UPDATE scheduled_emails SET status='CANCELLED',updated_at=? WHERE id=? AND project_id=? AND to_email='' AND status='SENDING'",
+          )
+          .run(stamp, row.id, row.project_id).changes
+      )
+        return;
+      const changed = db
+        .prepare(
+          `UPDATE scheduled_emails
          SET status='BLOCKED', blocked_reason=?, updated_at=?
-         WHERE id=? AND status IN ('SCHEDULED','SENDING')`,
-      ).run(cleanReason, stamp, row.id);
-      if (leadRow) {
+         WHERE id=? AND project_id=? AND status='SENDING' AND revision=?`,
+        )
+        .run(cleanReason, stamp, row.id, row.project_id, row.revision);
+      if (!changed.changes) return;
+      if (leadRow && row.to_email) {
         writeDraftForBlocked(db, row, cleanReason, stamp);
         notifyLead(
           db,
@@ -478,58 +547,82 @@ export function createSendLater(options: {
     })();
   }
 
+  function finish(row: ScheduledRow, messageId: number | null, stamp: string) {
+    db.prepare(
+      `UPDATE scheduled_emails SET status='SENT', sent_message_id=?, blocked_reason='', updated_at=?
+      WHERE id=? AND project_id=? AND status='SENDING'`,
+    ).run(messageId, stamp, row.id, row.project_id);
+  }
+
+  function verifySender(row: ScheduledRow) {
+    const account = db
+      .prepare(
+        'SELECT id,username,name,role FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL',
+      )
+      .get(row.account_id) as User | undefined;
+    if (!account) {
+      throw new HttpError(409, 'The sender account is no longer active.');
+    }
+    if (account.role === 'sales') {
+      throw new HttpError(409, 'The sender can no longer send outreach emails.');
+    }
+
+    let project: Project;
+    try {
+      project = getProject(db, row.project_id, account);
+    } catch {
+      throw new HttpError(409, 'The sender no longer has access to this project.');
+    }
+    if (project.archived_at) {
+      throw new HttpError(409, 'This project is archived.');
+    }
+
+    let lead: Lead;
+    try {
+      lead = getLead(db, project, row.lead_id);
+    } catch {
+      throw new HttpError(404, 'This company was removed.');
+    }
+    if ((lead as Lead & { archived_at?: string | null }).archived_at) {
+      throw new HttpError(409, 'This company is archived. Restore it before emailing it.');
+    }
+
+    approvedTemplate(db, project.id, account, row);
+    // Gate 1: qualified stage gate.
+    assertStageOpen(db, project.id, lead.id);
+
+    // Gate 2: brand consistency check before picking mailbox.
+    const currentBrandId = leadEffectiveBrandId(db, lead);
+    if (row.brand_id !== null && currentBrandId !== row.brand_id) {
+      throw new HttpError(
+        409,
+        'This company changed brand before send time. Review the draft before sending.',
+      );
+    }
+
+    // Gate 3: recipient still valid on this company.
+    if (!isRecipientOnLead(db, project.id, lead, row.to_email)) {
+      throw new HttpError(
+        409,
+        'This recipient address is no longer on the company contact record.',
+      );
+    }
+
+    if (lead.revision !== row.lead_revision)
+      throw new HttpError(409, 'Lead details changed. Review the message again.');
+    return { project, lead, account };
+  }
+
   async function processOne(row: ScheduledRow, timeMs: number) {
     try {
-      const account = db
-        .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL')
-        .get(row.account_id) as User | undefined;
-      if (!account) {
-        throw new HttpError(409, 'The sender account is no longer active.');
-      }
-      if (account.role === 'sales') {
-        throw new HttpError(409, 'The sender can no longer send outreach emails.');
-      }
-
-      let project: Project;
-      try {
-        project = getProject(db, row.project_id, account);
-      } catch {
-        throw new HttpError(409, 'The sender no longer has access to this project.');
-      }
-      if (project.archived_at) {
-        throw new HttpError(409, 'This project is archived.');
-      }
-
-      let lead: Lead;
-      try {
-        lead = getLead(db, project, row.lead_id);
-      } catch {
-        throw new HttpError(404, 'This company was removed.');
-      }
-      if ((lead as Lead & { archived_at?: string | null }).archived_at) {
-        throw new HttpError(409, 'This company is archived. Restore it before emailing it.');
-      }
-
-      // Gate 1: qualified stage gate.
-      assertStageOpen(db, project.id, lead.id);
-
-      // Gate 2: brand consistency check before picking mailbox.
-      const currentBrandId = leadEffectiveBrandId(db, lead);
-      if (row.brand_id !== null && currentBrandId !== row.brand_id) {
-        throw new HttpError(
-          409,
-          'This company changed brand before send time. Review the draft before sending.',
-        );
-      }
-
-      // Gate 3: recipient still valid on this company.
-      if (!isRecipientOnLead(db, project.id, lead, row.to_email)) {
-        throw new HttpError(
-          409,
-          'This recipient address is no longer on the company contact record.',
-        );
-      }
-
+      if (
+        row.ai_origin &&
+        (!row.ai_approved_at ||
+          row.ai_approved_by_id !== row.account_id ||
+          row.approval_hash !== snapshot(scheduledDocument(row)))
+      )
+        throw new HttpError(409, 'Review and approve this AI draft.');
+      const { project, lead, account } = verifySender(row);
       // Gate 4: suppression & 3-email workspace limit.
       assertCanContact(db, recipientKey(row.to_email));
 
@@ -549,11 +642,15 @@ export function createSendLater(options: {
         replyToMessageId: row.reply_to_message_id,
         funnelId: row.funnel_id,
         followups: followups.length ? followups : undefined,
+        firstSendMs: Math.max(row.scheduled_for, timeMs),
         nowMs: timeMs,
       });
 
       const msgId = await outreach.send({
         deliveryKey: `scheduled:${row.id}`,
+        templateId: row.template_id,
+        templateRevision: row.template_revision,
+        recipientZone: row.recipient_zone,
         projectId: project.id,
         leadId: lead.id,
         actor: account.name,
@@ -569,33 +666,46 @@ export function createSendLater(options: {
         files: prepared.files,
         nowMs: timeMs,
         beforeSend: () => {
-          const currentLead = getLead(db, project, lead.id);
-          if ((currentLead as Lead & { archived_at?: string | null }).archived_at) {
-            throw new HttpError(409, 'This company is archived. Restore it before emailing it.');
-          }
-          assertStageOpen(db, project.id, currentLead.id);
-          if (!isRecipientOnLead(db, project.id, currentLead, row.to_email)) {
-            throw new HttpError(
-              409,
-              'This recipient address is no longer on the company contact record.',
-            );
-          }
+          if (
+            !db
+              .prepare(
+                "SELECT 1 FROM scheduled_emails WHERE id=? AND project_id=? AND revision=? AND status='SENDING'",
+              )
+              .get(row.id, row.project_id, row.revision)
+          )
+            throw new HttpError(409, 'Scheduled email changed before delivery.');
+          const current = verifySender(row);
+          const mailbox = db
+            .prepare('SELECT * FROM mailboxes WHERE id=? AND project_id=?')
+            .get(prepared.picked.mailbox_id, project.id) as Parameters<typeof isMailboxUsable>[0] &
+            Parameters<typeof effectiveCap>[0] & {
+              id: number;
+              brand_id: number;
+              owner_id: number | null;
+            };
+          if (
+            !mailbox ||
+            !isMailboxUsable(mailbox) ||
+            mailbox.brand_id !== prepared.brandId ||
+            (prepared.mailKind !== 'reply' &&
+              current.account.role !== 'admin' &&
+              mailbox.owner_id !== null &&
+              mailbox.owner_id !== current.account.id)
+          )
+            throw new HttpError(409, 'Mailbox no longer available.');
+          // The transport callback runs after reservation. Exclude our own slot.
+          assertCanContact(db, recipientKey(row.to_email), `scheduled:${row.id}`);
+          const policy = readSendingPolicy(db);
+          if (
+            prepared.mailKind !== 'reply' &&
+            sentToday(db, mailbox.id, timeMs, policy.timezone, `scheduled:${row.id}`) >=
+              effectiveCap(mailbox, policy, timeMs)
+          )
+            throw new HttpError(409, 'Mailbox daily limit reached.');
         },
       });
 
-      if (row.template_id !== null) {
-        db.prepare('UPDATE email_messages SET template_id=?, template_revision=? WHERE id=?').run(
-          row.template_id,
-          row.template_revision ?? 1,
-          msgId,
-        );
-      }
-
-      db.prepare(
-        `UPDATE scheduled_emails
-         SET status='SENT', sent_message_id=?, blocked_reason='', updated_at=?
-         WHERE id=?`,
-      ).run(msgId, new Date(timeMs).toISOString(), row.id);
+      db.transaction(() => finish(row, msgId, new Date(timeMs).toISOString()))();
 
       if (prepared.plan) {
         try {
@@ -617,7 +727,7 @@ export function createSendLater(options: {
     if (running) return;
     running = true;
     try {
-      // Recover stale SENDING rows (>10 minutes old) to BLOCKED so nothing stays stuck.
+      // Recover stale SENDING rows (>10 minutes old) against the durable delivery ledger.
       const staleCutoff = new Date(time - 10 * 60_000).toISOString();
       const staleRows = db
         .prepare("SELECT * FROM scheduled_emails WHERE status='SENDING' AND updated_at < ?")
@@ -632,24 +742,27 @@ export function createSendLater(options: {
 
       const due = db
         .prepare(
-          `SELECT s.*
+          `SELECT s.id,s.project_id,s.revision,s.scheduled_for
            FROM scheduled_emails s
            JOIN projects p ON p.id = s.project_id
            WHERE s.status='SCHEDULED' AND s.scheduled_for <= ? AND p.archived_at IS NULL
            ORDER BY s.scheduled_for ASC, s.id ASC
            LIMIT 50`,
         )
-        .all(time) as ScheduledRow[];
+        .all(time) as Pick<ScheduledRow, 'id' | 'project_id' | 'revision' | 'scheduled_for'>[];
 
       const stamp = new Date(time).toISOString();
       for (const row of due) {
         const claimed = db
           .prepare(
-            "UPDATE scheduled_emails SET status='SENDING', updated_at=? WHERE id=? AND status='SCHEDULED'",
+            `UPDATE scheduled_emails SET status='SENDING',updated_at=?
+              WHERE id=? AND project_id=? AND revision=? AND scheduled_for=? AND scheduled_for<=?
+                AND status='SCHEDULED' AND EXISTS(SELECT 1 FROM projects WHERE id=scheduled_emails.project_id AND archived_at IS NULL)
+              RETURNING *`,
           )
-          .run(stamp, row.id);
-        if (!claimed.changes) continue;
-        await processOne(row, time);
+          .get(stamp, row.id, row.project_id, row.revision, row.scheduled_for, time) as
+          ScheduledRow | undefined;
+        if (claimed) await processOne(claimed, time);
       }
     } finally {
       running = false;
@@ -669,20 +782,31 @@ export function createSendLater(options: {
       }
       const { project, lead } = scopeLead(req.params.projectId, req.params.leadId, req.user);
       assertStageOpen(db, project.id, lead.id);
-      const existing = db
-        .prepare(
-          'SELECT revision FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
-        )
-        .get(project.id, lead.id, req.user.id) as { revision: number } | undefined;
-      if (!existing) {
-        throw new HttpError(404, 'No saved draft found to approve.');
-      }
+      const { revision } = z
+        .object({ revision: z.number().int().positive() })
+        .strict()
+        .parse(req.body);
+      const draft = savedDraft(db, project.id, lead.id, req.user.id);
       const stamp = new Date(clock()).toISOString();
-      db.prepare(
-        `UPDATE email_drafts
-         SET ai_unapproved=0, ai_approved_at=?, updated_at=?
-         WHERE project_id=? AND lead_id=? AND account_id=?`,
-      ).run(stamp, stamp, project.id, lead.id, req.user.id);
+      if (!draft.document || draft.revision !== revision || !draft.ai_unapproved)
+        throw new HttpError(409, 'Reload the current AI draft before approving.');
+      const changed = db
+        .prepare(
+          `UPDATE email_drafts SET ai_unapproved=0,ai_approved_at=?,approval_hash=?,updated_at=?
+         WHERE project_id=? AND lead_id=? AND account_id=? AND revision=? AND ai_unapproved=1 AND document_json=?`,
+        )
+        .run(
+          stamp,
+          snapshot(draft.document),
+          stamp,
+          project.id,
+          lead.id,
+          req.user.id,
+          revision,
+          JSON.stringify(draft.document),
+        );
+      if (!changed.changes) throw new HttpError(409, 'Draft changed. Review again.');
+      endGeneration(db, project.id, lead.id, req.user.id);
       audit(
         db,
         project.id,
@@ -706,18 +830,6 @@ export function createSendLater(options: {
       }
       const input = scheduleSchema.parse(req.body ?? {});
 
-      // AI draft approval gate: never schedule an unapproved AI draft.
-      const draftMeta = db
-        .prepare(
-          'SELECT ai_unapproved, ai_approved_at FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
-        )
-        .get(project.id, lead.id, req.user.id) as
-        | { ai_unapproved: number; ai_approved_at: string | null }
-        | undefined;
-      if ((input.ai_origin && !input.ai_approved) || draftMeta?.ai_unapproved === 1) {
-        throw new HttpError(409, 'Open and approve this AI draft before scheduling it.');
-      }
-
       const nowMs = clock();
       const scheduledForMs = parseScheduledForMs(input.scheduled_for);
       const timeCheck = validateSendLaterTime(scheduledForMs, nowMs, lead.country);
@@ -731,17 +843,9 @@ export function createSendLater(options: {
         throw new HttpError(400, 'Write the message before scheduling.');
       }
 
-      let resolvedTemplateId: number | null = null;
-      let resolvedTemplateRevision: number | null = null;
-      if (input.template_id) {
-        const tplRow = db
-          .prepare('SELECT id, revision FROM project_email_templates WHERE id=? AND project_id=?')
-          .get(input.template_id, project.id) as { id: number; revision: number } | undefined;
-        if (!tplRow) throw new HttpError(400, 'Selected template was not found in this project.');
-        resolvedTemplateId = tplRow.id;
-        resolvedTemplateRevision = input.template_revision ?? tplRow.revision ?? 1;
-      }
-
+      const tpl = approvedTemplate(db, project.id, req.user, input);
+      const resolvedTemplateId = tpl?.id ?? null;
+      const resolvedTemplateRevision = tpl?.revision ?? null;
       // Pre-check recipient suppression / 3-email cap and all email guards now.
       const to = assertAddress(input.to, 'The recipient address');
       assertCanContact(db, recipientKey(to));
@@ -757,16 +861,22 @@ export function createSendLater(options: {
         attachmentIds: input.attachment_ids,
         replyToMessageId: input.reply_to_message_id,
         funnelId: input.funnel_id,
-        followups: input.followups,
+        followups: input.followups?.length ? input.followups : undefined,
+        firstSendMs: scheduledForMs,
         nowMs,
       });
 
       const stamp = new Date(nowMs).toISOString();
-      const aiOrigin = input.ai_origin || Boolean(draftMeta?.ai_approved_at);
-      const aiApprovedAt = aiOrigin ? draftMeta?.ai_approved_at || stamp : null;
-      const aiApprovedBy = aiOrigin ? req.user.id : null;
-
       const id = db.transaction(() => {
+        const message = {
+          ...input,
+          subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
+          html: sanitizedHtml,
+          template_revision: resolvedTemplateRevision,
+        };
+        const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, message);
+        const aiOrigin = Boolean(aiApprovedAt);
+        const aiApprovedBy = aiOrigin ? req.user.id : null;
         const insertedId = Number(
           db
             .prepare(
@@ -774,9 +884,9 @@ export function createSendLater(options: {
                 project_id, lead_id, account_id, created_by, to_email, subject, preview_text,
                 html, body, attachment_ids_json, funnel_id, followups_json,
                 template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
-                scheduled_for, recipient_tz_label, status, blocked_reason,
-                ai_origin, ai_approved_at, ai_approved_by_id, created_at, updated_at
-              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?)`,
+                scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
+                ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,created_at, updated_at
+              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?)`,
             )
             .run(
               project.id,
@@ -798,14 +908,19 @@ export function createSendLater(options: {
               prepared.brandId,
               scheduledForMs,
               timeCheck.timezoneLabel,
+              timeCheck.zone,
               aiOrigin ? 1 : 0,
               aiApprovedAt,
               aiApprovedBy,
+              aiOrigin ? snapshot(message) : null,
               stamp,
               stamp,
             ).lastInsertRowid,
         );
         if (input.clear_draft) {
+          const current = savedDraft(db, project.id, lead.id, req.user.id);
+          if (current.document && snapshot(current.document) !== snapshot(message))
+            throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
           db.prepare(
             'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
           ).run(project.id, lead.id, req.user.id);
@@ -826,9 +941,9 @@ export function createSendLater(options: {
           `SELECT s.*, l.name AS lead_name, l.country AS lead_country
            FROM scheduled_emails s
            LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=?`,
+           WHERE s.id=? AND s.project_id=?`,
         )
-        .get(id) as ScheduledRow;
+        .get(id, project.id) as ScheduledRow;
       res.status(201).json(serializeScheduled(db, created));
     });
 
@@ -895,7 +1010,10 @@ export function createSendLater(options: {
       for (const c of countRows) counts[c.status] = c.n;
 
       res.json({
-        items: rows.map((row) => serializeScheduled(db, row)),
+        items: rows.map((row) => ({
+          ...serializeScheduled(db, row),
+          can_restore: !!row.to_email && row.account_id === req.user.id,
+        })),
         counts,
       });
     });
@@ -945,11 +1063,32 @@ export function createSendLater(options: {
       const nextBody = input.body ?? existing.body;
       const nextAttachmentIds =
         input.attachment_ids ?? parseJsonArray<number>(existing.attachment_ids_json);
-      const nextFunnelId =
-        input.funnel_id !== undefined ? input.funnel_id : existing.funnel_id;
-      const nextFollowups =
-        input.followups ?? parseJsonArray<string>(existing.followups_json);
+      const nextFunnelId = input.funnel_id !== undefined ? input.funnel_id : existing.funnel_id;
+      const nextFollowups = input.followups ?? parseJsonArray<string>(existing.followups_json);
 
+      const original = scheduledDocument(existing);
+      const nextDoc = {
+        ...original,
+        to: nextTo,
+        subject: nextSubject,
+        html: nextHtml,
+        body: nextBody,
+        preview_text: nextPreview,
+        attachment_ids: nextAttachmentIds,
+        funnel_id: nextFunnelId,
+        followups: nextFollowups,
+      };
+      const changedContent = snapshot(nextDoc) !== snapshot(original);
+      if (
+        changedContent &&
+        (existing.ai_origin ||
+          generatedFlags(db, project.id, lead.id, existing.account_id, nextDoc) ||
+          generatedFlags(db, project.id, lead.id, req.user.id, nextDoc))
+      )
+        throw new HttpError(
+          409,
+          'Cancel to draft and approve the changed AI message before scheduling.',
+        );
       assertCanContact(db, recipientKey(nextTo));
       buildAndValidateMessage({
         project,
@@ -963,31 +1102,38 @@ export function createSendLater(options: {
         attachmentIds: nextAttachmentIds,
         replyToMessageId: existing.reply_to_message_id,
         funnelId: nextFunnelId,
+        firstSendMs: nextScheduledFor,
         followups: nextFollowups.length ? nextFollowups : undefined,
         nowMs,
       });
 
       const stamp = new Date(nowMs).toISOString();
-      db.prepare(
-        `UPDATE scheduled_emails
-         SET to_email=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
+      const edited = db
+        .prepare(
+          `UPDATE scheduled_emails
+         SET revision=revision+1,recipient_zone=?,to_email=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
              funnel_id=?, followups_json=?, scheduled_for=?, recipient_tz_label=?, updated_at=?
-         WHERE id=? AND project_id=? AND status='SCHEDULED'`,
-      ).run(
-        nextTo,
-        nextSubject,
-        nextPreview,
-        nextHtml,
-        nextBody,
-        JSON.stringify(nextAttachmentIds),
-        nextFunnelId,
-        JSON.stringify(nextFollowups),
-        nextScheduledFor,
-        timeCheck.timezoneLabel,
-        stamp,
-        id,
-        project.id,
-      );
+         WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?`,
+        )
+        .run(
+          timeCheck.zone,
+          nextTo,
+          nextSubject,
+          nextPreview,
+          nextHtml,
+          nextBody,
+          JSON.stringify(nextAttachmentIds),
+          nextFunnelId,
+          JSON.stringify(nextFollowups),
+          nextScheduledFor,
+          timeCheck.timezoneLabel,
+          stamp,
+          id,
+          project.id,
+          input.revision ?? existing.revision,
+        );
+      if (!edited.changes)
+        throw new HttpError(409, 'Schedule changed or delivery already started.');
       audit(
         db,
         project.id,
@@ -1002,13 +1148,66 @@ export function createSendLater(options: {
           `SELECT s.*, l.name AS lead_name, l.country AS lead_country
            FROM scheduled_emails s
            LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=?`,
+           WHERE s.id=? AND s.project_id=?`,
         )
-        .get(id) as ScheduledRow;
+        .get(id, project.id) as ScheduledRow;
       res.json(serializeScheduled(db, updated));
     });
 
-    /** Cancel a SCHEDULED email, optionally restoring it back to the sender's draft. */
+    // Explicit restore is available only to the sender. Refuse a changed draft.
+    app.post('/api/projects/:projectId/outbox/:id/restore', (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      if (req.user.role === 'sales')
+        throw new HttpError(403, 'Sales cannot restore outreach drafts.');
+      const id = positiveId(req.params.id);
+      const { revision } = z
+        .object({ revision: z.number().int().nonnegative() })
+        .strict()
+        .parse(req.body);
+      db.transaction(() => {
+        const row = db
+          .prepare(
+            `SELECT * FROM scheduled_emails WHERE project_id=? AND id=? AND account_id=? AND status IN ('BLOCKED','CANCELLED')`,
+          )
+          .get(project.id, id, req.user.id) as ScheduledRow | undefined;
+        if (!row || !row.to_email)
+          throw new HttpError(404, 'No recoverable message for this sender.');
+        assertStageOpen(db, project.id, row.lead_id);
+        if (
+          db
+            .prepare(
+              "SELECT 1 FROM email_deliveries WHERE delivery_key=? AND project_id=? AND status IN ('SENT','UNKNOWN','SENDING')",
+            )
+            .get('scheduled:' + id, project.id)
+        )
+          throw new HttpError(409, 'Check delivery history before contacting again.');
+        const draft = savedDraft(db, project.id, row.lead_id, req.user.id);
+        if (draft.revision !== revision)
+          throw new HttpError(409, 'Your draft changed. Review it before replacing it.');
+        if (revision)
+          db.prepare(
+            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
+          ).run(project.id, row.lead_id, req.user.id, revision);
+        writeDraftForBlocked(
+          db,
+          row,
+          row.blocked_reason,
+          new Date(clock()).toISOString(),
+          revision,
+        );
+        audit(
+          db,
+          project.id,
+          req.user.name,
+          'email.schedule_restored',
+          'Restored scheduled email #' + id,
+          req.user.id,
+        );
+      }).immediate();
+      res.json({ restored: true });
+    });
+
+    /** Cancel a scheduled email, optionally restoring it to an empty draft slot. */
     app.post('/api/projects/:projectId/outbox/:id/cancel', (req, res) => {
       if (req.user.role === 'sales') {
         throw new HttpError(403, 'Sales cannot cancel scheduled emails.');
@@ -1028,45 +1227,18 @@ export function createSendLater(options: {
       const input = cancelSchema.parse(req.body ?? {});
       const stamp = new Date(clock()).toISOString();
 
+      let restored = false;
       db.transaction(() => {
         const changed = db
           .prepare(
-            "UPDATE scheduled_emails SET status='CANCELLED', updated_at=? WHERE id=? AND project_id=? AND status='SCHEDULED'",
+            "UPDATE scheduled_emails SET status='CANCELLED', updated_at=? WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?",
           )
-          .run(stamp, id, project.id).changes;
+          .run(stamp, id, project.id, input.revision ?? existing.revision).changes;
         if (!changed) {
           throw new HttpError(409, 'This email has already started sending.');
         }
         if (input.restore_draft) {
-          const cur = savedDraft(db, project.id, existing.lead_id, existing.account_id);
-          const restored: EmailDraftDocument = {
-            to: existing.to_email,
-            subject: existing.subject,
-            preview_text: existing.preview_text,
-            html: existing.html,
-            attachment_ids: parseJsonArray<number>(existing.attachment_ids_json),
-            funnel_id: existing.funnel_id,
-            followups: parseJsonArray<string>(existing.followups_json),
-            template_id: existing.template_id,
-            template_revision: existing.template_revision,
-          };
-          db.prepare(
-            `INSERT INTO email_drafts
-              (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at)
-             VALUES (?,?,?,?,?,?,0,?)
-             ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET
-               revision=excluded.revision,
-               document_json=excluded.document_json,
-               updated_at=excluded.updated_at`,
-          ).run(
-            project.id,
-            existing.lead_id,
-            existing.account_id,
-            cur.revision + 1,
-            JSON.stringify(restored),
-            stamp,
-            existing.ai_approved_at,
-          );
+          restored = writeDraftForBlocked(db, existing, '', stamp);
         }
         audit(
           db,
@@ -1083,10 +1255,10 @@ export function createSendLater(options: {
           `SELECT s.*, l.name AS lead_name, l.country AS lead_country
            FROM scheduled_emails s
            LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=?`,
+           WHERE s.id=? AND s.project_id=?`,
         )
-        .get(id) as ScheduledRow;
-      res.json(serializeScheduled(db, updated));
+        .get(id, project.id) as ScheduledRow;
+      res.json({ ...serializeScheduled(db, updated), restored });
     });
   }
 

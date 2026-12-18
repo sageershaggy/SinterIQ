@@ -1,3 +1,5 @@
+import type { VoiceKitFlags } from '../shared/brand-voice';
+import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
@@ -50,15 +52,17 @@ export function ReplyForm({
     [error, setError] = useState('');
   const [sent, setSent] = useState(false);
 
+  const [flags, setFlags] = useState<VoiceKitFlags>();
   async function draftReply() {
     setDrafting(true);
     setSent(false);
     setError('');
     try {
-      const result = await api<{ reply: string; notes: string }>(
+      const result = await api<{ reply: string; notes: string; voice_flags: VoiceKitFlags }>(
         `${base}/incoming/${message.id}/suggest-reply`,
         { method: 'POST', body: json({}) },
       );
+      setFlags(result.voice_flags);
       setBody(result.reply);
       setAiNotes(result.notes || '');
       setOpened(true);
@@ -144,6 +148,7 @@ export function ReplyForm({
               onChange={(e) => setBody(e.target.value)}
             />
           </label>
+          <VoiceWarnings flags={flags} />
           {aiNotes && <p className="reply-ai-note">AI draft note: {aiNotes}</p>}
           <p className="muted">
             Sends through this project&apos;s mailbox. Recipient limits and opt-outs still apply.

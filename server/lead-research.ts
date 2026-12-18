@@ -1,3 +1,4 @@
+import { eraseScheduledContact } from './send-later-schema';
 import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -1143,8 +1144,11 @@ export function createLeadResearch(deps: {
       let hadWhatsApp = false;
       db.transaction(() => {
         const existing = db
-          .prepare('SELECT id, phone FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?')
-          .get(contactId, project.id, lead.id) as { id: number; phone: string } | undefined;
+          .prepare(
+            'SELECT id, phone,email FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?',
+          )
+          .get(contactId, project.id, lead.id) as
+          { id: number; phone: string; email: string } | undefined;
         if (!existing) throw new HttpError(404, 'Contact not found on this lead.');
         hadWhatsApp = hasWhatsAppConsentsForContact(
           db,
@@ -1158,6 +1162,7 @@ export function createLeadResearch(deps: {
           project.id,
           lead.id,
         );
+        eraseScheduledContact(db, project.id, lead.id, existing.email);
         stopContactSequences(db, project.id, lead.id, [contactId]);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
@@ -1174,8 +1179,8 @@ export function createLeadResearch(deps: {
       let hadWhatsApp = false;
       db.transaction(() => {
         const rows = db
-          .prepare('SELECT id, phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
-          .all(project.id, lead.id) as Array<{ id: number; phone: string }>;
+          .prepare('SELECT id, phone,email FROM lead_contacts WHERE project_id=? AND lead_id=?')
+          .all(project.id, lead.id) as Array<{ id: number; phone: string; email: string }>;
         const ids = rows.map((row) => row.id);
         hadWhatsApp = hasWhatsAppConsentsForContact(
           db,
@@ -1187,6 +1192,7 @@ export function createLeadResearch(deps: {
         const result = db
           .prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=?')
           .run(project.id, lead.id);
+        for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email);
         stopContactSequences(db, project.id, lead.id, ids);
         audit(
           db,

@@ -290,3 +290,19 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('16 · even splits conserve every cent in stable campaign order', () => {
+  const amounts = [1, 2, 3].map(
+    (id) =>
+      computeCampaignAttribution(id, [
+        {
+          lead_id: 1,
+          amount: 2,
+          currency: 'USD',
+          campaign_ids: [3, 1, 2, 2],
+          first_campaign_id: 3,
+        },
+      ]).even_split[0].amount,
+  );
+  assert.deepEqual(amounts, [0.67, 0.67, 0.66]);
+});

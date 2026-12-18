@@ -394,3 +394,42 @@ test('snippets: create, list, edit, delete, private vs project scope, Sales read
     fx.dispose();
   }
 });
+
+test('3 · legacy templates respect privacy, approval and revision visibility', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const base = '/projects/' + fx.p1.id;
+  const doc = {
+    name: 'Private example',
+    subject: 'Private subject',
+    html: '<p>Private proof</p>',
+    availability: 'me',
+  };
+  const tpl = await fx.admin('post', base + '/templates', doc).expect(201);
+  await fx.admin('post', base + '/templates/' + tpl.body.id + '/approve').expect(200);
+  const bda = fx.bda1.call;
+  assert.doesNotMatch((await bda('get', base + '/email/templates')).text, /Private proof/);
+  await bda('post', base + '/email/draft-ai/batch', {
+    template_id: 'project:' + tpl.body.id,
+    lead_ids: [1],
+  }).expect(404);
+  await fx
+    .admin('put', base + '/templates/' + tpl.body.id, {
+      ...doc,
+      availability: 'project',
+      html: '<p>Public claim</p>',
+    })
+    .expect(200);
+  const history = await bda('get', base + '/templates/' + tpl.body.id + '/revisions').expect(200);
+  assert.deepEqual(
+    history.body.revisions.map((r: { revision: number }) => r.revision),
+    [2],
+  );
+  const legacy = await bda('post', base + '/email/templates', {
+    ...doc,
+    category: 'outreach',
+    availability: 'project',
+  }).expect(201);
+  assert.equal(legacy.body.status, 'DRAFT');
+  assert.doesNotMatch((await bda('get', base + '/templates?composer=1')).text, /Private proof/);
+});
