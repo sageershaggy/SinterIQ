@@ -1551,6 +1551,71 @@ test('9. Questions CRUD: Manager adds/edits/reorders/deletes custom, rewords/tog
     .expect(400);
 });
 
+test('Archived project DNA questions are read-only while workspace questions remain editable', async (t) => {
+  const ws = await setupWorkspace({ generate: makeEchoAi() });
+  t.after(() => ws.cleanup());
+  const { admin, adminHeaders } = ws;
+  const project = await ws.createProject('Archived DNA');
+  const path = '/api/dna-questions';
+  const created = await admin
+    .post(path)
+    .set(adminHeaders)
+    .send({ project_id: project.id, question: 'Who buys?' })
+    .expect(201);
+  const id = created.body.question.id;
+  await admin.post(`/api/projects/${project.id}/archive`).set(adminHeaders).expect(200);
+  const archived = { error: 'This project is archived. Restore it first.' };
+  await admin
+    .post(path)
+    .set(adminHeaders)
+    .send({ project_id: project.id, question: 'Who sells?' })
+    .expect(409, archived);
+  await admin
+    .put(`${path}/${id}`)
+    .set(adminHeaders)
+    .send({ question: 'Who decides?' })
+    .expect(409, archived);
+  await admin
+    .put(`${path}/${id}`)
+    .set(adminHeaders)
+    .send({ project_id: null })
+    .expect(409, archived);
+  await admin.delete(`${path}/${id}`).set(adminHeaders).expect(409, archived);
+
+  const workspace = await admin
+    .post(path)
+    .set(adminHeaders)
+    .send({ question: 'Where do they sell?' })
+    .expect(201);
+  const sharedId = workspace.body.question.id;
+  await admin
+    .put(`${path}/${sharedId}`)
+    .set(adminHeaders)
+    .send({ project_id: project.id })
+    .expect(409, archived);
+  await admin
+    .put(`${path}/${sharedId}`)
+    .set(adminHeaders)
+    .send({ question: 'Where do they operate?' })
+    .expect(200);
+  await admin
+    .put(`${path}/order`)
+    .set(adminHeaders)
+    .send({ ids: [sharedId, id] })
+    .expect(409, archived);
+  const reordered = await admin
+    .put(`${path}/order`)
+    .set(adminHeaders)
+    .send({ ids: [sharedId] })
+    .expect(200);
+  assert.equal(reordered.body.questions[0].id, sharedId);
+  assert.deepEqual(
+    reordered.body.questions.find((q: { id: number }) => q.id === id),
+    created.body.question,
+  );
+  await admin.delete(`${path}/${sharedId}`).set(adminHeaders).expect(200);
+});
+
 test('10. A project-only question appears only for that project’s companies', async (t) => {
   const ws = await setupWorkspace({ generate: makeEchoAi() });
   t.after(() => ws.cleanup());

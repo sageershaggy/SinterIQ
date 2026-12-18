@@ -26,7 +26,12 @@ export function DnaQuestionsSettings({
   notify: (text: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [questions, setQuestions] = useState<DnaQuestion[]>([]);
+  const [allQuestions, setQuestions] = useState<DnaQuestion[]>([]);
+  // Reordering submits every displayed ID. Keep archived questions out of the editable list.
+  const activeProjectIds = new Set(projects.filter((p) => !p.archived_at).map((p) => p.id));
+  const questions = allQuestions.filter(
+    (q) => q.project_id === null || activeProjectIds.has(q.project_id),
+  );
   const [limit, setLimit] = useState(DNA_MAX_ACTIVE_QUESTIONS);
   const [drafts, setDrafts] = useState<Record<number, QuestionDraft>>({});
   const [loading, setLoading] = useState(true);
