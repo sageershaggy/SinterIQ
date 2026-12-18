@@ -1,3 +1,4 @@
+import { readTaskModels } from '../server/ai-task-config';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -466,37 +467,9 @@ function normalizeEndpoint(url: string): string {
  * shared/ai-tasks.ts) and `{ models: { assistant } }`, respecting any stored provider
  * or endpoint binding.
  */
+/** The model Assistant chat really uses: the app's own task resolver, provider binding included. */
 export function resolveAssistantOverride(db: DB, config: AiConfig): AiConfig {
-  const saved = db.prepare('SELECT value FROM settings WHERE key=?').pluck();
-  const raw = saved.get('ai_task_models') ?? saved.get('ai_tasks');
-  if (typeof raw !== 'string' || !raw.trim()) return config;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return config;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return config;
-  const record = parsed as Record<string, unknown>;
-  if (typeof record.provider === 'string' && record.provider && record.provider !== config.provider)
-    return config;
-  if (
-    typeof record.base_url === 'string' &&
-    record.base_url &&
-    config.provider === 'openai_compatible' &&
-    normalizeEndpoint(record.base_url) !== normalizeEndpoint(config.base_url)
-  )
-    return config;
-  const map =
-    record.tasks && typeof record.tasks === 'object' && !Array.isArray(record.tasks)
-      ? (record.tasks as Record<string, unknown>)
-      : record.models && typeof record.models === 'object' && !Array.isArray(record.models)
-        ? (record.models as Record<string, unknown>)
-        : null;
-  if (!map) return config;
-  const candidate = typeof map.assistant === 'string' ? map.assistant.trim() : '';
-  if (!candidate || !aiTaskModelPattern.test(candidate)) return config;
-  return { ...config, model: candidate };
+  return { ...config, model: readTaskModels(db, config).tasks.assistant ?? config.model };
 }
 
 export function localConfig(dir: string) {
