@@ -1119,7 +1119,7 @@ export function AiTaskModels({
   }
 
   function handleOpenPrices() {
-    document.getElementById('ai-cost-heading')?.scrollIntoView({ behavior: 'smooth' });
+    window.location.hash = 'settings?section=ai-cost';
   }
 
   return (

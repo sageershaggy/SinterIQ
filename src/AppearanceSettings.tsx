@@ -13,10 +13,12 @@ export function AppearanceSettings({
   role,
   readOnly,
   notify,
+  scope,
 }: {
   role: Role;
   readOnly: boolean;
   notify: (message: string) => void;
+  scope?: 'personal' | 'company';
 }) {
   const palette = usePalette();
   const [theme, setTheme] = useThemePreference();
@@ -50,7 +52,7 @@ export function AppearanceSettings({
         </h2>
       </div>
       <PageHelp id="settings:appearance" role={role} compact />
-      {role === 'admin' && !readOnly && (
+      {scope !== 'personal' && role === 'admin' && !readOnly && (
         <section>
           <h3>
             Company theme <InfoTip id="settings.company_theme" />
@@ -83,67 +85,65 @@ export function AppearanceSettings({
           {error && <Alert>{error}</Alert>}
           <p className="muted">
             Change the company logo and app name in{' '}
-            <TipLink
-              href="#settings?section=workspace"
-              tip={pageHelp['settings:workspace'].short}
-              onClick={() => document.getElementById('settings-workspace')?.scrollIntoView()}
-            >
-              Settings → Workspace
+            <TipLink href="#settings?section=workspace" tip={pageHelp['settings:workspace'].short}>
+              Workspace → Company profile
             </TipLink>
             .
           </p>
         </section>
       )}
-      <section>
-        <h3>Your view</h3>
-        <p className="muted">Saved in this browser.</p>
-        <div className="appearance-controls">
-          <div role="group" aria-label="Light or dark">
-            <strong>
-              Mode <InfoTip id="settings.light_mode" />
-            </strong>
-            {(['light', 'dark', 'system'] as const).map((value) => (
-              <TipButton
-                key={value}
-                type="button"
-                tip={
-                  value === 'system'
-                    ? 'Follow your computer’s light or dark setting.'
-                    : 'Use ' + value + ' mode.'
-                }
-                data-readonly-allow="1"
-                className={'button small ' + (theme === value ? 'primary' : 'secondary')}
-                aria-pressed={theme === value}
-                onClick={() => setTheme(value)}
-              >
-                {value === 'system' ? 'Match my computer' : value === 'light' ? 'Light' : 'Dark'}
-              </TipButton>
-            ))}
+      {scope !== 'company' && (
+        <section>
+          <h3>Your view</h3>
+          <p className="muted">Saved in this browser.</p>
+          <div className="appearance-controls">
+            <div role="group" aria-label="Light or dark">
+              <strong>
+                Mode <InfoTip id="settings.light_mode" />
+              </strong>
+              {(['light', 'dark', 'system'] as const).map((value) => (
+                <TipButton
+                  key={value}
+                  type="button"
+                  tip={
+                    value === 'system'
+                      ? 'Follow your computer’s light or dark setting.'
+                      : 'Use ' + value + ' mode.'
+                  }
+                  data-readonly-allow="1"
+                  className={'button small ' + (theme === value ? 'primary' : 'secondary')}
+                  aria-pressed={theme === value}
+                  onClick={() => setTheme(value)}
+                >
+                  {value === 'system' ? 'Match my computer' : value === 'light' ? 'Light' : 'Dark'}
+                </TipButton>
+              ))}
+            </div>
+            <div role="group" aria-label="Spacing">
+              <strong>
+                Spacing <InfoTip id="settings.density" />
+              </strong>
+              {(['comfortable', 'compact'] as const).map((value) => (
+                <TipButton
+                  key={value}
+                  type="button"
+                  tip={
+                    value === 'compact'
+                      ? 'Fit more rows on the screen.'
+                      : 'Leave more room between rows.'
+                  }
+                  data-readonly-allow="1"
+                  className={'button small ' + (density === value ? 'primary' : 'secondary')}
+                  aria-pressed={density === value}
+                  onClick={() => setDensity(value)}
+                >
+                  {value === 'compact' ? 'Compact' : 'Comfortable'}
+                </TipButton>
+              ))}
+            </div>
           </div>
-          <div role="group" aria-label="Spacing">
-            <strong>
-              Spacing <InfoTip id="settings.density" />
-            </strong>
-            {(['comfortable', 'compact'] as const).map((value) => (
-              <TipButton
-                key={value}
-                type="button"
-                tip={
-                  value === 'compact'
-                    ? 'Fit more rows on the screen.'
-                    : 'Leave more room between rows.'
-                }
-                data-readonly-allow="1"
-                className={'button small ' + (density === value ? 'primary' : 'secondary')}
-                aria-pressed={density === value}
-                onClick={() => setDensity(value)}
-              >
-                {value === 'compact' ? 'Compact' : 'Comfortable'}
-              </TipButton>
-            ))}
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
     </section>
   );
 }
