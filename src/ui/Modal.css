@@ -1,22 +1,11 @@
-.ui-modal {
-  background: var(--panel);
-  color: var(--ink);
-  width: min(540px, 94vw);
-  border: none;
+.modal.ui-modal {
   border-radius: 6px;
-  box-shadow: var(--shadow-float);
-  padding: 16px;
 }
-.ui-modal::backdrop {
-  background: var(--scrim);
-}
-.ui-modal > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.ui-modal h2 {
+.modal.ui-modal > header h2 {
   font-size: 18px;
   margin: 0;
+}
+.modal.ui-modal > header .icon-button {
+  min-width: 32px;
+  min-height: 32px;
 }

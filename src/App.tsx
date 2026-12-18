@@ -1,4 +1,4 @@
-import { useEffect, useState, lazy, Suspense, type FormEvent } from 'react';
+import { useEffect, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -57,7 +57,7 @@ import {
   type ViewAsTarget,
 } from '../shared/view-as';
 import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
-import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner } from './ui';
+import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner, Toast, UtilityBar } from './ui';
 import { Notifications } from './Notifications';
 import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -76,7 +76,6 @@ import { useOnboarding } from './useOnboarding';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
 import { leadLink, readRoute, type View } from './navigation';
-import { Toast, UtilityBar } from './ui/index';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
 const Today = lazy(() => import('./Today'));
@@ -241,6 +240,31 @@ export default function App({
   const [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState(''),
     [waitingCount, setWaitingCount] = useState(0);
+
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const trigger = mobileTrigger.current;
+    const desktop = window.matchMedia('(min-width: 901px)');
+    const close = () => setMenu(false);
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !navigation.current?.querySelector('[role="menu"], dialog[open]')
+      )
+        close();
+    };
+    navigation.current?.querySelector('button')?.focus();
+    desktop.addEventListener('change', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      desktop.removeEventListener('change', close);
+      document.removeEventListener('keydown', escape);
+      if (!desktop.matches && !document.querySelector('dialog[open]')) trigger?.focus();
+    };
+  }, [menu]);
 
   const readOnly = Boolean(viewAs);
   const viewedAccount = viewAs ? accounts.find((a) => a.id === viewAs.id) : undefined;
@@ -601,7 +625,7 @@ export default function App({
           onClick={() => setMenu(false)}
         />
       )}
-      <aside id="workspace-navigation" className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
+      <aside ref={navigation} id="workspace-navigation" className={'sidebar ' + (menu ? 'sidebar-open' : '')}>
         <button
           type="button"
           className="sidebar-brand-btn"
@@ -776,7 +800,7 @@ export default function App({
           )}
         </div>
       </aside>
-      <div className="main-shell">
+      <div className="main-shell" inert={menu}>
         <header className="topbar">
           <div className="breadcrumb">
             <button
@@ -794,6 +818,9 @@ export default function App({
             <button
               className="icon-button mobile-menu"
               data-readonly-allow="1"
+              ref={mobileTrigger}
+              aria-controls="workspace-navigation"
+              aria-expanded={menu}
               aria-label="Open navigation"
               onClick={() => setMenu(true)}
             >

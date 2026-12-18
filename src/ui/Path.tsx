@@ -8,7 +8,13 @@ export function Path({
   action,
   label = 'Company stage',
 }: {
-  steps: readonly { stage: string; label: string; state: string }[];
+  steps: readonly {
+    stage: string;
+    label: string;
+    state: string;
+    onSelect?: () => void;
+    selected?: boolean;
+  }[];
   guidance?: ReactNode;
   action?: ReactNode;
   label?: string;
@@ -36,8 +42,17 @@ export function Path({
             data-state={s.state}
             aria-current={s.stage === active ? 'step' : undefined}
           >
-            {s.state === 'done' && <Check size={14} aria-label="Completed" />}
-            {s.label}
+            {s.onSelect ? (
+              <button type="button" aria-pressed={s.selected} onClick={s.onSelect}>
+                {s.state === 'done' && <Check size={14} aria-hidden="true" />}
+                {s.label}
+              </button>
+            ) : (
+              <>
+                {s.state === 'done' && <Check size={14} aria-label="Completed" />}
+                {s.label}
+              </>
+            )}
           </li>
         ))}
       </ol>

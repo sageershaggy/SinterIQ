@@ -1,16 +1,6 @@
 import type { ReactNode } from 'react';
-export function daysInStage(
-  stage: string,
-  created: string,
-  events: readonly { id: number; to_status: string; created_at: string }[],
-  now = Date.now(),
-) {
-  const latest = events.reduce<(typeof events)[number] | undefined>(
-    (last, event) => (!last || event.id > last.id ? event : last),
-    undefined,
-  );
-  if (latest ? latest.to_status !== stage : stage !== 'NEW') return null;
-  const start = Date.parse(latest?.created_at ?? created);
+export function daysInStage(enteredAt: string, now = Date.now()) {
+  const start = Date.parse(enteredAt);
   return Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 86400000)) : null;
 }
 export function Kanban({

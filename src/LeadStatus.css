@@ -1,18 +1,17 @@
-/* Manual lead status, top right of the lead header, beside the header's main action. */
-.lead-heading-actions {
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-}
 .lead-status {
-  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
   --status-color: var(--muted);
 }
 .lead-status-control {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 39px;
+  min-height: 32px;
+  max-width: 100%;
   padding-left: 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-control);
@@ -41,7 +40,8 @@
 .lead-status-control select {
   width: auto;
   min-width: 0;
-  padding: 8px 4px 8px 0;
+  min-height: 30px;
+  padding: 2px 4px 2px 0;
   border: 0;
   background: transparent;
   color: var(--status-color);
@@ -72,22 +72,8 @@
   line-height: 1.5;
   color: var(--bad-ink);
 }
-.lead-status-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  width: min(330px, calc(100vw - 32px));
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--panel);
-  box-shadow: var(--shadow-float);
-}
-.lead-status-popover > strong {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
+.modal > :is(.lead-status-history, .lead-status-empty) {
+  padding: 12px 18px;
 }
 .lead-status-history {
   display: flex;
@@ -191,9 +177,4 @@
 }
 .lead-status-later {
   --status-color: var(--warn-ink);
-}
-@media (max-width: 560px) {
-  .lead-heading-actions {
-    justify-content: flex-start;
-  }
 }

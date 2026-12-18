@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Project, Lead, User } from '../shared/types';
+import { allowedStageMoves, stages, stageLabels } from '../shared/stages';
 import { flowGuide } from '../shared/flow';
 
 // The page modules load their CSS through Vite in the app.
@@ -13,7 +14,8 @@ const hooks = registerHooks({
     return next(url, context);
   },
 });
-const { CompanyHeader } = await import('../src/CompanyProfile');
+const { LeadStatus } = await import('../src/LeadStatus');
+const { LeadHeader } = await import('../src/LeadInsight');
 const { default: Leads } = await import('../src/Leads');
 const { default: Pipeline } = await import('../src/Pipeline');
 hooks.deregister();
@@ -71,11 +73,15 @@ test('company header preserves the Sales route, step guidance and read-only stat
     project,
     lead,
     next,
-    stage: 'Replied',
+    status: {
+      base: '/projects/12/leads/3',
+      projectBase: '/projects/12',
+      onSaved: noop,
+      userRole: 'admin' as const,
+    },
     owner: 'Alex',
     brand: 'Example',
     lane: 'Partner',
-    canSchedule: true,
     canExport: true,
     onEmail: noop,
     onQualify: noop,
@@ -84,20 +90,84 @@ test('company header preserves the Sales route, step guidance and read-only stat
     busy: false,
     researching: false,
   };
-  const html = renderToStaticMarkup(h(CompanyHeader, props));
+  const html = renderToStaticMarkup(h(LeadHeader, props));
   for (const field of ['Stage', 'Owner', 'Brand', 'Fit score', 'Lane', 'Service'])
     assert.ok(html.includes('<dt>' + field + '</dt>'));
   assert.match(html, /aria-current="step">Replied/);
   assert.match(html, /Step 7 of 7/);
   assert.match(html, /href="#projects\/12\/sales"/);
   assert.match(html, /Run AI qualification/);
-  const readOnly = renderToStaticMarkup(h(CompanyHeader, { ...props, readOnly: true }));
+  const readOnly = renderToStaticMarkup(h(LeadHeader, { ...props, readOnly: true }));
   assert.doesNotMatch(readOnly, /href="#projects\/12\/sales"/);
   assert.match(readOnly, /disabled=""[^>]+aria-label="Create email/);
   const sales = renderToStaticMarkup(
-    h(CompanyHeader, { ...props, onEmail: undefined, onQualify: undefined, canExport: false }),
+    h(LeadHeader, {
+      ...props,
+      status: { ...props.status, userRole: 'sales' },
+      onEmail: undefined,
+      onQualify: undefined,
+      canExport: false,
+      children: [false, false],
+    }),
   );
+  assert.match(sales, /value="PROPOSAL"/);
+  assert.doesNotMatch(sales, /value="CONTACTED"|Set the qualification/);
+  assert.match(html, /Mark as current stage/);
+  assert.match(readOnly, /<select[^>]+disabled/);
+  const locked = renderToStaticMarkup(
+    h(LeadHeader, {
+      ...props,
+      lead: {
+        ...lead,
+        stage: 'NEW',
+        status: 'UNREVIEWED',
+        assigned_to: null,
+        contact_locked: true,
+      },
+      next: null,
+    }),
+  );
+  assert.doesNotMatch(locked, /value="CONTACTED"|value="ASSIGNED"|Schedule call/);
+  assert.match(locked, /disabled=""[^>]+aria-label="Create email/);
   assert.doesNotMatch(sales, /Create email|Run AI qualification|More company actions/);
+});
+test('Path and stage selector share the allowed moves for every role and stage', () => {
+  for (const userRole of ['admin', 'researcher', 'sales'] as const) {
+    for (const stage of stages) {
+      const lead = {
+        stage,
+        assigned_to: 1,
+        latest_run_id: 4,
+        status: 'QUALIFIED',
+        stale: false,
+      } as Lead;
+      const props = {
+        lead,
+        userRole,
+        base: '/projects/12/leads/3',
+        projectBase: '/projects/12',
+        onSaved: noop,
+      };
+      const html = renderToStaticMarkup(h(LeadStatus, props));
+      const allowed = allowedStageMoves(lead, stage, userRole);
+      assert.deepEqual(
+        Array.from(html.matchAll(/<option value="([A-Z_]+)"/g), (match) => match[1]),
+        allowed,
+      );
+      const path = html.split('</ol>')[0];
+      assert.ok(path.includes('aria-current="step">' + stageLabels[stage]));
+      for (const button of path.matchAll(/<button [^>]*>(.*?)<\/button>/g)) {
+        const text = button[1].replace(/<[^>]+>/g, '');
+        assert.ok(
+          allowed.some((target) => target !== stage && stageLabels[target] === text),
+          text,
+        );
+      }
+      const readOnly = renderToStaticMarkup(h(LeadStatus, { ...props, readOnly: true }));
+      assert.doesNotMatch(readOnly.split('</ol>')[0], /<button/);
+      assert.match(readOnly, /aria-label="Stage history"/);
+    }
+  }
 });
 test('Pipeline starts on Kanban and keeps owner filtering and Companies drilldown', () => {
   const html = renderToStaticMarkup(h(Pipeline, { project, user, refresh: 1 }));

@@ -1,4 +1,4 @@
-import { useAuditWeek } from './Audits';
+import type { BoardCard, BoardColumn } from '../server/pipeline-board';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { ArrowRight, Columns3 } from 'lucide-react';
 import {
@@ -12,8 +12,9 @@ import type { Lead, Project, User } from '../shared/types';
 import { api } from './api';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
-import { Alert } from './ui';
 import {
+  Alert,
+  daysInStage,
   Avatar,
   Badge,
   DataTable,
@@ -23,9 +24,7 @@ import {
   PageHeader,
   Spinner,
   Tabs,
-} from './ui/index';
-import { daysInStage } from './ui/Kanban';
-import type { LeadCrm } from '../shared/crm';
+} from './ui';
 import { Pager } from './LeadFilters';
 import { laneToneClass } from './theme';
 import './Pipeline.css';
@@ -63,11 +62,6 @@ export default function Pipeline({
   query?: string;
   refresh: number;
 }) {
-  const week = useAuditWeek();
-  const visibleStages = useMemo(
-    () => PIPELINE_STAGES.filter((st) => st !== 'AUDIT_SENT' || week?.stage_enabled !== false),
-    [week?.stage_enabled],
-  );
   const [mode, setMode] = useState('kanban');
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -76,7 +70,7 @@ export default function Pipeline({
   const [assignee, setAssignee] = useState<string>('');
   const [leads, setLeads] = useState<Lead[]>([]);
   const [total, setTotal] = useState(0);
-  const [loadingFacets, setLoadingFacets] = useState(true);
+
   const [loadingLeads, setLoadingLeads] = useState(true);
   const [error, setError] = useState('');
   const [facetError, setFacetError] = useState('');
@@ -88,7 +82,7 @@ export default function Pipeline({
 
   useEffect(() => {
     let cancelled = false;
-    setLoadingFacets(true);
+
     api<LeadFacetOptions>(`/projects/${project.id}/lead-facets`)
       .then((res) => {
         if (!cancelled) {
@@ -98,17 +92,68 @@ export default function Pipeline({
       })
       .catch((err) => {
         if (!cancelled) setFacetError((err as Error).message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingFacets(false);
       });
     return () => {
       cancelled = true;
     };
   }, [project.id, refresh]);
 
+  const boardUrl =
+    '/projects/' +
+    project.id +
+    '/pipeline-board?' +
+    new URLSearchParams(assignee ? { assignee } : {});
+  const [columns, setColumns] = useState<BoardColumn[] | null>(null);
+  const [boardError, setBoardError] = useState('');
+  const controller = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (mode !== 'table') return;
+    const request = new AbortController();
+    controller.current = request;
+    setBoardError('');
+    setColumns(null);
+    api<{ columns: BoardColumn[] }>(boardUrl, { signal: request.signal })
+      .then((result) => {
+        if (request.signal.aborted) return;
+        setColumns(result.columns);
+        setSelectedStage((current) =>
+          result.columns.some((c) => c.stage === current) ? current : null,
+        );
+      })
+      .catch((err) => {
+        if (!request.signal.aborted) setBoardError(err.message);
+      });
+    return () => request.abort();
+  }, [boardUrl, refresh]);
+
+  const visibleStages = useMemo(
+    () => PIPELINE_STAGES.filter((stage) => columns?.some((c) => c.stage === stage)),
+    [columns],
+  );
+  const allStages = visibleStages.length === stages.length ? [] : visibleStages;
+  async function loadMore(column: BoardColumn) {
+    const signal = controller.current!.signal;
+    const url = boardUrl + '&stage=' + column.stage + '&offset=' + column.cards.length;
+    const result = await api<{ columns: BoardColumn[] }>(url, { signal });
+    if (signal.aborted) return;
+    const next = result.columns[0];
+    setColumns(
+      (current) =>
+        current?.flatMap((c) => {
+          if (c.stage !== column.stage) return [c];
+          if (!next) return [];
+          const existing = new Set(c.cards.map((card) => card.id));
+          return [
+            {
+              ...next,
+              cards: [...c.cards, ...next.cards.filter((card) => !existing.has(card.id))],
+            },
+          ];
+        }) ?? null,
+    );
+  }
+
+  useEffect(() => {
+    if (mode !== 'table' || !columns) return;
     let cancelled = false;
     setLoadingLeads(true);
     setLeads([]);
@@ -118,7 +163,7 @@ export default function Pipeline({
       ['page_size', '50'],
       ...facetParams({
         ...emptyFacets,
-        lead_status: selectedStage ? [selectedStage] : [],
+        lead_status: selectedStage ? [selectedStage] : allStages,
         assignee: assignee ? [assignee] : [],
       }),
     ]);
@@ -141,28 +186,16 @@ export default function Pipeline({
     return () => {
       cancelled = true;
     };
-  }, [project.id, selectedStage, assignee, refresh, mode, page]);
+  }, [project.id, selectedStage, assignee, refresh, mode, page, columns]);
 
-  const stageCounts = useMemo(() => {
-    const map = Object.fromEntries(stages.map((s) => [s, 0])) as Record<Stage, number>;
-    for (const entry of facets?.stage ?? []) {
-      map[entry.value] = entry.count;
-    }
-    return map;
-  }, [facets]);
-
-  const activeTotal = useMemo(
-    () =>
-      PIPELINE_STAGES.reduce(
-        (sum, st) => (st === 'LOST' || st === 'NOT_A_FIT' ? sum : sum + stageCounts[st]),
-        0,
-      ),
-    [stageCounts],
+  const activeTotal = columns?.reduce(
+    (sum, c) => (c.stage === 'LOST' || c.stage === 'NOT_A_FIT' ? sum : sum + c.count),
+    0,
   );
 
   const drilldownHref = leadsFilterLink(project.id, {
     ...emptyFacets,
-    lead_status: mode === 'table' && selectedStage ? [selectedStage] : [],
+    lead_status: mode === 'table' && selectedStage ? [selectedStage] : allStages,
     assignee: assignee ? [assignee] : [],
   });
 
@@ -177,7 +210,7 @@ export default function Pipeline({
         object={project.name}
         title={
           <>
-            Pipeline <Badge>{activeTotal}</Badge>
+            Pipeline <Badge>{activeTotal ?? '…'}</Badge>
           </>
         }
         meta={
@@ -224,6 +257,7 @@ export default function Pipeline({
         }}
       />
 
+      {boardError && <Alert>{boardError}</Alert>}
       {facetError && <Alert>{facetError}</Alert>}
       {mode === 'table' && error && <Alert>{error}</Alert>}
 
@@ -235,28 +269,39 @@ export default function Pipeline({
           {
             id: 'kanban',
             label: 'Kanban',
-            content:
-              !facets && facetError ? null : loadingFacets && !facets ? (
-                <Spinner text="Loading stages…" />
-              ) : (
-                <Board
-                  key={project.id + ':' + assignee + ':' + refresh}
-                  projectId={project.id}
-                  stages={visibleStages}
-                  assignee={assignee}
-                  counts={facets ? stageCounts : null}
-                  onStage={(stage) => {
-                    setPage(1);
-                    setSelectedStage(stage);
-                    setMode('table');
-                  }}
-                />
-              ),
+            content: boardError ? null : !columns ? (
+              <Spinner text="Loading stages…" />
+            ) : (
+              <Kanban
+                columns={visibleStages.map((stage) => {
+                  const column = columns.find((c) => c.stage === stage)!;
+                  return {
+                    id: stage,
+                    label: stageLabels[stage],
+                    count: column.count,
+                    children: (
+                      <ColumnCards
+                        column={column}
+                        projectId={project.id}
+                        loadMore={loadMore}
+                        onStage={(stage) => {
+                          setPage(1);
+                          setSelectedStage(stage);
+                          setMode('table');
+                        }}
+                      />
+                    ),
+                  };
+                })}
+              />
+            ),
           },
           {
             id: 'table',
             label: 'Table',
-            content: (
+            content: boardError ? null : !columns ? (
+              <Spinner text="Loading stages…" />
+            ) : (
               <>
                 <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
                   <div className="pipeline-stages-head">
@@ -275,36 +320,32 @@ export default function Pipeline({
                       </button>
                     )}
                   </div>
-                  {loadingFacets && !facets ? (
-                    <Spinner text="Loading stages…" />
-                  ) : (
-                    <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
-                      {visibleStages.map((stage) => {
-                        const count = stageCounts[stage] ?? 0;
-                        const active = selectedStage === stage;
-                        return (
-                          <button
-                            key={stage}
-                            type="button"
-                            className={
-                              'pipeline-stage-card' +
-                              (active ? ' is-active' : '') +
-                              (count === 0 ? ' is-empty' : '')
-                            }
-                            aria-pressed={active}
-                            data-readonly-allow="1"
-                            onClick={() => {
-                              setPage(1);
-                              setSelectedStage((cur) => (cur === stage ? null : stage));
-                            }}
-                          >
-                            <strong className="pipeline-stage-count">{count}</strong>
-                            <span className="pipeline-stage-label">{stageLabels[stage]}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
+                    {visibleStages.map((stage) => {
+                      const count = columns.find((c) => c.stage === stage)!.count;
+                      const active = selectedStage === stage;
+                      return (
+                        <button
+                          key={stage}
+                          type="button"
+                          className={
+                            'pipeline-stage-card' +
+                            (active ? ' is-active' : '') +
+                            (count === 0 ? ' is-empty' : '')
+                          }
+                          aria-pressed={active}
+                          data-readonly-allow="1"
+                          onClick={() => {
+                            setPage(1);
+                            setSelectedStage((cur) => (cur === stage ? null : stage));
+                          }}
+                        >
+                          <strong className="pipeline-stage-count">{count}</strong>
+                          <span className="pipeline-stage-label">{stageLabels[stage]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </section>
 
                 <section className="panel pipeline-list-panel" aria-label="Pipeline companies">
@@ -404,116 +445,89 @@ export default function Pipeline({
   );
 }
 
-// Page each stage independently so a busy stage cannot hide another stage's cards.
-function Board({
+function ColumnCards({
   projectId,
-  assignee,
-  stages,
-  counts,
+  column,
   onStage,
+  loadMore,
 }: {
   projectId: number;
-  assignee: string;
-  stages: readonly Stage[];
-  counts: Record<Stage, number> | null;
+  column: BoardColumn;
   onStage: (stage: Stage) => void;
+  loadMore: (column: BoardColumn) => Promise<void>;
 }) {
-  const [columns, setColumns] = useState<Partial<Record<Stage, LeadsListResponse | null>>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const firstNew = useRef<HTMLAnchorElement | null>(null);
+  const [focusIndex, setFocusIndex] = useState(-1);
+  const { stage, cards, count } = column;
   useEffect(() => {
-    if (!counts) return;
-    const controller = new AbortController();
-    for (const stage of stages) {
-      if (!counts[stage]) continue;
-      const params = new URLSearchParams([
-        ['page_size', '20'],
-        ...facetParams({
-          ...emptyFacets,
-          lead_status: [stage],
-          assignee: assignee ? [assignee] : [],
-        }),
-      ]);
-      api<LeadsListResponse>('/projects/' + projectId + '/leads?' + params, {
-        signal: controller.signal,
-      })
-        .then((result) => {
-          if (!controller.signal.aborted) setColumns((old) => ({ ...old, [stage]: result }));
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setColumns((old) => ({ ...old, [stage]: null }));
-        });
+    if (focusIndex >= 0 && firstNew.current) {
+      firstNew.current.focus();
+      setFocusIndex(-1);
     }
-    return () => controller.abort();
-  }, [projectId, assignee, counts, stages]);
+  }, [cards, focusIndex]);
   return (
-    <Kanban
-      columns={stages.map((stage) => {
-        const column = columns[stage];
-        const count =
-          column?.total ?? (assignee && counts?.[stage] ? null : (counts?.[stage] ?? null));
-        return {
-          id: stage,
-          label: stageLabels[stage],
-          count,
-          children: (
-            <>
-              <button
-                className="text-button pipeline-select-stage"
-                type="button"
-                onClick={() => onStage(stage)}
-              >
-                View {stageLabels[stage]} in table <ArrowRight size={14} />
-              </button>
-              {column === null ? (
-                <Alert>Could not load companies.</Alert>
-              ) : count === 0 ? (
-                <p className="muted">No companies</p>
-              ) : !column ? (
-                <Spinner />
-              ) : (
-                column.leads.map((lead) => (
-                  <CompanyCard key={lead.id} projectId={projectId} lead={lead} />
-                ))
-              )}
-              {column && column.total > column.leads.length && (
-                <button type="button" className="text-button" onClick={() => onStage(stage)}>
-                  View all {column.total} in table
-                </button>
-              )}
-            </>
-          ),
-        };
-      })}
-    />
+    <>
+      <button
+        className="text-button pipeline-select-stage"
+        type="button"
+        onClick={() => onStage(stage)}
+      >
+        View {stageLabels[stage]} in table <ArrowRight size={14} />
+      </button>
+      {!count && <p className="muted">No companies</p>}
+      {cards.map((card, index) => (
+        <CompanyCard
+          key={card.id}
+          projectId={projectId}
+          lead={card}
+          linkRef={index === focusIndex ? firstNew : undefined}
+        />
+      ))}
+      {error && <Alert>{error}</Alert>}
+      {count > cards.length && (
+        <button
+          type="button"
+          className="button secondary small"
+          aria-label={'Load more in ' + stageLabels[stage]}
+          aria-disabled={loading}
+          onClick={async (e) => {
+            if (loading) return;
+            const trigger = e.currentTarget;
+            setLoading(true);
+            setError('');
+            try {
+              await loadMore(column);
+              if (document.activeElement === trigger) setFocusIndex(cards.length);
+            } catch (err) {
+              if ((err as Error).name !== 'AbortError') setError((err as Error).message);
+            } finally {
+              setLoading(false);
+            }
+          }}
+        >
+          {loading ? 'Loading…' : 'Load more'} ({cards.length} of {count})
+        </button>
+      )}
+    </>
   );
 }
 
-function CompanyCard({ projectId, lead }: { projectId: number; lead: Lead }) {
+function CompanyCard({
+  projectId,
+  lead,
+  linkRef,
+}: {
+  projectId: number;
+  lead: BoardCard;
+  linkRef?: React.Ref<HTMLAnchorElement>;
+}) {
   const href = leadLink(projectId, lead.id);
-  const ref = useRef<HTMLElement>(null);
-  const [age, setAge] = useState<number | null | undefined>();
-  // The list has no history. Only request it for cards that scroll into view.
-  useEffect(() => {
-    const controller = new AbortController();
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      api<LeadCrm>('/projects/' + projectId + '/leads/' + lead.id + '/crm', {
-        signal: controller.signal,
-      })
-        .then((crm) => setAge(daysInStage(lead.stage ?? 'NEW', lead.created_at, crm.stage_changes)))
-        .catch(() => {
-          if (!controller.signal.aborted) setAge(null);
-        });
-    });
-    observer.observe(ref.current!);
-    return () => {
-      observer.disconnect();
-      controller.abort();
-    };
-  }, [projectId, lead.id, lead.stage, lead.created_at]);
+  const age = daysInStage(lead.entered_at);
   return (
-    <article className="pipeline-card" ref={ref}>
-      <a className="pipeline-company-name" href={href}>
+    <article className="pipeline-card">
+      <a ref={linkRef} className="pipeline-company-name" href={href}>
         {lead.name}
       </a>
       <Menu label={'Actions for ' + lead.name}>
@@ -522,11 +536,9 @@ function CompanyCard({ projectId, lead }: { projectId: number; lead: Lead }) {
       <footer>
         <Avatar name={lead.assigned_to_name} />
         <span>
-          {age === undefined
-            ? '…'
-            : age === null
-              ? 'Time in stage unavailable'
-              : age + ' ' + (age === 1 ? 'day' : 'days') + ' in stage'}
+          {age === null
+            ? 'Time in stage unavailable'
+            : age + ' ' + (age === 1 ? 'day' : 'days') + ' in stage'}
         </span>
         {lead.score !== null && <Badge>Fit {lead.score}</Badge>}
       </footer>

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { moveFocus } from './keyboard';
 export function Tabs({
   label,
@@ -13,6 +13,14 @@ export function Tabs({
   onChange: (id: string) => void;
 }) {
   const prefix = useId();
+  const active = useRef<HTMLButtonElement>(null);
+  const previous = useRef(value);
+  useLayoutEffect(() => {
+    // A link inside a panel can switch tabs and unmount the focused control.
+    if (previous.current !== value && document.activeElement === document.body)
+      active.current?.focus();
+    previous.current = value;
+  }, [value]);
   return (
     <div className="ui-tabs">
       <div
@@ -31,6 +39,7 @@ export function Tabs({
           <button
             type="button"
             role="tab"
+            ref={value === t.id ? active : undefined}
             key={t.id}
             aria-selected={value === t.id}
             id={prefix + t.id}

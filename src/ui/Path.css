@@ -5,7 +5,7 @@
   border-radius: 6px;
   padding: 8px;
 }
-.ui-path ol {
+.ui-path > ol {
   display: flex;
   position: relative;
   margin: 0;
@@ -13,7 +13,7 @@
   overflow: auto;
   list-style: none;
 }
-.ui-path li {
+.ui-path > ol > li {
   flex: 1 0 auto;
   display: flex;
   align-items: center;
@@ -28,23 +28,23 @@
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
   margin-left: -6px;
 }
-.ui-path li:first-child {
+.ui-path > ol > li:first-child {
   margin-left: 0;
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
 }
-.ui-path li[data-state='done'] {
+.ui-path > ol > li[data-state='done'] {
   background: var(--action-soft);
   color: var(--action);
 }
-.ui-path li[aria-current] {
+.ui-path > ol > li[aria-current] {
   background: var(--action);
   color: var(--action-ink);
 }
-.ui-path li[data-state='current-bad'] {
+.ui-path > ol > li[data-state='current-bad'] {
   background: var(--bad-ink);
   color: white;
 }
-.ui-path li[data-state='current-warn'] {
+.ui-path > ol > li[data-state='current-warn'] {
   background: var(--signal);
   color: var(--signal-ink);
 }
@@ -53,4 +53,26 @@
   font-size: 13px;
   cursor: pointer;
   padding: 6px 4px 0;
+}
+
+.ui-path > ol > li:has(button) {
+  padding: 0;
+}
+.ui-path > ol > li > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 16px;
+  width: 100%;
+  min-height: 32px;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ui-path > ol > li > button:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--signal);
+  color: var(--signal-ink);
+  outline-offset: -3px;
 }

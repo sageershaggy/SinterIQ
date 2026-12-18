@@ -6,6 +6,7 @@ import {
   ActivityTimeline,
   Avatar,
   Badge,
+  daysInStage,
   DataTable,
   EmptyState,
   FormField,
@@ -22,9 +23,8 @@ import {
   Tabs,
   Toast,
   UtilityBar,
-} from '../src/ui/index';
+} from '../src/ui';
 import { moveFocus, trapFocus } from '../src/ui/keyboard';
-import { daysInStage } from '../src/ui/Kanban';
 
 function check(element: ReactElement, ...matches: RegExp[]) {
   const html = renderToStaticMarkup(element);
@@ -133,8 +133,8 @@ test('board, timeline, and dock expose structure', () => {
 });
 test('dialog, tabs, field, status, identity, badge and empty state', () => {
   check(
-    h(Modal, { title: 'Create', onClose: noop, children: 'Details' }),
-    /<dialog/,
+    h(Modal, { wide: true, title: 'Create', onClose: noop, children: 'Details' }),
+    /<dialog[^>]+modal-wide/,
     /aria-labelledby=/,
     /Close dialog/,
   );
@@ -164,6 +164,7 @@ test('dialog, tabs, field, status, identity, badge and empty state', () => {
   );
   check(h(Spinner, { text: 'Waiting' }), /role="status"/, /Waiting/);
   check(h(Avatar, { name: 'Kim Lee' }), /aria-label="Kim Lee"/, />KL</);
+  check(h(Badge, { value: 'NEEDS_REVIEW' }), /badge-needs_review/, /Needs research/);
   check(h(Badge, { children: 'Won' }), />Won</);
   check(
     h(EmptyState, { title: 'No records', action: h('button', null, 'Add') }),
@@ -210,15 +211,9 @@ test('modal traps forward and reverse Tab', () => {
   assert.equal(focused, 2);
   assert.equal(trapFocus(targets, targets[1], false), false);
 });
-test('age uses latest stage entry, never an unrelated edit or missing history', () => {
+test('age counts whole days from the board timestamp', () => {
   const now = Date.parse('2026-12-18T13:00:00Z');
-  const created = '2026-12-09T12:00:00Z';
-  const events = [
-    { id: 3, to_status: 'WON', created_at: '2026-12-17T14:00:00Z' },
-    { id: 1, to_status: 'WON', created_at: created },
-  ];
-  assert.equal(daysInStage('WON', created, events, now), 0);
-  assert.equal(daysInStage('NEW', created, [], now), 9);
-  assert.equal(daysInStage('LOST', created, events, now), null);
-  assert.equal(daysInStage('WON', created, [], now), null);
+  assert.equal(daysInStage('2026-12-17T14:00:00Z', now), 0);
+  assert.equal(daysInStage('2026-12-09T12:00:00Z', now), 9);
+  assert.equal(daysInStage('invalid', now), null);
 });

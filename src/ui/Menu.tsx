@@ -65,12 +65,14 @@ export function Menu({
       item.setAttribute('role', 'menuitem');
       item.tabIndex = -1;
     }
-    options
-      .filter((i) => !i.matches(':disabled'))
-      .at(last.current ? -1 : 0)
-      ?.focus({ preventScroll: true });
+    const first = options.filter((i) => !i.matches(':disabled')).at(last.current ? -1 : 0);
+    (first ?? menu).focus({ preventScroll: true });
+    menu.scrollTop = last.current ? menu.scrollHeight : 0;
     const away = (e: Event) => {
-      if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) setOpen(false);
+      if (menu.contains(e.target as Node) || anchor.contains(e.target as Node)) return;
+      // A pointer click on blank space has no other focus destination.
+      if (e.type === 'pointerdown') close();
+      else setOpen(false);
     };
     document.addEventListener('pointerdown', away);
     document.addEventListener('focusin', away);
@@ -104,7 +106,11 @@ export function Menu({
             e.preventDefault();
             show(e.key === 'ArrowUp');
           }
-          if (e.key === 'Escape') close();
+          if (open && e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+          }
         }}
       >
         {trigger}
@@ -115,11 +121,12 @@ export function Menu({
           <div
             className="ui-menu"
             id={id}
+            tabIndex={-1}
             ref={list}
             role={open ? 'menu' : undefined}
             aria-label={open ? label : undefined}
-            onClick={(e) => {
-              if (open && (e.target as Element).closest('[role=menuitem]')) close();
+            onClickCapture={(e) => {
+              if (open && (e.target as Element).closest('[role=menuitem]:not(:disabled)')) close();
             }}
             onKeyDown={(e) => {
               if (!open) return;

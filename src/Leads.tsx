@@ -31,10 +31,14 @@ import type {
 import { api, json, label } from './api';
 import {
   Alert,
-  CameToUsChip,
   CameToUsRowMeta,
+  DataTable,
+  EmptyState,
   ExternalLink,
+  ListViewPicker,
+  Menu,
   Modal,
+  PageHeader,
   Spinner,
 } from './ui';
 import type { WorkingHours } from '../shared/sales';
@@ -53,13 +57,11 @@ import { EnrollmentPicker } from './Funnels';
 import { missingDetails } from './CompanyOverview';
 import './CompanyDna.css';
 import './CompanyProfile.css';
-import { fitBandsText } from './LeadInsight';
+import { LeadHeader, fitBandsText } from './LeadInsight';
 import { leadLink, type LeadSection, type LeadTab } from './navigation';
 import { DecisionInsights } from './GuidedDecision';
-import { LeadStatus } from './LeadStatus';
 import { BrandChip } from './BrandPanel';
 import { LaneChannelChips } from './LaneChannelChips';
-import { DataTable, EmptyState, ListViewPicker, Menu, PageHeader } from './ui/index';
 import './Leads.css';
 import type { Brand } from '../shared/brands';
 import {
@@ -69,7 +71,7 @@ import {
   type FlowAction,
 } from '../shared/flow';
 import { CompanyTabBar } from './CompanyTabsView';
-import { CompanyProfile, CompanyHeader } from './CompanyProfile';
+import { CompanyProfile } from './CompanyProfile';
 import { CompanyOutreach } from './CompanyOutreach';
 import { CompanyQualification } from './CompanyQualification';
 import { CompanyActivity } from './CompanyActivity';
@@ -2019,29 +2021,28 @@ function LeadDetail({
       setError((e as Error).message);
     }
   }
-  if (editing && lead)
-    return (
-      <LeadForm
-        projectId={project.id}
-        lead={lead}
-        onClose={() => setEditing(false)}
-        onSaved={() => {
-          setEditing(false);
-          setRefresh((n) => n + 1);
-          onChange();
-          notify('Lead context updated. Requalify to use the new information.');
-        }}
-      />
-    );
   return (
     <section className="company-workspace">
       <button className="text-button company-back" onClick={onClose}>
         <ChevronLeft size={16} />
         Back to leads
       </button>
+      {editing && lead && (
+        <LeadForm
+          projectId={project.id}
+          lead={lead}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            setRefresh((n) => n + 1);
+            onChange();
+            notify('Lead context updated. Requalify to use the new information.');
+          }}
+        />
+      )}
       {/* The header carries the page's main actions and the fit score. The contact details
           and notes live in the overview, with where each one came from. */}
-      <CompanyHeader
+      <LeadHeader
         key={base}
         compact={activeTab === 'qualification'}
         project={project}
@@ -2060,30 +2061,20 @@ function LeadDetail({
         onEmail={isSales ? undefined : openEmailComposer}
         onGiveToSales={canGive ? () => setGivingToSales({ origin: null }) : undefined}
         canExport={!isSales}
-        canSchedule={user.role !== 'researcher'}
-        stage={
-          <>
-            {lead && (
-              <LeadStatus
-                base={base}
-                projectBase={'/projects/' + project.id}
-                lead={lead}
-                canDecide={!isSales}
-                userRole={user.role}
-                onSaved={(crm) => {
-                  setLead((current) => current && { ...current, ...crm });
-                  setRefresh((n) => n + 1);
-                  onChange();
-                }}
-                onDecided={() => {
-                  setRefresh((n) => n + 1);
-                  onChange();
-                }}
-              />
-            )}
-            {lead && <CameToUsChip lead={lead} />}
-          </>
-        }
+        status={{
+          base,
+          projectBase: '/projects/' + project.id,
+          userRole: user.role,
+          onSaved: (crm) => {
+            setLead((current) => current && { ...current, ...crm });
+            setRefresh((n) => n + 1);
+            onChange();
+          },
+          onDecided: () => {
+            setRefresh((n) => n + 1);
+            onChange();
+          },
+        }}
         brand={lead && <BrandChip lead={lead} brands={brands} />}
         lane={
           <>
@@ -2140,7 +2131,7 @@ function LeadDetail({
             <Trash2 size={15} /> Delete company
           </button>
         )}
-      </CompanyHeader>
+      </LeadHeader>
       {lead && !lead.archived_at && <CompanyAudit key={base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}

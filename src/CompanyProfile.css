@@ -430,34 +430,6 @@
   align-items: center;
   flex-wrap: wrap;
 }
-.ui-record .lead-status-control {
-  min-height: 32px;
-  padding-left: 6px;
-  gap: 4px;
-  max-width: 100%;
-  border-radius: 5px;
-}
-.ui-record .lead-status-control label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
-.ui-record .lead-status-control select {
-  min-height: 30px;
-  padding: 2px 0;
-  font-size: 12px;
-}
-.ui-record .lead-status-history-button {
-  width: 28px;
-  flex: none;
-}
-.ui-record .lead-status-popover {
-  left: 0;
-  right: auto;
-  width: min(320px, 100vw - 58px);
-}
 .ui-record :is(.assign-chip, .lane-channel-chip) {
   max-width: 100%;
   white-space: normal;
@@ -501,10 +473,18 @@
 }
 .company-guidance .flow-line {
   flex: 1 1 340px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 6px 10px;
   box-shadow: none;
   border-radius: 4px;
+}
+.company-guidance :is(.flow-status-chip, .flow-line strong, .button) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 32px;
 }
 .company-guidance .button {
   border-radius: 5px;
@@ -530,7 +510,6 @@
 .company-guidance .company-workflow {
   flex-basis: 100%;
   min-width: 0;
-  order: 1;
 }
 .company-fit-details .lead-fit {
   display: flex;

@@ -25,6 +25,7 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/leads', pattern: /^\/leads$/i },
   { method: 'GET', path: '/leads/check-duplicate', pattern: /^\/leads\/check-duplicate$/i },
   { method: 'POST', path: '/leads', pattern: /^\/leads$/i },
+  { method: 'GET', path: '/pipeline-board', pattern: /^\/pipeline-board$/i },
   { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
   { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
   { method: 'GET', path: '/leads/:leadId/video', pattern: new RegExp(`^/leads/${id}/video$`, 'i') },

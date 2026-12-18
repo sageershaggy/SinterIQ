@@ -11,8 +11,8 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="ui-empty">
-      {icon}
+    <div className="empty ui-empty">
+      {icon && <div className="empty-icon">{icon}</div>}
       <h3>{title}</h3>
       {children && <p>{children}</p>}
       {action}

@@ -17,6 +17,7 @@ import { installAuth, adminOnly } from './auth';
 import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installGuides } from './guides';
+import { installPipelineBoard } from './pipeline-board';
 import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { openCheckCounts, shareEvenly } from './assign-even';
@@ -544,6 +545,7 @@ export function createApp(options: {
     const {created,image}=await createCompanyImage(db,project,lead,req.user);
     res.status(created?201:200).json(image);
   });
+  installPipelineBoard(app, db);
   installLeadFilters(app, {
     db,
     getProject,
