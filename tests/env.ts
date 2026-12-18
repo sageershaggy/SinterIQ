@@ -22,6 +22,7 @@ for (const name of [
   'UPWORK_ACCESS_TOKEN',
   'UPWORK_REFRESH_TOKEN',
   'GOOGLE_PLACES_API_KEY',
+  'TAVILY_API_KEY',
 ])
   delete process.env[name];
 

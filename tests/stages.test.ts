@@ -12,7 +12,7 @@ import { createApp } from '../server/app';
 import { openDatabase, type DB } from '../server/database';
 import { currentStage, markNotAFit, markQualified, moveStage, qualifiesForStage } from '../server/stages';
 import { applyStageMigration, planStageMigration } from '../server/stage-migration';
-import { stages, type Stage } from '../shared/stages';
+import { allowedStageMoves, stages, type Stage } from '../shared/stages';
 import type { Generate } from '../server/ai';
 import type { Send } from '../server/email';
 import type { ReadInbox } from '../server/imap';
@@ -1797,6 +1797,14 @@ test('19. manual move to QUALIFIED requires qualifiesForStage (current check & N
       status: 'QUALIFIED',
     });
     assert.equal(fromNaf.status, 409, fromNaf.text);
+    const nafUrl = `/projects/${project.id}/leads/${lNaf.id}/pipeline-status`;
+    assert.deepEqual(allowedStageMoves({ ...lNaf, assigned_to: bda.id }, 'NOT_A_FIT', 'researcher'), ['NOT_A_FIT']);
+    for (const status of ['NEW', 'ASSIGNED']) {
+      const denied = await bda.call('put', nafUrl, { from: 'NOT_A_FIT', status });
+      assert.equal(denied.status, 403, denied.text);
+      assert.equal(currentStage(f.db, project.id, lNaf.id), 'NOT_A_FIT');
+    }
+    assert.equal((await f.admin('put', nafUrl, { from: 'NOT_A_FIT', status: 'NEW' })).status, 200);
   } finally {
     f.dispose();
   }

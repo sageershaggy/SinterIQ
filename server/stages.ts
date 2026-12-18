@@ -271,6 +271,8 @@ export function moveStage(
       throw new HttpError(403, 'Sales cannot do this.');
     }
   } else {
+    if (current === 'NOT_A_FIT' && user.role !== 'admin' && (to === 'NEW' || to === 'ASSIGNED'))
+      throw new HttpError(403, 'Only a Manager can reopen this company.');
     // Rule 3: locked stage cannot jump above QUALIFIED or to WON/LOST/LATER.
     if (lockedStages.includes(current)) {
       const targetRank = stageRank[to];

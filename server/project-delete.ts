@@ -174,9 +174,11 @@ export function installProjectDeletion(
     if (
       db
         .prepare(
-          "SELECT 1 FROM email_deliveries WHERE project_id=? AND status='SENDING' UNION ALL SELECT 1 FROM funnel_enrollments WHERE project_id=? AND status='SENDING'",
+          `SELECT 1 FROM email_deliveries WHERE project_id=? AND status='SENDING'
+           UNION ALL SELECT 1 FROM funnel_enrollments WHERE project_id=? AND status='SENDING'
+           UNION ALL SELECT 1 FROM scheduled_emails WHERE project_id=? AND status='SENDING'`,
         )
-        .get(project.id, project.id)
+        .get(project.id, project.id, project.id)
     )
       throw new HttpError(
         409,

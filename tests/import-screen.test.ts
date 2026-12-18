@@ -268,7 +268,7 @@ test('the quick screen answers every row from the row data alone, against the ru
         contact_email: 'private.person@alpha.example',
         contact_phone: '+49 30 1234567',
         contact_role: 'Head of Engineering',
-        notes: 'N'.repeat(5000),
+        notes: 'Private Person private.person@alpha.example +49 30 1234567 ' + 'N'.repeat(4900),
         website: 'https://alpha.example',
         list_data: {
           Event: 'Hannover Messe 2026',
@@ -308,8 +308,8 @@ test('the quick screen answers every row from the row data alone, against the ru
     assert.ok(!text.includes('private.person@alpha.example'), 'the contact email stays out');
     assert.ok(!text.includes('1234567'), 'the contact phone stays out');
     assert.equal(sent.input.rows[0].contact_role, 'Head of Engineering');
-    assert.ok(String(sent.input.rows[0].notes).length <= 601, 'notes are truncated');
-    // The list's other columns are row data too, shortened like the notes.
+    assert.ok(!('notes' in sent.input.rows[0]), 'free notes stay local');
+    // The list's other columns are shortened.
     const listed = sent.input.rows[0].list_data as Record<string, string>;
     assert.deepEqual(Object.keys(listed), ['Event', 'Products']);
     assert.equal(listed.Event, 'Hannover Messe 2026');

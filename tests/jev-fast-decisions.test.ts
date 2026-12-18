@@ -151,7 +151,7 @@ test('the questions cover every rule, and the state leaves the contact’s perso
       country: 'Germany',
       employee_count: '120',
       contact_role: 'Head of purchasing',
-      notes: 'Met at the fair.',
+      notes: 'Met Anna at the fair. anna.schmidt@rotor.example +49 30 1234567',
       contact_email: 'anna.schmidt@rotor.example',
     },
     listData: { Event: 'Hannover Messe' },
@@ -161,7 +161,7 @@ test('the questions cover every rule, and the state leaves the contact’s perso
   assert.match(state, /Contact email domain: rotor\.example/);
   assert.match(state, /Head of purchasing/);
   assert.match(state, /Event: Hannover Messe/);
-  assert.equal(state.includes('anna'), false);
+  assert.doesNotMatch(state, /anna|1234567|fair/i);
   const freeMail = companyState({
     lead: { name: 'X', website: '', industry: '', city: '', country: '', employee_count: '', contact_role: '', notes: '', contact_email: 'someone@gmail.com' },
     listData: {},

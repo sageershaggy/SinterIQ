@@ -163,6 +163,8 @@ export function createLeadResearch(deps: {
     generate?: Generate;
     /** Receives the pages read, for a qualification that follows straight away. */
     onPages?: (pages: CrawledPage[]) => void;
+    beforeWrite?: (current: Lead) => void;
+    onApplied?: (stamp: string) => void;
   }) {
     const { project, lead, actor, origin, config } = options;
     const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
@@ -210,10 +212,9 @@ export function createLeadResearch(deps: {
       // Re-read inside the transaction. The pass spends real time on the network, and
       // someone may have typed the very value we are about to write: research fills gaps,
       // it never overwrites what a person entered.
-      const current = db
-        .prepare('SELECT * FROM leads WHERE id=? AND project_id=?')
-        .get(lead.id, project.id) as Record<string, string | number> | undefined;
-      if (!current) throw new HttpError(404, 'Lead not found in this project.');
+      const current = readLead(project.id, lead.id);
+      // Even after a qualification timeout, never clear a review saved during this pass.
+      options.beforeWrite?.(current);
       const site = outcome.proposals.find((proposal) => proposal.field === 'website');
       const clash = site
         ? (db
@@ -373,9 +374,7 @@ export function createLeadResearch(deps: {
             if (!email.ok) dropped.push('email (' + email.reason + ')');
             if (!phone.ok) dropped.push('phone (' + phone.reason + ')');
             if (dropped.length)
-              outcome.notes.push(
-                'Not kept for ' + (contact.name || 'a contact') + ': ' + dropped.join('; ') + '.',
-              );
+              outcome.notes.push('Not kept for a contact: ' + dropped.join('; ') + '.');
             const keptEmail = email.ok ? contact.email : '';
             const keptPhone = phone.ok ? contact.phone : '';
             const fieldSourcesJson = JSON.stringify(
@@ -416,9 +415,11 @@ export function createLeadResearch(deps: {
             contactsAdded += inserted.changes;
           }
         if (applied.length) {
+          const stamp = now();
           db.prepare(
             'UPDATE leads SET revision=revision+1,reviewed=0,updated_at=? WHERE id=? AND project_id=?',
-          ).run(now(), lead.id, project.id);
+          ).run(stamp, lead.id, project.id);
+          options.onApplied?.(stamp);
           audit(
             db,
             project.id,
@@ -523,7 +524,8 @@ export function createLeadResearch(deps: {
                 ? search.results.length + ' result(s), none verified.'
                 : 'no results.'),
       ),
-      ...pass.notes,
+      // Older passes named the contact when a channel failed validation.
+      ...pass.notes.filter((note) => !note.startsWith('Not kept for ')),
     ].slice(0, 10);
     return {
       ran,
@@ -547,6 +549,7 @@ export function createLeadResearch(deps: {
    * qualification run or job never starts the same research over.
    */
   async function beforeQualification(options: {
+    beforeWrite: (current: Lead) => void;
     dnaCollected?: boolean;
     project: Project;
     lead: Lead;
@@ -555,6 +558,7 @@ export function createLeadResearch(deps: {
     generate: Generate;
   }): Promise<{
     research: QualificationResearch | null;
+    appliedAt?: string;
     facts: ResearchFact[];
     opportunities: ResearchFact[];
     /** The company pages this pass read just now, when it ran. */
@@ -585,12 +589,15 @@ export function createLeadResearch(deps: {
       return { research: null, facts: [], opportunities: [], pages: [] };
     }
     let pages: CrawledPage[] = [];
+    let appliedAt: string | undefined;
     const outcome = await run({
+      onApplied: (stamp) => { appliedAt = stamp; },
       ...options,
       origin: 'qualification',
       onPages: (read) => (pages = read),
     });
     return {
+      appliedAt,
       research: summarize(
         {
           website: outcome.website,
@@ -687,11 +694,12 @@ export function createLeadResearch(deps: {
     }
     // Opportunity first: the evaluation looks for what the project could do for the company
     // before it weighs an exclusion, and these are the company's own words about it.
+    const companyCitations = cited.filter((item) => !item.field.startsWith('contact_'));
     const lines = [
       ...opportunities.map(
         (item) => 'Opportunity (' + item.rule + '): “' + item.quote + '” (' + safeWebsiteUrl(item.source_url) + ')',
       ),
-      ...cited.map(
+      ...companyCitations.map(
         (item) =>
           item.field +
           ': ' +
@@ -707,7 +715,7 @@ export function createLeadResearch(deps: {
     ];
     const url =
       lead.website ||
-      cited[0]?.source_url ||
+      companyCitations[0]?.source_url ||
       opportunities[0]?.source_url ||
       facts[0]?.source_url ||
       '';

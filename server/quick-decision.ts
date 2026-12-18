@@ -23,7 +23,6 @@ import type { ScreenResult } from './import-screen';
 
 /** Jev reads up to 32K tokens; the website text is the bulk and is kept well inside that. */
 const websiteLimit = 12_000;
-const noteLimit = 600;
 const summaryLimit = 600;
 const cut = (value: string, limit: number) =>
   value.length > limit ? value.slice(0, limit) + '…' : value;
@@ -126,7 +125,6 @@ export function companyState(parts: {
   add('Contact role', lead.contact_role);
   const domain = /@([a-z0-9.-]+)$/i.exec(lead.contact_email || '')?.[1]?.toLowerCase();
   if (domain && !isSharedMailDomain(domain)) add('Contact email domain', domain);
-  add('Team notes (unverified)', cut(lead.notes || '', noteLimit));
   const list = Object.entries(parts.listData);
   if (list.length)
     lines.push(
