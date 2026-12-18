@@ -1684,7 +1684,7 @@ test('saving a mailbox signature without a postal address returns a warning, and
   }
 });
 
-test('automatic IMAP sync records nothing but opt-outs for archived companies', async (t) => {
+test('archived sync links only possible opt-outs for Inbox review without applying reply activity', async (t) => {
   const f = await fixture();
   t.after(() => f.dispose());
   await f.connect();
@@ -1729,7 +1729,7 @@ test('automatic IMAP sync records nothing but opt-outs for archived companies', 
       }),
       response(3, sentId, {
         message_id: '<arch-unclear@pumps.example>',
-        body: 'Should I unsubscribe or forward this to our engineering lead?',
+        body: 'Can you please unsubscribe me?',
       }),
     ],
   });
@@ -1748,25 +1748,72 @@ test('automatic IMAP sync records nothing but opt-outs for archived companies', 
     notifsBefore,
   );
   assert.equal((await f.req('get', f.base)).body.outreach_status, 'CONTACTED');
-  assert.equal((await f.req('get', f.base + '/incoming')).body.length, 0);
+  const incoming = (await f.req('get', f.base + '/incoming')).body;
+  assert.equal(incoming.length, 1);
+  assert.match(incoming[0].reply_summary, /review in Inbox/);
+  const inbox = `/projects/${f.project.id}/inbox?filter=waiting`;
+  const waiting = await f.req('get', inbox);
+  assert.equal(waiting.status, 200);
+  assert.equal(waiting.body.counts.waiting, 1);
+  const item = waiting.body.items[0];
+  assert.equal(item.id, incoming[0].id);
+  assert.equal(item.lead_id, f.lead.id);
+  assert.equal(item.reply_category, 'UNSUBSCRIBE');
+  assert.equal(item.waiting, true);
+  assert.equal(count('SELECT count(*) FROM email_suppressions'), 0);
 
-  // Clear opt-out is still honoured even while the company is archived.
-  f.setBatch({
-    uid_validity: '1',
-    last_uid: 4,
-    messages: [
-      response(4, sentId, {
-        message_id: '<arch-optout@pumps.example>',
-        body: 'Please unsubscribe me from future emails.',
-      }),
-    ],
+  const confirmed = await f.req('patch', f.base + '/incoming/' + item.id, {
+    reply_category: 'UNSUBSCRIBE',
   });
+  assert.equal(confirmed.status, 200, confirmed.text);
+  assert.equal(
+    f.db.prepare('SELECT source FROM email_suppressions WHERE recipient=? AND incoming_message_id=?')
+      .pluck().get(f.lead.contact_email, item.id),
+    'person',
+  );
+  assert.equal((await f.req('get', inbox)).body.counts.waiting, 0);
+  assert.equal(
+    count('SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),
+    stagesBefore,
+  );
+});
+
+test('archived sync honours each contact opting out in the same batch', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  await f.connect();
+  const recipients = [f.lead.contact_email, 'buyer@example.net'];
+  const messages = recipients.map((recipient, i) => {
+    const reference = `<sent-${i}@example.com>`;
+    f.db.prepare(
+      `INSERT INTO email_messages
+       (project_id,lead_id,to_email,subject,body,status,created_by,created_at,internet_message_id,from_email)
+       VALUES (?,?,?,'Intro','Hello','SENT','QA','2026-01-01T10:00:00.000Z',?,'support@example.com')`,
+    ).run(f.project.id, f.lead.id, recipient, reference);
+    return response(i + 1, reference, {
+      from_email: recipient,
+      received_at: '2026-01-02T10:00:00.000Z',
+      body: 'Please unsubscribe me from future emails.',
+    });
+  });
+  f.db.prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?')
+    .run('2026-01-02T09:00:00.000Z', f.project.id, f.lead.id);
+  const count = (sql: string, ...params: unknown[]) =>
+    Number(f.db.prepare(sql).pluck().get(...params));
+  const stagesBefore = count(
+    'SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?',
+    f.project.id,
+    f.lead.id,
+  );
+
+  f.setBatch({ uid_validity: '1', last_uid: 2, messages });
   assert.equal((await f.sync()).status, 200);
 
-  const supp = f.db
-    .prepare('SELECT source FROM email_suppressions WHERE recipient=?')
-    .get(f.lead.contact_email.toLowerCase()) as { source: string } | undefined;
-  assert.equal(supp?.source, 'auto_reply');
+  assert.deepEqual(
+    f.db.prepare("SELECT recipient FROM email_suppressions WHERE source='auto_reply' ORDER BY recipient")
+      .pluck().all(),
+    recipients.sort(),
+  );
   assert.equal((await f.req('get', f.base)).body.outreach_status, 'UNSUBSCRIBED');
   assert.equal(
     count(
@@ -1774,7 +1821,7 @@ test('automatic IMAP sync records nothing but opt-outs for archived companies', 
       f.project.id,
       f.lead.id,
     ),
-    1,
+    2,
   );
   assert.equal(
     count('SELECT count(*) FROM lead_status_events WHERE project_id=? AND lead_id=?', f.project.id, f.lead.id),

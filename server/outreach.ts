@@ -279,76 +279,33 @@ export function removeAutoSuppression(
   })();
 }
 
-/**
- * Returns true when an incoming unsubscribe reply predates a newer action (removing a block,
- * recording a newer outreach outcome, handling a newer reply, or sending a newer email) or was
- * explicitly corrected via `removeAutoSuppression`.
- */
+/** Only an explicit reversal for this address can override a received opt-out. */
 export function isHistoricalUnsubscribe(
   db: DB,
   options: {
-    projectId: number;
-    leadId: number;
     fromEmail: string;
     receivedAt: string;
     internetMessageId?: string;
   },
 ): boolean {
-  const receivedAt = options.receivedAt;
-  const receivedMs = Date.parse(receivedAt);
-  let normalized = '';
+  let recipient: string;
   try {
-    normalized = recipientKey(options.fromEmail);
+    recipient = recipientKey(options.fromEmail);
   } catch {
-    normalized = options.fromEmail.trim().toLowerCase();
-  }
-  if (normalized) {
-    if (
-      options.internetMessageId &&
-      db
-        .prepare('SELECT 1 FROM meta WHERE key=?')
-        .get('unsuppressed_msg:' + hash(options.internetMessageId + '|' + normalized))
-    )
-      return true;
-    const removed = db
-      .prepare('SELECT value FROM meta WHERE key=?')
-      .get('unsuppressed_at:' + hash(normalized)) as { value: string } | undefined;
-    if (removed && removed.value >= receivedAt) return true;
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' AND created_at>? LIMIT 1",
-        )
-        .get(normalized, receivedAt)
-    )
-      return true;
-    if (
-      Number.isFinite(receivedMs) &&
-      db
-        .prepare(
-          "SELECT 1 FROM email_deliveries WHERE recipient=? AND status IN ('SENDING','SENT','UNKNOWN') AND started_at>? LIMIT 1",
-        )
-        .get(normalized, receivedMs)
-    )
-      return true;
+    // A malformed sender must not abort a mailbox sync; it has no reversal on record.
+    recipient = options.fromEmail.trim().toLowerCase();
   }
   if (
+    options.internetMessageId &&
     db
-      .prepare(
-        'SELECT 1 FROM outreach_events WHERE project_id=? AND lead_id=? AND created_at>? LIMIT 1',
-      )
-      .get(options.projectId, options.leadId, receivedAt)
+      .prepare('SELECT 1 FROM meta WHERE key=?')
+      .get('unsuppressed_msg:' + hash(options.internetMessageId + '|' + recipient))
   )
     return true;
-  if (
-    db
-      .prepare(
-        'SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND handled_at IS NOT NULL AND handled_at>? LIMIT 1',
-      )
-      .get(options.projectId, options.leadId, receivedAt)
-  )
-    return true;
-  return false;
+  const removed = db
+    .prepare('SELECT value FROM meta WHERE key=?')
+    .get('unsuppressed_at:' + hash(recipient)) as { value: string } | undefined;
+  return !!removed && removed.value >= options.receivedAt;
 }
 
 /** Check both archive flags inside the transaction for a team-recorded outcome. */

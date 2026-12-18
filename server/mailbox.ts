@@ -199,22 +199,19 @@ export function createMailbox(options: {
     if (!db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, leadId))
       throw new HttpError(404, 'Lead not found in this project.');
   }
-  function linkedReply(
+  function linkIncoming(
     id: number,
     projectId: number,
     leadId: number,
-    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'> & {
-      message_id?: string;
-    },
+    heuristic: ReturnType<typeof detectReplyHeuristic>,
   ) {
-    const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
     db.prepare(
       `UPDATE incoming_messages
        SET project_id=?,lead_id=?,linked_at=?,
            reply_category=CASE WHEN reply_category='' THEN ? ELSE reply_category END,
            reply_summary=CASE WHEN reply_summary='' THEN ? ELSE reply_summary END,
            ooo_return_date=COALESCE(ooo_return_date,?)
-       WHERE id=? AND project_id IS NULL AND lead_id IS NULL`,
+       WHERE id=? AND mailbox_project_id=? AND project_id IS NULL AND lead_id IS NULL`,
     ).run(
       projectId,
       leadId,
@@ -223,7 +220,23 @@ export function createMailbox(options: {
       heuristic.summary,
       heuristic.ooo_return_date,
       id,
+      projectId,
     );
+  }
+  function linkedReply(
+    id: number,
+    projectId: number,
+    leadId: number,
+    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body' | 'message_id'>,
+    archived = false,
+  ) {
+    const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
+    // Archived companies only need an Inbox link when a person must decide on an opt-out.
+    if (archived && !heuristic.auto_suppress) {
+      if (heuristic.category === 'UNSUBSCRIBE') linkIncoming(id, projectId, leadId, heuristic);
+      return null;
+    }
+    if (!archived) linkIncoming(id, projectId, leadId, heuristic);
     if (heuristic.category === 'OUT_OF_OFFICE') {
       const leadRow = db
         .prepare('SELECT country FROM leads WHERE project_id=? AND id=?')
@@ -275,8 +288,6 @@ export function createMailbox(options: {
       const companyName = leadRow?.name || 'Lead #' + leadId;
       if (
         !isHistoricalUnsubscribe(db, {
-          projectId,
-          leadId,
           fromEmail: mail.from_email,
           receivedAt: mail.received_at,
           internetMessageId: mail.message_id,
@@ -292,10 +303,12 @@ export function createMailbox(options: {
           source: 'auto_reply',
           incomingMessageId: id,
           notifyKind: 'email',
-          notifyTitle: `${companyName}: asked not to be emailed again. Further emails are blocked.`,
+          notifyTitle: archived
+            ? undefined
+            : `${companyName}: asked not to be emailed again. Further emails are blocked.`,
           notifyAccountId: leadRow?.assigned_to ?? undefined,
         });
-      } else {
+      } else if (!archived) {
         db.prepare(
           "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
         ).run(
@@ -305,6 +318,7 @@ export function createMailbox(options: {
           now(),
         );
       }
+      if (archived) return null;
       return {
         projectId,
         leadId,
@@ -484,45 +498,14 @@ export function createMailbox(options: {
           }
           if (matches.size === 1) {
             const match = [...matches.values()][0];
-            if (match.archived_at) {
-              // Archived companies skip reply side effects, but opt-outs are always honoured.
-              const heuristic = detectReplyHeuristic(
-                mail.subject || '',
-                mail.body || '',
-                mail.received_at,
-              );
-              if (
-                heuristic.category === 'UNSUBSCRIBE' &&
-                heuristic.auto_suppress &&
-                !isHistoricalUnsubscribe(db, {
-                  projectId: match.project_id,
-                  leadId: match.lead_id,
-                  fromEmail: mail.from_email,
-                  receivedAt: mail.received_at,
-                  internetMessageId: mail.message_id,
-                })
-              ) {
-                const incomingId = Number(inserted.lastInsertRowid);
-                applyReplyUnsubscribe(db, {
-                  projectId: match.project_id,
-                  leadId: match.lead_id,
-                  fromEmail: mail.from_email,
-                  notes: 'Incoming reply #' + incomingId + ': recipient asked not to be emailed again.',
-                  reason: 'Recipient requested unsubscribe in a reply.',
-                  actor: 'Mailbox',
-                  source: 'auto_reply',
-                  incomingMessageId: incomingId,
-                });
-              }
-            } else {
-              const alert = linkedReply(
-                Number(inserted.lastInsertRowid),
-                match.project_id,
-                match.lead_id,
-                mail,
-              );
-              if (alert) pendingAlerts.push(alert);
-            }
+            const alert = linkedReply(
+              Number(inserted.lastInsertRowid),
+              match.project_id,
+              match.lead_id,
+              mail,
+              Boolean(match.archived_at),
+            );
+            if (alert) pendingAlerts.push(alert);
           }
         }
         db.prepare(
