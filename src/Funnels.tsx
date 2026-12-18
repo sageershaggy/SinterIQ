@@ -54,6 +54,9 @@ import {
   isStopStep,
   isTaskStep,
   stepHasVariantB,
+  stepChannelLabels,
+  stepTitle,
+  stepCondition,
 } from '../shared/funnels';
 import { stepDayNumber, type ContactRhythm } from '../shared/contact-rhythm';
 import {
@@ -498,25 +501,12 @@ export default function Funnels({
                         {call && <Phone size={13} aria-hidden="true" />}
                         {task && <CheckSquare size={13} aria-hidden="true" />}
                         {stop && <OctagonX size={13} aria-hidden="true" />}
-                        {call
-                          ? step.title || 'Call task'
-                          : task
-                            ? step.title || 'Follow-up task'
-                            : stop
-                              ? 'Stop sequence (no reply)'
-                              : step.subject}
+                        {stepTitle(step)}
                       </strong>
                       <small>
-                        {i > 0 && step.condition === 'if_no_reply' ? 'If no reply · ' : ''}
-                        {call
-                          ? 'Call task · '
-                          : task
-                            ? 'Task · '
-                            : stop
-                              ? 'Stop · '
-                              : step.to
-                                ? 'To: ' + step.to + ' · '
-                                : ''}
+                        {i > 0 && (step.condition ? 'If no reply · ' : 'Always · ')}
+                        {stepChannelLabels[step.channel ?? 'email']} ·{' '}
+                        {!nonEmail && step.to ? 'To: ' + step.to + ' · ' : ''}
                         {i === 0
                           ? step.delay_days
                             ? step.delay_days + ' days after enrollment'
@@ -539,7 +529,7 @@ export default function Funnels({
                       ) : (
                         <p className="muted">
                           {stop
-                            ? 'Stops the sequence cleanly when there is no reply.'
+                            ? 'Ends this sequence.'
                             : 'No note set.'}
                         </p>
                       )}
@@ -873,16 +863,18 @@ function FunnelSummary({
                 <li key={index}>
                   <strong className="funnel-step-heading">
                     {call && <Phone size={12} aria-hidden="true" />}
-                    {call ? step.title || 'Call task' : step.subject}
+                    {stepTitle(step)}
                   </strong>
                   <small>
+                    {stepChannelLabels[step.channel ?? 'email']} ·{' '}
+                    {index > 0 && (step.condition ? 'If no reply · ' : 'Always · ')}
                     {index === 0
                       ? step.delay_days
                         ? 'Day ' + step.delay_days
                         : 'First'
                       : '+' + step.delay_days + ' day' + (step.delay_days === 1 ? '' : 's')}
                     {step.send_time ? ' · ' + step.send_time : ''}
-                    {!call && step.attachment_ids?.length
+                    {!isNonEmailStep(step) && step.attachment_ids?.length
                       ? ' · ' + step.attachment_ids.length + ' file(s)'
                       : ''}
                     {step.attach_company_image ? ' · Company image' : ''}
@@ -1173,7 +1165,7 @@ function FunnelEditor({
       template_id: step.template_id,
       template_revision: step.template_revision,
       channel: step.channel ?? 'email',
-      condition: idx > 0 ? step.condition ?? 'if_no_reply' : undefined,
+      condition: stepCondition(step, idx),
       delay_days: step.delay_days,
       send_time: step.send_time || '09:00',
       to: step.to || '{{contact_email}}',
@@ -1584,7 +1576,7 @@ function FunnelEditor({
                   skip_weekends: skipWeekends,
                   track_opens: trackOpens,
                   steps: steps.map((step, index) => {
-                    const cond = index > 0 ? { condition: 'if_no_reply' as const } : {};
+                    const cond = { condition: stepCondition(step, index) };
                     if (step.channel === 'call' || step.channel === 'task') {
                       return {
                         channel: step.channel,
@@ -1740,7 +1732,7 @@ function FunnelEditor({
         </div>
         <div className="funnel-steps-bar">
           <p className="muted">
-            Up to 4 steps: Step 1 is an email, and later steps can be emails or call tasks. Missing
+            Up to 4 steps: Step 1 is an email, and later steps can send email, create a call or task, or stop the sequence. Missing
             merge fields in email steps block enrollment.
           </p>
           <button
@@ -1757,16 +1749,33 @@ function FunnelEditor({
             steps.length > 1 &&
             (i > 0 ||
               ((steps[1]?.channel ?? 'email') === 'email' && !steps[1]?.html.includes(imageToken)));
+          const conditionPicker = i > 0 && (
+            <label>
+              Run this step
+              <select
+                value={step.condition ?? ''}
+                onChange={(e) =>
+                  update(i, {
+                    condition: e.target.value === 'if_no_reply' ? 'if_no_reply' : undefined,
+                  })
+                }
+              >
+                <option value="">Always while the sequence is active</option>
+                <option value="if_no_reply">Only if there is no reply</option>
+              </select>
+            </label>
+          );
           if (step.channel === 'stop') {
             return (
               <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
                 <legend className="funnel-step-legend">
                   <OctagonX size={13} aria-hidden="true" />
-                  {'Step ' + (i + 1) + ' · If no reply → Stop sequence'}
+                  {'Step ' + (i + 1) + ' · Stop sequence'}
                 </legend>
+                {conditionPicker}
                 <div className="funnel-schedule">
                   <label>
-                    If no reply after (days)
+                    Days after the previous step
                     <input
                       type="number"
                       min={1}
@@ -1805,11 +1814,12 @@ function FunnelEditor({
               <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
                 <legend className="funnel-step-legend">
                   <CheckSquare size={13} aria-hidden="true" />
-                  {'Step ' + (i + 1) + ' · If no reply → Create a task'}
+                  {'Step ' + (i + 1) + ' · Create a task'}
                 </legend>
+                {conditionPicker}
                 <div className="funnel-schedule">
                   <label>
-                    If no reply after (days)
+                    Days after the previous step
                     <input
                       type="number"
                       min={1}
@@ -1870,6 +1880,7 @@ function FunnelEditor({
                   <Phone size={13} aria-hidden="true" />
                   {'Step ' + (i + 1) + ' · Call task'}
                 </legend>
+                {conditionPicker}
                 <div className="funnel-schedule">
                   <label>
                     Days after the previous step
@@ -1990,6 +2001,7 @@ function FunnelEditor({
               <legend>
                 {'Step ' + (i + 1) + ' · Email'}
               </legend>
+              {conditionPicker}
               <label>
                 To (Recipient)
                 <input

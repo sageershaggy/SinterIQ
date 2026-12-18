@@ -28,7 +28,7 @@ function makeCaller(agent: ReturnType<typeof request.agent>, csrf: string): Call
   };
 }
 
-async function createFixture() {
+async function createFixture(before?: () => void) {
   let nowMs = Date.parse('2026-12-16T08:00:00.000Z');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-seq-'));
   const sent: Parameters<Send>[1][] = [];
@@ -42,6 +42,7 @@ async function createFixture() {
     clock: () => nowMs,
     generate: noAi,
     sendMail: async (_cfg, msg) => {
+      before?.();
       msg.beforeSend?.();
       sent.push(msg);
     },
@@ -402,6 +403,27 @@ test('sequence simple branches: if no reply after N days -> email / call task / 
     assert.equal(generalTasks[0].title, 'Check LinkedIn update for company');
     assert.equal(generalTasks[0].owner_id, fx.bdaId);
 
+    assert.equal(
+      fx.db
+        .prepare('SELECT lead_id FROM sequence_step_tasks WHERE project_id=? AND step=2')
+        .pluck()
+        .get(fx.proj.id),
+      lead.id,
+    );
+    fx.db
+      .prepare(
+        'UPDATE funnel_enrollments SET next_step=2,next_send_at=? WHERE project_id=? AND lead_id=?',
+      )
+      .run(fx.getNow(), fx.proj.id, lead.id);
+    await fx.funnels.tick();
+    assert.equal(
+      fx.db
+        .prepare('SELECT COUNT(*) FROM tasks WHERE project_id=? AND lead_id=?')
+        .pluck()
+        .get(fx.proj.id, lead.id),
+      1,
+    );
+
     // Step 4 (+4 days): stops the sequence cleanly with NO_REPLY_STOP!
     fx.setNow(fx.getNow() + 4 * DAY_MS + 60_000);
     await fx.funnels.tick(fx.getNow());
@@ -529,4 +551,108 @@ test('12 · a sequence keeps the selected approved template revision through del
       .get(fx.proj.id, lead.id),
     { template_id: template.body.id, template_revision: 1 },
   );
+});
+
+test('sequence rechecks the archive gate during delivery', async (t) => {
+  const fx = await createFixture(() => {
+    fx.db.prepare("UPDATE projects SET archived_at='now' WHERE id=?").run(fx.proj.id);
+  });
+  t.after(fx.dispose);
+  const { url, lead } = await branchFixture(fx);
+  await fx.bda('post', url + '/enrollments', { lead_ids: [lead.id] }).expect(201);
+  await fx.funnels.tick(fx.getNow() + 1000);
+  assert.equal(fx.sent.length, 0);
+  assert.equal(fx.db.prepare('SELECT status FROM email_deliveries').pluck().get(), 'BLOCKED');
+});
+
+test('locked enrollment hides the address in search, list, pause, resume and company detail', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { url, base, lead } = await branchFixture(fx);
+  const path = url + '/enrollments';
+  await fx.bda('post', path, { lead_ids: [lead.id] }).expect(201);
+  fx.db
+    .prepare(
+      `INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+    VALUES (?,?,'QUALIFIED','ASSIGNED',NULL,'Manager',?,'person','Review')`,
+    )
+    .run(fx.proj.id, lead.id, new Date(fx.getNow()).toISOString());
+  const row = (await fx.bda('get', path)).body.enrollments[0];
+  const item = path + '/' + row.id;
+  for (const value of [
+    row,
+    (await fx.bda('post', item + '/pause', { until: null, reason: 'Waiting' })).body,
+    (await fx.bda('post', item + '/resume', {})).body,
+    (await fx.bda('get', base + '/leads/' + lead.id)).body.campaigns[0],
+  ]) {
+    assert.equal(value.recipient, '');
+    assert.equal(value.contact_locked, true);
+  }
+  assert.equal(
+    (await fx.bda('get', path + '?search=' + encodeURIComponent(lead.contact_email))).body.total,
+    0,
+  );
+});
+
+test('archived projects keep expired pauses and stale sending rows unchanged', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { url, lead } = await branchFixture(fx);
+  const other = await fx.addEligibleLead('Other Motors');
+  await fx.bda('post', url + '/enrollments', { lead_ids: [lead.id, other.id] }).expect(201);
+  fx.db
+    .prepare(
+      "UPDATE funnel_enrollments SET paused_at='then',paused_until=1 WHERE project_id=? AND lead_id=?",
+    )
+    .run(fx.proj.id, lead.id);
+  fx.db
+    .prepare(
+      "UPDATE funnel_enrollments SET status='SENDING',updated_at='' WHERE project_id=? AND lead_id=?",
+    )
+    .run(fx.proj.id, other.id);
+  fx.db.prepare("UPDATE projects SET archived_at='now' WHERE id=?").run(fx.proj.id);
+  const rows = () =>
+    fx.db
+      .prepare('SELECT * FROM funnel_enrollments WHERE project_id=? ORDER BY id')
+      .all(fx.proj.id);
+  const before = rows();
+  await fx.funnels.tick();
+  assert.deepEqual(rows(), before);
+});
+
+test('sequence waits for another inbox in its project to recover', async (t) => {
+  let failDuringSend = true;
+  const fx = await createFixture(() => {
+    if (failDuringSend) sync('failed');
+  });
+  t.after(fx.dispose);
+  const { url, lead } = await branchFixture(fx);
+  await fx.bda('post', url + '/enrollments', { lead_ids: [lead.id] }).expect(201);
+  fx.db
+    .prepare(
+      `INSERT INTO mailboxes(project_id,brand_id,imap_enabled,imap_last_error,created_at,created_by)
+    SELECT project_id,brand_id,1,'failed','','test' FROM mailboxes WHERE project_id=? LIMIT 1`,
+    )
+    .run(fx.proj.id);
+  const sync = (error: string) =>
+    fx.db
+      .prepare('UPDATE mailboxes SET imap_last_error=? WHERE project_id=? AND imap_enabled=1')
+      .run(error, fx.proj.id);
+  await fx.funnels.tick(fx.getNow() + 1000);
+  assert.equal(fx.db.prepare('SELECT COUNT(*) FROM email_deliveries').pluck().get(), 0);
+  sync('');
+  await fx.funnels.tick(fx.getNow() + 70000);
+  assert.equal(fx.sent.length, 0);
+  assert.equal(
+    fx.db
+      .prepare('SELECT status FROM funnel_enrollments WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(fx.proj.id, lead.id),
+    'QUEUED',
+  );
+  failDuringSend = false;
+  sync('');
+  await fx.funnels.tick(fx.getNow() + 140000);
+  assert.equal(fx.sent.length, 1);
 });

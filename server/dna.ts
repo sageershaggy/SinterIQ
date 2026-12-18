@@ -1,3 +1,4 @@
+import { providerPrivacy, screenDraftInput } from './email-projection';
 import { staticInstruction } from './inspection-prompts';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -240,6 +241,7 @@ function selectSourcesForPrompt(
   maxSources: number,
   tokenBudget: number,
   overheadChars: number,
+  screen: (source: SourceRow) => SourceRow,
 ): SourceRow[] {
   const isPriority = (row: SourceRow) =>
     row.kind === 'capture' ||
@@ -258,7 +260,9 @@ function selectSourcesForPrompt(
   let usedChars = 0;
   const selected: SourceRow[] = [];
 
-  for (const row of capped) {
+  for (const source of capped) {
+    // Screen before clipping so a boundary cannot split a name or address.
+    const row = screen(source);
     const wrapperOverhead = 120 + row.url.length + row.fetched_at.length;
     const remaining = maxChars - usedChars - wrapperOverhead;
     if (remaining < 200) break;
@@ -543,17 +547,25 @@ export async function runDna(
       // ignore
     }
     const rows = db
-      .prepare('SELECT question_key, answer, found FROM dna_answers WHERE run_id = ? ORDER BY id ASC')
-      .all(prevRunRow.id) as Array<{ question_key: string; answer: string; found: number }>;
-    // A missing source may have been erased. Never replay a summary of that run.
+      .prepare(
+        `SELECT a.question_key, a.answer, a.found FROM dna_answers a
+        JOIN dna_runs r ON r.id=a.run_id
+        WHERE r.project_id=? AND r.lead_id=? AND r.id=? ORDER BY a.id ASC`,
+      )
+      .all(projectId, leadId, prevRunRow.id) as Array<{
+      question_key: string;
+      answer: string;
+      found: number;
+    }>;
+    // A missing or replaced note invalidates even uncited summaries of that run.
     const retained = db
       .prepare(
         `SELECT count(*) FROM dna_sources WHERE project_id=? AND lead_id=?
-          AND id IN (SELECT value FROM json_each(?))`,
+          AND (kind <> 'note' OR superseded_at IS NULL) AND id IN (SELECT value FROM json_each(?))`,
       )
       .pluck()
       .get(projectId, leadId, JSON.stringify([...prevSourceIds]));
-    if (retained === prevSourceIds.size)
+    if (prevSourceIds.size && retained === prevSourceIds.size)
       prevAnswers = rows.map((r) => ({
         key: r.question_key,
         answer: scrubContactDetails(r.answer, redact),
@@ -575,19 +587,24 @@ export async function runDna(
     JSON.stringify(prevAnswers).length +
     1500;
 
-  const selectedRaw = selectSourcesForPrompt(
+  const privacy = providerPrivacy(db, lead);
+  const selectedSources = selectSourcesForPrompt(
     currentSources,
     limits.maxSources,
     limits.tokenBudget,
     overheadChars,
+    (s) => ({
+      ...s,
+      ...screenDraftInput(
+        {
+          url: s.url.startsWith('internal:') ? s.url : safeWebsiteUrl(s.url),
+          text: scrubContactDetails(s.text, redact),
+        },
+        // Only the reconciled source itself may supply the current company note.
+        s.url === 'internal:lead-notes' ? { ...privacy, notes: '' } : privacy,
+      ),
+    }),
   );
-  // Scrub contact emails and phone numbers before sending sources to the AI so personal contact
-  // details never leave the server or appear in DNA answers.
-  const selectedSources = selectedRaw.map((s) => ({
-    ...s,
-    url: s.url.startsWith('internal:') ? s.url : safeWebsiteUrl(s.url),
-    text: scrubContactDetails(s.text, redact),
-  }));
   const sourceById = new Map(selectedSources.map((s) => [s.id, s]));
   const changedSourceIds = prevRunRow
     ? selectedSources.filter((s) => !prevSourceIds.has(s.id)).map((s) => s.id)
@@ -605,25 +622,30 @@ export async function runDna(
 
   if (questions.length > 0 && selectedSources.length > 0) {
     const promptInput = {
-      company: {
-        name: lead.name,
-        website: isProfileSiteUrl(lead.website) ? '' : safeWebsiteUrl(lead.website),
-        country: lead.country,
-        city: lead.city,
-        industry: lead.industry,
-        employee_count: lead.employee_count,
-      },
-      our_services: ourServices,
-      questions: questionPayload,
-      ...(prevRunRow
-        ? {
-            previous_run: {
-              date: prevRunRow.created_at,
-              answers: prevAnswers,
-              changed_source_ids: changedSourceIds,
-            },
-          }
-        : {}),
+      ...screenDraftInput(
+        {
+          company: {
+            name: lead.name,
+            website: isProfileSiteUrl(lead.website) ? '' : safeWebsiteUrl(lead.website),
+            country: lead.country,
+            city: lead.city,
+            industry: lead.industry,
+            employee_count: lead.employee_count,
+          },
+          our_services: ourServices,
+          questions: questionPayload,
+          ...(prevRunRow
+            ? {
+                previous_run: {
+                  date: prevRunRow.created_at,
+                  answers: prevAnswers,
+                  changed_source_ids: changedSourceIds,
+                },
+              }
+            : {}),
+        },
+        privacy,
+      ),
       sources: selectedSources.map(wrapSourceXml).join('\n\n'),
     };
 
@@ -748,8 +770,11 @@ export async function runDna(
   );
 
   const runId = db.transaction(() => {
-    const active = db.prepare('SELECT 1 FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?');
-    if (selectedSources.some(s => s.kind === 'note' && !active.get(projectId, leadId, s.id)))
+    reconcileDnaNotes(db, projectId, leadId);
+    const active = db.prepare(
+      'SELECT 1 FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND superseded_at IS NULL',
+    );
+    if (selectedSources.some((s) => s.kind === 'note' && !active.get(projectId, leadId, s.id)))
       throw new HttpError(409, 'A note was removed during this check. Run it again.');
     const inserted = db
       .prepare(

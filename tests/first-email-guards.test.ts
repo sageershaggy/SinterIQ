@@ -482,8 +482,7 @@ test('4. composer refuses a 100-word first email with no DB rows, and sends the 
   }
 });
 
-// 5. Replies exempt from first-email rules, still refuse placeholders
-test('5. replies allow links and 200 words, but refuse {Company} and other placeholders', async () => {
+test('linked replies obey first-email rules until the first outbound delivery', async () => {
   const f = await fixture();
   try {
     const lead = await f.lead('replier@pumps.example');
@@ -505,15 +504,19 @@ test('5. replies allow links and 200 words, but refuse {Company} and other place
         ).lastInsertRowid,
     );
     const url = `${f.base}/leads/${lead.id}/email`;
-    // Even with zero prior outbound deliveries, a reply with links and 200 words sends.
-    const replyOk = await f.req('post', url, {
+    const linked = {
       reply_to_message_id: incomingId,
       to: lead.contact_email,
       subject: 'Re: Inquiry',
       body: 'Thanks for asking. See https://example.com/specs for details. ' + words(200),
-    });
-    assert.equal(replyOk.status, 201, replyOk.text);
-    assert.equal(f.messages.length, 1);
+    };
+    assert.equal((await f.req('post', url, linked)).status, 400);
+    assert.equal(f.messages.length, 0);
+    const first = await f.req('post', url, { ...linked, body: 'Thanks for asking about this.' });
+    assert.equal(first.status, 201, first.text);
+    assert.equal(f.messages[0].plainTextOnly, true);
+    assert.equal((await f.req('post', url, linked)).status, 201);
+    assert.equal(f.messages[1].plainTextOnly, false);
 
     // A reply with {Company} answers 400
     const replyBad = await f.req('post', url, {
@@ -524,7 +527,7 @@ test('5. replies allow links and 200 words, but refuse {Company} and other place
     });
     assert.equal(replyBad.status, 400, replyBad.text);
     assert.match(replyBad.body.error, /\{Company\}/);
-    assert.equal(f.messages.length, 1);
+    assert.equal(f.messages.length, 2);
   } finally {
     f.dispose();
   }

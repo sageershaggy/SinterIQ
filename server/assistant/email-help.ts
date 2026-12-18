@@ -5,7 +5,7 @@ import { leadEffectiveBrandId } from '../brands';
 import type { DB } from '../database';
 import { recordGeneration } from '../draft-review';
 import { getInternalLead } from '../lead-query';
-import { extractNewReplyText, detectReplyHeuristic } from '../reply-intelligence';
+import { replyBodyForAi, detectReplyHeuristic } from '../reply-intelligence';
 import { stripPersonal } from '../signals';
 import { HttpError, requiredText } from '../validation';
 import { planChange, latestReply, type ChangeContext } from './changes';
@@ -70,22 +70,6 @@ function parse(raw: string) {
     throw new AiFailure('reply');
   }
 }
-const signOff = /^(?:best(?: wishes| regards)?|kind regards|warm regards|regards|sincerely|thanks(?: again)?|thank you|cheers|yours sincerely|mit freundlichen gr\u00fc(?:ss|\u00df)en|viele gr\u00fc(?:ss|\u00df)e|(?:bien )?cordialement|saludos|atentamente|saluti)(?=$|[\s,!.:-])/iu;
-const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meinem .+ gesendet|envoy\u00e9 de mon |enviado desde mi )/iu;
-
-function newText(body: string) {
-  const lines = extractNewReplyText(body).split('\n');
-  const end = lines.findIndex((raw) => {
-    const line = raw.trim();
-    if (/^--+$/.test(line) || mobileFooter.test(line)) return true;
-    const closing = signOff.exec(line);
-    if (!closing) return false;
-    const suffix = line.slice(closing[0].length).trim();
-    // A closing may share a line with a name. Keep sentences like "Thanks for the quote".
-    return !suffix || /^[,!.:-]/.test(suffix) || /^\p{Lu}[\p{L}\p{M}.' -]{0,80}$/u.test(suffix);
-  });
-  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
-}
 export function prepareEmail(ctx: ChangeContext, request: Request) {
   const { db, user, project } = ctx;
   const { id, mode } = request;
@@ -127,7 +111,7 @@ export function prepareEmail(ctx: ChangeContext, request: Request) {
     company: clean(mask.name).slice(0, 160),
     facts: dnaFacts(db, lead, clean),
     instructions: clean(request.instructions).slice(0, 1000),
-    reply: msg ? clean(newText(msg.body)).slice(0, 2000) : undefined,
+    reply: msg ? clean(replyBodyForAi(msg.body)).slice(0, 2000) : undefined,
   };
   let generated: ReturnType<typeof enforceVoiceKitOnEmail> | undefined;
   function finish(raw: string) {

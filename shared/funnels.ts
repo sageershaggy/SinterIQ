@@ -40,6 +40,23 @@ export interface FunnelStep {
   template_id?: number;
   template_revision?: number;
 }
+export const stepChannelLabels: Record<FunnelStepChannel, string> = {
+  email: 'Email',
+  call: 'Call task',
+  task: 'Task',
+  stop: 'Stop sequence',
+};
+
+export function stepTitle(step: FunnelStep) {
+  if (isStopStep(step)) return step.note || stepChannelLabels.stop;
+  if (isNonEmailStep(step)) return step.title || stepChannelLabels[step.channel!];
+  return step.subject || stepChannelLabels.email;
+}
+
+export function stepCondition(step: Pick<FunnelStep, 'condition'>, index: number) {
+  return index > 0 ? step.condition : undefined;
+}
+
 export function isCallStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
   return step?.channel === 'call';
 }
@@ -241,6 +258,7 @@ export interface Enrollment {
   lead_id: number;
   lead_name: string;
   recipient: string;
+  contact_locked?: boolean;
   status: string;
   next_step: number;
   next_send_at: number;

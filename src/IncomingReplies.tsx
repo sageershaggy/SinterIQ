@@ -1,4 +1,5 @@
 import type { VoiceKitFlags } from '../shared/brand-voice';
+import { useViewAs } from './ViewAs';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
@@ -41,6 +42,8 @@ export function ReplyForm({
   defaultOpen?: boolean;
   draftLabel?: string;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
+  const writeTip = readOnly ? readOnlyTip : undefined;
   const [opened, setOpened] = useState(defaultOpen),
     [body, setBody] = useState(''),
     [aiNotes, setAiNotes] = useState('');
@@ -51,6 +54,7 @@ export function ReplyForm({
 
   const [flags, setFlags] = useState<VoiceKitFlags>();
   async function draftReply() {
+    if (readOnly) return;
     setDrafting(true);
     setSent(false);
     setError('');
@@ -72,6 +76,7 @@ export function ReplyForm({
 
   async function send(event: FormEvent) {
     event.preventDefault();
+    if (readOnly) return;
     setBusy(true);
     setError('');
     try {
@@ -103,7 +108,8 @@ export function ReplyForm({
         <div className="reply-form-triggers">
           <button
             className="button secondary"
-            disabled={!message.from_email}
+            title={writeTip}
+            disabled={readOnly || !message.from_email}
             onClick={() => {
               setOpened(true);
               setSent(false);
@@ -114,9 +120,9 @@ export function ReplyForm({
           <button
             type="button"
             className="button secondary"
-            disabled={!message.from_email || drafting}
+            disabled={readOnly || !message.from_email || drafting}
             onClick={() => void draftReply()}
-            title="Drafts a suggested reply for your review. Nothing is sent until you click Send reply."
+            title={writeTip ?? 'Drafts a suggested reply for your review. Nothing is sent until you click Send reply.'}
           >
             {drafting ? (
               <Spinner text="Drafting…" />
@@ -139,7 +145,8 @@ export function ReplyForm({
               minLength={20}
               maxLength={20000}
               value={body}
-              disabled={busy || drafting}
+              title={writeTip}
+              disabled={readOnly || busy || drafting}
               onChange={(e) => setBody(e.target.value)}
             />
           </FormField>
@@ -152,7 +159,8 @@ export function ReplyForm({
             <button
               className="button secondary"
               type="button"
-              disabled={busy || drafting}
+              title={writeTip}
+              disabled={readOnly || busy || drafting}
               onClick={() => void draftReply()}
             >
               {drafting ? (
@@ -175,7 +183,8 @@ export function ReplyForm({
             )}
             <button
               className="button primary"
-              disabled={busy || drafting || body.trim().length < 20}
+              title={writeTip}
+              disabled={readOnly || busy || drafting || body.trim().length < 20}
             >
               <Send size={15} />
               {busy ? 'Sending…' : 'Send reply'}

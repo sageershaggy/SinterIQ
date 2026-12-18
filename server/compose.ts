@@ -1,4 +1,4 @@
-import { contactNames, providerKit, screenDraftInput } from './email-projection';
+import { providerPrivacy, providerKit, screenDraftInput } from './email-projection';
 import { endGeneration, recordGeneration } from './draft-review';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
@@ -624,7 +624,7 @@ export function installCompose(
                 designed: false,
               };
             })();
-    if (!input.reply_to_message_id && isFirstEmail(db, project.id, lead.id)) {
+    if (isFirstEmail(db, project.id, lead.id)) {
       const guardError = firstEmailProblems({
         subject,
         text: built.bodyText,
@@ -747,7 +747,7 @@ export function installCompose(
     const mergedPreviewText = input.preview_text
       ? applyMerge(input.preview_text, context).merged
       : '';
-    const firstEmail = !reply && isFirstEmail(db, project.id, lead.id);
+    const firstEmail = isFirstEmail(db, project.id, lead.id);
     const address = (input.to ?? lead.contact_email).trim().toLowerCase();
     const known =
       address === lead.contact_email.trim().toLowerCase() ||
@@ -926,7 +926,7 @@ export function installCompose(
           ...evidence,
           merge_fields: mergeFields,
         },
-        contactNames(db, lead),
+        providerPrivacy(db, lead),
       ),
     );
     const parsed = suggestionSchema.safeParse(raw);
@@ -997,7 +997,7 @@ export function installCompose(
           ...evidence,
           merge_fields: mergeFields,
         },
-        contactNames(db, lead),
+        providerPrivacy(db, lead),
       ),
     );
     const parsed = suggestionSchema.safeParse(raw);
@@ -1183,7 +1183,7 @@ export function installCompose(
               ...leadEvidence,
               merge_fields: mergeFields,
             },
-            contactNames(db, leadRow),
+            providerPrivacy(db, leadRow),
           ),
         );
         const parsed = suggestionSchema.safeParse(raw);

@@ -546,10 +546,10 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       message_id: '<warm-reply@gamma-robotics.example>',
       references: [outMsgId],
       from_email: 'lukas-private@gamma-robotics.example',
-      from_name: 'Lukas Weber',
+      from_name: 'Alex Wagner',
       to_email: 'outreach@advisory.example.com',
       subject: 'Re: Automation intro for Gamma Robotics',
-      body: 'Sounds relevant — could we review our assembly line scope after 2026-12-15?\n\nBest,\nLukas Weber\nlukas.direct@gamma-robotics.example\n+49 170 555 8899',
+      body: 'Sounds relevant — could we review our assembly line scope after 2026-12-15? Ask Lukas Weber or Alex Wagner. Call 030/123 456. https://example.org/?to=hidden%40secret.org\n\nBest,\nSignatureMarker\nLukas Weber\nlukas.direct@gamma-robotics.example\n+49 170 555 8899',
       received_at: new Date(Date.now() + 5000).toISOString(),
       attachment_count: 0,
       notice: '',
@@ -611,6 +611,9 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
     assert.doesNotMatch(suggestJson, /lukas\.direct@gamma-robotics\.example/);
     assert.doesNotMatch(suggestJson, /\+491701112233/);
     assert.doesNotMatch(suggestJson, /170 555 8899/);
+
+    for (const wire of [suggestJson, analyzeJson])
+      assert.doesNotMatch(wire, /Lukas|Weber|Alex|Wagner|030|123 456|hidden|secret.org|SignatureMarker/i);
 
     // 3. Cross-lead messageId returns 404
     const crossLeadAnalyze = await f.req(

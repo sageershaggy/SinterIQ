@@ -1,3 +1,4 @@
+import { reconcileDnaNotes } from './dna-sources';
 import { now, type DB } from './database';
 
 export const BUILT_IN_DNA_QUESTIONS = [
@@ -120,6 +121,22 @@ export function installDnaSchema(db: DB) {
         AND EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id')=OLD.id);
     END;
   `);
+
+  db.transaction(() => {
+    if (
+      !db
+        .prepare("INSERT OR IGNORE INTO meta(key,value) VALUES ('dna_note_reconciliation_v1',?)")
+        .run(now()).changes
+    )
+      return;
+    const leads = db
+      .prepare(
+        `SELECT DISTINCT project_id,lead_id FROM dna_sources
+      WHERE kind='note' AND (url='internal:lead-notes' OR url GLOB 'internal:comment:*')`,
+      )
+      .all() as { project_id: number; lead_id: number }[];
+    for (const row of leads) reconcileDnaNotes(db, row.project_id, row.lead_id);
+  })();
 
   // Existing checks may predate the first import of their website evidence.
   // Preserve run history, scores and human stages. No provider calls on upgrade.

@@ -219,12 +219,16 @@ interface UpsertSourceInput {
   maxSourceChars: number;
 }
 
+function normalizedSource(text: string, max: number) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 function upsertDnaSource(
   db: DB,
   input: UpsertSourceInput,
 ): { id: number; inserted: boolean; superseded: boolean } {
   const url = canonicalSourceUrl(input.url);
-  const text = input.text.replace(/\s+/g, ' ').trim().slice(0, input.maxSourceChars);
+  const text = normalizedSource(input.text, input.maxSourceChars);
   if (!text) return { id: 0, inserted: false, superseded: false };
   const contentHash = hash(text);
 
@@ -641,14 +645,37 @@ export function sourceMetadataRedactor(db: DB, project: number, id: number) {
 
 // Also cover stale copies created before the edit/delete triggers were installed.
 export function reconcileDnaNotes(db: DB, project: number, id: number) {
-  db.prepare(
-    `DELETE FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='note' AND (
-    (url='internal:lead-notes' AND NOT EXISTS (
-      SELECT 1 FROM leads l WHERE l.project_id=dna_sources.project_id AND l.id=dna_sources.lead_id AND trim(l.notes)<>''))
-    OR (url GLOB 'internal:comment:*' AND NOT EXISTS (
-      SELECT 1 FROM lead_comments c WHERE c.project_id=dna_sources.project_id AND c.lead_id=dna_sources.lead_id
-        AND 'internal:comment:' || c.id=dna_sources.url AND trim(c.body)<>'')))`,
-  ).run(project, id);
+  const copies = db
+    .prepare(
+      `SELECT s.id,s.text,s.superseded_at,
+    CASE WHEN s.url='internal:lead-notes' THEN l.notes ELSE c.body END original
+    FROM dna_sources s JOIN leads l ON l.id=s.lead_id AND l.project_id=s.project_id
+    LEFT JOIN lead_comments c ON c.project_id=s.project_id AND c.lead_id=s.lead_id AND 'internal:comment:' || c.id=s.url
+    WHERE s.project_id=? AND s.lead_id=? AND s.kind='note'
+      AND (s.url='internal:lead-notes' OR s.url GLOB 'internal:comment:*')`,
+    )
+    .all(project, id) as {
+    id: number;
+    text: string;
+    superseded_at: string | null;
+    original: string | null;
+  }[];
+  if (!copies.length) return;
+  const lead = db
+    .prepare('SELECT id,contact_email,contact_phone FROM leads WHERE project_id=? AND id=?')
+    .get(project, id) as Lead;
+  const redact = contactRedactListForLead(db, project, lead);
+  const max = getDnaLimits(db).maxSourceChars;
+  // The dna_note_removed trigger also invalidates answers citing the discarded copy.
+  const remove = db.prepare('DELETE FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?');
+  for (const copy of copies) {
+    if (
+      copy.superseded_at !== null ||
+      !copy.original?.trim() ||
+      normalizedSource(scrubContactDetails(copy.original, redact), max) !== copy.text
+    )
+      remove.run(project, id, copy.id);
+  }
 }
 
 export async function collectSources(

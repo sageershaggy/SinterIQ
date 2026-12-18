@@ -51,6 +51,7 @@ export function installSendLaterSchema(db: DB) {
   `);
 
   for (const [table, column, definition] of [
+    ['scheduled_emails', 'original_scheduled_for', 'INTEGER'],
     ['scheduled_emails', 'approval_hash', 'TEXT'],
     ['scheduled_emails', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
     ['scheduled_emails', 'recipient_zone', "TEXT NOT NULL DEFAULT ''"],

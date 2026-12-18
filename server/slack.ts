@@ -210,7 +210,8 @@ export function installSlack(
 
   // Use the bell's recipient and event key, never the free-text notification.
   function link(d: Delivery) {
-    const id = Number(d.object_key.split(':')[1]);
+    const [prefix, rawId] = d.object_key.split(':');
+    const id = Number(rawId);
     if (!Number.isSafeInteger(id)) return;
     if (d.event === 'mailbox_paused') return origin + '/#settings?section=mailboxes';
     const table =
@@ -220,7 +221,12 @@ export function installSlack(
           ? 'sales_calls'
           : d.event === 'callback_due'
             ? 'call_logs'
-            : 'deals';
+            : prefix === 'opportunity'
+              ? 'opportunities'
+              : prefix === 'deal'
+                ? 'deals'
+                : null;
+    if (!table) return;
     const lead = db
       .prepare(
         `SELECT x.lead_id FROM ${table} x JOIN leads l ON l.project_id=x.project_id AND l.id=x.lead_id

@@ -148,7 +148,7 @@ const CAMPAIGN_LIST_SQL = `
   LEFT JOIN brands b ON b.id = c.brand_id
   LEFT JOIN accounts a ON a.id = c.assign_to
   LEFT JOIN campaign_members cm ON cm.project_id = c.project_id AND cm.campaign_id = c.id
-  LEFT JOIN leads l ON l.project_id = cm.project_id AND l.id = cm.lead_id
+  LEFT JOIN leads l ON l.project_id = cm.project_id AND l.id = cm.lead_id AND l.archived_at IS NULL
 `;
 
 interface RawBrandRow {
@@ -769,7 +769,9 @@ export function installCampaigns(
       .parse(req.query);
 
     const { count } = db
-      .prepare('SELECT COUNT(*) count FROM leads WHERE project_id=? AND campaign_id=?')
+      .prepare(`SELECT COUNT(*) count FROM campaign_members m
+        JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
+        WHERE m.project_id=? AND m.campaign_id=? AND l.archived_at IS NULL`)
       .get(project.id, campaignId) as { count: number };
     const pages = Math.max(1, Math.ceil(count / paging.page_size));
     const page = Math.min(paging.page, pages);
@@ -781,11 +783,12 @@ export function installCampaigns(
                  WHERE cm.project_id = l.project_id AND cm.lead_id = l.id
                  ORDER BY cm.id ASC LIMIT 1) AS first_comment,
                 (SELECT cs.ask FROM campaign_submissions cs
-                 WHERE cs.project_id = l.project_id AND cs.lead_id = l.id
+                 WHERE cs.project_id = l.project_id AND cs.lead_id = l.id AND cs.campaign_id=m.campaign_id
                  ORDER BY cs.id DESC LIMIT 1) AS submission_ask
-         FROM leads l
+         FROM campaign_members m
+         JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
          LEFT JOIN accounts a ON a.id = l.assigned_to
-         WHERE l.project_id = ? AND l.campaign_id = ?
+         WHERE m.project_id = ? AND m.campaign_id = ? AND l.archived_at IS NULL
          ORDER BY l.id DESC
          LIMIT ? OFFSET ?`,
       )

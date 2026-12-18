@@ -9,7 +9,7 @@ On 14 December 2026 the local sequence worker produced two messages for a synthe
 | Sender and copy | The sender had a display name. The delivery envelope included the recipient and copy address. Neither message exposed a Bcc header, the copy address or the SMTP password. |
 | Opt-out | The plain-text footer and List-Unsubscribe header carried the same unsubscribe address. Both messages included the one-click header. |
 
-The first-email content rules apply to the subject and body written by the sender. IMT still adds the sender signature and opt-out footer. The first email previously had an HTML alternative even for a plain draft. The mailer now omits that alternative for first outreach. Replies keep their existing format.
+The first-email content rules apply to the subject and body written by the sender. IMT still adds the sender signature and opt-out footer. The first email previously had an HTML alternative even for a plain draft. The mailer now omits that alternative for first outreach. Reply threading does not exempt the first outbound message. Later replies keep their existing format.
 
 Run the regression from the repository root with dependencies installed.
 

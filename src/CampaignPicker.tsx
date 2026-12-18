@@ -1,3 +1,4 @@
+import { isNonEmailStep } from '../shared/funnels';
 import { ArrowRight, GitBranch, Mail, Sparkles } from 'lucide-react';
 import type { CampaignOption, CampaignSuggestion } from '../shared/email';
 import { fitBandLabels } from '../shared/funnels';
@@ -69,7 +70,7 @@ export function CampaignPicker({
                 </strong>
                 <small>
                   {campaign.steps.length}{' '}
-                  {campaign.steps.some((step) => step.channel === 'call')
+                  {campaign.steps.some(isNonEmailStep)
                     ? campaign.steps.length === 1
                       ? 'step'
                       : 'steps'

@@ -573,7 +573,7 @@ export function RevenueDealsDrawerView({
                   }
                 >
                   {data.deals.map((deal) => (
-                    <tr key={deal.lead_id}>
+                    <tr key={deal.deal_id}>
                       <td data-label="Company">
                         <a
                           className="revenue-deal-link"

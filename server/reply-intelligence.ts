@@ -1,7 +1,6 @@
-import { providerKit, screenDraftInput } from './email-projection';
+import { providerKit, screenDraftInput, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
-import { stripPersonal } from './signals';
 import { HttpError, requiredText, text } from './validation';
 import { replyCategories, type ReplyCategory } from '../shared/mailbox';
 import { recipientZone, offsetAt } from '../shared/send-later';
@@ -538,6 +537,23 @@ function validIsoDay(value: string | null | undefined): string | null {
     : null;
 }
 
+const signOff = /^(?:best(?: wishes| regards)?|kind regards|warm regards|regards|sincerely|thanks(?: again)?|thank you|cheers|yours sincerely|mit freundlichen gr\u00fc(?:ss|\u00df)en|viele gr\u00fc(?:ss|\u00df)e|(?:bien )?cordialement|saludos|atentamente|saluti)(?=$|[\s,!.:-])/iu;
+const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meinem .+ gesendet|envoy\u00e9 de mon |enviado desde mi )/iu;
+
+export function replyBodyForAi(body: string) {
+  const lines = extractNewReplyText(body).split('\n');
+  const end = lines.findIndex((raw) => {
+    const line = raw.trim();
+    if (/^--+$/.test(line) || mobileFooter.test(line)) return true;
+    const closing = signOff.exec(line);
+    if (!closing) return false;
+    const suffix = line.slice(closing[0].length).trim();
+    // A closing may share a line with a name. Keep sentences like "Thanks for the quote".
+    return !suffix || /^[,!.:-]/.test(suffix) || /^\p{Lu}[\p{L}\p{M}.' -]{0,80}$/u.test(suffix);
+  });
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
+}
+
 export async function classifyReplyWithAi(
   deps: { generate: Generate; aiConfig: AiConfig },
   input: {
@@ -546,15 +562,22 @@ export async function classifyReplyWithAi(
     received_at: string;
     company: string;
     project_name: string;
+    privacy?: ProviderPrivacy;
   },
 ): Promise<{ category: ReplyCategory; summary: string; ooo_return_date: string | null }> {
-  const raw = await deps.generate(deps.aiConfig, classifyPrompt, {
-    subject: stripPersonal(input.subject).slice(0, 300),
-    body: stripPersonal(input.body).slice(0, 4000),
-    received_at: input.received_at,
-    company: input.company,
-    project_name: input.project_name,
-  });
+  const screened = screenDraftInput(
+    {
+      subject: input.subject,
+      body: replyBodyForAi(input.body),
+      received_at: input.received_at,
+      company: input.company,
+      project_name: input.project_name,
+    },
+    input.privacy,
+  );
+  screened.subject = screened.subject.slice(0, 300);
+  screened.body = screened.body.slice(0, 4000);
+  const raw = await deps.generate(deps.aiConfig, classifyPrompt, screened);
   const parsed = classifySchema.safeParse(raw);
   if (!parsed.success)
     throw new HttpError(502, 'The AI returned an unusable reply classification.');
@@ -594,34 +617,31 @@ export async function suggestReplyWithAi(
     why_qualified: string;
     best_service: string;
     booking_link: string;
-    privateNames?: string[];
+    privacy?: ProviderPrivacy;
     brand_voice_kit?: BrandVoiceKit;
     verified_facts?: readonly string[];
   },
 ): Promise<{ reply: string; notes: string; voice_flags: VoiceKitFlags }> {
   const kit = input.brand_voice_kit ?? emptyVoiceKit();
-  const raw = await deps.generate(
-    deps.aiConfig,
-    suggestPrompt,
-    screenDraftInput(
-      {
-        inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
-        inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
-        reply_category: input.reply_category,
-        project: { name: input.project.name, summary: input.project.summary },
-        company: input.company,
-
-        why_qualified: input.why_qualified,
-        best_service: input.best_service,
-        booking_link: input.booking_link,
-        brand_voice_kit: providerKit(kit),
-      },
-      input.privateNames,
-    ),
+  const screened = screenDraftInput(
+    {
+      inbound_subject: input.inbound_subject,
+      inbound_body: replyBodyForAi(input.inbound_body),
+      reply_category: input.reply_category,
+      project: { name: input.project.name, summary: input.project.summary },
+      company: input.company,
+      why_qualified: input.why_qualified,
+      best_service: input.best_service,
+      booking_link: input.booking_link,
+      brand_voice_kit: providerKit(kit),
+    },
+    input.privacy,
   );
+  screened.inbound_subject = screened.inbound_subject.slice(0, 300);
+  screened.inbound_body = screened.inbound_body.slice(0, 4000);
+  const raw = await deps.generate(deps.aiConfig, suggestPrompt, screened);
   const parsed = suggestSchema.safeParse(raw);
-  if (!parsed.success)
-    throw new HttpError(502, 'The AI returned an unusable reply draft.');
+  if (!parsed.success) throw new HttpError(502, 'The AI returned an unusable reply draft.');
   const enforced = enforceVoiceKitOnEmail({
     text: parsed.data.reply,
     kit,

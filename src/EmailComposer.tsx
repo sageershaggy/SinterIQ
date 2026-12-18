@@ -20,6 +20,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { stepChannelLabels, stepTitle } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import { composerMessage } from '../shared/email';
@@ -28,6 +29,7 @@ import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
   recipientLocalToUtcMs,
   type ScheduledEmailItem,
+  formatScheduledTime,
 } from '../shared/send-later';
 import {
   templatePurposeLabels,
@@ -841,10 +843,7 @@ export function EmailComposer({
           <p>
             Scheduled for{' '}
             <strong>
-              {new Date(scheduledItem.scheduled_iso).toLocaleString([], {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
+              {formatScheduledTime(scheduledItem)}
             </strong>{' '}
             ({scheduledItem.recipient_tz_label}). Every sending rule will be checked again before it
             leaves the mailbox. You can edit, reschedule, or cancel it in Outbox.
@@ -878,8 +877,7 @@ export function EmailComposer({
                   ? 'Follow-ups: ' +
                     sent.campaign.followups
                       .map((value, index) => {
-                        const kind =
-                          campaign?.steps[index + 1]?.channel === 'call' ? 'call task' : 'email';
+                        const kind = stepChannelLabels[campaign?.steps[index + 1]?.channel ?? 'email'];
                         return (
                           'step ' +
                           (index + 2) +
@@ -963,7 +961,7 @@ export function EmailComposer({
             <small>STEP 2 OF 2 · {campaign ? 'CAMPAIGN' : 'ONE-OFF'}</small>
             <strong>
               {campaign
-                ? campaign.name + ' · message 1 of ' + campaign.steps.length
+                ? campaign.name + ' · step 1 of ' + campaign.steps.length
                 : 'One-off email'}
             </strong>
           </span>
@@ -1083,10 +1081,7 @@ export function EmailComposer({
             <Clock size={14} /> {leadScheduled.length} scheduled{' '}
             {leadScheduled.length === 1 ? 'email' : 'emails'} in Outbox — next at{' '}
             <strong>
-              {new Date(leadScheduled[0].scheduled_iso).toLocaleString([], {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
+              {formatScheduledTime(leadScheduled[0])}
             </strong>{' '}
             ({leadScheduled[0].recipient_tz_label})
           </span>
@@ -1407,15 +1402,10 @@ export function EmailComposer({
                   <li key={index}>
                     <span>
                       <strong>
-                        {call ? (
-                          <>
-                            <Phone size={12} aria-hidden="true" /> Step {index + 2} · Call
-                          </>
-                        ) : (
-                          'Step ' + (index + 2) + ' · Email'
-                        )}
+                        {call && <Phone size={12} aria-hidden="true" />} Step {index + 2} ·{' '}
+                        {stepChannelLabels[step.channel ?? 'email']}
                       </strong>
-                      <small>{call ? step.title || 'Call task' : step.subject}</small>
+                      <small>{stepTitle(step)}</small>
                     </span>
                     <label>
                       Date
