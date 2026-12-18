@@ -104,6 +104,7 @@ async function fixture(t: TestContext) {
     bda,
     sales,
     outsider,
+    createUser,
     id: p1.id,
     other: p2.id,
     manager: setup.body.user.id,
@@ -429,4 +430,83 @@ test('two wins use their own close dates and remain separate in the drawer', asy
       [lead, opportunities[0].id],
     ],
   );
+});
+
+test('reassigning a hand-off moves all open deals of the old owner and leaves won and other-owner deals unchanged', async (t) => {
+  const f = await fixture(t);
+  const salesA = f.sales;
+  const salesB = await f.createUser('Sales B', 'sales-b', randomUUID(), 'sales');
+  const salesC = await f.createUser('Sales C', 'sales-c', randomUUID(), 'sales');
+  for (const member of [salesB, salesC]) {
+    await f.admin('put', `/users/${member.id}/projects`, { project_ids: [f.id] }).expect(200);
+  }
+
+  const { url, lead } = company(f);
+  await salesA.call('patch', url, { ...offer, name: 'Open A1' }).expect(200);
+  await salesA.call('patch', url, { ...offer, name: 'Open A2' }).expect(200);
+  const withWonDraft = (
+    await salesA.call('patch', url, { ...offer, name: 'Won A' }).expect(200)
+  ).body.opportunities as Opportunity[];
+  const wonDraft = withWonDraft.find((o) => o.name === 'Won A')!;
+  await salesA
+    .call('patch', url, {
+      action: 'close',
+      deal_id: wonDraft.id,
+      updated_at: wonDraft.updated_at,
+      outcome: 'WON',
+      reason_code: 'Speed',
+    })
+    .expect(200);
+  const before = (
+    await f.admin('patch', url, { ...offer, name: 'Open B', owner_id: salesB.id }).expect(200)
+  ).body.opportunities as Opportunity[];
+  const beforeWonA = before.find((o) => o.name === 'Won A')!;
+  const beforeOpenB = before.find((o) => o.name === 'Open B')!;
+
+  const salesUrl = `${f.base}/leads/${lead}/sales`;
+  const handoff = (await f.admin('get', salesUrl).expect(200)).body;
+  await f
+    .admin('put', `${salesUrl}/owner`, {
+      account_id: salesC.id,
+      updated_at: handoff.updated_at,
+    })
+    .expect(200);
+
+  const after = (await f.admin('get', url).expect(200)).body.opportunities as Opportunity[];
+  const byName = new Map(after.map((o) => [o.name, o]));
+  const movedA1 = byName.get('Open A1')!;
+  const movedA2 = byName.get('Open A2')!;
+  const keptWonA = byName.get('Won A')!;
+  const keptOpenB = byName.get('Open B')!;
+
+  assert.equal(movedA1.owner_id, salesC.id);
+  assert.equal(movedA2.owner_id, salesC.id);
+  assert.equal(keptWonA.owner_id, salesA.id);
+  assert.equal(keptWonA.stage, 'WON');
+  assert.equal(keptWonA.updated_at, beforeWonA.updated_at);
+  assert.equal(keptOpenB.owner_id, salesB.id);
+  assert.equal(keptOpenB.stage, 'OPEN');
+  assert.equal(keptOpenB.updated_at, beforeOpenB.updated_at);
+
+  for (const deal of [movedA1, movedA2]) {
+    await salesA
+      .call('patch', url, {
+        action: 'edit',
+        deal_id: deal.id,
+        updated_at: deal.updated_at,
+        sales_next_step: 'Old owner edit',
+      })
+      .expect(403);
+    const edited = (
+      await salesC
+        .call('patch', url, {
+          action: 'edit',
+          deal_id: deal.id,
+          updated_at: deal.updated_at,
+          sales_next_step: 'New owner edit',
+        })
+        .expect(200)
+    ).body.opportunities as Opportunity[];
+    assert.equal(edited.find((o) => o.id === deal.id)?.sales_next_step, 'New owner edit');
+  }
 });

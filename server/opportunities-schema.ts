@@ -121,13 +121,13 @@ export function installOpportunitiesSchema(db: DB) {
  WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status
  AND (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)=1;
  END;
- CREATE TRIGGER IF NOT EXISTS opportunity_owner AFTER UPDATE OF owner_id ON sales_handoffs
+ DROP TRIGGER IF EXISTS opportunity_owner;
+ CREATE TRIGGER opportunity_owner AFTER UPDATE OF owner_id ON sales_handoffs
  WHEN OLD.owner_id IS NOT NEW.owner_id BEGIN
  UPDATE opportunities SET owner_id=NEW.owner_id,
  updated_at=CASE WHEN NEW.updated_at>updated_at THEN NEW.updated_at
  ELSE strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds') END
- WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND owner_id IS OLD.owner_id AND stage='OPEN'
- AND id=(SELECT min(id) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id);
+ WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND owner_id IS OLD.owner_id AND stage='OPEN';
  END;
  CREATE TRIGGER IF NOT EXISTS opportunity_move AFTER UPDATE OF lead_id ON opportunities BEGIN
  UPDATE deal_field_history SET lead_id=NEW.lead_id
