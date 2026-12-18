@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from 'react';
 import { Copy } from 'lucide-react';
 
 export interface BriefRequest {
-  company_id: number;
+  company_id: number | null;
   text: string;
 }
 export const BriefLauncher = createContext<{

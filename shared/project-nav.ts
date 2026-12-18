@@ -5,6 +5,7 @@ export type View =
   | 'today'
   | 'overview'
   | 'training'
+  | 'answers'
   | 'leads'
   | 'campaigns'
   | 'signals'
@@ -53,6 +54,7 @@ export const pageTitles: Record<View, string> = {
   calls: 'Calls',
   sales: 'Sales leads',
   training: 'Training',
+  answers: 'Approved answers',
   overview: 'Overview',
   review: 'Review queue',
   mailbox: 'Mailbox',
@@ -105,15 +107,18 @@ const moreNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
     { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
     { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+    { id: 'answers', label: 'Approved answers' },
   ],
   researcher: [
     { id: 'overview', label: 'Overview' },
     { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
     { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+    { id: 'answers', label: 'Approved answers' },
   ],
   sales: [
     { id: 'overview', label: 'Overview' },
     { id: 'campaigns', label: 'Campaigns' },
+    { id: 'answers', label: 'Approved answers' },
   ],
 };
 
@@ -244,6 +249,7 @@ const projectScopedViews = new Set<View>([
   'inbox',
   'mailbox',
   'training',
+  'answers',
   'activity',
 ]);
 

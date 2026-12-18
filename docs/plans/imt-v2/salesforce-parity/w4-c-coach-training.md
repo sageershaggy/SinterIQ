@@ -27,6 +27,16 @@ New `server/assistant/coach.ts`, `server/assistant/answers.ts`, `server/answers-
 5. **Approved answers library** (Managers write and approve; everyone reads): question, approved answer, brand, tags, owner,
    status (Draft, Approved, Retired). The assistant may quote only Approved answers, cited as `[Answer #id]`. Plain list page.
 
+## Assistant projections
+Use isolated turns with no tools. Mask addresses, phones, links and team names before clipping.
+The coach receives the Manager's request (4,000 characters), numbered criteria and exclusions (20 each,
+800 characters each), flag state, and only an explicitly selected Training document (60,000 characters).
+Practice uses one company's masked name (160), up to three verified website DNA quotes (300 each)
+and up to six exchanges (1,000 characters per message) from that practice only. Mask known company contacts.
+Answer selection receives the request (4,000) and up to 20 Approved candidate IDs, questions (300),
+brand names (120) and tags (200). Only the server retrieves and quotes the selected current answer.
+Never replay these turns in ordinary chat.
+
 ## Tests
 Coach finds planted duplicates and split rules (fake provider), draft only (never published), role checks, View as, archived,
 practice call uses no other company's data, answers citations only for Approved.

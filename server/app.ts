@@ -846,7 +846,7 @@ export function createApp(options: {
     discovery: () => discovery, fetchWebsite: readWebsite,
     operations: () => ({
       setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
-      classifyIncoming, giveToSales, enrollPrimary,
+      classifyIncoming, giveToSales, enrollPrimary, saveTraining,
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
@@ -1465,10 +1465,9 @@ export function createApp(options: {
     );
     res.json({ ok: true });
   });
-  app.put('/api/projects/:projectId/training/rubric', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    assertRevision(project.revision, req.body.revision);
-    const rubric = rubricSchema.parse(req.body.rubric);
+  function saveTraining(project: Project, actor: string, body: { revision: unknown; rubric: unknown }) {
+    assertRevision(project.revision, body.revision);
+    const rubric = rubricSchema.parse(body.rubric);
     db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
       JSON.stringify(rubric),
       now(),
@@ -1477,10 +1476,14 @@ export function createApp(options: {
     audit(
       db,
       project.id,
-      req.user.name,
+      actor,
       'training.rubric_saved',
       'Draft qualification rules updated.',
     );
+  }
+  app.put('/api/projects/:projectId/training/rubric', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    saveTraining(project, req.user.name, req.body);
     res.json(getProject(db, project.id));
   });
   app.post('/api/projects/:projectId/training/analyze', expensiveLimit, async (req, res) => {

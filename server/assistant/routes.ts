@@ -14,6 +14,8 @@ import { AiFailure, type Converse } from './converse';
 import { assistantReady, readAssistantSettings, saveAssistantSettings } from './settings';
 import { deleteThread, listThreads, readThread } from './threads';
 import { createTurns } from './turn';
+import { installAnswers } from './answers';
+import { trainingRules } from './coach';
 
 export interface AssistantDeps {
   discovery?: () => import('./find-companies').Discovery;
@@ -30,6 +32,15 @@ export interface AssistantDeps {
 export function installAssistant(app: Express, deps: AssistantDeps) {
   const { db, getConfig, clock } = deps;
   const turns = createTurns(deps);
+  installAnswers(app, db);
+  app.get('/api/projects/:projectId/training/must-have', (req, res) => {
+    const p = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(
+      trainingRules(db, p)
+        .filter((rule) => rule.must_have)
+        .map((rule) => rule.number),
+    );
+  });
   function assistantProject(req: Request, brief = false) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (project.archived_at)

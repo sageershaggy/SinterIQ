@@ -1,5 +1,7 @@
 // Deliberate projections. Future columns do not become downloadable by default.
 export const exportedTables: Readonly<Record<string, string>> = {
+  approved_answers: 'id,project_id,brand_id,owner_id,question,answer,tags,status,revision',
+  training_flags: 'project_id,rule_number,rule_hash',
   accounts:
     "id,name,username,email,role,CASE WHEN removed_at IS NOT NULL THEN 'removed' WHEN active=0 THEN 'revoked' WHEN password_set=0 THEN 'invited' ELSE 'active' END AS status,created_at",
   ai_usage_events:

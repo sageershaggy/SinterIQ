@@ -79,6 +79,7 @@ import { ExtensionSettings } from './ExtensionSettings';
 import { leadLink, readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
+const ApprovedAnswers = lazy(() => import('./ApprovedAnswers'));
 const Today = lazy(() => import('./Today'));
 const Leads = lazy(() => import('./Leads'));
 const Pipeline = lazy(() => import('./Pipeline'));
@@ -169,6 +170,7 @@ const navIcons: Record<View, typeof ScanLine> = {
   calls: PhoneCall,
   sales: Briefcase,
   training: BookOpen,
+  answers: BookOpen,
   overview: LayoutGrid,
   review: ShieldCheck,
   mailbox: Mail,
@@ -1114,6 +1116,13 @@ export default function App({
                     </button>
                   </Alert>
                 )}
+              {activeProject && view === 'answers' && (
+                <ApprovedAnswers
+                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                  projectId={activeProject.id}
+                  canEdit={effectiveUser.role === 'admin' && !readOnly && !activeProject.archived_at}
+                />
+              )}
               {activeProject && view === 'pipeline' && (
                 <Pipeline
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}

@@ -99,13 +99,13 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
   const adminMore = adminGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
     adminMore.items.map((item) => item.id),
-    ['overview', 'review', 'mailbox', 'activity'],
+    ['overview', 'review', 'mailbox', 'activity', 'answers'],
   );
 
   const researcherMore = researcherGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
     researcherMore.items.map((item) => item.id),
-    ['overview', 'review', 'activity'],
+    ['overview', 'review', 'activity', 'answers'],
   );
   assert.ok(!researcherMore.items.some((item) => item.id === 'mailbox'));
   assert.ok(!researcherMore.items.some((item) => item.id === 'sales'));
@@ -113,7 +113,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
   const salesMore = salesGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
     salesMore.items.map((item) => item.id),
-    ['overview', 'campaigns'],
+    ['overview', 'campaigns', 'answers'],
   );
   for (const forbidden of [
     'review',

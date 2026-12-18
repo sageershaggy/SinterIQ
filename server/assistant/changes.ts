@@ -13,6 +13,7 @@ import { validateLaterDate, readWorkingHours, laterAllowedStages } from '../sale
 import { moveStage } from '../stages';
 import { HttpError, calendarDay, requiredText, text } from '../validation';
 import { prefill } from '../video';
+import { planTraining, saveTrainingDraft, type TrainingCommand } from './coach';
 
 type Enrollment = ReturnType<ReturnType<typeof createFunnels>['install']>;
 export type ChangeContext = {
@@ -23,6 +24,7 @@ export type ChangeContext = {
   funnels?: Pick<Enrollment, 'getFunnel' | 'previewEnrollment'>;
 };
 type Command = (
+  | TrainingCommand
   | { kind: 'call'; outcome: CallOutcome; notes?: string; next_action_at?: string }
   | { kind: 'next_step'; step: string }
   | { kind: 'stage'; to: Stage; reason?: string }
@@ -51,6 +53,7 @@ export type ChangePlan = {
   title: string;
 };
 const titles: Record<Command['kind'], string> = {
+  training: 'Save training draft',
   call: 'Log call result',
   next_step: 'Set sales next step',
   stage: 'Move stage',
@@ -87,6 +90,7 @@ export function latestReply(db: DB, projectId: number, id: number) {
 }
 
 export function planChange(ctx: ChangeContext, r: Command, ids: number[]): ChangePlan {
+  if (r.kind === 'training') return planTraining(ctx, r);
   const { db, user, project, clock, funnels } = ctx;
   const pid = project.id;
   const { role } = user;
@@ -272,7 +276,13 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
   return finish();
 }
 
-export type Operations = Pick<Enrollment, 'enrollPrimary'> &
+export type Operations = {
+  saveTraining: (
+    project: Project,
+    actor: string,
+    body: { revision: number; rubric: unknown },
+  ) => void;
+} & Pick<Enrollment, 'enrollPrimary'> &
   ReturnType<typeof import('../sales').installSales> &
   ReturnType<typeof import('../check-decision').installCheckDecision> &
   ReturnType<typeof import('../campaigns').installCampaigns> &
@@ -289,6 +299,8 @@ export function applyChange(ctx: ChangeContext, plan: ChangePlan, body: unknown,
   const data = body ?? {};
   if (!['call', 'stage', 'later', 'handoff'].includes(r.kind)) z.strictObject({}).parse(data);
   switch (r.kind) {
+    case 'training':
+      return saveTrainingDraft(ctx, r, ops);
     case 'campaign':
       ops.setCampaignStatus(project, user, r.campaign_id, { status: r.status });
       break;

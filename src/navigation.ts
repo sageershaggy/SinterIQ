@@ -16,6 +16,7 @@ const views: View[] = [
   'today',
   'overview',
   'training',
+  'answers',
   'leads',
   'campaigns',
   'signals',

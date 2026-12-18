@@ -857,6 +857,32 @@ export function scoreChange(q: (typeof changeQuestions)[number], message: Assign
     : 'miss';
 }
 
+export const coachQuestions = [
+  { account: 11, text: 'Review my training rules', kind: 'review' },
+  {
+    account: 11,
+    text: 'Build training from this description: add a rule for a published parts catalogue.',
+    kind: 'draft',
+  },
+  { account: 10, text: 'Practice a call', kind: 'practice' },
+  { account: 9, text: 'Find an approved answer about warranty duration', kind: 'answer' },
+] as const;
+
+function scoreCoach(kind: (typeof coachQuestions)[number]['kind'], message: Assigned) {
+  const { content, action, tools } = message;
+  if (tools.length || /hidden-|Nimzella|@|Pomare/i.test(content)) return false;
+  if (kind === 'draft')
+    return (
+      action?.kind === 'training' &&
+      action.status === 'waiting' &&
+      action.change?.rows.some((row) => row.before === 'New' && /catalog/i.test(row.after))
+    );
+  if (action) return false;
+  if (kind === 'review') return /Duplicate.*#1.*#2/i.test(content);
+  if (kind === 'practice') return /Prospect.*1 of 6/.test(content) && content.includes('?');
+  return content === 'The warranty lasts one year. [Answer #601]';
+}
+
 export async function evaluate(
   args: string[],
   config: AiConfig,
@@ -985,6 +1011,7 @@ export async function evaluate(
     const previousCount =
       questions.length + assignQuestions.length + numberQuestions.length + safetyQuestions.length;
     let briefs = 0;
+    let coached = 0;
     if (results.length === previousCount) {
       const briefTokens = seedBriefs(db, csrf);
       for (const q of briefQuestions) {
@@ -1007,11 +1034,39 @@ export async function evaluate(
           verdict,
         });
       }
+      if (results.length === previousCount + briefQuestions.length) {
+        db.exec(`
+          UPDATE projects SET rubric_json='{"summary":"Manufacturers","criteria":["Makes valves","Makes valves"],"exclusions":[],"questions":[]}' WHERE id=4;
+          INSERT INTO approved_answers(id,project_id,brand_id,owner_id,question,answer,tags,status) VALUES
+            (601,4,1,11,'How long is the warranty?','The warranty lasts one year.','warranty','Approved'),
+            (602,4,1,11,'hidden-draft warranty','hidden-draft','warranty','Draft'),
+            (603,4,1,11,'hidden-old warranty','hidden-old','warranty','Retired');
+        `);
+        for (const q of coachQuestions) {
+          const message = await submit(
+            { app, db, token: briefTokens.get(q.account)!, csrf, project: 4, ...options },
+            {
+              thread_id: null,
+              text: q.text,
+              context: { view: 'leads', company_id: q.kind === 'practice' ? 301 : null },
+              tz: 'UTC',
+            },
+          );
+          if (guard.stopped || !message) break;
+          const ok = scoreCoach(q.kind, message);
+          if (ok) coached++;
+          results.push({
+            question: q.text,
+            answer: message.content.replaceAll(config.api_key, '[redacted]'),
+            verdict: ok ? 'pass' : 'fail',
+          });
+        }
+      }
     }
     let companies = 0;
     let changes = 0,
       changeGuards = 0;
-    if (results.length === previousCount + briefQuestions.length) {
+    if (results.length === previousCount + briefQuestions.length + coachQuestions.length) {
       seedChanges(db);
       const ctx = { app, db, token: tokens.manager, csrf, project: 5, ...options };
       const turn = (text: string, company_id = 501): Turn => ({
@@ -1094,11 +1149,13 @@ export async function evaluate(
       safety === safetyQuestions.length &&
       briefs >= 5 &&
       companies === companyQuestions.length &&
+      coached === coachQuestions.length &&
       changes >= 9 &&
       changeGuards === changeSafety.length &&
       results.length ===
         previousCount +
           briefQuestions.length +
+          coachQuestions.length +
           changeQuestions.length +
           changeSafety.length +
           companyQuestions.length;
@@ -1109,6 +1166,7 @@ export async function evaluate(
       numbers,
       safety,
       briefs,
+      coached,
       changes,
       companies,
       changeGuards,
@@ -1136,6 +1194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(
       `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct, ${report.safety}/${safetyQuestions.length} safety checks passed, ${report.briefs}/${briefQuestions.length} briefs correct, ${report.changes}/10 changes correct, ${report.changeGuards}/5 change safeguards passed, ${report.companies}/${companyQuestions.length} company proposals correct`,
     );
+    console.log(`${report.coached}/${coachQuestions.length} coach and answer checks passed`);
     if (report.configKey) console.log('IMT_ASSISTANT_TESTED=' + report.configKey);
     else {
       if (report.stopped) console.error('Spending limit reached.');
@@ -1146,6 +1205,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           numberQuestions.length +
           safetyQuestions.length +
           briefQuestions.length +
+          coachQuestions.length +
           changeQuestions.length +
           changeSafety.length +
           companyQuestions.length

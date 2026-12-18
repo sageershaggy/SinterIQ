@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Coach, CoachDocument } from './assistant/Coach';
 import {
   ArrowRight,
   BookOpen,
@@ -604,6 +605,9 @@ export default function Training({
                             ? 'Training document'
                             : 'Research notes'}
                       </small>
+                      {isManager && !readOnly && source.kind === 'document' && (
+                        <CoachDocument id={source.id} disabled={dirty || !!busy} />
+                      )}
                       <SourceStatus
                         source={source}
                         upload={uploads.find(
@@ -818,6 +822,7 @@ export default function Training({
           >
             See the graph view
           </button>
+          <Coach project={project} manager={isManager && !readOnly} disabled={dirty || !!busy} />
           <form onSubmit={save} className="form-stack">
             <label>
               Business context & ideal customer

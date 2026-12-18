@@ -1,0 +1,245 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { BookOpen } from 'lucide-react';
+import type { LibraryAnswer } from '../server/assistant/answers';
+import { api, json } from './api';
+import { Alert, Badge, DataTable, Modal, PageHeader, Spinner } from './ui';
+import './ApprovedAnswers.css';
+
+type Brand = { id: number; name: string };
+export default function ApprovedAnswers({
+  projectId,
+  canEdit,
+}: {
+  projectId: number;
+  canEdit: boolean;
+}) {
+  const path = '/projects/' + projectId + '/approved-answers';
+  const [rows, setRows] = useState<LibraryAnswer[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [edit, setEdit] = useState<LibraryAnswer | 'new' | null>(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    const c = new AbortController();
+    Promise.all([
+      api<LibraryAnswer[]>(path, { signal: c.signal }),
+      canEdit ? api<Brand[]>('/brands', { signal: c.signal }) : Promise.resolve([]),
+    ])
+      .then(([items, list]) => {
+        if (!c.signal.aborted) {
+          setRows(items);
+          setBrands(list);
+        }
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setError(e.message);
+      })
+      .finally(() => {
+        if (!c.signal.aborted) setBusy(false);
+      });
+    return () => c.abort();
+  }, [path, canEdit]);
+  const row = edit === 'new' ? null : edit;
+  const shown = rows.filter(
+    (r) =>
+      (!status || status === r.status) &&
+      [r.question, r.answer, r.tags, r.brand, r.owner].some((v) =>
+        v.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+  );
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<LibraryAnswer>(path + (row ? '/' + row.id : ''), {
+        method: row ? 'PUT' : 'POST',
+        body: json({
+          ...Object.fromEntries(data),
+          brand_id: Number(data.get('brand_id')),
+          revision: row?.revision,
+        }),
+      });
+      setRows((items) =>
+        row ? items.map((r) => (r.id === row.id ? result : r)) : [result, ...items],
+      );
+      setEdit(null);
+      setStatus('');
+      setSearch('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function close() {
+    if (!busy) {
+      setEdit(null);
+      setError('');
+    }
+  }
+  const options = ['Draft', 'Approved', 'Retired'].map((s) => <option key={s}>{s}</option>);
+  return (
+    <section className="approved-answers">
+      <PageHeader
+        icon={<BookOpen size={20} />}
+        object="Project library"
+        title="Approved answers"
+        meta={shown.length + ' of ' + rows.length + ' · Newest first'}
+        actions={
+          canEdit && (
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => setEdit('new')}
+            >
+              New answer
+            </button>
+          )
+        }
+      />
+      <p>
+        Ask the assistant to “Find an approved answer about…” Only approved answers can be quoted.
+      </p>
+      <div className="answer-filters">
+        <input
+          type="search"
+          aria-label="Search answers"
+          placeholder="Search questions, brands or tags"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          aria-label="Filter by status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
+          <option value="">All statuses</option>
+          {options}
+        </select>
+      </div>
+      {!edit && error && <Alert>{error}</Alert>}
+      {busy && !edit ? (
+        <Spinner />
+      ) : (
+        <DataTable
+          label="Answer library"
+          head={
+            <>
+              <th>Question and answer</th>
+              <th>Brand</th>
+              <th>Tags</th>
+              <th>Owner</th>
+              <th>Status</th>
+              {canEdit && <th>Actions</th>}
+            </>
+          }
+          empty={
+            !shown.length && (
+              <p>{rows.length ? 'No answers match these filters.' : 'No answers yet.'}</p>
+            )
+          }
+        >
+          {shown.map((r) => (
+            <tr key={r.id}>
+              <td data-label="Question and answer">
+                <details>
+                  <summary>
+                    #{r.id} · {r.question}
+                  </summary>
+                  <p>{r.answer}</p>
+                </details>
+              </td>
+              <td data-label="Brand">{r.brand}</td>
+              <td data-label="Tags">{r.tags || '—'}</td>
+              <td data-label="Owner">{r.owner}</td>
+              <td data-label="Status">
+                <Badge
+                  tone={
+                    r.status === 'Approved'
+                      ? 'positive'
+                      : r.status === 'Draft'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                >
+                  {r.status}
+                </Badge>
+              </td>
+              {canEdit && (
+                <td data-label="Actions">
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-label={'Edit answer ' + r.id}
+                    onClick={() => setEdit(r)}
+                  >
+                    Edit
+                  </button>
+                </td>
+              )}
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      {edit && canEdit && (
+        <Modal title={row ? 'Edit answer #' + row.id : 'New answer'} onClose={close}>
+          <form className="form-stack answer-edit" onSubmit={save}>
+            {error && <Alert>{error}</Alert>}
+            <label>
+              Question
+              <input name="question" defaultValue={row?.question} required maxLength={300} />
+            </label>
+            <label>
+              Answer
+              <textarea
+                name="answer"
+                rows={5}
+                defaultValue={row?.answer}
+                required
+                maxLength={4000}
+              />
+            </label>
+            <label>
+              Brand
+              <select name="brand_id" defaultValue={row?.brand_id ?? ''} required>
+                <option value="">Choose a brand</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tags
+              <input
+                name="tags"
+                placeholder="Shipping, returns"
+                defaultValue={row?.tags}
+                maxLength={200}
+              />
+            </label>
+            <label>
+              Status
+              <select name="status" defaultValue={row?.status ?? 'Draft'}>
+                {options}
+              </select>
+            </label>
+            <small>
+              Owner · {row?.owner ?? 'You'}. Saving as Approved makes this answer available to the
+              assistant.
+            </small>
+            <button className="button primary" type="submit" disabled={busy}>
+              Save answer
+            </button>
+          </form>
+        </Modal>
+      )}
+    </section>
+  );
+}
