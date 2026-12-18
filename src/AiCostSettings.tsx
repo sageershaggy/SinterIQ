@@ -43,7 +43,13 @@ function formatTokens(input: number, output: number): string {
  * Settings -> Data & AI (Manager only): monthly AI cost by feature and project, plus the
  * model price table. Blank prices stay unpriced ("Not priced"), never $0.00.
  */
-export function AiCostSettings({ notify }: { notify: (message: string) => void }) {
+export function AiCostSettings({
+  notify,
+  onPricesSaved,
+}: {
+  notify: (message: string) => void;
+  onPricesSaved?: () => void;
+}) {
   const [month, setMonth] = useState<string>(currentMonthUtc);
   const [summary, setSummary] = useState<AiCostSummary | null>(null);
   const [rows, setRows] = useState<PriceRowDraft[]>([]);
@@ -132,6 +138,7 @@ export function AiCostSettings({ notify }: { notify: (message: string) => void }
       setRows(tableToRows(saved.prices));
       await loadSummary(month);
       notify('AI model prices saved.');
+      onPricesSaved?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {

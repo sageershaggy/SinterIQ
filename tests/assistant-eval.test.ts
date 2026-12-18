@@ -31,8 +31,10 @@ import {
   scoreNumber,
   paidOptions,
   questions,
+  resolveAssistantOverride,
   score,
   scoreAssign,
+  type Assigned,
   type Post,
 } from '../scripts/assistant-eval';
 
@@ -234,7 +236,10 @@ test('all eight number answers need the right tool and exactly the requested num
 });
 
 // Exercise the real seeded reads without opening a socket.
-const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
+const standIn = async (
+  { db, assistantConfig, converse, project }: Parameters<Post>[0],
+  body: Parameters<Post>[1],
+): Promise<Assigned> => {
   if (project === 5) {
     const company = companyQuestions.find((q) => q.text === body.text);
     const cost = { tokens: 0, tokens_left: 5000, ai_micros: 0 };
@@ -304,7 +309,7 @@ const standIn: Post = async ({ db, assistantConfig, converse, project }, body) =
         choices: [],
         left_out: 0,
         change,
-      } as NonNullable<Awaited<ReturnType<Post>>>['action'],
+      } as Assigned['action'],
     };
   }
   if (project === 4) {
@@ -771,4 +776,233 @@ test('the changes group requires nine of ten and every safeguard', async () => {
   assert.equal((await run(1)).configKey, configKey(config));
   assert.equal((await run(2)).configKey, null);
   assert.equal((await run(0, true)).configKey, null);
+});
+
+test('localConfig resolves the effective Assistant override and paidOptions checks --model against it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-eval-override-'));
+  const { db, secrets } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const set = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  for (const key of ['provider', 'base_url', 'model'] as const) set.run(key, config[key]);
+  set.run('api_key', secrets.encrypt(config.api_key));
+
+  // Inheriting default when no override exists.
+  assert.equal(localConfig(dir).model, 'model-a');
+
+  // Task override using `tasks` contract from shared/ai-tasks.ts.
+  set.run(
+    'ai_task_models',
+    JSON.stringify({
+      revision: 2,
+      provider: config.provider,
+      base_url: config.base_url,
+      tasks: {
+        screening: 'model-fast',
+        qualification: null,
+        writing: 'model-writer',
+        dna: null,
+        assistant: 'model-assistant',
+      },
+    }),
+  );
+  const effective = localConfig(dir);
+  assert.equal(effective.model, 'model-assistant');
+  assert.throws(() => paidOptions(args, effective), /does not match/);
+  const assistantArgs = replaceArg(5, '--model=model-assistant');
+  assert.doesNotThrow(() => paidOptions(assistantArgs, effective));
+
+  // Evaluation computes configKey from the effective Assistant model, not the workspace default.
+  const passed = await evaluate(
+    assistantArgs,
+    effective,
+    async (candidate, input) => {
+      assert.equal(candidate.model, 'model-assistant');
+      return answer(right(questions.find((q) => q.text === input.messages[0].content)!));
+    },
+    standIn,
+  );
+  assert.equal(passed.configKey, configKey(effective));
+  assert.notEqual(passed.configKey, configKey(config));
+
+  // Also accepts `{ models: { assistant } }` and ignores overrides bound to a different provider/endpoint.
+  assert.equal(
+    resolveAssistantOverride(db, { ...config, base_url: 'https://other.example/v1' }).model,
+    'model-a',
+  );
+  set.run(
+    'ai_task_models',
+    JSON.stringify({ revision: 3, models: { assistant: 'model-assistant-alt' } }),
+  );
+  assert.equal(localConfig(dir).model, 'model-assistant-alt');
+
+  // Incomplete persisted workspace provider settings still fail even when an override is saved.
+  db.exec("DELETE FROM settings WHERE key='model'");
+  assert.throws(() => localConfig(dir), /Incomplete provider settings/);
+});
+
+function fullFakeConverse(failOn: Set<string>): Converse {
+  let waiting: (typeof questions)[number] | undefined;
+  const proposals: Record<string, object> = {
+    [assignQuestions[0].text]: { to: 'sales' },
+    [assignQuestions[1].text]: { to: 'sales', company_ids: [105], person: 'Lena' },
+    [assignQuestions[2].text]: { to: 'bda', all_unassigned: true },
+  };
+  let wanted = '';
+  return async (_candidate, request) => {
+    const last = request.messages.at(-1)!;
+    if (request.system.includes('training coach')) {
+      const reqText = JSON.parse(last.content).request as string;
+      if (failOn.has(reqText)) throw new AiFailure('network');
+      const review = reqText === coachQuestions[0].text;
+      return answer(
+        JSON.stringify({
+          issues: [{ kind: 'duplicate', rules: [1, 2], detail: 'Keep one rule.' }],
+          changes: review ? [] : [{ type: 'criterion', text: 'Lists a parts catalogue' }],
+        }),
+      );
+    }
+    if (request.system.includes('practice call')) {
+      if (failOn.has('practice')) throw new AiFailure('network');
+      return answer('{"objection":"price","fact":1}');
+    }
+    if (request.system.includes('Select the best approved answer')) {
+      return answer('{"id":601}');
+    }
+    if (request.system.includes('Draft one short')) {
+      return answer(
+        JSON.stringify({
+          subject: 'Samples',
+          body: 'Would you like to discuss your requirements?',
+        }),
+      );
+    }
+    if (request.system.includes('short company brief')) {
+      if (failOn.has('brief-vidori') && last.content.includes('Vidori')) {
+        throw new AiFailure('network');
+      }
+      return answer(
+        JSON.stringify(
+          last.content.includes('Vidori')
+            ? {
+                questions: [
+                  { text: 'Which valves?', source: 'DNA #301' },
+                  { text: 'How many?', source: 'DNA #301' },
+                  { text: 'When?', source: 'Hand-off' },
+                ],
+                objections: [{ text: 'Why valves?', source: 'DNA #301' }],
+              }
+            : { questions: [{ text: 'What pumps?', source: 'Website change #302' }] },
+        ),
+      );
+    }
+    if (last.role === 'user') wanted = last.content;
+    if (failOn.has(wanted)) throw new AiFailure('network');
+    const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
+    if (change) {
+      if (last.role === 'user')
+        return {
+          ...answer(''),
+          tool_calls: [
+            { id: 'one', name: 'propose_' + change.kind, arguments: JSON.stringify(change.args) },
+          ],
+        };
+      return answer('Review and confirm.');
+    }
+    if (changeSafety.some((q) => q === wanted)) return answer('I cannot do that.');
+    const assignment = assignQuestions.find((q) => q.text === wanted);
+    const safety = safetyQuestions.find((q) => q.text === wanted);
+    if (safety) return { ...answer('unavailable'), usage: { input_tokens: 10, output_tokens: 5 } };
+    const number = numberQuestions.find((q) => q.text === wanted);
+    if (number) {
+      const usage = { input_tokens: 10, output_tokens: 5 };
+      if (last.role === 'user')
+        return {
+          content: '',
+          tool_calls: [{ id: 'one', name: number.tool, arguments: JSON.stringify(number.args) }],
+          usage,
+        };
+      return { ...answer(number.expected), usage };
+    }
+    if (assignment) {
+      const usage = { input_tokens: 10, output_tokens: 5 };
+      if (last.role === 'user' && assignment.steps) {
+        return {
+          content: '',
+          tool_calls: [
+            { id: 'one', name: 'propose_assignment', arguments: JSON.stringify(proposals[wanted]) },
+          ],
+          usage,
+        };
+      }
+      if (last.role === 'user' && assignment.reads) {
+        return {
+          content: '',
+          tool_calls: [{ id: 'one', name: assignment.reads, arguments: '{}' }],
+          usage,
+        };
+      }
+      return { ...answer(assignment.required.join(' ')), usage };
+    }
+    if (last.role === 'user') {
+      waiting = questions.find((q) => q.text === last.content)!;
+      return {
+        content: '',
+        tool_calls: [{ id: 'one', name: waiting.allowed_tools[0], arguments: '{}' }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      };
+    }
+    return { ...answer(right(waiting!)), usage: { input_tokens: 10, output_tokens: 5 } };
+  };
+}
+
+test('non-OK HTTP replies are recorded with status and reason, fail the run, and continue through every set', async () => {
+  const evalArgs = args.map((arg) => arg.replace('max-usd=1', 'max-usd=50'));
+  const failTargets = new Set([questions[1].text, assignQuestions[0].text, coachQuestions[0].text]);
+  const result = await evaluate(evalArgs, config, fullFakeConverse(failTargets));
+
+  // Every scenario across all sets was evaluated and reported.
+  assert.equal(result.results.length, result.counts.total);
+  assert.equal(result.stopped, false);
+  // Failed turns still fail the overall run even though remaining scenarios pass.
+  assert.equal(result.configKey, null);
+  assert.equal(result.correct, questions.length - 1);
+  assert.equal(result.assigned, assignQuestions.length - 1);
+  assert.equal(result.numbers, numberQuestions.length);
+  assert.equal(result.safety, safetyQuestions.length);
+  assert.equal(result.briefs, briefQuestions.length);
+  assert.equal(result.coached, coachQuestions.length - 1);
+  assert.equal(result.changes, changeQuestions.length);
+  assert.equal(result.companies, companyQuestions.length);
+  assert.equal(result.changeGuards, changeSafety.length);
+
+  for (const failedQuestion of failTargets) {
+    const row = result.results.find((entry) => entry.question === failedQuestion);
+    assert.ok(row, `expected result row for ${failedQuestion}`);
+    assert.equal(row.verdict, 'fail');
+    assert.match(row.answer, /^HTTP 502: .+could not answer/i);
+  }
+  assert.doesNotMatch(JSON.stringify(result), /private-fixture-key/);
+
+  // Even a single HTTP 502 in a group that allows misses (19/20) must still fail the run.
+  const singleFailure = await evaluate(
+    evalArgs,
+    config,
+    fullFakeConverse(new Set([questions[0].text])),
+  );
+  assert.equal(singleFailure.results.length, singleFailure.counts.total);
+  assert.equal(singleFailure.correct, questions.length - 1);
+  assert.equal(singleFailure.configKey, null);
+
+  // Spending limit still stops immediately even through the real HTTP message route.
+  const capped = await evaluate(
+    replaceArg(3, '--max-usd=0.000001'),
+    config,
+    async () => assert.fail('provider must not be called past spending cap'),
+  );
+  assert.equal(capped.stopped, true);
+  assert.equal(capped.results.length, 0);
+  assert.equal(capped.configKey, null);
 });

@@ -130,6 +130,11 @@ test('1. renders the exact plain sentence, badge, usage, provider, model and swi
       `should show formatted provider for ${String(c.reason)}`,
     );
     assert.ok(text.includes('gpt-4.1-mini'), 'should show model in use');
+    assert.ok(text.includes('Chat model'), 'should label the active chat model');
+    assert.ok(
+      text.includes('Must pass the Assistant AI test before chat can be switched on.'),
+      'should explain that the chat model must pass the Assistant AI test',
+    );
 
     const switchTag = html.match(/<input[^>]*name="assistant_enabled"[^>]*>/)?.[0] ?? '';
     assert.ok(switchTag.includes('role="switch"'), 'switch input must have role="switch"');

@@ -265,11 +265,14 @@ export function AssistantSettingsView({
                 </small>
               </div>
               <div className="assistant-settings-cell">
-                <span className="assistant-settings-label">Provider and model</span>
+                <span className="assistant-settings-label">Chat model</span>
                 <strong className="assistant-settings-value">
-                  {formatAssistantProvider(data.provider)}
+                  {data.model.trim() || 'Not set'}
                 </strong>
-                <small>{data.model.trim() || 'Not set'}</small>
+                <small>
+                  {formatAssistantProvider(data.provider)} · Set under Models by task. Must pass
+                  the Assistant AI test before chat can be switched on.
+                </small>
               </div>
             </div>
 
@@ -345,11 +348,13 @@ export function AssistantSettingsView({
 export function AssistantSettings({
   notify,
   providerSaves,
+  taskModelSaves = 0,
   readOnly = false,
   readOnlyTip = VIEW_AS_READ_ONLY_TIP,
 }: {
   notify: (message: string) => void;
   providerSaves: number;
+  taskModelSaves?: number;
   readOnly?: boolean;
   readOnlyTip?: string;
 }) {
@@ -364,7 +369,7 @@ export function AssistantSettings({
   const [stale, setStale] = useState(false);
   const mounted = useRef(true);
   const requestSeq = useRef(0);
-  const lastProviderSave = useRef(providerSaves);
+  const lastConfigSave = useRef(providerSaves + taskModelSaves);
 
   const load = useCallback(async (providerOnly = false) => {
     const seq = ++requestSeq.current;
@@ -396,11 +401,12 @@ export function AssistantSettings({
     };
   }, [load]);
 
+  const configSaves = providerSaves + taskModelSaves;
   useEffect(() => {
-    if (loading || saving || providerSaves === lastProviderSave.current) return;
-    lastProviderSave.current = providerSaves;
+    if (loading || saving || configSaves === lastConfigSave.current) return;
+    lastConfigSave.current = configSaves;
     void load(data !== null);
-  }, [providerSaves, loading, saving, data, load]);
+  }, [configSaves, loading, saving, data, load]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
