@@ -1,0 +1,112 @@
+# Innovista Marketing Tool (IMT) — Sales Team Release Notes
+
+This update brings a cleaner workspace, full deal and forecast tracking, safer email tools, smarter lead flow, calendar and Slack connections, and an expanded built-in **Assistant**.
+
+The core IMT rule has not changed: **no email or call goes out before a person checks and qualifies the company.**
+
+---
+
+## 1. In one minute: the 10 biggest changes
+
+1. **Cleaner workspace and Kanban pipeline:** Every screen uses compact tables, a collapsible left sidebar, saved views on **Companies**, a **Kanban** board on **Pipeline**, and a bottom-right bar for **My tasks** and **Assistant**.
+2. **Multiple deals and revenue forecasts:** Track several **Deals** per company with monthly value, expected close date, confidence, next step, and **Won** or **Lost** reasons. **Pipeline** now shows **What moved since Monday** and **Forecast · Monthly revenue for this month and next**, and BDAs can see deal values and forecasts too.
+3. **Contacts with buying roles and My tasks:** Add manual contacts with a **Buying role**, review a full **Activity** timeline on each company, and manage personal follow-ups from **My tasks** or the bottom-right dock.
+4. **Templates, snippets, Brand voice kit, and Send later:** Save approved email templates and **Snippet (/)** shortcuts, set per-brand **Tone rules**, **Approved proof points**, and **Banned phrases**, schedule emails with **Send later**, and track them in **Sequences → Outbox**.
+5. **Smarter sequences, campaign payback, and email reports:** Pause a single company in a sequence, add follow-up actions if there is no reply, track **Actual cost** and **Payback** on **Campaigns**, and review **Sequences → Email reports**.
+6. **Automatic reply opt-outs and real-time alerts:** Clear opt-out replies block that email address across the workspace right away. Get bell alerts (and optional webhooks or Slack messages) for waiting hand-offs, wins, losses, paused mailboxes, overdue inquiries, and upcoming calls.
+7. **Automated lead flow and check quality:** Route new companies with **Assignment rules**, clean up **Duplicates** with **Merge preview**, track incoming leads in **Inquiries** and **Website forms**, and check scoring accuracy in **Do our checks find good customers?**.
+8. **Calendar, Slack, and Chrome status:** Click **Add to calendar** on any booked call, turn on one-way **Google** or **Microsoft** calendar sync, look up companies in Slack, and see live company status while browsing in Chrome.
+9. **Actionable Assistant with Confirm cards:** **Ask IMT** now proposes record updates with **Confirm** cards, helps draft and triage emails, finds and enriches companies with upfront cost estimates, prepares call briefs, coaches training rules, runs private practice calls, and quotes **Approved answers**.
+10. **Quick plain-English search:** Press Ctrl+K (or Cmd+K on Mac) in **Search or jump to…** to jump to screens or filter **Companies** in plain English, such as qualified companies with no email or your own overdue calls.
+
+---
+
+## 2. What's new for Managers
+
+- **Saved views, Kanban, and cleaner screens:** **Projects** is now a searchable table. **Today**, **Inbox**, **Calls**, **Signals**, **Training**, **Mailbox**, and **Research log** share the same compact layout. Use **Pipeline → Kanban** to scan expected values, past-due close dates, and **Stalled** badges at a glance.
+- **Revenue targets and Monday summaries:** Set **Monthly revenue targets** in **Settings → Project · Targets**. Compare **Target**, **Won**, **Expected**, and **Weighted** monthly revenue in **Pipeline**. Turn **Monday summary email** on or off in **Settings → Account**.
+- **Brand voice and approved templates:** Open **Settings → Brands → Voice and proof kit** to add **Tone rules**, **Approved proof points** (with internal source notes that stay inside IMT), and **Banned phrases**. In **Sequences → Templates & snippets**, test templates with **Preview**, inspect **History**, and **Approve** or **Retire** project templates.
+- **Campaign payback and reporting:** Enter **Actual cost** on **Campaigns**, manage **Campaign members**, and compare **Revenue won — First-touch** and **Revenue won — Even-split** under **Payback**. Open **Sequences → Email reports** and **More → Do our checks find good customers?** to see which messages and fit-score bands win business.
+- **Lead flow controls:** Set up **More → Assignment rules** and use **Preview** before clicking **Apply**. Merge duplicate records safely in **More → Duplicates → Merge preview**. Watch overdue inquiries (over 4 working hours) in **More → Inquiries**, and create **More → Website forms** with **UTM tags** and **Rotate token**.
+- **Safer outreach and alerts:** Review unclear opt-out mentions in **Inbox**. If an automatic reply block was triggered by mistake, only a Manager can click **Remove this block**. Choose **Bell** and **Webhook** delivery per project in **Settings → Real-time alert webhooks** (15-minute call reminders and BDA callbacks stay **Bell only**).
+- **Oversight, quality, and integrations:** Read ranked warnings in **Assistant → Start my day**. Review sign-ins and actions in **Settings → Audit history** (with **Download CSV**). Check adoption and feedback in **Settings → Assistant quality**, and connect workspace apps in **Settings → Calendar** and **Settings → Slack**.
+- **Training coach and Approved answers:** Expand **Training coach** in **Training** to review saved rules or draft new ones from a description or uploaded document. Publish **Approved** Q&A entries in **More → Approved answers** so **Ask IMT** can quote them.
+
+---
+
+## 3. What's new for BDAs
+
+- **Faster daily list and saved views:** **Companies** opens on **Mine** by default. Filter by **No activity for** 7, 14, or 30 days, customize **Columns**, and use **View actions → Save as new view** and **Pin** to keep your working queues at the top.
+- **Better pre-contact context:** Click **Why contact this company now?** from **Companies**, the company header, or **Ask IMT** on any New, Assigned, or Qualified company for a short, cited summary of why it fits and what to check next.
+- **Contacts, buying roles, and tasks:** Once a company is **Qualified**, add or edit contacts under **Contacts** and label each person's **Buying role** (Decision maker, Champion, Technical, Finance, Gatekeeper, or Other). Log a **Note** or **Task** in **Activity**, and track your to-do list in **My tasks**.
+- **Easier, safer email writing:** Pick Manager-approved templates with **Use template**, or insert reusable blocks with **Snippet (/)**. Use **Ask IMT → Email help** to draft messages or triage replies. Schedule emails for working hours in the recipient's estimated time zone with **Send later**.
+- **Outbox and per-company sequence pause:** Track queued sends in **Sequences → Outbox** (**Scheduled**, **Blocked**, **Sent**, **Cancelled**), and use **Edit / Reschedule** or **Cancel to draft** when plans change. Use **Pause** and **Resume early** to pause one company in a sequence without stopping everyone else.
+- **Full revenue visibility:** You can now view open and closed **Deals**, **Pipeline** forecasts, and **Campaigns → Payback** in your assigned projects. You can also update **Next step** and click **Add to calendar** for booked calls on companies you own.
+- **Inquiries, duplicates, and Chrome status:** Watch **More → Inquiries** and **Contacted us again** badges so inbound prospects are checked within 4 working hours. Mark unrelated pairs **Different** or **Later** in **More → Duplicates**. Turn on **Settings → Company status in Chrome** to see whether a website is already in IMT while browsing.
+
+---
+
+## 4. What's new for Sales
+
+- **One-click call preparation:** Click **Prepare for this call** right in the company header (as well as on **Sales leads**, **Calls**, and in **Ask IMT**) for a cited brief covering who they are, qualification evidence, hand-off context, deal details, three questions to ask, and likely objections. Click **Copy brief** to take it into your notes.
+- **Calendar invites and sync:** Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or the company's **Overview → Sales** panel to download a calendar invite file. Moving a call with **Move call** updates the same invite, or connect automatic one-way sync in **Settings → Calendar**.
+- **Inline deal editing and multiple deals:** Edit **Expected value per month**, **Currency**, **Close date**, **Confidence**, and **Next step** directly in the company **Deal** panel. Use **Deals → New deal** when one customer has more than one opportunity (such as a second phase or renewal).
+- **Structured win/loss tracking and Kanban moves:** Record **Reason** and **Competitor** details when closing a deal **Won** or **Lost**. Drag handed-over **Replied** companies to **Proposal** on **Pipeline → Kanban**. Check **What moved since Monday** and **Forecast** on **Pipeline**.
+- **My tasks, Activity, and Buying roles:** Keep follow-ups in **My tasks** (and the bottom-right dock). Check contact **Buying role** labels on the company page, view **UTM tags** under **Where it came from**, and log a **Task**, **Note**, or **Call** from **Activity**.
+- **Prepared video replies and call practice:** Use **Ask IMT → Email help** to draft a prepared video reply or triage the latest reply after hand-off. Search **More → Approved answers**, and rehearse tough conversations privately with **Practice a call**.
+- **Timely alerts and Slack lookup:** Get bell alerts (and optional Slack messages) when a Sales hand-off waits over 2 working hours or a booked call starts in 15 minutes. Use the Slack **/imt** command to check any company in your assigned projects.
+
+---
+
+## 5. The assistant
+
+Open **Assistant** from the bottom-right utility bar on any active project page.
+
+### What it can now do
+
+- **Start my day (works without AI):** Shows your daily priorities, due tasks with a **Show** link to **My tasks**, and ranked Manager warnings right away.
+- **Numbers and Confirm cards:** Ask plain-English questions about pipeline stages, weekly scorecards, campaigns, sequences, and revenue. When you ask the assistant to make a change (such as assigning companies, updating **Next step**, moving a stage, handing over to Sales, or pausing a campaign), it shows a **Confirm** card (**Before → After**, valid for 15 minutes) listed under **Proposed changes**.
+- **Email help:** Draft a first email, a reply (prepared video replies only for Sales), or a follow-up after a call with **Confirm and open composer**, or run **Triage the latest reply** to classify an incoming reply and open the matching **Confirm** card.
+- **Find and fill companies (Managers and BDAs):** Ask **Find companies like this** or **Fill missing details**. Before any paid search or website research runs, the card shows the provider, upfront maximum estimated cost, and remaining monthly limits, with **Check status** and **Cancel** buttons while it runs. You tick the exact companies or fields you want before clicking **Confirm import** or **Confirm updates**.
+- **Training coach (Managers only):** From **Training**, click **Review saved rules**, **Propose draft rules**, or **Draft rules from this document with AI** to save draft rules via a **Confirm** card (with an optional **Must have** display flag). Normal company and email questions stay out of **Training coach**.
+- **Practice a call (BDAs and Sales):** Rehearse discovery and objections on any company page in a private thread using only that company's public website quotes.
+- **Approved answers (all roles):** Ask **Ask IMT** for an approved answer to get exact Manager-approved wording with a source citation, and rate any answer with thumbs up or thumbs down.
+
+### What the assistant never does
+
+- **Never changes IMT without your click:** Every record change and paid search waits for you to click **Confirm**.
+- **Never sends emails on its own:** Drafts always open in the email composer for your review.
+- **Never runs first checks on imported companies:** **Find companies like this** only imports the companies you select.
+- **Never edits personal contacts during website research:** **Fill missing details** only fills company fields, never a person's email or phone.
+- **Never publishes training rules automatically:** **Training coach** saves drafts only; a Manager must click **Publish** separately in **Training**.
+- **Never shares private chats or sensitive data:** Chats and **Practice a call** threads stay private to you (even Managers cannot read them). Contact names, emails, phones, teammate names, task titles, internal proof-kit notes, deleted comments, cleared notes, closed deal names, and any text marked "private" are stripped before reaching AI.
+
+### When Ask IMT chat unlocks
+
+**Start my day** works right away on every active project. **Ask IMT** chat stays locked until a Manager saves the AI setup in **Settings**, turns on **Enable assistant chat**, and the Manager's tested setup passes.
+
+---
+
+## 6. Things that work differently now
+
+- **AI email drafts must be approved before Send later:** Any email drafted or improved by AI needs **Approve AI draft** clicked before you can schedule it with **Send later**. Editing an approved AI draft clears approval until you approve it again. To edit approved AI copy already scheduled in **Outbox**, click **Cancel to draft**, edit it in drafts, and approve it again before rescheduling.
+- **Archived projects refuse more changes:** Archived projects stay readable, but every change is blocked — including adding, editing, reordering, or deleting that project's **DNA questions**. The bottom-right **My tasks** and **Assistant** bar and **Add to calendar** are hidden, and no alerts, Slack messages, calendar syncs, or scheduled emails run. Managers can still invite people or update team membership for an archived project in **Settings** before clicking **Restore**.
+- **Assistant imports do not run first checks:** Importing companies from **Find companies like this** adds them as **New** companies without running qualification checks automatically. You decide which companies to check and when.
+- **Sales see Prepare for this call on the company page:** When a company has a booked call, Sales now see **Prepare for this call** directly in the company header, as well as on **Sales leads**, **Calls**, and in **Ask IMT**.
+- **BDAs now see deal values and forecasts:** Deal amounts, **Pipeline** forecasts, **Monthly revenue targets**, and **Campaigns → Payback** are visible to BDAs across their assigned projects. BDAs can also update **Next step** on companies they own.
+- **Clear opt-out replies block automatically:** When a reply's newly written text clearly asks to stop emails (ignoring quoted history, footers, and negations), IMT blocks that address across the workspace right away and stops active sequences. Unclear mentions stay in **Inbox** for review, and only a Manager can undo a mistaken auto-block with **Remove this block**.
+- **Multiple deals replace single-deal overwrites:** A company can now hold several **Deals**. Closed deals cannot be overwritten from the older Sales result dialog; when a company has more than one deal, close or edit each deal inside **Deals**.
+- **Private saved views stay private until the owner shares them:** Only the person who created a private view on **Companies** or **Pipeline** can **Rename**, **Share**, or **Delete** it.
+- **View as blocks every write and admin screen:** While a Manager uses **View as**, all edits, **Ask IMT** messages, feedback buttons, calendar downloads, and **Audit history** are hidden or refused.
+
+---
+
+## 7. Before you start in the sandbox
+
+Before rolling these changes out to live customer projects, walk through the new screens in the sandbox workspace:
+
+1. Sign in with three separate browser profiles — one **Manager**, one **BDA**, and one **Sales** account — so you can check each role's view and permissions.
+2. Use made-up companies and example email addresses across one active shared project, one unassigned project, and one archived project. Never send test emails, Slack messages, or calendar invites to real customers.
+3. Keep the full reference manual and step-by-step test script open alongside your session:
+   - Read [the IMT Team Guide Book](../imt-guide-book.md) for full day-to-day instructions for Managers, BDAs, and Sales.
+   - Follow [the Sandbox Test Guide](test-guide.md) to tick off every feature, role boundary, and safety check before launch.
