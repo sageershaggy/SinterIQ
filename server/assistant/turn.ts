@@ -14,6 +14,7 @@ import { meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
 import { assistantReady, configKey, readAssistantSettings } from './settings';
+import { observeSelectedSkill } from '../assistant-quality';
 import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
 import { runTool, toolSpecs } from './tools';
@@ -103,6 +104,7 @@ export function createTurns(deps: AssistantDeps) {
       const skill = email
         ? { id: 'email-help', title: 'Email help', body: '', roles: [role], tools: [] }
         : pickSkill(context.view, companyId, role, brief?.kind);
+      observeSelectedSkill(skill.id);
       if (!skill.roles.includes(role))
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);

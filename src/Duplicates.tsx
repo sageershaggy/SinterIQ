@@ -204,6 +204,9 @@ export function Duplicates({
           <div className="dup-moves-box">
             <h4>What moves from {preview.drop.name}</h4>
             <ul>
+              {preview.supersede_drop_video && (
+                <li>The surviving company's video stays current. The other video moves to its history.</li>
+              )}
               <li>Contacts: {preview.moves.contacts}</li>
               <li>Sent emails: {preview.moves.emails}</li>
               <li>Replies: {preview.moves.incoming_messages}</li>
@@ -250,7 +253,7 @@ export function Duplicates({
                   <tr key={f.field} className={f.conflict ? 'is-conflict' : ''}>
                     <td data-label="Field">
                       <strong>{f.label}</strong>
-                      {f.fixed_on_keep && <span className="dup-meta"> (fixed)</span>}
+                      {(f.fixed_on_keep || f.fixed_on_drop) && <span className="dup-meta"> (fixed)</span>}
                     </td>
                     <td data-label="Surviving">
                       <label className="dup-radio">
@@ -258,7 +261,7 @@ export function Duplicates({
                           type="radio"
                           name={`merge-${f.field}`}
                           checked={(choices[f.field] ?? f.default_choice) === 'keep'}
-                          disabled={f.fixed_on_keep}
+                          disabled={(f.fixed_on_keep || f.fixed_on_drop)}
                           onChange={() => setChoices({ ...choices, [f.field]: 'keep' })}
                         />
                         <span>{f.keep_display || '—'}</span>
@@ -270,7 +273,7 @@ export function Duplicates({
                           type="radio"
                           name={`merge-${f.field}`}
                           checked={(choices[f.field] ?? f.default_choice) === 'drop'}
-                          disabled={f.fixed_on_keep || !f.drop_display}
+                          disabled={(f.fixed_on_keep || f.fixed_on_drop) || !f.drop_display}
                           onChange={() => setChoices({ ...choices, [f.field]: 'drop' })}
                         />
                         <span>{f.drop_display || '—'}</span>

@@ -13,6 +13,14 @@ const VideoEmailComposer = lazy(async () => ({
 }));
 import type { Action } from './ActionCard';
 
+export function composerDraft(request: { subject: string; body: string; reply_id?: number }) {
+  return {
+    subject: request.subject,
+    html: textToHtml(request.body),
+    reply_to_message_id: request.reply_id,
+  };
+}
+
 type Props = { action: Action; base: string; onChanged: () => void };
 export function ChangeCard({ action, base, onChanged }: Props) {
   const [saved, setSaved] = useState<Action>();
@@ -149,7 +157,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
             <EmailComposer
               base={company}
               lead={lead}
-              assistantDraft={{ subject: r.subject, html: textToHtml(r.body) }}
+              assistantDraft={composerDraft(r)}
               onSent={onChanged}
               onCampaign={close}
             />
@@ -158,7 +166,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         {video && (
           <VideoEmailComposer
             base={company}
-            initial={video}
+            initial={{ ...video, ...(r.reply_id ? { reply_to_message_id: r.reply_id } : {}) }}
             isSales
             onClose={close}
             onSent={() => {

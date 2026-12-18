@@ -50,6 +50,7 @@ function rowToTarget(row: SalesLeadRow): SalesDialogTarget {
     contactPhone: row.contact_phone,
     ownerId: row.owner?.id ?? null,
     openCallId: row.open_call?.id ?? null,
+    opportunity_updated_at: row.opportunity_updated_at,
     deal: row.deal,
     lostReason: row.lost_reason,
   };

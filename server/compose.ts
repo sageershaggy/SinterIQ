@@ -310,6 +310,17 @@ export function installCompose(
     }),
   );
 
+  function incomingForReply(projectId: number, leadId: number, id: number) {
+    const message = db
+      .prepare(
+        'SELECT internet_message_id,from_email,mailbox_id FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
+      )
+      .get(projectId, leadId, id) as
+      { internet_message_id: string; from_email: string; mailbox_id: number | null } | undefined;
+    if (!message) throw new HttpError(404, 'Reply message not found for this lead.');
+    return message;
+  }
+
   /**
    * Everything the composer opens with: the saved draft (or a first draft built from the
    * approved qualification), the sender, the campaigns this lead can start and the one to
@@ -334,6 +345,8 @@ export function installCompose(
       from_name: string;
       brand_name: string;
     } | null = null;
+    const replyId = req.query.reply_to_message_id ?? document?.reply_to_message_id;
+    const reply = replyId ? incomingForReply(project.id, lead.id, positiveId(replyId)) : null;
     let mailboxError = '';
     try {
       const picked = pickMailbox(db, secrets, {
@@ -341,7 +354,8 @@ export function installCompose(
         brandId,
         accountId: req.user.id,
         accountRole: req.user.role,
-        kind: 'outreach',
+        kind: reply ? 'reply' : 'outreach',
+        pinnedMailboxId: reply?.mailbox_id ?? undefined,
         nowMs: clock(),
       });
       offerMailbox = {
@@ -398,7 +412,9 @@ export function installCompose(
     if (
       req.user.role === 'sales' &&
       (!req.body?.video_id ||
-        Object.keys(req.body).some((key) => !['video_id', 'subject', 'to', 'html'].includes(key)))
+        Object.keys(req.body).some(
+          (key) => !['video_id', 'subject', 'to', 'html', 'reply_to_message_id'].includes(key),
+        ))
     )
       throw new HttpError(403, 'Sales can only send the prepared video reply.');
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
@@ -426,14 +442,7 @@ export function installCompose(
     let pinnedMailboxId: number | undefined;
     let mailKind: 'outreach' | 'reply' = 'outreach';
     if (input.reply_to_message_id) {
-      const incoming = db
-        .prepare(
-          'SELECT internet_message_id,from_email,mailbox_id FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?',
-        )
-        .get(project.id, lead.id, input.reply_to_message_id) as
-        | { internet_message_id: string; from_email: string; mailbox_id: number | null }
-        | undefined;
-      if (!incoming) throw new HttpError(404, 'Reply message not found for this lead.');
+      const incoming = incomingForReply(project.id, lead.id, input.reply_to_message_id);
       if (incoming.from_email.toLowerCase() !== to.toLowerCase())
         throw new HttpError(400, 'Send this reply to the original sender.');
       inReplyTo = messageIds(incoming.internet_message_id)[0];
@@ -689,6 +698,7 @@ export function installCompose(
     const input = z
       .object({
         to: text(320).optional(),
+        reply_to_message_id: z.number().int().positive().optional(),
         subject: text(200).default(''),
         preview_text: text(200).default(''),
         html: z.string().max(maxEmailHtml).optional(),
@@ -698,12 +708,15 @@ export function installCompose(
       })
       .strict()
       .parse(req.body);
+    const reply = input.reply_to_message_id
+      ? incomingForReply(project.id, lead.id, input.reply_to_message_id) : null;
     const { config } = tryPickMailboxForPreview(db, secrets, {
       projectId: project.id,
       brandId: leadEffectiveBrandId(db, lead),
       accountId: req.user.id,
       accountRole: req.user.role,
-      kind: 'outreach',
+      kind: reply ? 'reply' : 'outreach',
+      pinnedMailboxId: reply?.mailbox_id ?? undefined,
       nowMs: clock(),
     });
     const context = mergeContext(db, lead, config.from_name || req.user.name);
@@ -711,7 +724,7 @@ export function installCompose(
     const mergedPreviewText = input.preview_text
       ? applyMerge(input.preview_text, context).merged
       : '';
-    const firstEmail = isFirstEmail(db, project.id, lead.id);
+    const firstEmail = !reply && isFirstEmail(db, project.id, lead.id);
     const address=(input.to??lead.contact_email).trim().toLowerCase();
     const known=address===lead.contact_email.trim().toLowerCase()||db.prepare("SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?").get(project.id,lead.id,address);
     const recipient_has_sent=!!(address&&known&&db.prepare("SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1").get(address));

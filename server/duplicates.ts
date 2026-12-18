@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import { z } from 'zod';
+import { parseContactFieldSources, type ContactProvenanceField, type ContactSourceKind } from '../shared/research';
 import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { recordFieldChanges } from './field-history';
@@ -530,8 +531,8 @@ export function findDuplicatePairs(
   for (const [domain, idSet] of byEmailDomain) {
     addBucketPairs([...idSet], 'same_email_domain', domain);
   }
-  for (const [phone, idSet] of byPhone) {
-    addBucketPairs([...idSet], 'same_phone', phone);
+  for (const idSet of byPhone.values()) {
+    addBucketPairs([...idSet], 'same_phone', 'Same phone number');
   }
 
   // Similar names within the same country using prefix bucketing.
@@ -739,10 +740,11 @@ function buildFieldChoices(
     const rawKeep = rawOf(keep, field);
     const rawDrop = rawOf(drop, field);
     const fixedOnKeep = field === 'brand_id' && Boolean(keep.brand_fixed_at);
+    const fixedOnDrop = field === 'brand_id' && Boolean(drop.brand_fixed_at);
     const keepVisible = keepLocked ? '' : rawKeep;
     const dropVisible = dropLocked ? '' : rawDrop;
     const conflict = Boolean(rawKeep && rawDrop && rawKeep !== rawDrop);
-    const defaultChoice: 'keep' | 'drop' = !rawKeep && rawDrop && !fixedOnKeep ? 'drop' : 'keep';
+    const defaultChoice: 'keep' | 'drop' = !fixedOnKeep && (fixedOnDrop || (!rawKeep && rawDrop)) ? 'drop' : 'keep';
 
     return {
       field,
@@ -754,9 +756,37 @@ function buildFieldChoices(
       conflict,
       locked: keepLocked || dropLocked,
       fixed_on_keep: fixedOnKeep,
+      fixed_on_drop: fixedOnDrop,
       default_choice: defaultChoice,
     };
   });
+}
+
+function checkMergeConflicts(db: DB, project: number, keep: RawLeadRow, drop: RawLeadRow) {
+  if (keep.brand_fixed_at && drop.brand_fixed_at && keep.brand_id !== drop.brand_id)
+    throw new HttpError(
+      409,
+      'These companies have sent email under different fixed brands and cannot be merged.',
+    );
+  const ids = [project, keep.id, drop.id];
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM lead_audits WHERE project_id=? AND lead_id IN (?,?)
+      AND voided_at IS NULL GROUP BY project_id HAVING count(*)=2`,
+      )
+      .get(...ids)
+  )
+    throw new HttpError(
+      409,
+      'Both companies have active audits. A Manager must resolve the audits before merging.',
+    );
+  return !!db
+    .prepare(
+      `SELECT 1 FROM lead_videos WHERE project_id=? AND lead_id IN (?,?)
+    AND superseded_at IS NULL GROUP BY project_id HAVING count(*)=2`,
+    )
+    .get(...ids);
 }
 
 export function buildMergePreview(
@@ -779,6 +809,7 @@ export function buildMergePreview(
   const dropSummary = summarizeLead(drop, crossProject);
 
   return {
+    supersede_drop_video: checkMergeConflicts(db, projectId, keep, drop),
     keep: keepSummary,
     drop: dropSummary,
     fields: buildFieldChoices(db, keep, drop, keepSummary, dropSummary),
@@ -840,6 +871,11 @@ export function executeMerge(
     const moves = buildMoveCounts(db, project.id, keep.id, drop.id);
     const stamp = now();
 
+    if (checkMergeConflicts(db, project.id, keep, drop)) {
+      db.prepare('UPDATE lead_videos SET superseded_at=? WHERE project_id=? AND lead_id=? AND superseded_at IS NULL')
+        .run(stamp, project.id, drop.id);
+    }
+
     // Compute final merged scalar field values.
     const pick = (field: MergeableField): string | number | null => {
       const keepVal = keep[field];
@@ -847,6 +883,7 @@ export function executeMerge(
       const keepBlank = keepVal === null || keepVal === undefined || String(keepVal).trim() === '';
       const dropBlank = dropVal === null || dropVal === undefined || String(dropVal).trim() === '';
       if (field === 'brand_id' && keep.brand_fixed_at) return keep.brand_id;
+      if (field === 'brand_id' && drop.brand_fixed_at) return drop.brand_id;
       const explicit = input.fieldChoices[field];
       if (explicit === 'drop') return dropBlank ? keepVal : dropVal;
       if (explicit === 'keep') return keepBlank ? dropVal : keepVal;
@@ -868,7 +905,7 @@ export function executeMerge(
     const nextChannel = (pick('channel') as string | null) ?? null;
     const nextBrandId = pick('brand_id') !== null && pick('brand_id') !== '' ? Number(pick('brand_id')) : null;
     const nextBrandFixedAt =
-      keep.brand_fixed_at ?? (nextBrandId === drop.brand_id ? drop.brand_fixed_at : null);
+      [keep.brand_fixed_at, drop.brand_fixed_at].filter(Boolean).sort()[0] ?? null;
     const nextAssignedTo =
       pick('assigned_to') !== null && pick('assigned_to') !== '' ? Number(pick('assigned_to')) : null;
     const nextAssignedAt =
@@ -913,6 +950,9 @@ export function executeMerge(
             'lead_id',
             'name',
             'name_key',
+            'field_sources_json',
+            'source_kind',
+            'evidence',
             'created_at',
             'created_by',
           ].includes(name) && /^[a-zA-Z0-9_]+$/.test(name),
@@ -932,6 +972,12 @@ export function executeMerge(
       }
     }
 
+    const sourcesOf = (row: Record<string, unknown>) =>
+      parseContactFieldSources(
+        String(row.field_sources_json ?? '{}'),
+        row,
+        (row.source_kind ?? 'website') as ContactSourceKind,
+      );
     const dropContacts = db
       .prepare('SELECT * FROM lead_contacts WHERE project_id=? AND lead_id=?')
       .all(project.id, drop.id) as Array<Record<string, unknown>>;
@@ -945,6 +991,8 @@ export function executeMerge(
         const existingId = Number(existing.id);
         const setParts: string[] = [];
         const setVals: unknown[] = [];
+        const sources = sourcesOf(existing);
+        const incomingSources = sourcesOf(c);
         for (const col of contactCols) {
           const cur = existing[col];
           const incoming = c[col];
@@ -954,13 +1002,18 @@ export function executeMerge(
           if (curBlank && !incBlank) {
             setParts.push(`"${col}"=?`);
             setVals.push(incoming);
+            const key = col as ContactProvenanceField;
+            if (incomingSources[key]) sources[key] = incomingSources[key];
+            if (col === 'source_url' && c.evidence) {
+              setParts.push('evidence=?');
+              setVals.push(c.evidence);
+            }
           }
         }
         if (setParts.length > 0) {
-          db.prepare(`UPDATE lead_contacts SET ${setParts.join(', ')} WHERE id=?`).run(
-            ...setVals,
-            existingId,
-          );
+          db.prepare(
+            `UPDATE lead_contacts SET ${setParts.join(', ')}, field_sources_json=? WHERE project_id=? AND lead_id=? AND id=?`,
+          ).run(...setVals, JSON.stringify(sources), project.id, keep.id, existingId);
         }
         db.prepare('UPDATE whatsapp_consents SET contact_id=? WHERE project_id=? AND contact_id=?').run(
           existingId,
@@ -979,9 +1032,9 @@ export function executeMerge(
             cId,
           );
         }
-        db.prepare('DELETE FROM lead_contacts WHERE id=?').run(cId);
+        db.prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=? AND id=?').run(project.id, drop.id, cId);
       } else {
-        db.prepare('UPDATE lead_contacts SET lead_id=? WHERE id=?').run(keep.id, cId);
+        db.prepare('UPDATE lead_contacts SET lead_id=? WHERE project_id=? AND lead_id=? AND id=?').run(keep.id, project.id, drop.id, cId);
       }
     }
 

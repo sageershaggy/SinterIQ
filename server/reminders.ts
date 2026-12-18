@@ -344,7 +344,7 @@ export function createReminders(options: {
                WHERE sc.project_id = h.project_id AND sc.lead_id = h.lead_id AND sc.created_at >= h.given_at
              )
              AND NOT EXISTS (
-               SELECT 1 FROM deals d
+               SELECT 1 FROM opportunities d
                WHERE d.project_id = h.project_id AND d.lead_id = h.lead_id
              )`,
         )
@@ -393,18 +393,19 @@ export function createReminders(options: {
       // 2 & 3. Deal marked Won / Lost. Bell -> Managers only; webhook -> if ticked.
       const deals = db
         .prepare(
-          `SELECT d.id, d.project_id, d.lead_id, d.outcome, d.plan, d.lost_reason, l.name AS lead_name
-           FROM deals d
+          `SELECT d.id, d.project_id, d.lead_id, d.legacy_deal_id, d.stage AS outcome, d.plan, d.lost_reason, l.name AS lead_name
+           FROM opportunities d
            JOIN leads l ON l.id = d.lead_id AND l.project_id = d.project_id
            JOIN projects p ON p.id = d.project_id
            WHERE p.archived_at IS NULL
              AND l.archived_at IS NULL
-             AND d.outcome IN ('WON', 'LOST')`,
+             AND d.closed_at IS NOT NULL AND d.stage IN ('WON', 'LOST')`,
         )
         .all() as Array<{
         id: number;
         project_id: number;
         lead_id: number;
+        legacy_deal_id: number | null;
         outcome: 'WON' | 'LOST';
         plan: string;
         lost_reason: string;
@@ -418,7 +419,10 @@ export function createReminders(options: {
         sent += await fireProjectEvent({
           projectId: d.project_id,
           event,
-          objectKey: `deal:${d.id}:${d.outcome}`,
+          // Keep the delivery key for migrated closures. New opportunities have their own ID space.
+          objectKey: d.legacy_deal_id === null
+            ? `opportunity:${d.id}:${d.outcome}`
+            : `deal:${d.legacy_deal_id}:${d.outcome}`,
           stamp,
           bellRecipients: managers,
           bellForAccount: (accountId) =>
@@ -436,7 +440,8 @@ export function createReminders(options: {
             lead_name: d.lead_name,
             link: leadUrl(d.project_id, d.lead_id),
             details: {
-              deal_id: d.id,
+              deal_id: d.legacy_deal_id ?? d.id,
+              opportunity_id: d.id,
               outcome: d.outcome,
               ...(d.outcome === 'WON' && d.plan ? { plan: d.plan } : {}),
               ...(d.outcome === 'LOST' && d.lost_reason ? { lost_reason: d.lost_reason } : {}),

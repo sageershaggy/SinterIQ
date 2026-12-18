@@ -35,18 +35,17 @@ export function installDealFieldsSchema(db: DB) {
   }
 
   // Migrate data from an earlier pass-1 database that had next_step_text / next_step_at.
-  if (leadCols.some((c) => c.name === 'next_step_text')) {
+  if (
+    leadCols.some((c) => c.name === 'next_step_text') &&
+    !db.prepare("SELECT 1 FROM meta WHERE key='sales_next_step_v1'").get()
+  ) {
     const hasOldAt = leadCols.some((c) => c.name === 'next_step_at');
-    db.exec(
-      hasOldAt
-        ? `UPDATE leads
-           SET sales_next_step = next_step_text,
-               sales_next_step_at = COALESCE(sales_next_step_at, next_step_at)
-           WHERE sales_next_step = '' AND next_step_text <> ''`
-        : `UPDATE leads
-           SET sales_next_step = next_step_text
-           WHERE sales_next_step = '' AND next_step_text <> ''`,
-    );
+    db.transaction(() => {
+      db.exec(`UPDATE leads
+        SET sales_next_step = next_step_text${hasOldAt ? ', sales_next_step_at = next_step_at' : ''}
+        WHERE sales_next_step = '' AND sales_next_step_at IS NULL AND next_step_text <> ''`);
+      db.exec("INSERT INTO meta(key,value) VALUES ('sales_next_step_v1','1')");
+    })();
   }
 
   db.exec(`

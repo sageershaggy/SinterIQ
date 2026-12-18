@@ -101,6 +101,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   const secrets = secretStore(dataDir);
   const db = new Database(path.join(dataDir, 'innovista.db'));
   try {
+    assertStageMigrationAllowed(db);
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     db.pragma('busy_timeout = 5000');
@@ -266,12 +267,8 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     if ((db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n > 0) {
       applyLaneChannelBackfill(db);
     }
-    if ((db.prepare('SELECT COUNT(*) n FROM campaign_submissions').get() as { n: number }).n > 0) {
-      applyCameToUsBackfill(db);
-    }
     installDnaSchema(db);
     installDnaRefreshSchema(db);
-    assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);
     installTasksSchema(db);
@@ -284,6 +281,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installWebsiteFormsSchema(db);
     installInboundEscalationSchema(db);
     runStageMigration(db, dataDir);
+    applyCameToUsBackfill(db);
     installOpportunitiesSchema(db);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);

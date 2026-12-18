@@ -1,9 +1,8 @@
 import { dayStartIsoInTimeZone, parseTimeZone } from '../shared/lead-filters';
 import type { DealReasonsSummary } from '../shared/sales';
-import type { Express, RequestHandler } from 'express';
+import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB } from './database';
-import { getProject } from './lead-query';
 import { listSalesPeople, readDealCurrencies } from './sales';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { dealConfidences, dealTrackedFields, type LeadDealFields } from '../shared/deal-fields';
@@ -238,24 +237,6 @@ export function peopleForDeals(db: DB, project: number) {
 export function installOpportunityProjections(app: Express, db: DB) {
   const base = '/api/projects/:projectId';
   const lead = base + '/leads/:leadId';
-  const checkLegacyClose: RequestHandler = (req, res, next) => {
-    if (
-      req.method === 'PUT' ||
-      (req.method === 'POST' && ['WON', 'LOST'].includes(req.body?.result))
-    ) {
-      const project = getProject(db, positiveId(req.params.projectId), req.user);
-      const rows = listOpportunities(db, project.id, positiveId(req.params.leadId));
-      if (req.user.role === 'researcher')
-        throw new HttpError(403, 'Only Sales or a Manager can change a deal.');
-      if (rows.length > 1)
-        throw new HttpError(409, 'Choose the deal to close in the company’s Deals list.');
-      if (rows.length && req.user.role === 'sales' && rows[0].owner_id !== req.user.id)
-        throw new HttpError(403, 'Only the deal owner or a Manager can change this deal.');
-    }
-    next();
-  };
-  app.put(lead + '/sales/deal', checkLegacyClose);
-  app.post(lead + '/sales/calls/:callId/result', checkLegacyClose);
   app.get(base + '/sales/reasons-summary', (req, res, next) => {
     const send = res.json.bind(res);
     res.json = (body) =>

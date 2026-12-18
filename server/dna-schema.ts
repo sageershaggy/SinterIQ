@@ -97,6 +97,28 @@ export function installDnaSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS dna_answers_run
       ON dna_answers(run_id);
+
+    -- Erase all cached versions in the same transaction as the originating edit.
+    CREATE TRIGGER IF NOT EXISTS dna_comment_deleted AFTER DELETE ON lead_comments BEGIN
+      DELETE FROM dna_sources WHERE project_id=OLD.project_id AND lead_id=OLD.lead_id
+        AND kind='note' AND url='internal:comment:' || OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS dna_comment_changed AFTER UPDATE OF body ON lead_comments
+    WHEN OLD.body IS NOT NEW.body BEGIN
+      DELETE FROM dna_sources WHERE project_id=OLD.project_id AND lead_id=OLD.lead_id
+        AND kind='note' AND url='internal:comment:' || OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS dna_notes_changed AFTER UPDATE OF notes ON leads
+    WHEN OLD.notes IS NOT NEW.notes BEGIN
+      DELETE FROM dna_sources WHERE project_id=OLD.project_id AND lead_id=OLD.id
+        AND kind='note' AND url='internal:lead-notes';
+    END;
+    CREATE TRIGGER IF NOT EXISTS dna_note_removed AFTER DELETE ON dna_sources
+    WHEN OLD.kind='note' AND (OLD.url='internal:lead-notes' OR OLD.url GLOB 'internal:comment:*') BEGIN
+      UPDATE dna_answers SET answer='', found=0, evidence_json='[]'
+      WHERE run_id IN (SELECT id FROM dna_runs WHERE project_id=OLD.project_id AND lead_id=OLD.lead_id)
+        AND EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id')=OLD.id);
+    END;
   `);
 
   // Existing checks may predate the first import of their website evidence.

@@ -298,6 +298,13 @@ test('duplicates: matches same phone across formatting variants and lead_contact
   assert.equal(res.status, 200, res.text);
   assert.equal(res.body.pairs.length, 1);
   assert.equal(res.body.pairs[0].reason, 'same_phone');
+  const bda = await fx.createUser('dup_phones', 'Phones', 'researcher', [fx.proj1]);
+  const member = await bda.call('get', `/projects/${fx.proj1}/duplicates`);
+  assert.equal(member.status, 200);
+  for (const response of [res,member]) {
+    assert.equal(response.body.pairs[0].detail, 'Same phone number');
+    assert.doesNotMatch(response.text, /49891234567|0049 89 1234567|49 \(89\) 123-4567/);
+  }
   assert.deepEqual([res.body.pairs[0].lead_a.id, res.body.pairs[0].lead_b.id], [p1, p2]);
 });
 
@@ -517,6 +524,95 @@ test('duplicates & merge: role access (Manager only merge, BDA/Sales 403), View 
   );
 });
 
+test('merge preserves the earliest fixed brand and rejects conflicting locks', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const brand = (name: string) =>
+    Number(
+      fx.db
+        .prepare(
+          "INSERT INTO brands(name,services_json,colour,sort_order,created_by,created_at,updated_at) VALUES (?,'[]','#111111',1,'Admin',?,?)",
+        )
+        .run(name, now(), now()).lastInsertRowid,
+    );
+  const a = brand('First'),
+    b = brand('Second');
+  const keep = fx.insertRawLead(fx.proj1, { name: 'A', brand_id: a });
+  for (const [brand_id, stamp, status] of [
+    [b, '2026-02-02', 200],
+    [b, '2026-01-01', 200],
+    [a, '2025-01-01', 409],
+  ] as const) {
+    const drop = fx.insertRawLead(fx.proj1, { name: stamp, brand_id, brand_fixed_at: stamp });
+    const res = await fx.admin.call('post', `/projects/${fx.proj1}/duplicates/merge`, {
+      keep_id: keep,
+      drop_id: drop,
+      confirm: true,
+      field_choices: { brand_id: 'keep' },
+    });
+    assert.equal(res.status, status, res.text);
+    assert.deepEqual(
+      fx.db
+        .prepare('SELECT brand_id,brand_fixed_at FROM leads WHERE project_id=? AND id=?')
+        .get(fx.proj1, keep),
+      { brand_id: b, brand_fixed_at: status === 409 ? '2026-01-01' : stamp },
+    );
+  }
+});
+
+test('merge previews video history and refuses two active audits without losing either', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const p = fx.proj1;
+  const ids = ['Alpha', 'Beta'].map((name) => fx.insertRawLead(p, { name }));
+  for (const id of ids) {
+    fx.db
+      .prepare(
+        "INSERT INTO lead_videos(project_id,lead_id,created_by,created_at,updated_at) VALUES(?,?,'QA',?,?)",
+      )
+      .run(p, id, now(), now());
+    fx.db
+      .prepare(
+        `INSERT INTO lead_audits(project_id,lead_id,channel,status,sent_by_id,sent_by,created_at,sent_at,week_start)
+      SELECT ?,?,'MANUAL','SENT',id,name,?,?,? FROM accounts WHERE role='admin' LIMIT 1`,
+      )
+      .run(p, id, now(), now(), '2026-12-07');
+  }
+  const base = `/projects/${p}/duplicates/merge`;
+  const preview = () => fx.admin.call('get', base + `-preview?keep_id=${ids[0]}&drop_id=${ids[1]}`);
+  const merge = () =>
+    fx.admin.call('post', base, {
+      keep_id: ids[0],
+      drop_id: ids[1],
+      confirm: true,
+      field_choices: {},
+    });
+  assert.equal((await preview()).status, 409);
+  assert.equal((await merge()).status, 409);
+  fx.db
+    .prepare('UPDATE lead_audits SET voided_at=? WHERE project_id=? AND lead_id=?')
+    .run(now(), p, ids[1]);
+  assert.equal((await preview()).body.supersede_drop_video, true);
+  const res = await merge();
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(
+    fx.db
+      .prepare(
+        'SELECT superseded_at IS NULL FROM lead_videos WHERE project_id=? AND lead_id=? ORDER BY id',
+      )
+      .pluck()
+      .all(p, ids[0]),
+    [1, 0],
+  );
+  assert.equal(
+    fx.db
+      .prepare('SELECT count(*) FROM lead_audits WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(p, ids[0]),
+    2,
+  );
+});
+
 test('merge: moves every related table row exactly once (including runtime tasks & deal fields), applies field choices, writes audit & field history, removes loser', async (t) => {
   const fx = await createFixture();
   t.after(() => fx.cleanup());
@@ -733,6 +829,7 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(preview.body.moves.tasks, 1);
   assert.equal(preview.body.moves.intake, 1);
 
+  fx.db.prepare("UPDATE lead_contacts SET source_kind='manual', source_url='', evidence='' WHERE project_id=? AND lead_id=? AND name_key='maxshared'").run(fx.proj1, dropId);
   // Execute merge choosing drop's city, industry, notes and trying to overwrite fixed brand_id.
   const mergeRes = await fx.admin.call('post', `/projects/${fx.proj1}/duplicates/merge`, {
     keep_id: keepId,
@@ -749,6 +846,18 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(mergeRes.body.kept_id, keepId);
   assert.equal(mergeRes.body.dropped_id, dropId);
 
+  const sources = JSON.parse(
+    String(
+      fx.db
+        .prepare(
+          "SELECT field_sources_json FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key='maxshared'",
+        )
+        .pluck()
+        .get(fx.proj1, keepId),
+    ),
+  );
+  assert.equal(sources.phone, 'manual');
+  assert.equal(sources.email, 'website');
   // Losing lead is gone; FK check clean.
   assert.equal(fx.db.prepare('SELECT 1 FROM leads WHERE id=?').get(dropId), undefined);
   assert.deepEqual(fx.db.pragma('foreign_key_check'), []);

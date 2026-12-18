@@ -144,7 +144,8 @@ export interface RecordEvalRunInput {
   ranAt?: string;
 }
 
-const turnFailureStore = new AsyncLocalStorage<{
+const turnObservation = new AsyncLocalStorage<{
+  skill: string;
   errorKind: 'timeout' | 'provider_error' | null;
 }>();
 
@@ -163,19 +164,9 @@ function microsToUsd(micros: number): number {
   return Number((micros / 1_000_000).toFixed(6));
 }
 
-function guessSkillFromRequest(body: unknown): string {
-  if (!body || typeof body !== 'object') return 'unknown';
-  const ctx = (body as { context?: unknown }).context;
-  if (!ctx || typeof ctx !== 'object') return 'unknown';
-  const companyId = (ctx as { company_id?: unknown }).company_id;
-  const view = (ctx as { view?: unknown }).view;
-  if (typeof companyId === 'number' && Number.isInteger(companyId) && companyId > 0) {
-    return 'explain-company';
-  }
-  if (typeof view === 'string' && ['leads', 'pipeline', 'review'].includes(view)) {
-    return 'find-companies';
-  }
-  return 'start-my-day';
+export function observeSelectedSkill(skill: string) {
+  const turn = turnObservation.getStore();
+  if (turn) turn.skill = skill;
 }
 
 /** The live assistant test version, read from the setting that locks chat. */
@@ -187,14 +178,14 @@ export function currentAssistantTestVersion(
 
 /**
  * Observes provider errors thrown by the assistant's `converse` function so timeout vs
- * provider error counts work accurately for all roles without editing `server/assistant/**`.
+ * provider error counts work accurately for all roles.
  */
 export function observeAssistantConverse(base: Converse): Converse {
   return async (config, req) => {
     try {
       return await base(config, req);
     } catch (error) {
-      const slot = turnFailureStore.getStore();
+      const slot = turnObservation.getStore();
       if (slot) {
         const kind =
           error && typeof error === 'object' && 'kind' in error
@@ -688,7 +679,7 @@ export function installAssistantQuality(
   const clock = deps.clock ?? Date.now;
 
   // Non-invasive observer registered before installAssistant to record turn latency and failures
-  // without editing server/assistant/** and without ever storing message text.
+  // without storing message text.
   app.use('/api/projects/:projectId/assistant/messages', (req: Request, res, next) => {
     if (req.method.toUpperCase() !== 'POST' || (req.path !== '/' && req.path !== '')) {
       return next();
@@ -698,7 +689,7 @@ export function installAssistantQuality(
     const startedPerf = performance.now();
     const startedClock = clock();
     const traceId = currentTraceId();
-    const failureState = { errorKind: null as 'timeout' | 'provider_error' | null };
+    const observation = { skill: 'unknown', errorKind: null as 'timeout' | 'provider_error' | null };
     let recorded = false;
     const originalJson = res.json.bind(res);
 
@@ -720,7 +711,7 @@ export function installAssistantQuality(
           if (typeof messageSkill === 'string' && messageSkill.trim()) {
             recordTurnMetric(db, {
               projectId: rawProjectId,
-              skill: messageSkill.trim(),
+              skill: observation.skill,
               durationMs,
               ok: true,
               errorKind: null,
@@ -735,13 +726,13 @@ export function installAssistantQuality(
               : '';
           const errorKind: 'timeout' | 'provider_error' =
             payloadKind === 'timeout' ||
-            failureState.errorKind === 'timeout' ||
+            observation.errorKind === 'timeout' ||
             durationMs >= 59_000
               ? 'timeout'
               : 'provider_error';
           recordTurnMetric(db, {
             projectId: rawProjectId,
-            skill: guessSkillFromRequest(req.body),
+            skill: observation.skill,
             durationMs,
             ok: false,
             errorKind,
@@ -753,7 +744,7 @@ export function installAssistantQuality(
       return originalJson(payload);
     }) as typeof res.json;
 
-    turnFailureStore.run(failureState, () => next());
+    turnObservation.run(observation, () => next());
   });
 
   app.post('/api/projects/:projectId/assistant/messages/:messageId/feedback', (req, res) => {

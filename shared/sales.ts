@@ -171,6 +171,7 @@ export interface LeadSales {
   wait_state: WaitState;
   open_call: SalesCall | null;
   calls: SalesCall[];
+  opportunity_updated_at?: string | null;
   deal: Deal | null;
   lost_reason: string;
   today: string;
@@ -204,6 +205,7 @@ export interface SalesLeadRow {
   waiting_minutes: number;
   wait_state: WaitState;
   open_call: SalesCall | null;
+  opportunity_updated_at?: string | null;
   deal: Deal | null;
   lost_reason: string;
   contact_name: string;

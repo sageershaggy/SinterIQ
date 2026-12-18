@@ -381,17 +381,16 @@ export function readToday(
     const wonByOwner = new Map<number, number>();
     const wonRows = db
       .prepare(
-        `SELECT h.owner_id AS account_id, COUNT(*) AS n
-         FROM deals d
+        `SELECT d.owner_id AS account_id, COUNT(*) AS n
+         FROM opportunities d
          JOIN leads l ON l.id = d.lead_id AND l.project_id = d.project_id
-         JOIN sales_handoffs h ON h.lead_id = d.lead_id AND h.project_id = d.project_id
          WHERE d.project_id = ?
-           AND d.outcome = 'WON'
+           AND d.stage = 'WON'
            AND l.archived_at IS NULL
-           AND h.owner_id IS NOT NULL
-           AND julianday(d.created_at) >= julianday(?)
-           AND julianday(d.created_at) < julianday(?)
-         GROUP BY h.owner_id`,
+           AND d.owner_id IS NOT NULL
+           AND julianday(d.closed_at) >= julianday(?)
+           AND julianday(d.closed_at) < julianday(?)
+         GROUP BY d.owner_id`,
       )
       .all(project.id, monthStartIso, monthEndIso) as Array<{ account_id: number; n: number }>;
     for (const row of wonRows) wonByOwner.set(row.account_id, row.n);

@@ -207,6 +207,11 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     html: prefill.html + '<p>More content</p>',
   }).expect(403);
   const salesReply = (await sales('get', v + '/prefill').expect(200)).body;
+  // Assistant video replies still require the exact prepared content and a scoped incoming message.
+  await sales('post', base + '/email', { ...salesReply, reply_to_message_id: 9999 }).expect(404);
+  await sales('post', base + '/email', {
+    ...salesReply, reply_to_message_id: 9999, html: '<p>Changed</p>',
+  }).expect(403);
   const usage = async () => (await sales('get', '/audits/week').expect(200)).body.used;
   await admin('put', '/settings/audits', { weekly_cap: 0, stage_enabled: true }).expect(200);
   const before = smtpCalls;

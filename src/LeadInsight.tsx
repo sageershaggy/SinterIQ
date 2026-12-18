@@ -719,6 +719,10 @@ export function ContactsCard({
               {contact.evidence && (
                 <details className="contact-source">
                   <summary>Where this came from</summary>
+                  {contact.field_sources && (
+                    <p>Website evidence applies to {Object.entries(contact.field_sources)
+                      .filter(([, source]) => source === 'website').map(([field]) => field).join(', ') || 'no fields'}.</p>
+                  )}
                   <blockquote>“{contact.evidence}”</blockquote>
                   <ExternalLink url={contact.source_url}>
                     {safePath(contact.source_url)}

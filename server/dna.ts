@@ -19,6 +19,8 @@ import {
   matchLeadForDnaUrl,
   missingProfilesForLead,
   scrubContactDetails,
+  sourceMetadataRedactor,
+  reconcileDnaNotes,
   type CollectSourcesOptions,
   type CollectSourcesResult,
   type RobotsRequestFn,
@@ -382,7 +384,8 @@ function hydrateRun(
       title: string;
       fetched_at: string;
     }>;
-    for (const r of rows) sourceMeta.set(r.id, r);
+    const redact = sourceMetadataRedactor(db, runRow.project_id, runRow.lead_id);
+    for (const r of rows) sourceMeta.set(r.id, redact(r));
   }
 
   const answers: DnaAnswerView[] = answerRows.map((row, idx) => {
@@ -500,6 +503,7 @@ export async function runDna(
   const redact = contactRedactListForLead(db, projectId, lead);
   const limits = getDnaLimits(db);
   const questions = activeQuestionsForProject(db, projectId);
+  reconcileDnaNotes(db, projectId, leadId);
   const currentSources = db
     .prepare(
       `SELECT id, kind, url, title, page_kind, text, content_hash, fetched_at
@@ -530,11 +534,20 @@ export async function runDna(
     const rows = db
       .prepare('SELECT question_key, answer, found FROM dna_answers WHERE run_id = ? ORDER BY id ASC')
       .all(prevRunRow.id) as Array<{ question_key: string; answer: string; found: number }>;
-    prevAnswers = rows.map((r) => ({
-      key: r.question_key,
-      answer: r.answer,
-      found: Boolean(r.found),
-    }));
+    // A missing source may have been erased. Never replay a summary of that run.
+    const retained = db
+      .prepare(
+        `SELECT count(*) FROM dna_sources WHERE project_id=? AND lead_id=?
+          AND id IN (SELECT value FROM json_each(?))`,
+      )
+      .pluck()
+      .get(projectId, leadId, JSON.stringify([...prevSourceIds]));
+    if (retained === prevSourceIds.size)
+      prevAnswers = rows.map((r) => ({
+        key: r.question_key,
+        answer: scrubContactDetails(r.answer, redact),
+        found: Boolean(r.found),
+      }));
   }
 
   const ourServices = projectServicesContext(db, projectId);
@@ -561,7 +574,7 @@ export async function runDna(
   // details never leave the server or appear in DNA answers.
   const selectedSources = selectedRaw.map((s) => ({
     ...s,
-    url: s.kind === 'website' ? safeWebsiteUrl(s.url) : s.url,
+    url: s.url.startsWith('internal:') ? s.url : safeWebsiteUrl(s.url),
     text: scrubContactDetails(s.text, redact),
   }));
   const sourceById = new Map(selectedSources.map((s) => [s.id, s]));
@@ -724,6 +737,9 @@ export async function runDna(
   );
 
   const runId = db.transaction(() => {
+    const active = db.prepare('SELECT 1 FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?');
+    if (selectedSources.some(s => s.kind === 'note' && !active.get(projectId, leadId, s.id)))
+      throw new HttpError(409, 'A note was removed during this check. Run it again.');
     const inserted = db
       .prepare(
         `INSERT INTO dna_runs

@@ -242,6 +242,24 @@ test('2. Upgraded pre-W1-D database and pass-1 database upgrade cleanly, preserv
     } finally {
       migrated.db.close();
     }
+    const edited = openDatabase(dirPass1);
+    edited.db.exec(
+      "UPDATE leads SET sales_next_step='', sales_next_step_at='2026-12-12' WHERE project_id=1 AND id=1",
+    );
+    edited.db.close();
+    const restarted = openDatabase(dirPass1);
+    try {
+      assert.deepEqual(
+        restarted.db
+          .prepare(
+            'SELECT sales_next_step,sales_next_step_at FROM leads WHERE project_id=1 AND id=1',
+          )
+          .get(),
+        { sales_next_step: '', sales_next_step_at: '2026-12-12' },
+      );
+    } finally {
+      restarted.db.close();
+    }
   } finally {
     cleanup(dirPass1);
   }
@@ -306,13 +324,14 @@ test('3. Workspace export includes EVERY new W1-D table and column with real val
         sales_next_step: `${tag} Send final SOW`,
         updated_at: null,
       }).expect(200);
-      await admin('patch', `/projects/${proj.id}/leads/${lead.id}/deal-fields`, {
+      const df2 = await admin('patch', `/projects/${proj.id}/leads/${lead.id}/deal-fields`, {
         expected_close_date: '2026-12-29',
         updated_at: df1.body.updated_at,
       }).expect(200);
 
       // Save deal with reason_code and competitor_name.
       await admin('put', `/projects/${proj.id}/leads/${lead.id}/sales/deal`, {
+        opportunity_updated_at: df2.body.opportunities[0].updated_at,
         outcome: 'LOST',
         reason_code: 'Chose a competitor',
         competitor_name: `${tag} Rival Inc`,

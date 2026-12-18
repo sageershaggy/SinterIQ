@@ -118,11 +118,13 @@ const callResultBodySchema = z
     next_slot: nextSlotSchema.optional(),
     later_on: z.string().optional(),
     deal: dealSubSchema.optional(),
+    opportunity_updated_at: z.string().nullable().optional(),
   })
   .strict();
 
 const dealBodySchema = z
   .object({
+    opportunity_updated_at: z.string().nullable().optional(),
     outcome: z.enum(['WON', 'LOST']),
     plan: z.string().max(120).optional().default(''),
     setup_fee: z.number().nullable().optional(),
@@ -585,6 +587,8 @@ function readLeadSales(
          h.taken_at,
          h.later_on,
          h.updated_at,
+         (SELECT o.updated_at FROM opportunities o WHERE o.project_id=h.project_id AND o.lead_id=h.lead_id
+          ORDER BY o.id LIMIT 1) AS opportunity_updated_at,
          h.expected_value,
          h.expected_currency,
          h.expected_close_date,
@@ -620,6 +624,7 @@ function readLeadSales(
         taken_at: string | null;
         later_on: string | null;
         updated_at: string | null;
+        opportunity_updated_at: string | null;
         expected_value: number | null;
         expected_currency: string | null;
         expected_close_date: string | null;
@@ -699,6 +704,7 @@ function readLeadSales(
     taken_at: row.taken_at ?? null,
     later_on: row.later_on ?? null,
     updated_at: row.updated_at ?? null,
+    opportunity_updated_at: row.opportunity_updated_at ?? null,
     expected_value: row.expected_value ?? null,
     expected_currency: row.expected_currency ?? null,
     expected_close_date: row.expected_close_date ?? null,
@@ -782,6 +788,8 @@ export function listSalesLeads(
          h.taken_at,
          h.later_on,
          h.updated_at,
+         (SELECT o.updated_at FROM opportunities o WHERE o.project_id=h.project_id AND o.lead_id=h.lead_id
+          ORDER BY o.id LIMIT 1) AS opportunity_updated_at,
          h.expected_value,
          h.expected_currency,
          h.expected_close_date,
@@ -820,6 +828,7 @@ export function listSalesLeads(
     taken_at: string | null;
     later_on: string | null;
     updated_at: string | null;
+    opportunity_updated_at: string | null;
     expected_value: number | null;
     expected_currency: string | null;
     expected_close_date: string | null;
@@ -926,6 +935,7 @@ export function listSalesLeads(
       taken_at: raw.taken_at ?? null,
       later_on: raw.later_on ?? null,
       updated_at: raw.updated_at ?? null,
+      opportunity_updated_at: raw.opportunity_updated_at ?? null,
       expected_value: raw.expected_value ?? null,
       expected_currency: raw.expected_currency ?? null,
       expected_close_date: raw.expected_close_date ?? null,
@@ -1127,6 +1137,30 @@ export function installSales(
         .get(projectId, leadId) as { owner_name: string | null } | undefined;
       throw new HttpError(409, (winner?.owner_name || 'Someone') + ' took this company first.');
     }
+  }
+
+  // Both legacy writers check the opportunity inside the transaction that saves the terms.
+  function checkLegacyClose(project: number, lead: number, user: User, version?: string | null) {
+    const rows = db
+      .prepare(
+        `SELECT owner_id, stage, legacy_deal_id, updated_at FROM opportunities
+        WHERE project_id=? AND lead_id=? LIMIT 2`,
+      )
+      .all(project, lead) as Array<{
+      owner_id: number | null;
+      stage: string;
+      legacy_deal_id: number | null;
+      updated_at: string;
+    }>;
+    if (rows.length > 1)
+      throw new HttpError(409, 'Choose the deal to close in the company Deals list.');
+    const current = rows[0];
+    if (current && user.role === 'sales' && current.owner_id !== user.id)
+      throw new HttpError(403, 'Only the deal owner or a Manager can change this deal.');
+    if (current && current.stage !== 'OPEN' && current.legacy_deal_id === null)
+      throw new HttpError(409, 'This opportunity has already closed.');
+    if ((current?.updated_at ?? null) !== (version ?? null))
+      throw new HttpError(409, 'This deal changed. Refresh first.');
   }
 
   function upsertDealRow(
@@ -1416,6 +1450,9 @@ export function installSales(
         const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
         assertSalesCanActOn(handoff, req.user);
 
+        if (input.result === 'WON' || input.result === 'LOST')
+          checkLegacyClose(project.id, lead.id, req.user, input.opportunity_updated_at);
+
         const call = db
           .prepare(
             `SELECT id, caller_id, channel, status
@@ -1615,6 +1652,7 @@ export function installSales(
       assertSalesCanActOn(handoff, req.user);
 
       const stage = currentStage(db, project.id, lead.id);
+      checkLegacyClose(project.id, lead.id, req.user, input.opportunity_updated_at ?? input.updated_at);
       if (!dealAllowedStages.has(stage)) {
         throw new HttpError(
           409,

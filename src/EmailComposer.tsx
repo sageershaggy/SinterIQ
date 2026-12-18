@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
+import { composerMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import { BrandChip } from './BrandPanel';
 import type {
@@ -148,6 +149,7 @@ interface Offer {
   files: EmailFile[];
 }
 interface Doc {
+  reply_to_message_id?: number;
   to: string;
   subject: string;
   preview_text: string;
@@ -224,7 +226,7 @@ export function EmailComposer({
   onCampaign: () => void;
   onOpenCheck?: () => void;
   onChangeBrand?: () => void;
-  assistantDraft?: { subject: string; html: string };
+  assistantDraft?: { subject: string; html: string; reply_to_message_id?: number };
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
@@ -331,7 +333,8 @@ export function EmailComposer({
     setStage('loading');
     Promise.all([
       api<{ templates: EmailTemplate[]; merge_fields: string[] }>(projectBase + '/email/templates'),
-      api<Offer>(base + '/email/draft'),
+      api<Offer>(base + '/email/draft' + (assistantDraft && !reload
+        ? '?reply_to_message_id=' + (assistantDraft.reply_to_message_id ?? '') : '')),
     ])
       .then(async ([library, loaded]) => {
         if (cancelled) return;
@@ -353,6 +356,7 @@ export function EmailComposer({
         }
         if (saved) {
           const restored: Doc = {
+            reply_to_message_id: saved.reply_to_message_id,
             to: saved.to,
             subject: saved.subject,
             preview_text: saved.preview_text,
@@ -452,10 +456,7 @@ export function EmailComposer({
       }>(base + '/email/preview', {
         method: 'POST',
         body: json({
-          to: doc.to,
-          subject: doc.subject,
-          preview_text: doc.preview_text,
-          html: doc.html,
+          ...doc,
           attachment_ids: attachmentIds,
         }),
       })
@@ -483,7 +484,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
+  }, [doc.reply_to_message_id, doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -596,12 +597,7 @@ export function EmailComposer({
       const result = await api<SentResult>(base + '/email', {
         method: 'POST',
         body: json({
-          to: doc.to,
-          subject: doc.subject,
-          preview_text: doc.preview_text,
-          html: doc.html,
-          attachment_ids: attachments.map((file) => file.id),
-          clear_draft: true,
+          ...composerMessage(doc, attachments.map((file) => file.id), !preserveDraft),
           ...(campaign ? { funnel_id: campaign.id, followups: followupIso } : {}),
         }),
       });
@@ -770,7 +766,7 @@ export function EmailComposer({
                 : 'One-off email'}
             </strong>
           </span>
-          <button type="button" className="text-button" onClick={() => setStage('pick')}>
+          <button type="button" className="text-button" disabled={!!doc.reply_to_message_id} onClick={() => setStage('pick')}>
             Change
           </button>
         </div>

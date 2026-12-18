@@ -199,10 +199,10 @@ export function applyStageMigration(
  * `IMT_STAGE_MIGRATION=apply` is not set.
  */
 export function assertStageMigrationAllowed(db: DB) {
-  if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY)) return;
-  const leadCount = (db.prepare('SELECT COUNT(*) n FROM leads').get() as { n: number }).n;
-  if (leadCount === 0) return;
-  if (process.env.IMT_STAGE_MIGRATION !== 'apply') {
+  const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
+  if (!table.get('leads') || process.env.IMT_STAGE_MIGRATION === 'apply') return;
+  if (table.get('meta') && db.prepare('SELECT 1 FROM meta WHERE key=?').get(STAGE_MIGRATION_META_KEY)) return;
+  if (db.prepare('SELECT 1 FROM leads LIMIT 1').get()) {
     throw new Error(STAGE_MIGRATION_REQUIRED_MESSAGE);
   }
 }

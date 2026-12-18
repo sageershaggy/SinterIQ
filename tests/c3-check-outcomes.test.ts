@@ -268,6 +268,10 @@ test('check outcomes report: breaks down by version, score band, service, source
     });
   }
 
+  fx.db.prepare(`INSERT INTO opportunities(project_id,lead_id,name,stage,monthly_value,currency,created_at,updated_at,closed_at)
+    SELECT project_id,id,'Extra','WON',750,'USD',created_at,updated_at,updated_at FROM leads
+    WHERE project_id=? AND name IN ('High Fit Co 0','High Fit Co 2')`).run(fx.projectId);
+
   // Seed 2 mature companies in band 50-59, v1, Web Design, LinkedIn ad (came_to_us), 2026-04 -> sample < 10 ("too few to tell").
   for (let i = 0; i < 2; i++) {
     fx.seedCheckedCompany({
@@ -312,7 +316,7 @@ test('check outcomes report: breaks down by version, score band, service, source
   assert.equal(report.summary.won.count, 2);
   // Revenue kept separate per currency, never combined.
   assert.deepEqual(report.summary.revenue_won, [
-    { currency: 'USD', amount: 3000 },
+    { currency: 'USD', amount: 4500 },
     { currency: 'EUR', amount: 2000 },
   ]);
 

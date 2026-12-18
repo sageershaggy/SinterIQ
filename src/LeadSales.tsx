@@ -119,6 +119,7 @@ export function LeadSales({
     contactPhone: lead.contact_phone,
     ownerId: sales.owner?.id ?? null,
     openCallId: sales.open_call?.id ?? null,
+    opportunity_updated_at: sales.opportunity_updated_at,
     deal: sales.deal,
     lostReason: sales.lost_reason,
   };
