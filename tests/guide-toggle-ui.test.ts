@@ -171,6 +171,7 @@ type ViewAsContextValue = import('../src/viewAsContext').ViewAsContextValue;
 const { AccountMenu } = await import('../src/AccountMenu');
 const { PageHelp } = await import('../src/ui/PageHelp');
 const { default: Settings } = await import('../src/Settings');
+const { default: App } = await import('../src/App');
 const { setSession } = await import('../src/api');
 
 // Load src/main.tsx with a temporary minimal document so createRoot(document.getElementById('root')!) captures Root.
@@ -447,7 +448,8 @@ function mountTree(
         }
       }
 
-      // Flush pending effects.
+      // Batch state updates until all effects have registered their dependencies.
+      rendering = true;
       const toRun: Array<{ inst: ComponentInstance; item: ComponentInstance['pendingEffects'][number] }> = [];
       for (const inst of instances.values()) {
         if (inst.pendingEffects.length > 0) {
@@ -464,6 +466,7 @@ function mountTree(
           cleanup: typeof cleanup === 'function' ? cleanup : undefined,
         } satisfies EffectRecord;
       }
+      rendering = false;
       passes++;
     } while (dirty && passes < 20);
   }
@@ -536,7 +539,11 @@ function installBrowserStubs(t: TestContext) {
     localStorage: { getItem: () => null, setItem() {} },
     addEventListener: addListener,
     removeEventListener: removeListener,
-    dispatchEvent: () => true,
+    scrollTo: noop,
+    dispatchEvent(event: Event) {
+      for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+      return true;
+    },
   };
   (globalThis as Record<string, unknown>).document = {
     activeElement: null,
@@ -1095,4 +1102,63 @@ test('5. non-sandbox toggle in GuideBookSettings updates Root GuideContext, Acco
   assert.ok(roSwitch);
   assert.equal(roSwitch.props.disabled, true);
   assert.equal(roLabel?.props.title, VIEW_AS_READ_ONLY_TIP);
+});
+
+test('6. window focus refreshes guide links in an existing session and preserves sandbox mode', async (t) => {
+  const GuideBookSettings = extractGuideBookSettings(t);
+  let user = bdaUser;
+  let mode: GuideMode = 'off';
+  const calls = mockFetch(t, ({ url }) => {
+    if (url === '/api/auth/me') {
+      return { status: 200, body: { user, guide_mode: mode, csrf_token: 'csrf', setup_required: false } };
+    }
+    if (url === '/api/settings/guide-book') return { status: 200, body: { enabled: false } };
+    if (url.startsWith('/api/projects')) return { status: 200, body: [] };
+    return { status: 404, body: {} };
+  });
+
+  function GuideProbe() {
+    const { mode } = useGuides();
+    return h(
+      'div',
+      { 'data-mode': mode },
+      h(PageHelp, { id: 'today', defaultOpen: true }),
+      user === adminUser && h(GuideBookSettings, { notify: noop }),
+    );
+  }
+  // Run App's real focus listener while skipping unrelated workspace components.
+  bridge.renderApp = (props) =>
+    h(RealReact.Fragment, null, h(App, props as RealReact.ComponentProps<typeof App>), h(GuideProbe));
+  t.after(() => { bridge.renderApp = () => null; });
+
+  const components = new Set<Function>([MainRoot, App, GuideProbe, PageHelp, GuideBookSettings]);
+  const sessionReads = () => calls.filter(({ url }) => url === '/api/auth/me').length;
+  for (const [account, initial] of [[bdaUser, 'off'], [salesUser, 'sandbox'], [adminUser, 'off']] as const) {
+    user = account;
+    mode = initial;
+    const mounted = mountTree(() => h(MainRoot), {
+      stopAt: (fn) => fn.name !== 'StubApp' && !components.has(fn),
+    });
+    await flushAsync();
+    const check = (expected: GuideMode) => {
+      assert.equal(findAll(mounted.getTree(), (n) => 'data-mode' in n.props)[0]?.props['data-mode'], expected);
+      const links = findAll(mounted.getTree(), (n) => n.props.className === 'ui-page-help-guide');
+      assert.equal(links.length > 0, expected !== 'off');
+      if (user === adminUser) {
+        const toggle = findAll(mounted.getTree(), (n) => n.props.role === 'switch')[0];
+        assert.equal(toggle?.props.checked, expected === 'reader');
+      }
+    };
+    check(initial);
+    for (const next of ['reader', 'off'] as const) {
+      mode = next;
+      const before = sessionReads();
+      window.dispatchEvent(new Event('focus'));
+      await flushAsync();
+      assert.equal(sessionReads(), before + 1);
+      check(initial === 'sandbox' ? 'sandbox' : next);
+    }
+    mounted.unmount();
+  }
+  assert.equal(calls.filter(({ url }) => url === '/api/settings/guide-book').length, 1);
 });

@@ -36,6 +36,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Account, Project, User } from '../shared/types';
+import type { GuideMode } from '../shared/guides';
 import { auditActionLabel } from '../shared/audit-labels';
 import { shortBuild, type BuildInfo } from '../shared/build';
 import {
@@ -220,10 +221,12 @@ export { ViewAsContext } from './ViewAs';
 
 export default function App({
   user,
+  onGuideMode,
   initialViewAs = null,
   onLogout,
 }: {
   user: User;
+  onGuideMode: (mode: GuideMode) => void;
   initialViewAs?: ViewAsTarget | null;
   onLogout: () => Promise<void>;
 }) {
@@ -419,7 +422,8 @@ export default function App({
   }, [view, selected, route.leadId]);
   useEffect(() => {
     let cancelled = false;
-    const load = () => {
+    let sessionRequest = 0;
+    const load = (focus?: FocusEvent) => {
       api<Project[]>('/projects')
         .then(async (items) => {
           const id = route.projectId;
@@ -449,10 +453,13 @@ export default function App({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-      if (viewAs) {
+      if (focus || viewAs) {
+        const request = ++sessionRequest;
         api<Session>('/auth/me')
           .then((s) => {
-            if (!cancelled) setViewAs(s.view_as ?? null);
+            if (cancelled || request !== sessionRequest) return;
+            if (viewAs) setViewAs(s.view_as ?? null);
+            if (s.user?.id === user.id && s.guide_mode) onGuideMode(s.guide_mode);
           })
           .catch(() => undefined);
       }
@@ -463,7 +470,7 @@ export default function App({
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [refresh, viewAs?.id, route.projectId, showLibrary]);
+  }, [refresh, viewAs?.id, route.projectId, showLibrary, user.id, onGuideMode]);
   useEffect(() => {
     if (user.role !== 'admin') {
       setAccounts([]);

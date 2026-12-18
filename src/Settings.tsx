@@ -970,7 +970,9 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
   const url = '/settings/guide-book';
   const { mode, setEnabled } = useGuides();
   const { readOnly, readOnlyTip } = useViewAs();
-  const [enabled, setChecked] = useState<boolean>();
+  const [savedEnabled, setChecked] = useState<boolean>();
+  // On the sandbox guide visibility is independent of the saved switch.
+  const enabled = mode === 'sandbox' || savedEnabled === undefined ? savedEnabled : mode === 'reader';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 

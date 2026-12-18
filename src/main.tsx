@@ -8,6 +8,7 @@ import { Login } from './Login';
 import { SetPassword, SET_PASSWORD_HASH } from './SetPassword';
 import App from './App';
 import { GuideContext } from './GuideContext';
+import type { GuideMode } from '../shared/guides';
 import { captureHash, type CapturedPost } from '../shared/extension-capture';
 import { claimCapture } from './extensionBridge';
 import { ExtensionCapture } from './ExtensionCapture';
@@ -41,6 +42,13 @@ function Root() {
     if (setup) history.replaceState(null, '', window.location.pathname);
   },[setup]);
   const [session, updateSession] = useState<Session | null>(null);
+  const setGuideMode = useCallback((mode: GuideMode) => {
+    updateSession((current) =>
+      current?.user && current.guide_mode !== 'sandbox' && current.guide_mode !== mode
+        ? { ...current, guide_mode: mode }
+        : current,
+    );
+  }, []);
   const [error, setError] = useState('');
   const [capturing, setCapturing] = useState(() => window.location.hash === captureHash);
   const linkToken = () =>
@@ -107,13 +115,7 @@ function Root() {
   if (!session.user && setup && session.setup_required)
     return <InitialManager token={setup} onReady={(result)=>{setSetup(undefined);loaded(result);}} />;
   if (!session.user) return <Login onLogin={loaded} />;
-  const setEnabled = (enabled: boolean) => {
-    updateSession((current) =>
-      current?.user && current.guide_mode !== 'sandbox'
-        ? { ...current, guide_mode: enabled ? 'reader' : 'off' }
-        : current,
-    );
-  };
+  const setEnabled = (enabled: boolean) => setGuideMode(enabled ? 'reader' : 'off');
   return (
     <GuideContext.Provider value={{ mode: session.guide_mode ?? 'off', setEnabled }}>
       {capturing ? (
@@ -121,6 +123,7 @@ function Root() {
       ) : (
         <App
           user={session.user}
+          onGuideMode={setGuideMode}
           initialViewAs={session.view_as ?? null}
           onLogout={async () => {
             await api('/auth/logout', { method: 'POST' });
