@@ -11,6 +11,7 @@ import { readRoute } from '../src/navigation';
 import { pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
 import { Answer } from '../src/assistant/Answer';
+import { BriefButton, BriefLauncher } from '../src/assistant/CompanyBrief';
 import { Chat, ChatNotice, Composer, settleChat, suggestions } from '../src/assistant/Chat';
 import { ThreadList } from '../src/assistant/ThreadList';
 
@@ -159,6 +160,35 @@ test('DayBriefView escapes company names and omits More when there is no overflo
   const html = render([item('to_check', 'Check <East> & "West"')]);
   assert.match(html, /Check &lt;East&gt; &amp; &quot;West&quot;/);
   assert.doesNotMatch(html, /<East>|More/);
+});
+
+test('brief buttons follow the active role and company stage', () => {
+  const render = (stage: string, canAskWhy: boolean) =>
+    renderToStaticMarkup(
+      createElement(
+        BriefLauncher.Provider,
+        { value: { canAskWhy, launch: () => {} } },
+        createElement(BriefButton, { id: 5, stage }),
+      ),
+    );
+  for (const stage of ['NEW', 'ASSIGNED', 'QUALIFIED']) {
+    assert.match(render(stage, true), /Why contact this company now/);
+    assert.equal(render(stage, false), '');
+  }
+  assert.match(render('CALL_BOOKED', false), /Prepare for this call/);
+  assert.equal(render('LOST', true), '');
+  assert.equal(renderToStaticMarkup(createElement(BriefButton, { id: 5, booked: true })), '');
+});
+
+test('brief cards show headings and sources, drop unsourced rows and offer copy', () => {
+  const content =
+    '## Why now\n- Hiring [Signal #4]\n- Unsupported\n\n## Next step\n- Take it [Company flow]';
+  const html = renderToStaticMarkup(
+    createElement(Answer, { skill: 'why-now', content, links: [] }),
+  );
+  assert.match(html, /<h3>Why now<\/h3>.*Hiring.*Signal #4.*<h3>Next step<\/h3>.*Take it/s);
+  assert.match(html, /Copy brief/);
+  assert.doesNotMatch(html, /Unsupported/);
 });
 
 test('Answer renders paragraphs, bold and both kinds of list', () => {

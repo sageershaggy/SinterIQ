@@ -1090,6 +1090,7 @@ export function installSales(
   db: DB,
   getProject: GetProject,
   clock: () => number = Date.now,
+  options?: { onCallBooked?: (callId: number) => void },
 ) {
   const nowIso = () => new Date(clock()).toISOString();
 
@@ -1330,6 +1331,14 @@ export function installSales(
         );
       }
 
+      const previousOpen = db
+        .prepare(
+          `SELECT id FROM sales_calls
+           WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .get(project.id, lead.id) as { id: number } | undefined;
+
       const movedCount = db
         .prepare(
           `UPDATE sales_calls
@@ -1338,20 +1347,26 @@ export function installSales(
         )
         .run(stamp, project.id, lead.id).changes;
 
+      let newCallId = 0;
       try {
-        db.prepare(
-          `INSERT INTO sales_calls
-            (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?)`,
-        ).run(
-          project.id,
-          lead.id,
-          scheduledIso,
-          input.channel,
-          callerId,
-          req.user.id,
-          req.user.name,
-          stamp,
+        newCallId = Number(
+          db
+            .prepare(
+              `INSERT INTO sales_calls
+                (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
+               VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, ?)`,
+            )
+            .run(
+              project.id,
+              lead.id,
+              scheduledIso,
+              input.channel,
+              callerId,
+              req.user.id,
+              req.user.name,
+              stamp,
+              previousOpen?.id ?? null,
+            ).lastInsertRowid,
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
@@ -1379,9 +1394,10 @@ export function installSales(
         movedCount > 0 ? 'sales.call_moved' : 'sales.call_scheduled',
         `${lead.name}: ${input.channel} at ${scheduledIso}`,
       );
-      return readLeadSales(db, project.id, lead.id, clock)!;
+      return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId };
     })();
-    res.status(201).json(updated);
+    if (updated.newCallId) options?.onCallBooked?.(updated.newCallId);
+    res.status(201).json(updated.sales);
   });
 
   // -------------------------------------------------------------------------
@@ -1476,6 +1492,7 @@ export function installSales(
            WHERE id = ? AND project_id = ? AND lead_id = ?`,
         ).run(input.result, callLogId, stamp, call.id, project.id, lead.id);
 
+        let bookedNextCallId = 0;
         if (input.result === 'OFFER') {
           db.prepare(
             'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
@@ -1542,19 +1559,23 @@ export function installSales(
             });
           }
         } else if (input.result === 'NO_ANSWER' && nextSlot) {
-          db.prepare(
-            `INSERT INTO sales_calls
-              (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?)`,
-          ).run(
-            project.id,
-            lead.id,
-            nextSlot.scheduled_at,
-            nextSlot.channel,
-            call.caller_id,
-            req.user.id,
-            req.user.name,
-            stamp,
+          bookedNextCallId = Number(
+            db
+              .prepare(
+                `INSERT INTO sales_calls
+                  (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
+                 VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, NULL)`,
+              )
+              .run(
+                project.id,
+                lead.id,
+                nextSlot.scheduled_at,
+                nextSlot.channel,
+                call.caller_id,
+                req.user.id,
+                req.user.name,
+                stamp,
+              ).lastInsertRowid,
           );
           if (stage !== 'CALL_BOOKED') {
             moveSalesStage(db, {
@@ -1574,9 +1595,10 @@ export function installSales(
         if (nextSlot) detailParts.push('next try ' + nextSlot.scheduled_at);
         audit(db, project.id, req.user.name, 'sales.call_result', detailParts.join(' · '));
 
-        return readLeadSales(db, project.id, lead.id, clock)!;
+        return { sales: readLeadSales(db, project.id, lead.id, clock)!, bookedNextCallId };
       })();
-      res.json(updated);
+      if (updated.bookedNextCallId) options?.onCallBooked?.(updated.bookedNextCallId);
+      res.json(updated.sales);
     },
   );
 

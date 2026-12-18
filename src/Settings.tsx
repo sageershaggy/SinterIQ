@@ -29,6 +29,7 @@ import { AssistantSettings } from './AssistantSettings';
 import './AssistantSettings.css';
 import { CostPlanner } from './CostPlanner';
 import { RequestHistory } from './RequestHistory';
+import { AuditLog } from './AuditLog';
 import { AiCostSettings } from './AiCostSettings';
 import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
@@ -145,8 +146,11 @@ export default function Settings({
 
   useEffect(() => {
     const query = window.location.hash.split('?')[1] || '';
-    if (new URLSearchParams(query).get('section') === 'mailboxes') {
+    const section = new URLSearchParams(query).get('section');
+    if (section === 'mailboxes') {
       document.getElementById('settings-mailboxes')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (section === 'audit') {
+      document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [user.role]);
 
@@ -530,6 +534,15 @@ export default function Settings({
       {user.role === 'admin' && !readOnly && (
         <>
           <a className="button secondary" href="#welcome">Open setup guide</a>
+          <a
+            className="button secondary"
+            href="#settings?section=audit"
+            onClick={() =>
+              document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' })
+            }
+          >
+            Audit history
+          </a>
           <CostPlanner />
         </>
       )}
@@ -632,6 +645,7 @@ export default function Settings({
           )}
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
           {user.role === 'admin' && !readOnly && <RequestHistory projects={projects} />}
+          {user.role === 'admin' && !readOnly && <AuditLog projects={projects} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}

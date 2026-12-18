@@ -30,6 +30,7 @@ import {
 } from './SalesDialogs';
 import { Alert, Empty, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
+import { BriefButton } from './assistant/CompanyBrief';
 import './BrandPanel.css';
 import './SalesLeads.css';
 
@@ -277,6 +278,15 @@ export default function SalesLeads({
       case 'call':
         return (
           <>
+            {row.open_call && !readOnly && (
+              <a
+                className="button secondary small"
+                href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
+                download={`call-${row.open_call.id}.ics`}
+              >
+                Add to calendar
+              </a>
+            )}
             <button
               type="button"
               className="button secondary small"
@@ -521,6 +531,7 @@ export default function SalesLeads({
                   </div>
                   <span className="sales-row-note">{renderSubline(row)}</span>
                   <span className="sales-row-meta">{contactMeta}</span>
+                  {row.open_call && <BriefButton id={row.lead_id} booked />}
                 </div>
 
                 <div

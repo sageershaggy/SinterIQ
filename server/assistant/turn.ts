@@ -7,6 +7,8 @@ import { HttpError } from '../validation';
 import { liveAccess } from './access';
 import { saveAction, type AssignPlan } from './actions';
 import { AiFailure, type Converse } from './converse';
+import { briefRequest, renderBrief } from './company-brief';
+import { companySources } from './company-sources';
 import { meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
@@ -89,18 +91,21 @@ export function createTurns(deps: AssistantDeps) {
     active.set(accountId, projectId);
     try {
       const hint = context.company_id;
+      const brief = briefRequest(db, projectId, text, hint);
       const companyId =
-        hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
+        brief?.id ??
+        (hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
           ? hint
-          : null;
-      const skill = pickSkill(context.view, companyId, role);
+          : null);
+      const skill = pickSkill(context.view, companyId, role, brief?.kind);
+      if (!skill.roles.includes(role))
+        throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
       const system = systemPrompt(skill, { role, today, companyId });
       const tools = toolSpecs(skill, role);
-      const messages: ChatMessage[] = thread_id
-        ? historyFor(db, ownedThread(db, projectId, user, thread_id), key, start)
-        : [];
-      messages.push({ role: 'user', content: text });
+      const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
+      const messages: ChatMessage[] = thread && !brief ? historyFor(db, thread, key, start) : [];
+      if (!brief) messages.push({ role: 'user', content: text });
 
       function checkTime() {
         if (clock() >= deadline) throw new AiFailure('timeout');
@@ -130,7 +135,28 @@ export function createTurns(deps: AssistantDeps) {
       let plan: AssignPlan | undefined;
       let remaining = 60_000;
       let answer = '';
-      for (let pass = 1; pass <= 8; pass++) {
+      if (brief) {
+        const current = access();
+        const input = companySources(
+          db,
+          current.project,
+          current.user,
+          brief.id,
+          brief.kind,
+          start,
+        );
+        const reply = await send(config, {
+          system,
+          messages: [{ role: 'user', content: JSON.stringify(input.sections) }],
+          tools: [],
+          max_tokens: 1000,
+          deadline,
+        });
+        if (reply.tool_calls.length) throw new AiFailure('reply');
+        answer = renderBrief(brief.kind, input, reply.content);
+        links.set(brief.id, input.link);
+      }
+      for (let pass = 1; !brief && pass <= 8; pass++) {
         checkTime();
         access();
         const reply = await send(config, {

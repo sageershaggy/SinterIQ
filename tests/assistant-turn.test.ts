@@ -7,7 +7,12 @@ import request from 'supertest';
 import type { AiConfig } from '../server/ai';
 import { createApp } from '../server/app';
 import { reserve } from '../server/assistant/budget';
-import { AiFailure, type Converse, type ConverseRequest } from '../server/assistant/converse';
+import {
+  AiFailure,
+  requestBody,
+  type Converse,
+  type ConverseRequest,
+} from '../server/assistant/converse';
 import { configKey, saveAssistantSettings } from '../server/assistant/settings';
 import { linksFor } from '../server/assistant/turn';
 import { hash } from '../server/database';
@@ -40,6 +45,205 @@ const ask = (...tool_calls: ReturnType<typeof call>[]) => ({
   usage: null,
 });
 const results = (input: ConverseRequest) => input.messages.filter((m) => m.role === 'tool');
+
+const prep = { text: 'Prepare for this call', context: { view: 'calls', company_id: 1 } };
+const why = { text: 'Why contact this company now?', context: { view: 'leads', company_id: 1 } };
+
+function briefFixture(t: TestContext) {
+  const f = fixture(t);
+  f.db.exec(`
+    UPDATE accounts SET name='Klara Stone' WHERE id=2;
+    UPDATE leads SET name='Turbine Ltd',contact_name='Nora Sykes',came_to_us_at='${at}' WHERE project_id=1 AND id=1;
+    INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at)
+      VALUES(1,1,'Ask about tooling with Nora Sykes, Klara Stone and person@example.org','NOTE','Klara Stone','${at}');
+    INSERT INTO sales_calls(project_id,lead_id,scheduled_at,channel,caller_id,created_by_id,created_by,created_at)
+      VALUES(1,1,'2026-12-18T09:00:00Z','PHONE',3,1,'manager','${at}');
+    INSERT INTO call_logs(project_id,lead_id,outcome,notes,created_by,created_at) VALUES
+      (1,1,'CONNECTED','hidden-earlier','manager','${at}'),
+      (1,1,'CALLBACK','Wants samples +44 7700 987654','manager','${at}');
+    INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,created_by,created_at)
+      VALUES(1,1,'x@example.org','hidden-subject','hidden-body','SENT','manager','${at}');
+    INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,
+      subject,body,received_at,project_id,lead_id,created_at)
+      VALUES('a','a',1,'m','[]','x@example.org','Nora','b@example.org','hidden-incoming','hidden-reply','${at}',1,1,'${at}');
+    INSERT INTO dna_sources(id,project_id,lead_id,kind,text,content_hash,fetched_at)
+      VALUES(1,1,1,'website','We make pumps. Nora Sykes','a','${at}'),(2,2,2,'website','Other company','b','${at}');
+    INSERT INTO dna_runs(id,project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+      VALUES(1,1,1,'[1,2]','[]','test','test','manager','${at}');
+    INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+      VALUES(1,1,'products','hidden-reasoning',1,'[{"source_id":1,"quote":"We make pumps."}]'),
+            (1,2,'markets','hidden-reasoning',1,'[{"source_id":1,"quote":"hidden-forgery"},{"source_id":2,"quote":"Other company"}]');
+    INSERT INTO company_changes(project_id,lead_id,kind,text,quote,detected_at)
+      VALUES(1,1,'PAGE','Expansion','New factory in Oslo.','${at}');
+    INSERT INTO signals(project_id,lead_id,source,url,title,captured_at,text,company_name,company_website,quote,status,created_by)
+      VALUES(1,1,'web','','Hiring Nora Sykes','${at}','hidden-post','Turbine Ltd','','','ACCEPTED','manager');
+  `);
+  f.script.reply = async () => ({
+    ...answer,
+    content: JSON.stringify({
+      questions: [
+        { text: 'Uncited?' },
+        { text: 'Invented?', source: 'DNA #99' },
+        { text: 'Which pumps?', source: 'DNA #1' },
+        { text: 'How many?', source: 'DNA #1' },
+        { text: 'Which sizes?', source: 'DNA #1' },
+        { text: 'Too many?', source: 'DNA #1' },
+      ],
+      objections: [
+        { text: 'Do you know our products?', source: 'DNA #1' },
+        { text: 'No proof?', source: 'Hand-off' },
+      ],
+    }),
+  });
+  return f;
+}
+
+test('call prep isolates one company, drops unsupported lines and never replays a brief', async (t) => {
+  const { send, inputs, script, db, config } = briefFixture(t);
+  const first = (await send({ text: 'hidden-history' }).expect(200)).body;
+  const { thread_id, message } = (await send({ ...prep, thread_id: first.thread_id }).expect(200))
+    .body;
+  const wire = requestBody(config, inputs[1]);
+  assert.doesNotMatch(wire, /hidden-|private-note|other company|Nora|Sykes|Klara|Stone|@|987654/i);
+  for (const fact of [
+    'Ask about tooling',
+    'Wants samples',
+    'We make pumps',
+    'Call back requested',
+    'Emails sent',
+    'Replies',
+  ])
+    assert.ok(wire.includes(fact) && message.content.includes(fact), fact);
+  assert.match(message.content, /Which pumps\?.*\[DNA #1\]/);
+  assert.match(message.content, /Do you know our products\?.*We make pumps/);
+  assert.doesNotMatch(message.content, /Uncited|Invented|Too many|No proof|hidden-|987654/);
+  assert.equal(message.skill, 'prepare-call');
+  assert.equal(message.links.length, 1);
+  assert.deepEqual(message.tools, []);
+  assert.equal(
+    db
+      .prepare('SELECT content FROM assistant_messages WHERE project_id=1 AND id=?')
+      .pluck()
+      .get(message.id),
+    message.content,
+  );
+  script.reply = async () => answer;
+  await send({ thread_id, text: 'Another question' }).expect(200);
+  assert.doesNotMatch(requestBody(config, inputs[2]), /tooling|samples|Prepare for this call/);
+});
+
+test('a current check contributes exact website quotes only and identifies unknown rules', async (t) => {
+  const { send, db, config, inputs } = briefFixture(t);
+  db.exec(`
+    UPDATE projects SET active_version=1,trained_revision=revision WHERE id=1;
+    INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by)
+      VALUES(1,1,1,'{}','${at}','Klara Stone');
+    INSERT INTO qualification_runs(id,project_id,lead_id,training_version,lead_revision,
+      result_json,evidence_json,provider,model,created_at,created_by) VALUES(1,1,1,1,1,
+      '{"decision":"QUALIFIED","score":82,"criteria":[
+        {"criterion":"Manufacturer","outcome":"MATCH","source_ids":["W"],"evidence":"hidden-thought “We build turbines.”"},
+        {"criterion":"Local offices","outcome":"UNKNOWN","evidence":"hidden-thought"},
+        {"criterion":"Warranty","outcome":"MATCH","source_ids":["W"],"trigger_quote":"hidden-fabricated"}
+      ]}',
+      '[{"id":"W","kind":"website","url":"https://turbine.example","content":"We build turbines. hidden-page"}]',
+      'test','test','${at}','Klara Stone');
+    UPDATE leads SET latest_run_id=1,qualified_revision=revision,training_version=1 WHERE project_id=1 AND id=1;
+    UPDATE sales_handoffs SET note='[private] hidden-handoff' WHERE project_id=1 AND lead_id=1;
+    UPDATE call_logs SET notes='Private: hidden-call' WHERE project_id=1 AND lead_id=1;
+    INSERT INTO deals(project_id,lead_id,outcome,plan,monthly_value,currency,created_by_id,created_by,created_at,updated_at)
+      VALUES(1,1,'WON','Support for Nora Sykes',12500,'EUR',2,'Klara Stone','${at}','${at}');
+  `);
+  const { message } = (await send(prep, 2).expect(200)).body;
+  for (const text of [requestBody(config, inputs[0]), message.content]) {
+    assert.match(text, /Manufacturer.*We build turbines/);
+    assert.match(text, /Unverified rule · Local offices/);
+    assert.match(text, /Monthly 12500 EUR/);
+    assert.doesNotMatch(text, /hidden-|Nora|Sykes|Klara|Stone/);
+  }
+  db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1 AND id=1');
+  await send(why).expect(200);
+  assert.doesNotMatch(requestBody(config, inputs[1]), /Manufacturer|turbines|12500/);
+});
+
+test('a brief cannot save after access changes, or disclose notes without an explicit request', async (t) => {
+  const { send, db, config, inputs, script } = briefFixture(t);
+  script.reply = async () => answer;
+  await send({ ...prep, text: 'What happens next?' }).expect(200);
+  assert.doesNotMatch(requestBody(config, inputs[0]), /tooling|samples/);
+  await send({ text: 'Prepare me for the call with Other company' }).expect(400);
+  assert.equal(inputs.length, 1);
+  script.reply = async () => {
+    db.exec("UPDATE projects SET archived_at='2026' WHERE id=1");
+    return answer;
+  };
+  await send(prep).expect(409);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT COUNT(*) FROM assistant_messages WHERE project_id=1 AND skill='prepare-call'",
+      )
+      .pluck()
+      .get(),
+    0,
+  );
+});
+
+test('why now uses signals, changes, inquiry and flow, never call notes or a contact', async (t) => {
+  const { send, inputs, config } = briefFixture(t);
+  const { message } = (await send(why, 2).expect(200)).body;
+  assert.equal(message.skill, 'why-now');
+  for (const value of [requestBody(config, inputs[0]), message.content]) {
+    assert.match(value, /Hiring/);
+    assert.match(value, /New factory/);
+    assert.match(value, /inquiry/i);
+    assert.match(value, /decision maker/i);
+    assert.match(value, /Take it/);
+    assert.doesNotMatch(value, /hidden-|Nora|Sykes|Klara|Stone|tooling|samples|@/i);
+  }
+});
+
+test('uses a buying role and a commercial next step when the deal fields are installed', async (t) => {
+  const { send, db, inputs, config } = briefFixture(t);
+  if (
+    !db.prepare("SELECT 1 FROM pragma_table_info('lead_contacts') WHERE name='buying_role'").get()
+  )
+    db.exec('ALTER TABLE lead_contacts ADD COLUMN buying_role TEXT');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('leads') WHERE name='sales_next_step'").get())
+    db.exec('ALTER TABLE leads ADD COLUMN sales_next_step TEXT');
+  db.exec(`
+    UPDATE leads SET sales_next_step='Price the samples for Tess Quill' WHERE project_id=1 AND id=1;
+    INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role_category,source_url,evidence,created_at,created_by,buying_role)
+      VALUES(1,1,'Tess Quill','tessquill','other','','hidden-contact','${at}','manager','decision_maker');
+  `);
+  await send(why).expect(200);
+  assert.doesNotMatch(
+    requestBody(config, inputs[0]),
+    /No confirmed decision maker|Tess|Quill|Price the samples/,
+  );
+  await send(prep).expect(200);
+  assert.match(requestBody(config, inputs[1]), /Price the samples/);
+  assert.doesNotMatch(requestBody(config, inputs[1]), /Tess|Quill|hidden-contact/);
+});
+
+test('briefs enforce role, stage, project, View as and archive checks before sending', async (t) => {
+  const { send, inputs, db } = briefFixture(t);
+  await send(why, 3).expect(403);
+  await send(prep, 2, 2).expect(404);
+  await send({ ...prep, context: { view: 'leads', company_id: 2 } }).expect(404);
+  db.exec('UPDATE sessions SET view_as_account_id=2 WHERE account_id=1');
+  await send(prep).expect(403);
+  db.exec(
+    "UPDATE sessions SET view_as_account_id=NULL; UPDATE projects SET archived_at='2026' WHERE id=1",
+  );
+  await send(why).expect(409);
+  assert.equal(inputs.length, 0);
+  db.exec(`UPDATE projects SET archived_at=NULL;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,cause,reason,created_by,created_at)
+    VALUES(1,1,'REPLIED','CALL_BOOKED','system','','manager','${at}')`);
+  await send(why).expect(409);
+  for (const role of [1, 2, 3]) await send(prep, role).expect(200);
+  assert.equal(inputs.length, 3);
+});
 
 function signal() {
   let resolve!: () => void;

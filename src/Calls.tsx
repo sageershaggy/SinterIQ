@@ -9,6 +9,7 @@ import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } fro
 import { Alert, Empty, Modal, Spinner } from './ui';
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
 import { useViewAs } from './ViewAs';
+import { BriefButton } from './assistant/CompanyBrief';
 import './Calls.css';
 
 type Focus = 'ALL' | CallStage | 'DUE';
@@ -626,6 +627,7 @@ export default function Calls({
                     </td>
                     <td data-label="Next action">
                       <span className="calls-next">{row.next_action}</span>
+                      {row.stage === 'CALL_BOOKED' && <BriefButton id={row.lead_id} booked />}
                       {row.next_action_at && (
                         <span
                           className={

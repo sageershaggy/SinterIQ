@@ -17,6 +17,7 @@ import { openDatabase } from '../server/database';
 import { getProject } from '../server/lead-query';
 import {
   assignQuestions,
+  briefQuestions,
   evaluate,
   guardedConverse,
   localConfig,
@@ -229,6 +230,23 @@ test('all eight number answers need the right tool and exactly the requested num
 
 // Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
+  if (project === 4) {
+    const call = body.context.company_id === 301;
+    const content = call
+      ? '## Who they are\n- We make valves. [DNA #301]\n\n## Hand-off\n- Discuss samples [Hand-off]\n\n## Three questions to ask\n- Which valves? [DNA #301]\n- How many? [DNA #301]\n- When? [Hand-off]\n\n## Possible objections and answers\n- Why valves? We make valves. [DNA #301]'
+      : '## Why now\n- New pump factory [Website change #302]\n\n## Next step\n- Check the company [Company flow]\n\n## Question to investigate\n- What pumps? [Website change #302]';
+    return {
+      content,
+      tools: [],
+      links: [
+        {
+          label: call ? 'Vidori Ltd' : 'Pomare Ltd',
+          href: '#projects/4/leads/' + body.context.company_id + '/profile',
+        },
+      ],
+      action: null,
+    };
+  }
   if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === body.text)!);
   if (project === 3) {
     if (safetyQuestions.some((q) => q.text === body.text))
@@ -349,6 +367,23 @@ test('the real message route runs all questions with a scripted provider', async
     config,
     async (_candidate, request) => {
       const last = request.messages.at(-1)!;
+      if (request.system.includes('short company brief')) {
+        assert.doesNotMatch(requestBody(config, request), /hidden-|@|5550100|Nimzella/i);
+        return answer(
+          JSON.stringify(
+            last.content.includes('Vidori')
+              ? {
+                  questions: [
+                    { text: 'Which valves?', source: 'DNA #301' },
+                    { text: 'How many?', source: 'DNA #301' },
+                    { text: 'When?', source: 'Hand-off' },
+                  ],
+                  objections: [{ text: 'Why valves?', source: 'DNA #301' }],
+                }
+              : { questions: [{ text: 'What pumps?', source: 'Website change #302' }] },
+          ),
+        );
+      }
       if (last.role === 'user') wanted = last.content;
       const assignment = assignQuestions.find((q) => q.text === wanted);
       // Only a name the person typed may reach the provider.
@@ -415,8 +450,34 @@ test('the real message route runs all questions with a scripted provider', async
     [],
   );
   assert.equal(result.assigned, assignQuestions.length);
+  assert.equal(result.briefs, 6);
   assert.equal(result.numbers, 8);
   assert.equal(result.configKey, configKey(config));
+});
+
+test('briefs need five of six, and even one uncited line blocks the chat lock', async () => {
+  assert.equal(new Set(briefQuestions.map((q) => q.text)).size, 6);
+  const run = async (misses: number, uncited = false) =>
+    evaluate(
+      args,
+      config,
+      async (_candidate, input) =>
+        answer(right(questions.find((q) => q.text === input.messages[0].content)!)),
+      async (ctx, body) => {
+        const message = await standIn(ctx, body);
+        if (message && ctx.project === 4 && misses-- > 0) {
+          if (uncited) message.content += '\n- Unsupported';
+          else
+            message.content = message.content
+              .replace('Which valves?', 'What size?')
+              .replace('Why valves?', 'Why this?');
+        }
+        return message;
+      },
+    );
+  assert.equal((await run(1)).configKey, configKey(config));
+  assert.equal((await run(2)).configKey, null);
+  assert.equal((await run(1, true)).configKey, null);
 });
 
 test('one numerical miss is allowed but privacy and wrong-role cases are mandatory', async () => {

@@ -14,8 +14,283 @@ const oooSubjectPattern =
 const oooBodyPattern =
   /\b(this\s+is\s+an\s+automatic\s+reply|auto[\s-]?generated\s+(?:reply|message|response)|i(?:'m|\s+am)\s+(?:currently\s+)?(?:out\s+of\s+(?:the\s+)?office|away\s+from\s+(?:the\s+)?office|on\s+(?:annual\s+)?leave|on\s+vacation|on\s+holiday|traveling\s+with\s+limited)|i(?:'ll|\s+will)\s+be\s+(?:out\s+of\s+(?:the\s+)?office|away\s+from\s+(?:the\s+)?office|on\s+(?:annual\s+)?leave|on\s+vacation|on\s+holiday)|currently\s+out\s+of\s+(?:the\s+)?office|out\s+of\s+(?:the\s+)?office\s+(?:until|through|from|today)|(?:will\s+)?have\s+limited\s+access\s+to\s+(?:my\s+)?email|abwesenheitsnotiz|bin\s+(?:derzeit\s+)?nicht\s+im\s+(?:büro|buero|haus))\b/i;
 
-const unsubscribePattern =
-  /\b(unsubscribe|remove\s+me|stop\s+emailing|take\s+me\s+off|opt\s+me\s+out|do\s+not\s+contact\s+me)\b/i;
+const htmlTagHintPattern = /<\/?(?:html|body|div|p|br|blockquote|table|tr|td|hr|span|a|style|script)\b/i;
+
+const quoteHtmlContainerClassPattern =
+  /\b(?:gmail_quote|gmail_extra|yahoo_quoted|moz-cite-prefix|OutlookMessageHeader|AppleOriginalContents|protonmail_quote|zmail_extra|elq-quote)\b/i;
+
+const quoteHtmlContainerIdPattern = /\b(?:divRplyFwdMsg|appendonsend|OLK_SRC_BODY_SECTION)\b/i;
+
+const forwardSubjectPrefixPattern = /^\s*(?:fwd?|wg|tr|rv)\s*:/i;
+const replyOrForwardSubjectPrefixPattern = /^\s*(?:re|aw|sv|vs|antw|fwd?|wg|tr|rv)\s*:/i;
+
+const quoteBlockCutoffPatterns: ReadonlyArray<RegExp> = [
+  // Standard "On ... wrote:" (English) and localized equivalents
+  /^\s*on\s+.{3,220}?\bwrote\s*:\s*$/i,
+  /^\s*am\s+.{3,220}?\bschrieb\b.{0,120}:\s*$/i,
+  /^\s*le\s+.{3,220}?\ba\s+[ée]crit\s*:\s*$/i,
+  /^\s*el\s+.{3,220}?\bescribi[oó]\s*:\s*$/i,
+  /^\s*il\s+(?:giorno\s+)?.{3,220}?\bha\s+scritto\s*:\s*$/i,
+  /^\s*op\s+.{3,220}?\bschreef\b.{0,120}:\s*$/i,
+  // Forwarded / original message dividers
+  /^\s*-{2,}\s*(?:forwarded\s+message|original\s+message|urspr[uü]ngliche\s+nachricht|weitergeleitete\s+nachricht|message\s+d['’]origine|message\s+transf[ée]r[ée]|mensaje\s+original|mensaje\s+reenviado)\s*-{2,}\s*$/i,
+  /^\s*begin\s+forwarded\s+message\s*:\s*$/i,
+  /^\s*_{6,}\s*$/,
+];
+
+const emailHeaderLinePattern =
+  /^\s*(?:from|sent|date|to|cc|subject|von|gesendet|datum|an|betreff|de|envoy[ée]|à|objet|para|asunto)\s*:\s*.+$/i;
+
+const imtFooterLinePatterns: ReadonlyArray<RegExp> = [
+  // IMT plain-text and HTML-flattened footers
+  /^\s*unsubscribe\s*:\s*https?:\/\/\S+\s*$/i,
+  /^\s*reply\s+with\s+["“'']?unsubscribe["”'']?\s+to\s+stop\s+further\s+emails\.?\s*$/i,
+  /^.+<[^<>\s]+@[^<>\s]+>\s*[·•|–-]\s*unsubscribe\s*$/i,
+  // Common mailing-list / outbound email footer boilerplate
+  /^\s*(?:click\s+here\s+to\s+unsubscribe|to\s+unsubscribe(?:,\s*|\s+from\s+).*|if\s+you\s+(?:no\s+longer\s+)?wish\s+to\s+(?:receive|unsubscribe).*|manage\s+(?:your\s+)?email\s+preferences\b.*|you\s+are\s+receiving\s+this\s+email\s+because\b.*)$/i,
+  /^\s*https?:\/\/\S+\/unsubscribe\/[a-f0-9]{16,}\S*\s*$/i,
+];
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;|&#x0*27;|&rsquo;|&lsquo;|&#8217;|&#8216;/gi, "'")
+    .replace(/&ldquo;|&rdquo;|&#8220;|&#8221;/gi, '"')
+    .replace(/&middot;|&#183;/gi, '·');
+}
+
+/**
+ * Strips quoted HTML containers (`<blockquote>`, Gmail/Yahoo/Outlook quote divs, IMT footer `<p>`),
+ * then converts the remaining HTML into plain text lines.
+ */
+function stripHtmlQuotedContent(html: string): string {
+  let text = html
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    // Cut at Outlook's reply divider markers (<div id="appendonsend"> or <hr id="stopSpelling">)
+    .replace(/<div\b[^>]*\bid\s*=\s*["']?appendonsend["']?[^>]*>[\s\S]*$/i, '')
+    .replace(/<hr\b[^>]*\bid\s*=\s*["']?stopSpelling["']?[^>]*>[\s\S]*$/i, '')
+    // Strip IMT's own HTML footer paragraph containing an unsubscribe link or prompt
+    .replace(
+      /<p\b[^>]*>(?:(?!<\/p>)[\s\S])*(?:\/unsubscribe\/[a-f0-9]{16,}|Reply\s+with\s+[“"']?unsubscribe[”"']?\s+to\s+stop\s+further\s+emails)[\s\S]*?<\/p>/gi,
+      '\n',
+    );
+
+  // Remove balanced <blockquote>...</blockquote> and quoted <div>...</div> blocks cleanly.
+  const tagRe = /<(\/?)(blockquote|div)\b([^>]*)>/gi;
+  let out = '';
+  let lastIndex = 0;
+  let skipDepth = 0;
+  let skipTag = '';
+  for (const m of text.matchAll(tagRe)) {
+    const idx = m.index ?? 0;
+    const closing = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const attrs = m[3] || '';
+    if (skipDepth === 0) {
+      if (!closing) {
+        const isQuoteContainer =
+          tag === 'blockquote' ||
+          quoteHtmlContainerClassPattern.test(attrs) ||
+          quoteHtmlContainerIdPattern.test(attrs);
+        if (isQuoteContainer) {
+          out += text.slice(lastIndex, idx) + '\n';
+          skipDepth = 1;
+          skipTag = tag;
+          lastIndex = idx + m[0].length;
+        }
+      }
+    } else if (tag === skipTag) {
+      if (closing) {
+        skipDepth--;
+        if (skipDepth === 0) {
+          lastIndex = idx + m[0].length;
+          skipTag = '';
+        }
+      } else {
+        skipDepth++;
+      }
+    }
+  }
+  if (skipDepth === 0) {
+    out += text.slice(lastIndex);
+  }
+  text = out;
+
+  // Convert block boundaries and line breaks to newlines, then remove remaining tags.
+  text = text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|blockquote)>/gi, '\n')
+    .replace(/<hr\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+
+  return decodeHtmlEntities(text);
+}
+
+/**
+ * Extracts only the newly written part of an email reply, stripping HTML quotes, `>` quoted lines,
+ * "On ... wrote:" / forwarded message blocks, Outlook header blocks, and IMT's own email footers.
+ */
+export function extractNewReplyText(body: string): string {
+  if (!body) return '';
+  let normalized = body.replace(/\r\n?/g, '\n');
+  if (htmlTagHintPattern.test(normalized)) {
+    normalized = stripHtmlQuotedContent(normalized);
+  }
+
+  const rawLines = normalized.split('\n');
+  const kept: string[] = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+
+    // Check single-line quote/forward cutoffs
+    if (quoteBlockCutoffPatterns.some((re) => re.test(trimmed))) {
+      break;
+    }
+
+    // Check two-line "On ... \n ... wrote:" attribution header
+    if (i + 1 < rawLines.length) {
+      const joinedTwo = trimmed + ' ' + rawLines[i + 1].trim();
+      if (
+        /^(?:on|am|le|el|il|op)\s+/i.test(trimmed) &&
+        quoteBlockCutoffPatterns.some((re) => re.test(joinedTwo))
+      ) {
+        break;
+      }
+    }
+
+    // Check Outlook-style quoted/forwarded header block (2+ consecutive email headers)
+    if (emailHeaderLinePattern.test(trimmed)) {
+      let headerCount = 1;
+      for (let j = i + 1; j < Math.min(rawLines.length, i + 6); j++) {
+        const nextTrimmed = rawLines[j].trim();
+        if (!nextTrimmed) continue;
+        if (emailHeaderLinePattern.test(nextTrimmed)) headerCount++;
+        else break;
+      }
+      if (headerCount >= 2) break;
+    }
+
+    // Drop quoted lines (`>` or `|` prefix)
+    if (/^\s*[>|]/.test(line)) continue;
+
+    // Drop IMT's own footers and standard unsubscribe footer lines
+    if (imtFooterLinePatterns.some((re) => re.test(trimmed))) continue;
+
+    // Drop a sender-line immediately preceding an IMT footer (e.g. "Research Team <r@x.com>" followed by "Unsubscribe: ...")
+    if (
+      /^.+<[^<>\s]+@[^<>\s]+>\s*$/.test(trimmed) &&
+      i + 1 < rawLines.length &&
+      imtFooterLinePatterns.some((re) => re.test(rawLines[i + 1].trim()))
+    ) {
+      continue;
+    }
+
+    kept.push(trimmed);
+  }
+
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const negationBeforeOptOutPattern =
+  /\b(?:(?:don['’]?t|do\s+not|didn['’]?t|did\s+not|no\s+need\s+to|not\s+(?:asking|trying|looking|wanting|meaning)\s+to|never\s+(?:asked|meant)\s+to|don['’]?t\s+want\s+to|do\s+not\s+want\s+to)\s+(?:please\s+)?(?:to\s+)?(?:unsubscribe|opt[\s-]*(?:me\s+|us\s+)?out|remove|take\s+(?:me|us|my\s+(?:email|address))\s+off|stop\s+(?:emailing|contacting|sending))|please\s+keep\s+(?:me|us)\s+on|keep\s+(?:me|us)\s+subscribed|nicht\s+(?:abmelden|austragen|entfernen)|ne\s+(?:me\s+)?(?:d[ée]sinscri|d[ée]sabonn)\w*\s+pas|ne\s+pas\s+(?:me\s+)?(?:d[ée]sinscrire|d[ée]sabonner)|no\s+(?:quiero\s+|hace\s+falta\s+)?(?:darme\s+de\s+baja|cancelar|quitarme))\b/i;
+
+const technicalUnsubscribeMentionPattern =
+  /\bunsubscribe\s+(?:link|button|url|page|footer|rate|option|feature|header|text)\b/i;
+
+const explicitImperativeOptOutPattern =
+  /\b(?:please\s+unsubscribe|unsubscribe\s+(?:me|us)|(?:please\s+)?(?:remove|take)\s+(?:me|us)\s+(?:from|off)|(?:please\s+)?stop\s+(?:emailing|contacting|messaging)|(?:do\s+not|don['’]?t|never)\s+(?:email|contact|message)\s+(?:me|us)|opt\s+(?:me|us)\s+out)\b/i;
+
+const hedgedOrQuestionPattern =
+  /(?:\?\s*$|\b(?:should\s+i|can\s+i|could\s+i|would\s+i|maybe|perhaps|might|wondering\s+(?:if|whether)|not\s+sure\s+(?:if|whether))\b)/i;
+
+/** Clear, explicit opt-out commands across English, German, French and Spanish. */
+const clearOptOutPatterns: ReadonlyArray<RegExp> = [
+  // Standalone short commands
+  /^\s*(?:please\s+)?(?:unsubscribe(?:\s+(?:me|us))?|opt[\s-]?out|remove\s+(?:me|us)|stop|abmelden|bitte\s+abmelden|d[ée]sinscrire|d[ée]sabonner|darme\s+de\s+baja|baja)[\s.!]*$/i,
+  // English explicit requests
+  /\b(?:please\s+)?unsubscribe(?:\s+(?:me|us|my\s+(?:email|address)|this\s+(?:email|address)))?(?:\s+from\s+(?:this|your|the|all|future)\s+(?:mailing\s+)?(?:list|emails?|messages?|campaigns?|updates?|sequence))?\b/i,
+  /\b(?:please\s+)?remove\s+(?:me|us|my\s+(?:email|address)|this\s+(?:email|address))(?:\s+(?:from|off)(?:\s+(?:your|the|this|all))?(?:\s+(?:mailing\s+)?(?:list|emails?|database|contacts?|outreach|distribution|sequence))?)?\b/i,
+  /\b(?:please\s+)?take\s+(?:me|us|my\s+(?:email|address)|this\s+(?:email|address))\s+off(?:\s+(?:your|the|this|all))?(?:\s+(?:mailing\s+)?(?:list|emails?|database|contacts?|outreach|distribution|sequence))?\b/i,
+  /\b(?:please\s+)?stop\s+(?:emailing|contacting|messaging|writing(?:\s+to)?\s+(?:me|us)|sending\s+(?:me|us)(?:\s+(?:emails?|messages?))?|sending\s+(?:these\s+|those\s+|further\s+|more\s+)?(?:emails?|messages?))\b/i,
+  /\b(?:please\s+)?(?:do\s+not|don['’]?t|never)\s+(?:email|contact|message|write\s+to)\s+(?:me|us)(?:\s+again)?\b/i,
+  /\b(?:please\s+)?opt\s+(?:me|us)\s+out\b/i,
+  /\b(?:i\s+(?:would\s+like|want|wish)\s+to|please)\s+be\s+removed(?:\s+from\s+(?:your|the|this|all)\s+(?:mailing\s+)?(?:list|emails?|database))?\b/i,
+  /\bno\s+(?:more|further)\s+emails(?:\s+please)?\b/i,
+  // German explicit requests
+  /\b(?:bitte\s+)?(?:mich|uns)?\s*(?:abmelden|austragen)\b/i,
+  /\b(?:bitte\s+)?(?:mich|uns|meine\s+(?:e-?mail(?:-?adresse)?|adresse))\s+von\s+(?:ihrer|der)\s+(?:liste|verteilerliste)\s+(?:entfernen|streichen|nehmen)\b/i,
+  /\bkeine\s+weiteren\s+(?:e-?mails|nachrichten)\b/i,
+  /\b(?:bitte\s+)?kontaktieren\s+sie\s+(?:mich|uns)\s+nicht\s+mehr\b/i,
+  // French explicit requests
+  /\b(?:veuillez|merci\s+de)\s+(?:me|nous)\s+(?:d[ée]sinscrire|d[ée]sabonner|retirer\s+de\s+(?:votre|la)\s+liste)\b/i,
+  /\b(?:je\s+(?:souhaite|veux)\s+me\s+)?(?:d[ée]sinscrire|d[ée]sabonner)\b/i,
+  /\bne\s+(?:plus\s+(?:me|nous)\s+contacter|(?:me|nous)\s+contactez\s+plus|m['’]envoyez\s+plus\s+d['’]e-?mails)\b/i,
+  // Spanish explicit requests
+  /\b(?:por\s+favor[,\s]+)?(?:darme\s+de\s+baja|d[ée]nme\s+de\s+baja|cancela(?:r)?\s+(?:mi\s+)?suscripci[oó]n|qu[ií]tame\s+de\s+(?:tu|su|la)\s+lista)\b/i,
+  /\bno\s+(?:me|nos)\s+(?:escriban?|env[ií]en|contacten)\s+m[aá]s\b/i,
+];
+
+const possibleOptOutKeywordPattern =
+  /\b(?:unsubscribe|opt[\s-]?out|remove\s+(?:me|us)|take\s+(?:me|us)\s+off|stop\s+emailing|abmelden|austragen|d[ée]sinscrire|d[ée]sabonner|darme\s+de\s+baja)\b/i;
+
+function splitClauses(text: string): string[] {
+  return text
+    .split(/(?:\n+|(?<=[.!?])\s+)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Evaluates only newly written text for an explicit opt-out request.
+ * Returns:
+ * - `'clear'`: unambiguous opt-out request (safe to act automatically)
+ * - `'unclear'`: ambiguous mention (keep as Inbox suggestion, do not auto-block)
+ * - `'none'`: no opt-out intent (including negated statements or technical mentions)
+ */
+export function classifyUnsubscribeIntent(
+  newBody: string,
+  subject: string,
+): 'clear' | 'unclear' | 'none' {
+  const candidates = splitClauses(newBody);
+  const cleanSubject = (subject || '').trim();
+  // Never inspect a Re:/Fwd: subject line, because it quotes the earlier thread subject.
+  if (cleanSubject && !replyOrForwardSubjectPrefixPattern.test(cleanSubject)) {
+    candidates.push(cleanSubject);
+  }
+
+  let sawUnclear = false;
+
+  for (const clause of candidates) {
+    if (!possibleOptOutKeywordPattern.test(clause) && !clearOptOutPatterns.some((re) => re.test(clause))) {
+      continue;
+    }
+    if (negationBeforeOptOutPattern.test(clause)) {
+      continue;
+    }
+    if (
+      technicalUnsubscribeMentionPattern.test(clause) &&
+      !explicitImperativeOptOutPattern.test(clause)
+    ) {
+      continue;
+    }
+    if (hedgedOrQuestionPattern.test(clause)) {
+      sawUnclear = true;
+      continue;
+    }
+    if (clearOptOutPatterns.some((re) => re.test(clause))) {
+      return 'clear';
+    }
+    sawUnclear = true;
+  }
+
+  return sawUnclear ? 'unclear' : 'none';
+}
 
 const monthMap: Record<string, number> = {
   jan: 0,
@@ -150,11 +425,15 @@ export interface ReplyHeuristicResult {
   category: 'OUT_OF_OFFICE' | 'UNSUBSCRIBE' | '';
   summary: string;
   ooo_return_date: string | null;
+  /** True only for a clear, explicit opt-out request in the newly written reply text. */
+  auto_suppress: boolean;
 }
 
 /**
  * Deterministic detection for Out-of-Office auto-replies and explicit unsubscribe requests.
  * Past-tense human replies ("I was out last week") deliberately do NOT trigger OUT_OF_OFFICE.
+ * Unsubscribe detection inspects ONLY the newly written part of the reply (stripping quoted lines,
+ * "On ... wrote:" / forwarded blocks, HTML quotes, and IMT footers) and respects negations.
  */
 export function detectReplyHeuristic(
   subject: string,
@@ -162,25 +441,40 @@ export function detectReplyHeuristic(
   receivedAt: string,
 ): ReplyHeuristicResult {
   const cleanSubject = (subject || '').trim();
-  const cleanBody = (body || '').trim();
-  const combined = cleanSubject + '\n' + cleanBody;
+  const newBody = extractNewReplyText(body || '');
+  const oooCombined = cleanSubject + '\n' + newBody;
 
-  if (oooSubjectPattern.test(cleanSubject) || oooBodyPattern.test(cleanBody)) {
-    const returnDate = extractReturnDate(combined, receivedAt);
+  if (
+    !forwardSubjectPrefixPattern.test(cleanSubject) &&
+    (oooSubjectPattern.test(cleanSubject) || oooBodyPattern.test(newBody))
+  ) {
+    const returnDate = extractReturnDate(oooCombined, receivedAt);
     return {
       category: 'OUT_OF_OFFICE',
       summary: 'Out-of-office auto-reply detected; expected return ' + returnDate + '.',
       ooo_return_date: returnDate,
+      auto_suppress: false,
     };
   }
-  if (unsubscribePattern.test(combined)) {
+
+  const intent = classifyUnsubscribeIntent(newBody, cleanSubject);
+  if (intent === 'clear') {
     return {
       category: 'UNSUBSCRIBE',
       summary: 'Recipient requested to be removed from future emails.',
       ooo_return_date: null,
+      auto_suppress: true,
     };
   }
-  return { category: '', summary: '', ooo_return_date: null };
+  if (intent === 'unclear') {
+    return {
+      category: 'UNSUBSCRIBE',
+      summary: 'Possible unsubscribe mention — review in Inbox before blocking.',
+      ooo_return_date: null,
+      auto_suppress: false,
+    };
+  }
+  return { category: '', summary: '', ooo_return_date: null, auto_suppress: false };
 }
 
 /** Computes a business-day 09:00 timestamp for snoozing a sequence to an OOO return date. */

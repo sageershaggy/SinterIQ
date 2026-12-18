@@ -245,7 +245,9 @@ export function recordBounce(
       bounce.status.slice(0, 20),
       when,
     );
-    db.prepare('INSERT OR IGNORE INTO email_suppressions VALUES (?,?,?)').run(
+    db.prepare(
+      "INSERT OR IGNORE INTO email_suppressions (recipient,reason,created_at,source) VALUES (?,?,?,'bounce')",
+    ).run(
       recipient,
       'Email bounced: the receiving server rejected this address permanently.',
       when,

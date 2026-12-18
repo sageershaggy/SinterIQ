@@ -113,6 +113,7 @@ export interface IncomingMessage {
   reply_summary?: string;
   ooo_return_date?: string | null;
   handled_at?: string | null;
+  auto_suppressed?: boolean;
 }
 export type MailFolder = 'inbox' | 'outbox' | 'sent' | 'drafts';
 export interface MailRow {

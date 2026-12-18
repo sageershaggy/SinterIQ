@@ -18,6 +18,18 @@ interface StoredAlertRow {
   on_hot_open: number;
   on_high_upwork: number;
   min_upwork_score: number;
+  on_handoff_waiting: number;
+  on_deal_won: number;
+  on_deal_lost: number;
+  on_mailbox_paused: number;
+  on_call_starting: number;
+  on_callback_due: number;
+  bell_handoff_waiting: number;
+  bell_deal_won: number;
+  bell_deal_lost: number;
+  bell_mailbox_paused: number;
+  bell_call_starting: number;
+  bell_callback_due: number;
   last_sent_at: string | null;
   last_error: string;
   updated_at: string;
@@ -32,6 +44,18 @@ const alertSettingsSchema = z
     on_hot_open: z.boolean().optional(),
     on_high_upwork: z.boolean().optional(),
     min_upwork_score: z.number().int().min(0).max(100).optional(),
+    on_handoff_waiting: z.boolean().optional(),
+    on_deal_won: z.boolean().optional(),
+    on_deal_lost: z.boolean().optional(),
+    on_mailbox_paused: z.boolean().optional(),
+    on_call_starting: z.boolean().optional(),
+    on_callback_due: z.boolean().optional(),
+    bell_handoff_waiting: z.boolean().optional(),
+    bell_deal_won: z.boolean().optional(),
+    bell_deal_lost: z.boolean().optional(),
+    bell_mailbox_paused: z.boolean().optional(),
+    bell_call_starting: z.boolean().optional(),
+    bell_callback_due: z.boolean().optional(),
   })
   .strict();
 
@@ -92,7 +116,7 @@ export async function defaultSendWebhook(url: string, payload: AlertWebhookPaylo
   }
 }
 
-function readStored(db: DB, projectId: number): StoredAlertRow {
+export function readAlertPreferences(db: DB, projectId: number): StoredAlertRow {
   const row = db
     .prepare('SELECT * FROM project_alert_webhooks WHERE project_id=?')
     .get(projectId) as StoredAlertRow | undefined;
@@ -105,11 +129,27 @@ function readStored(db: DB, projectId: number): StoredAlertRow {
       on_hot_open: 1,
       on_high_upwork: 1,
       min_upwork_score: 75,
+      on_handoff_waiting: 0,
+      on_deal_won: 0,
+      on_deal_lost: 0,
+      on_mailbox_paused: 0,
+      on_call_starting: 0,
+      on_callback_due: 0,
+      bell_handoff_waiting: 1,
+      bell_deal_won: 1,
+      bell_deal_lost: 1,
+      bell_mailbox_paused: 1,
+      bell_call_starting: 1,
+      bell_callback_due: 1,
       last_sent_at: null,
       last_error: '',
       updated_at: '',
     }
   );
+}
+
+function readStored(db: DB, projectId: number): StoredAlertRow {
+  return readAlertPreferences(db, projectId);
 }
 
 function safeDecrypt(secrets: Secrets, encrypted: string): string {
@@ -137,6 +177,19 @@ export function publicAlertSettings(
     on_hot_open: Boolean(row.on_hot_open),
     on_high_upwork: Boolean(row.on_high_upwork),
     min_upwork_score: row.min_upwork_score,
+    on_handoff_waiting: Boolean(row.on_handoff_waiting),
+    on_deal_won: Boolean(row.on_deal_won),
+    on_deal_lost: Boolean(row.on_deal_lost),
+    on_mailbox_paused: Boolean(row.on_mailbox_paused),
+    // Owner-only events never go to webhooks.
+    on_call_starting: false,
+    on_callback_due: false,
+    bell_handoff_waiting: Boolean(row.bell_handoff_waiting),
+    bell_deal_won: Boolean(row.bell_deal_won),
+    bell_deal_lost: Boolean(row.bell_deal_lost),
+    bell_mailbox_paused: Boolean(row.bell_mailbox_paused),
+    bell_call_starting: Boolean(row.bell_call_starting),
+    bell_callback_due: Boolean(row.bell_callback_due),
     last_sent_at: row.last_sent_at,
     last_error: row.last_error,
     updated_at: row.updated_at,
@@ -183,6 +236,12 @@ export async function dispatchProjectAlert(
     if (!row || !row.enabled || !row.webhook_url || row.project_archived_at) return false;
     if (event === 'reply' && !row.on_reply) return false;
     if (event === 'hot_open' && !row.on_hot_open) return false;
+    if (event === 'handoff_waiting' && !row.on_handoff_waiting) return false;
+    if (event === 'deal_won' && !row.on_deal_won) return false;
+    if (event === 'deal_lost' && !row.on_deal_lost) return false;
+    if (event === 'mailbox_paused' && !row.on_mailbox_paused) return false;
+    // Owner-only events (booked call in 15 min, BDA callback due) go to the owner's bell only, never webhooks.
+    if (event === 'call_starting' || event === 'callback_due') return false;
     if (event === 'high_upwork') {
       if (!row.on_high_upwork) return false;
       if (input.upwork_score === undefined || input.upwork_score < row.min_upwork_score) {
@@ -296,13 +355,30 @@ export function installAlerts(
     const nextOnHotOpen = input.on_hot_open ?? Boolean(current.on_hot_open);
     const nextOnHighUpwork = input.on_high_upwork ?? Boolean(current.on_high_upwork);
     const nextMinScore = input.min_upwork_score ?? current.min_upwork_score;
+    const nextOnHandoffWaiting = input.on_handoff_waiting ?? Boolean(current.on_handoff_waiting);
+    const nextOnDealWon = input.on_deal_won ?? Boolean(current.on_deal_won);
+    const nextOnDealLost = input.on_deal_lost ?? Boolean(current.on_deal_lost);
+    const nextOnMailboxPaused = input.on_mailbox_paused ?? Boolean(current.on_mailbox_paused);
+    // Owner-only events never dispatch to webhooks.
+    const nextOnCallStarting = false;
+    const nextOnCallbackDue = false;
+    const nextBellHandoffWaiting =
+      input.bell_handoff_waiting ?? Boolean(current.bell_handoff_waiting);
+    const nextBellDealWon = input.bell_deal_won ?? Boolean(current.bell_deal_won);
+    const nextBellDealLost = input.bell_deal_lost ?? Boolean(current.bell_deal_lost);
+    const nextBellMailboxPaused = input.bell_mailbox_paused ?? Boolean(current.bell_mailbox_paused);
+    const nextBellCallStarting = input.bell_call_starting ?? Boolean(current.bell_call_starting);
+    const nextBellCallbackDue = input.bell_callback_due ?? Boolean(current.bell_callback_due);
     const stamp = now();
 
     db.transaction(() => {
       db.prepare(
         `INSERT INTO project_alert_webhooks
-          (project_id, webhook_url, enabled, on_reply, on_hot_open, on_high_upwork, min_upwork_score, last_error, updated_at)
-         VALUES (?,?,?,?,?,?,?,'',?)
+          (project_id, webhook_url, enabled, on_reply, on_hot_open, on_high_upwork, min_upwork_score,
+           on_handoff_waiting, on_deal_won, on_deal_lost, on_mailbox_paused, on_call_starting, on_callback_due,
+           bell_handoff_waiting, bell_deal_won, bell_deal_lost, bell_mailbox_paused, bell_call_starting, bell_callback_due,
+           last_error, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)
          ON CONFLICT(project_id) DO UPDATE SET
            webhook_url=excluded.webhook_url,
            enabled=excluded.enabled,
@@ -310,6 +386,18 @@ export function installAlerts(
            on_hot_open=excluded.on_hot_open,
            on_high_upwork=excluded.on_high_upwork,
            min_upwork_score=excluded.min_upwork_score,
+           on_handoff_waiting=excluded.on_handoff_waiting,
+           on_deal_won=excluded.on_deal_won,
+           on_deal_lost=excluded.on_deal_lost,
+           on_mailbox_paused=excluded.on_mailbox_paused,
+           on_call_starting=excluded.on_call_starting,
+           on_callback_due=excluded.on_callback_due,
+           bell_handoff_waiting=excluded.bell_handoff_waiting,
+           bell_deal_won=excluded.bell_deal_won,
+           bell_deal_lost=excluded.bell_deal_lost,
+           bell_mailbox_paused=excluded.bell_mailbox_paused,
+           bell_call_starting=excluded.bell_call_starting,
+           bell_callback_due=excluded.bell_callback_due,
            last_error='',
            updated_at=excluded.updated_at`,
       ).run(
@@ -320,6 +408,18 @@ export function installAlerts(
         nextOnHotOpen ? 1 : 0,
         nextOnHighUpwork ? 1 : 0,
         nextMinScore,
+        nextOnHandoffWaiting ? 1 : 0,
+        nextOnDealWon ? 1 : 0,
+        nextOnDealLost ? 1 : 0,
+        nextOnMailboxPaused ? 1 : 0,
+        nextOnCallStarting ? 1 : 0,
+        nextOnCallbackDue ? 1 : 0,
+        nextBellHandoffWaiting ? 1 : 0,
+        nextBellDealWon ? 1 : 0,
+        nextBellDealLost ? 1 : 0,
+        nextBellMailboxPaused ? 1 : 0,
+        nextBellCallStarting ? 1 : 0,
+        nextBellCallbackDue ? 1 : 0,
         stamp,
       );
       audit(

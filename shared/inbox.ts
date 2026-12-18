@@ -36,6 +36,7 @@ export interface InboxItem {
   wait_label: string;
   late: boolean;
   is_delivery_report: boolean;
+  auto_suppressed?: boolean;
 }
 
 export interface InboxResponse {

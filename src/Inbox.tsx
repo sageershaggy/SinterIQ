@@ -8,6 +8,7 @@ import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
 import { Alert, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './EmailTab.css';
 import './Inbox.css';
 
@@ -63,6 +64,7 @@ export default function Inbox({
   notify: (message: string) => void;
   onChange: () => void;
 }) {
+  const { readOnly } = useViewAs();
   const isManager = user.role === 'admin';
   const [filter, setFilter] = useState<InboxFilter>('waiting');
   const [page, setPage] = useState(1);
@@ -191,6 +193,24 @@ export default function Inbox({
       });
       notify('Marked as handled.');
       setRefresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTriageBusy(false);
+    }
+  }
+
+  async function removeAutoBlock(item: InboxItem) {
+    setTriageBusy(true);
+    setError('');
+    try {
+      await api(`/projects/${project.id}/leads/${item.lead_id}/incoming/${item.id}/remove-block`, {
+        method: 'POST',
+        body: json({}),
+      });
+      notify('Automatic email block removed. Stopped sequences stay stopped.');
+      setRefresh((n) => n + 1);
+      onChange();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -518,6 +538,17 @@ export default function Inbox({
                     <span>Unsubscribe</span>
                     {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
                   </button>
+
+                  {isManager && !readOnly && selected.auto_suppressed && (
+                    <button
+                      type="button"
+                      className="inbox-triage-btn"
+                      disabled={triageBusy}
+                      onClick={() => void removeAutoBlock(selected)}
+                    >
+                      <span>Remove this block</span>
+                    </button>
+                  )}
 
                   <div className="inbox-triage-divider" />
 

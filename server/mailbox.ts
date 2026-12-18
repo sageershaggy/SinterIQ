@@ -25,6 +25,7 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
+import { applyReplyUnsubscribe, isHistoricalUnsubscribe } from './outreach';
 import { stripPersonal } from './signals';
 import {
   classifyReplyWithAi,
@@ -198,7 +199,9 @@ export function createMailbox(options: {
     id: number,
     projectId: number,
     leadId: number,
-    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'>,
+    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'> & {
+      message_id?: string;
+    },
   ) {
     const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
     db.prepare(
@@ -260,6 +263,52 @@ export function createMailbox(options: {
           : 'Out-of-office reply received; follow-up snoozed',
       );
       return null;
+    }
+    if (heuristic.category === 'UNSUBSCRIBE' && heuristic.auto_suppress) {
+      const leadRow = db
+        .prepare('SELECT name, assigned_to FROM leads WHERE project_id=? AND id=?')
+        .get(projectId, leadId) as { name: string; assigned_to: number | null } | undefined;
+      const companyName = leadRow?.name || 'Lead #' + leadId;
+      if (
+        !isHistoricalUnsubscribe(db, {
+          projectId,
+          leadId,
+          fromEmail: mail.from_email,
+          receivedAt: mail.received_at,
+          internetMessageId: mail.message_id,
+        })
+      ) {
+        applyReplyUnsubscribe(db, {
+          projectId,
+          leadId,
+          fromEmail: mail.from_email,
+          notes: 'Incoming reply #' + id + ': recipient asked not to be emailed again.',
+          reason: 'Recipient requested unsubscribe in a reply.',
+          actor: 'Mailbox',
+          source: 'auto_reply',
+          incomingMessageId: id,
+          notifyKind: 'email',
+          notifyTitle: `${companyName}: asked not to be emailed again. Further emails are blocked.`,
+          notifyAccountId: leadRow?.assigned_to ?? undefined,
+        });
+      } else {
+        db.prepare(
+          "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
+        ).run(
+          projectId,
+          leadId,
+          'Incoming historical reply #' + id + ' linked without re-applying an older block.',
+          now(),
+        );
+      }
+      return {
+        projectId,
+        leadId,
+        leadName: companyName,
+        messageId: id,
+        subject: stripPersonal(mail.subject || '').slice(0, 140),
+        category: 'UNSUBSCRIBE',
+      };
     }
     db.prepare(
       "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
@@ -734,7 +783,7 @@ export function createMailbox(options: {
       const id = positiveId(req.params.id);
       const mail = db
         .prepare(
-          'SELECT from_email,received_at,subject,body,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
+          'SELECT from_email,received_at,subject,body,project_id,internet_message_id AS message_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
         )
         .get(id, project.id) as
         | {
@@ -743,6 +792,7 @@ export function createMailbox(options: {
             subject: string;
             body: string;
             project_id: number | null;
+            message_id: string;
           }
         | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');

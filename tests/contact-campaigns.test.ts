@@ -449,7 +449,7 @@ test('suppression, bounces and the three-email limit apply to each contact’s o
     await f.activate(funnel);
     // Ann opted out earlier, anywhere in the workspace: her address stays closed.
     f.db
-      .prepare('INSERT INTO email_suppressions VALUES (?,?,?)')
+      .prepare('INSERT INTO email_suppressions (recipient,reason,created_at) VALUES (?,?,?)')
       .run('ann@pumps.example', 'Recipient requested unsubscribe.', new Date().toISOString());
     const optedOut = await f.add(funnel, lead, ann);
     assert.equal(optedOut.status, 409);

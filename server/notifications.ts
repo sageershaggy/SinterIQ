@@ -28,9 +28,25 @@ export function notifyProject(
   db.prepare(
     `INSERT INTO project_notifications (account_id,project_id,kind,title,created_at)
     SELECT a.id,?,?,?,? FROM accounts a
-    WHERE a.active=1
+    WHERE a.active=1 AND a.removed_at IS NULL
     AND (a.role='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=? AND m.account_id=a.id))`,
   ).run(projectId, kind, title.slice(0, 300), now(), projectId);
+}
+
+/** Sends a project notification to one active, non-removed account that can reach the project. */
+export function notifyProjectAccount(
+  db: DB,
+  projectId: number,
+  accountId: number,
+  kind: ProjectNotificationKind,
+  title: string,
+) {
+  db.prepare(
+    `INSERT INTO project_notifications (account_id,project_id,kind,title,created_at)
+    SELECT a.id,?,?,?,? FROM accounts a
+    WHERE a.id=? AND a.active=1 AND a.removed_at IS NULL
+    AND (a.role='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=? AND m.account_id=a.id))`,
+  ).run(projectId, kind, title.slice(0, 300), now(), accountId, projectId);
 }
 
 /**

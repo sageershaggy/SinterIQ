@@ -177,6 +177,11 @@ export const salesAllowlist: ReadonlyArray<{
     pattern: new RegExp(`^/leads/${id}/sales/calls/${id}/result$`, 'i'),
   },
   {
+    method: 'GET',
+    path: '/sales/calls/:callId/invite.ics',
+    pattern: new RegExp(`^/sales/calls/${id}/invite\\.ics$`, 'i'),
+  },
+  {
     method: 'PUT',
     path: '/leads/:leadId/sales/deal',
     pattern: new RegExp(`^/leads/${id}/sales/deal$`, 'i'),
