@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { DB } from './database';
 import type { WorkspaceSetting, SettingValue } from '../shared/workspace-profile';
 import { HttpError } from './validation';
-import { parseTimeZone } from '../shared/lead-filters';
+import { workspaceZoneSchema } from './workspace-profile-schema';
 import {
   DEFAULT_IMT_LANES,
   DEFAULT_IMT_CHANNELS,
@@ -26,10 +26,6 @@ import {
   readSendingPolicy,
 } from './sending-policy';
 
-export const workspaceZoneSchema = z
-  .string()
-  .max(100)
-  .refine((v) => parseTimeZone(v)?.kind === 'iana', 'Choose a valid time zone.');
 const bounded = (min: number, max = 100) => z.number().int().min(min).max(max);
 const currencies = z
   .array(

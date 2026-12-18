@@ -424,14 +424,13 @@ test('1. schema accepts 4 steps, rejects 5, requires email step 1, validates cal
 
 // 2. Rhythm default timing & weekend rollover
 test('2. rhythm default timing schedules Day 1, next day 09:00 call, then two days later, and rolls Friday to Monday', async () => {
-  // Monday 2026-06-01 10:00:00 UTC (United Kingdom offset is 0 in shared/schedule.ts)
-  const monday10 = Date.UTC(2026, 5, 1, 10, 0, 0);
-  const tuesday09 = Date.UTC(2026, 5, 2, 9, 0, 0);
-  const thursday09 = Date.UTC(2026, 5, 4, 9, 0, 0);
-  // Friday 2026-06-05 10:00:00 UTC -> next day Saturday rolls to Monday 2026-06-08 09:00 UTC -> +2 days Wednesday 2026-06-10 09:00 UTC
-  const friday10 = Date.UTC(2026, 5, 5, 10, 0, 0);
-  const nextMonday09 = Date.UTC(2026, 5, 8, 9, 0, 0);
-  const wednesday09 = Date.UTC(2026, 5, 10, 9, 0, 0);
+  // All times are in the UK recipient's local time (British Summer Time in June).
+  const monday10 = Date.parse('2026-06-01T10:00:00+01:00');
+  const tuesday09 = Date.parse('2026-06-02T09:00:00+01:00');
+  const thursday09 = Date.parse('2026-06-04T09:00:00+01:00');
+  const friday10 = Date.parse('2026-06-05T10:00:00+01:00');
+  const nextMonday09 = Date.parse('2026-06-08T09:00:00+01:00');
+  const wednesday09 = Date.parse('2026-06-10T09:00:00+01:00');
 
   let nowMs = monday10;
   const f = await fixture({ clock: () => nowMs });

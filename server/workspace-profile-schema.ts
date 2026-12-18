@@ -1,5 +1,35 @@
+import { z } from 'zod';
 import type { DB } from './database';
+import { parseTimeZone } from '../shared/lead-filters';
 import { hasPostalAddress } from '../shared/mailbox-status';
+import { stageLabels } from '../shared/stages';
+
+export const workspaceZoneSchema = z
+  .string()
+  .max(100)
+  .refine((v) => parseTimeZone(v)?.kind === 'iana', 'Choose a valid time zone.');
+
+export function readWorkspaceIdentity(db: DB) {
+  const row = db
+    .prepare(
+      'SELECT company_name,product_name,support_email,footer_address,footer_note,stage_labels_json,logo IS NOT NULL AS has_logo FROM workspace_profile WHERE id=1',
+    )
+    .get() as {
+    company_name: string;
+    product_name: string;
+    support_email: string;
+    footer_address: string;
+    footer_note: string;
+    stage_labels_json: string;
+    has_logo: number;
+  };
+  const { stage_labels_json, has_logo, ...identity } = row;
+  return {
+    ...identity,
+    has_logo: !!has_logo,
+    stage_labels: { ...stageLabels, ...JSON.parse(stage_labels_json) } as typeof stageLabels,
+  };
+}
 
 export function installWorkspaceProfileSchema(db: DB) {
   db.exec(`CREATE TABLE IF NOT EXISTS workspace_profile (
