@@ -181,7 +181,39 @@ test('ordinary research keeps notes and contact channels out of discovery, extra
   }
 });
 
+const directory = 'Jane Doe, jane@acme.example\nJohn Smith, +44 7700 123456';
+for (const [content, line, name, email, phone] of [
+  ['Jane Doe, Sales Director: jane@acme.example', 0, 'Jane Doe', 'jane@acme.example', ''],
+  ['Contact Jane Doe at jane@acme.example.', 0, 'Jane Doe', 'jane@acme.example', ''],
+  ['Jane Doe (Purchasing Manager) - +44 7700 123456', 0, 'Jane Doe', '', '+44 7700 123456'],
+  ['jane@acme.example - Jane Doe', 0, 'Jane Doe', 'jane@acme.example', ''],
+  [directory, 0, 'Jane Doe', 'jane@acme.example', ''],
+  [directory, 1, 'John Smith', '', '+44 7700 123456'],
+] as const) {
+  const evidence = content.split('\n')[line];
+  test('keep the published channel for ' + evidence, async () => {
+    const field = email ? 'contact_email' : 'contact_phone';
+    const value = email || phone;
+    const result = await researchMissing({
+      lead: { name: 'Acme Pumps Ltd', website: 'https://acme.example', contact_name: name } as Lead,
+      config: {
+        provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+      },
+      fetchPage: async (url) => ({ url, content, truncated: false }),
+      generate: async () => ({
+        fields: [{ field, value, evidence }],
+        contacts: [{ name, evidence }],
+      }),
+    });
+    assert.deepEqual(result.contacts?.map(({ name, email, phone }) => ({ name, email, phone })),
+      [{ name, email, phone }]);
+    assert.equal(result.proposals.find((p) => p.field === field)?.value, value);
+  });
+}
+
 for (const [content, evidence, value] of [
+  ['team@acme.example - Jane Doe and John Smith', 'team@acme.example - Jane Doe', 'team@acme.example'],
+  ['Jane Doe (john@acme.example) (John Smith).', 'Jane Doe (john@acme.example) (John Smith).', 'john@acme.example'],
   ['Director: Jane Doe, email: john@acme.example (John Smith).', 'Director: [C1], email: [C2]', '[C2]'],
   ['Reach jane@acme.example (Jane Doe) or john@acme.example (John Smith).', 'Jane Doe) or john@acme.example', 'john@acme.example'],
   ['Director: Jane Doe, email: john@acme.example (john smith).', 'Jane Doe, email: john@acme.example', 'john@acme.example'],

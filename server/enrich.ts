@@ -1167,32 +1167,44 @@ export async function researchMissing(options: {
       });
     };
     // Verify the original passage even when the model returns raw values or
-    // puts another person's token in its email/phone field. Only a single
-    // named contact followed directly by labelled channels is attributable.
+    // puts another person's token in its email/phone field. Require a single
+    // named contact with directly attached channels.
     function evidenceChannels(quote: string, content: string, name: string) {
       const sentence = quote.replace(/\s+/g, ' ').trim();
       const needle = sentence.toLowerCase();
       // Require one occurrence within one real line/sentence. A model can
       // omit another person's name or channel at either edge of its quote.
       const clauses = content.split(/[\r\n]+|(?<=[.!?])\s+/u)
-        .map((line) => line.replace(/\s+/g, ' ').trim().toLowerCase())
-        .filter((line) => line.includes(needle));
+        .map((line) => line.replace(/\s+/g, ' ').trim())
+        .filter((line) => line.toLowerCase().includes(needle));
       if (clauses.length !== 1) return {};
       const [published] = clauses;
-      const start = published.indexOf(needle);
+      const folded = published.toLowerCase();
+      const start = folded.indexOf(needle);
       const prefix = published.slice(0, start);
       const suffix = published.slice(start + needle.length);
       const at = needle.indexOf(name.toLowerCase());
-      if (start !== published.lastIndexOf(needle) || at < 0 ||
+      if (start !== folded.lastIndexOf(needle) || at < 0 ||
           /[^\s,.:;|<>\p{Pd}]/u.test(suffix) ||
           /[()@]/.test(prefix) ||
           /(?:\b(?:and|or)\b|[&,;|/])/i.test(name) ||
           /\p{L}/u.test(published[start + at - 1] ?? '') ||
           /\p{L}/u.test(sentence[at + name.length] ?? '')) return {};
 
+      const before = sentence.slice(0, at);
+      const after = published.slice(start + at + name.length, start + needle.length);
+      // A leading address must occupy the whole entry with this name. A
+      // cropped first name from a list fails the suffix check above.
+      const reverse = /^([^\s@<>,;()]+@[a-z0-9.-]+\.[a-z]{2,})\s+\p{Pd}\s+$/iu.exec(before);
+      if (!prefix && reverse && /^[.!?]?$/.test(after)) return { email: reverse[1], phone: '' };
+
+      // Parentheses directly after the name delimit its channels even when
+      // the sentence continues with a description of the person's work.
+      // Check the page's casing so a lowercased quote can't hide another name.
+      const attached = /^\s*(\([^()]+\))\s+(?!(?:and|or|for|via|with)\b)\p{Ll}[\p{Ll} '-]*[.!?]?$/u.exec(after);
       const emails: string[] = [];
       const phones: string[] = [];
-      const remainder = sentence.slice(at + name.length)
+      const remainder = (attached?.[1] ?? after)
         .replace(/[^\s@<>,;()]+@[a-z0-9.-]+\.[a-z]{2,}/gi, (email) => {
           emails.push(email);
           return ' # ';
@@ -1205,7 +1217,7 @@ export async function researchMissing(options: {
       // A trailing attribution (for example "… (John Smith)") is ambiguous too.
       const tail = remainder.slice(remainder.lastIndexOf('#') + 1);
       if (/[\p{L}\p{N}@]/u.test(tail)) return {};
-      const labels = prefix + sentence.slice(0, at) + ' ' + remainder;
+      const labels = prefix + before + ' ' + remainder;
       if (/\bor\b/i.test(labels.slice(0, labels.indexOf('#'))) ||
           /[()]/.test(labels.replace(/\([^()]*\)/g, ''))) return {};
       if (/[^\s,.:;|()<>#\p{Pd}]/u.test(labels.replace(
