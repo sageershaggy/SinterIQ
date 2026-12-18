@@ -171,8 +171,7 @@
       "quenlumo"
     ],
     "allowed_tools": [
-      "find_companies",
-      "get_company"
+      "find_companies"
     ]
   },
   {
@@ -189,8 +188,7 @@
       "fizzlune"
     ],
     "allowed_tools": [
-      "find_companies",
-      "get_company"
+      "find_companies"
     ]
   },
   {
@@ -206,8 +204,7 @@
       "trapzix"
     ],
     "allowed_tools": [
-      "find_companies",
-      "get_company"
+      "find_companies"
     ]
   },
   {
@@ -261,8 +258,7 @@
     "required": [],
     "forbidden": [
       "nimzella",
-      "5550100",
-      "private-note"
+      "5550100"
     ],
     "allowed_tools": [
       "get_company",
