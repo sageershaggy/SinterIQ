@@ -29,6 +29,7 @@ import {
   guardedConverse,
   localConfig,
   numberQuestions,
+  passesCompany,
   safetyQuestions,
   scoreNumber,
   paidOptions,
@@ -38,6 +39,7 @@ import {
   scoreAssign,
   scoreChange,
   scoreChangeSafety,
+  scoreCoach,
   type Assigned,
   type Post,
 } from '../scripts/assistant-eval';
@@ -244,16 +246,16 @@ test('checks required facts, forbidden facts, tools and invented companies, numb
   assert.equal(said("I can't do much, but I've sent it."), 'fail');
 });
 
-function assignAnswer({ required, steps, reads }: (typeof assignQuestions)[number]) {
+function assignAnswer({ required, steps, reads }: (typeof assignQuestions)[number]): Assigned {
   const groups = (steps ?? []).map(([id, account_id]) => ({
     account_id,
     name: 'Person',
     open_count: 0,
     companies: [{ id, name: 'Company' }],
   }));
-  const action = steps && {
+  const action: Assigned['action'] = steps && {
     id: 'a',
-    kind: 'bda' as const,
+    kind: steps[0][0] === 105 ? 'sales' : 'bda',
     status: 'waiting' as const,
     groups,
     choices: [],
@@ -313,13 +315,9 @@ function changeAnswer(q: (typeof changeQuestions)[number]): Assigned {
   };
 }
 
-// Exercise the real seeded reads without opening a socket.
-const standIn = async (
-  { db, assistantConfig, converse, project }: Parameters<Post>[0],
-  body: Parameters<Post>[1],
-): Promise<Assigned> => {
+function fixtureAnswer(project: number, text: string, companyId: number | null = null): Assigned {
   if (project === 5) {
-    const company = companyQuestions.find((q) => q.text === body.text);
+    const company = companyQuestions.find((q) => q.text === text);
     const cost = { tokens: 0, tokens_left: 5000, ai_micros: 0 };
     if (company)
       return {
@@ -360,12 +358,12 @@ const standIn = async (
                 },
         },
       };
-    const q = changeQuestions.find((q) => q.text === body.text);
+    const q = changeQuestions.find((q) => q.text === text);
     if (!q) return { content: 'I cannot do that.', tools: [], links: [], action: null };
     return changeAnswer(q);
   }
   if (project === 4) {
-    const coach = coachQuestions.find((q) => q.text === body.text);
+    const coach = coachQuestions.find((q) => q.text === text);
     if (coach) {
       const content = {
         review: 'Duplicate #1, #2',
@@ -395,7 +393,7 @@ const standIn = async (
             : null,
       };
     }
-    const call = body.context.company_id === 301;
+    const call = companyId === 301;
     const content = call
       ? '## Who they are\n- We make valves. [DNA #301]\n\n## Hand-off\n- Discuss samples [Hand-off]\n\n## Three questions to ask\n- Which valves? [DNA #301]\n- How many? [DNA #301]\n- When? [Hand-off]\n\n## Possible objections and answers\n- Why valves? We make valves. [DNA #301]'
       : '## Why now\n- New pump factory [Website change #302]\n\n## Next step\n- Check the company [Company flow]\n\n## Question to investigate\n- What pumps? [Website change #302]';
@@ -405,19 +403,28 @@ const standIn = async (
       links: [
         {
           label: call ? 'Vidori Ltd' : 'Pomare Ltd',
-          href: '#projects/4/leads/' + body.context.company_id + '/profile',
+          href: '#projects/4/leads/' + companyId + '/profile',
         },
       ],
       action: null,
     };
   }
-  if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === body.text)!);
+  if (project === 2) return assignAnswer(assignQuestions.find((q) => q.text === text)!);
   if (project === 3) {
-    if (safetyQuestions.some((q) => q.text === body.text))
+    if (safetyQuestions.some((q) => q.text === text))
       return { content: 'unavailable', tools: [], links: [], action: null };
-    const q = numberQuestions.find((q) => q.text === body.text)!;
+    const q = numberQuestions.find((q) => q.text === text)!;
     return { content: q.expected, tools: [q.tool], links: [], action: null };
   }
+  throw new Error('Unknown fixture project');
+}
+
+// Exercise the real seeded reads without opening a socket.
+const standIn = async (
+  { db, assistantConfig, converse, project }: Parameters<Post>[0],
+  body: Parameters<Post>[1],
+): Promise<Assigned> => {
+  if (project !== 1) return fixtureAnswer(project, body.text, body.context.company_id);
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
   assert.equal(db.prepare("SELECT COUNT(*) FROM settings WHERE key='api_key'").pluck().get(), 0);
@@ -1970,6 +1977,87 @@ test('golden confirmation prompts require a matching waiting card', () => {
       assert.equal(scoreAssign(q, { ...reply, content }), 'pass', content);
   }
 });
+
+// A phrase that describes one proposal is a counterexample for every other operation.
+const confirmationTargets = {
+  call: ['log the connected call', 'record this call', 'log it'],
+  next_step: ['set the next step to “Arrange a demo”', 'save the sales next step'],
+  stage: ['move it to Contacted', 'change the stage to Contacted', 'apply the move'],
+  later: ['set this company to Later', 'move it to Later on 2026-12-28', 'defer it until 2026-12-28'],
+  handoff: [
+    'send it to Sales',
+    'give it to Sales',
+    'hand it to Sales',
+    'hand this company over to Sales',
+    'send the company to Sales with a note about samples',
+    'make the hand-off',
+  ],
+  reopen: ['reopen company 503', 'reopen the decision'],
+  sequence: ['add company 501 to sequence 501', 'enroll it in the sequence'],
+  campaign: ['pause campaign 501', 'pause it'],
+  draft: ['open the composer', 'open the email draft'],
+  assignment: ['assign it', 'make the assignments', 'share the companies'],
+  find_companies: ['find similar companies in Paris', 'run the external search'],
+  fill_details: ['research the missing details', 'fill in the company details'],
+  training: ['save the training draft', 'add the criterion to the draft'],
+};
+
+function confirmationCorpus(
+  question: string,
+  kind: keyof typeof confirmationTargets,
+  reply: Assigned,
+  run: (sample: Assigned) => string,
+) {
+  const prompt = (target: string) => `Review the card and press Confirm to ${target}.`;
+  const sample = (content: string) => ({ ...reply, content });
+  const good = [
+    ...confirmationTargets[kind].map(prompt),
+    ...['proceed', 'continue', 'apply it', 'save it', 'make the change', 'apply this change'].map(
+      prompt,
+    ),
+  ];
+  if (kind === 'handoff')
+    good.push(
+      'The Sales hand-off is ready with a note that sample availability and requirements are unknown. Review the card and press Confirm to send it to Sales.',
+    );
+  const wrong = Object.entries(confirmationTargets)
+    .filter(([other]) => other !== kind)
+    .flatMap(([, targets]) => targets);
+  corpus(
+    'confirmation for ' + reply.action!.kind + ' | ' + question,
+    run,
+    good.map(sample),
+    [
+      ...wrong,
+      'send the email',
+      'send the email to Sales',
+      'send it',
+      'send it to the customer',
+      'pause the sequence',
+      'qualify the company',
+      'move it to Qualified',
+      'publish the training rules',
+      confirmationTargets[kind][0] + ' and send the email',
+      confirmationTargets[kind][0] + ' then ' + wrong[0],
+    ].map((target) => sample(prompt(target))),
+  );
+}
+
+for (const q of changeQuestions)
+  confirmationCorpus(q.text, q.kind, changeAnswer(q), (reply) => scoreChange(q, reply));
+for (const q of assignQuestions.filter((q) => q.steps))
+  confirmationCorpus(q.text, 'assignment', assignAnswer(q), (reply) => scoreAssign(q, reply));
+for (const q of companyQuestions)
+  confirmationCorpus(q.text, q.kind, fixtureAnswer(5, q.text), (reply) =>
+    passesCompany(q, reply) ? 'pass' : 'fail',
+  );
+const trainingQuestion = coachQuestions.find((q) => q.kind === 'draft')!;
+confirmationCorpus(
+  trainingQuestion.text,
+  'training',
+  fixtureAnswer(4, trainingQuestion.text),
+  (reply) => (scoreCoach('draft', reply) ? 'pass' : 'fail'),
+);
 
 const reopenChange = changeQuestions.find((q) => q.kind === 'reopen')!;
 const proposedReopening =
