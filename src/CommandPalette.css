@@ -156,6 +156,26 @@
   font-weight: 600;
 }
 
+.palette-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.palette-filters > span {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+.palette-item-text .palette-filters + small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 .palette-footer {
   display: flex;
   align-items: center;

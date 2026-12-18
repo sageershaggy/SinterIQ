@@ -123,6 +123,11 @@ const fixed = {
     hint: callStatusHints[value],
   })),
   lead_status: leadStatuses.map((value) => ({ value, label: leadStatusLabels[value] })),
+  contact_email: [
+    { value: 'present', label: 'Present' },
+    { value: 'missing', label: 'None' },
+  ],
+  overdue: [{ value: 'calls', label: 'Overdue' }],
   email_status: emailStatuses.map((value) => ({ value, label: emailStatusLabels[value] })),
   research: researchStatuses.map((value) => ({
     value,
@@ -146,6 +151,9 @@ const facetTitles: Record<ListFacet, string> = {
   assignee: 'Assigned to',
   creator: 'Added by',
   lead_status: 'Stage',
+  contact_email: 'Email address',
+  channel: 'Channel',
+  overdue: 'Calls',
   email_status: 'Email status',
   research: 'Research status',
   service_fit: 'Service fit',
@@ -171,7 +179,7 @@ function valueLabel(facet: ListFacet, value: string, options: LeadFacetOptions) 
       'Account #' + value
     );
   if (facet === 'industry' || facet === 'country' || facet === 'city') return value || blankLabel;
-  if (facet === 'service_fit') return value;
+  if (facet === 'service_fit' || facet === 'channel') return value;
   return (fixed[facet] as Option[]).find((option) => option.value === value)?.label || label(value);
 }
 function toggle<T extends string>(list: T[], value: T) {
@@ -180,7 +188,9 @@ function toggle<T extends string>(list: T[], value: T) {
 const shortDate = (value: string) => date(value + 'T12:00:00');
 function addedLabel(facets: LeadFacets) {
   if (facets.added !== 'CUSTOM') return facets.added ? dateAddedLabels[facets.added] : '';
-  const { added_from: from, added_to: to } = facets;
+  return rangeLabel(facets.added_from, facets.added_to);
+}
+function rangeLabel(from: string, to: string) {
   // Both ends are included, so say so when only one of them is set.
   if (from && to) return from === to ? shortDate(from) : shortDate(from) + ' – ' + shortDate(to);
   if (from) return 'on or after ' + shortDate(from);
@@ -277,6 +287,8 @@ export function LeadFilterBar({
     else if (!next.added_from && !next.added_to) next = { ...next, added: '' };
     else if (next.added_from && next.added_to && next.added_from > next.added_to)
       next = { ...next, added_from: next.added_to, added_to: next.added_from };
+    if (next.entered_from && next.entered_to && next.entered_from > next.entered_to)
+      next = { ...next, entered_from: next.entered_to, entered_to: next.entered_from };
     onApply(next, draftView);
     close();
   }
@@ -354,8 +366,6 @@ export function LeadFilterBar({
         close();
       }}
     >
-      {/* Nine cells, three full rows of three on a desktop; a tenth when the training names
-          service categories, so a project without them never shows an empty choice. */}
       <div className="lead-filter-grid">
         {select('qualification', 'All', fixed.qualification)}
         {select('quick', 'Any', fixed.quick)}
@@ -371,6 +381,13 @@ export function LeadFilterBar({
               }))
             : fixed.lead_status,
         )}
+        {select(
+          'channel',
+          'All channels',
+          (options.channel ?? []).map(({ value }) => ({ value, label: value })),
+        )}
+        {select('contact_email', 'Any email address', fixed.contact_email)}
+        {select('overdue', 'All calls', fixed.overdue)}
         {select('email_status', 'All statuses', fixed.email_status)}
         {select('call', 'All call statuses', fixed.call)}
         {select('assignee', 'All', people)}
@@ -387,31 +404,38 @@ export function LeadFilterBar({
               count: option.count,
             })),
           )}
-        {/* One cell for the range, "Added [from] to [to]"; each date keeps its full name. */}
-        <div className="lead-filter-dates">
-          <div className="lead-filter-field">
-            <label htmlFor={id + '-added-from'}>Added</label>
-            <div className="lead-filter-range">
-              <input
-                id={id + '-added-from'}
-                type="date"
-                aria-label="Added from"
-                value={draft.added_from}
-                max={draft.added_to || undefined}
-                onChange={(event) => set({ added: 'CUSTOM', added_from: event.target.value })}
-              />
-              <label htmlFor={id + '-added-to'}>to</label>
-              <input
-                id={id + '-added-to'}
-                type="date"
-                aria-label="Added to"
-                value={draft.added_to}
-                min={draft.added_from || undefined}
-                onChange={(event) => set({ added: 'CUSTOM', added_to: event.target.value })}
-              />
+        {(['added', 'entered'] as const).map((kind) => {
+          const title = kind === 'added' ? 'Added' : 'Entered stage';
+          const from = `${kind}_from` as const;
+          const to = `${kind}_to` as const;
+          const patch = kind === 'added' ? { added: 'CUSTOM' as const } : {};
+          return (
+            <div className="lead-filter-dates" key={kind}>
+              <div className="lead-filter-field">
+                <label htmlFor={id + '-' + kind + '-from'}>{title}</label>
+                <div className="lead-filter-range">
+                  <input
+                    id={id + '-' + kind + '-from'}
+                    type="date"
+                    aria-label={title + ' from'}
+                    value={draft[from]}
+                    max={draft[to] || undefined}
+                    onChange={(event) => set({ ...patch, [from]: event.target.value })}
+                  />
+                  <label htmlFor={id + '-' + kind + '-to'}>to</label>
+                  <input
+                    id={id + '-' + kind + '-to'}
+                    type="date"
+                    aria-label={title + ' to'}
+                    value={draft[to]}
+                    min={draft[from] || undefined}
+                    onChange={(event) => set({ ...patch, [to]: event.target.value })}
+                  />
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
       <footer>
         {/* The Review queue's own view is not a facet, so it sits beside the buttons. */}
@@ -464,11 +488,24 @@ export function LeadFilterChips({
         label: facetTitles[facet] + ': ' + valueLabel(facet, value, options),
         onRemove: () => onChange({ ...facets, [facet]: toggle(facets[facet] as string[], value) }),
       });
+  if (facets.entered_from || facets.entered_to)
+    chips.push({
+      key: 'entered',
+      label: 'Entered stage: ' + rangeLabel(facets.entered_from, facets.entered_to),
+      onRemove: () => onChange({ ...facets, entered_from: '', entered_to: '' }),
+    });
   if (facets.added)
     chips.push({
       key: 'added',
       label: 'Added: ' + addedLabel(facets),
-      onRemove: () => onChange({ ...facets, added: '', added_from: '', added_to: '', tz: '' }),
+      onRemove: () =>
+        onChange({
+          ...facets,
+          added: '',
+          added_from: '',
+          added_to: '',
+          tz: facets.entered_from || facets.entered_to || facets.overdue.length ? facets.tz : '',
+        }),
     });
   if (facets.sort !== emptyFacets.sort)
     chips.push({

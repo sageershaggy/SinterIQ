@@ -6,7 +6,7 @@ import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { liveAccess } from './access';
 import { settleAction } from './actions';
-import { readBrief } from './brief';
+import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
 import { assistantReady, readAssistantSettings, saveAssistantSettings } from './settings';
@@ -18,6 +18,7 @@ export interface AssistantDeps {
   getConfig: () => AiConfig;
   converse: Converse;
   clock: () => number;
+  listDueTasks?: ListDueTasks;
 }
 
 export function installAssistant(app: Express, deps: AssistantDeps) {
@@ -38,7 +39,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       req.viewAs?.id.toString() ??
       (typeof req.query.person === 'string' ? req.query.person : undefined);
     const tz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
-    res.json(readBrief(db, project, req.user, { person, tz }, clock));
+    res.json(readBrief(db, project, req.user, { person, tz }, clock, deps.listDueTasks));
   });
 
   app.get('/api/projects/:projectId/assistant/status', (req, res) => {

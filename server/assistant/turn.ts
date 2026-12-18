@@ -125,6 +125,7 @@ export function createTurns(deps: AssistantDeps) {
 
       const cache = new Map<string, ReturnType<typeof runTool>>();
       const names: string[] = [];
+      const ownerLabels = new Map<number, string>();
       const links = new Map<number, LinkTarget>();
       let plan: AssignPlan | undefined;
       let remaining = 60_000;
@@ -159,7 +160,7 @@ export function createTurns(deps: AssistantDeps) {
             let output = cache.get(cacheKey);
             if (!output && cache.size < 12) {
               output = runTool(
-                { db, ...current, companyId, text, tz, clock },
+                { db, ...current, companyId, text, tz, clock, ownerLabels },
                 skill,
                 call.name,
                 call.arguments,
@@ -213,7 +214,8 @@ export function createTurns(deps: AssistantDeps) {
             projectId,
             id,
             'assistant',
-            answer,
+            // Numbered owners only have meaning in the live answer.
+            ownerLabels.size ? answer.replace(/\bPerson\s+#?\d+\b/gi, 'A teammate') : answer,
             skill.id,
             key,
             JSON.stringify(names),
@@ -226,7 +228,7 @@ export function createTurns(deps: AssistantDeps) {
           }
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();
-          return { thread_id: id, message };
+          return { thread_id: id, message: { ...message, content: answer } };
         })
         .immediate();
     } finally {

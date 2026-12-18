@@ -88,6 +88,42 @@ export function rankDay(
       '/inbox',
     );
   }
+  if (manager) {
+    if (manager.inquiries)
+      company(
+        'inquiries',
+        manager.inquiries,
+        (name) => 'Answer the inquiry from ' + name,
+        'They have waited more than four working hours for a call or email.',
+      );
+    if (manager.paused)
+      items.push({
+        id: 'mailbox_paused',
+        count: manager.paused,
+        title:
+          manager.paused === 1 ? 'A mailbox is paused' : manager.paused + ' mailboxes are paused',
+        reason: 'Sending has stopped. Check mailbox health before resuming.',
+        href: '#settings?section=mailboxes',
+        action: 'Show',
+      });
+    if (manager.stalled)
+      company(
+        'stalled',
+        manager.stalled,
+        (name) => 'Follow up with ' + name,
+        'No call, email or note for seven days after a booking or proposal.',
+      );
+    if (manager.drop) {
+      const { current, average, sent } = manager.drop;
+      list(
+        'reply_drop',
+        sent,
+        'The reply rate has fallen by more than 30%',
+        `This week it is ${current}% after emailing ${sent} companies. The four-week average was ${average}%.`,
+        '/pipeline',
+      );
+    }
+  }
   if (bda) {
     company(
       'hand_over',
@@ -127,12 +163,7 @@ export function rankDay(
     if (overdue.at) {
       const day = calendarDayInTimeZone(Date.parse(overdue.at), tz);
       const when = (day === today ? '' : formatShortDay(day) + ', ') + callTime(overdue.at, tz);
-      company(
-        'overdue_call',
-        overdue,
-        (name) => `Call ${name}`,
-        `This was booked for ${when}.`,
-      );
+      company('overdue_call', overdue, (name) => `Call ${name}`, `This was booked for ${when}.`);
     }
     if (later_today.at) {
       const time = callTime(later_today.at, tz);
@@ -176,7 +207,9 @@ export function rankDay(
         'slowest_bda',
         count,
         `${name} has ${count} ${count === 1 ? 'company' : 'companies'} to check`,
-        `The oldest has waited since ${date}.`,
+        manager.overdue_checks
+          ? `The oldest has waited at least 3 days, since ${date}.`
+          : `The oldest has waited since ${date}.`,
         companies(String(account_id), 'ASSIGNED'),
       );
     }
@@ -195,12 +228,22 @@ export function rankDay(
   };
 }
 
+// Inject listDueTasks here when the tasks stream lands. Only the count goes
+// into the brief, never task text or personal notes.
+export type ListDueTasks = (
+  db: DB,
+  projectId: number,
+  accountId: number,
+  now: number,
+) => readonly unknown[];
+
 export function readBrief(
   db: DB,
   project: Project,
   viewer: User,
   options: { person?: string; tz?: string },
   clock: () => number = Date.now,
+  listDueTasks?: ListDueTasks,
 ): DayBrief {
   const now = clock();
   const day = readToday(db, project, viewer, options, () => now);
@@ -212,5 +255,19 @@ export function readBrief(
     dayStart: dayStartIsoInTimeZone(year, month, date, tz),
     dayEnd: dayStartIsoInTimeZone(year, month, date, tz, 1),
   });
-  return rankDay(queues, day.person, day.today, project.id, tz);
+  const brief = rankDay(queues, day.person, day.today, project.id, tz);
+  const count = listDueTasks?.(db, project.id, day.person.id, now).length ?? 0;
+  if (count) {
+    const items = brief.top.length < 3 ? brief.top : brief.more;
+    items.push({
+      id: 'due_tasks',
+      count,
+      title: count === 1 ? '1 task is due' : count + ' tasks are due',
+      reason: 'These tasks are assigned to you.',
+      href: '#projects/' + project.id + '/tasks',
+      action: 'Show',
+    });
+    brief.empty = null;
+  }
+  return brief;
 }

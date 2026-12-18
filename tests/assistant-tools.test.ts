@@ -77,7 +77,9 @@ test('every view and role gets exactly its tools, with an open company taking pr
         const specs = toolSpecs(skill, role);
         assert.deepEqual(
           specs.map((s) => s.name),
-          role === 'admin' ? [...tools[expected], 'propose_assignment'] : tools[expected],
+          [...tools[expected], ...(role === 'admin' ? ['propose_assignment'] : []),
+            'get_pipeline', 'get_scorecard',
+            ...(role === 'sales' ? [] : ['get_campaign_results', 'get_sequence_results']), 'get_revenue'],
         );
         for (const spec of specs) assert.equal(spec.parameters.additionalProperties, false);
       }

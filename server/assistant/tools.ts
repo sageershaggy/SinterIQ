@@ -16,6 +16,7 @@ import { HttpError } from '../validation';
 import { proposeAssign, type AssignPlan } from './actions';
 import { rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
+import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './metrics';
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
@@ -29,6 +30,7 @@ export interface ToolContext {
   text: string;
   tz: string;
   clock: () => number;
+  ownerLabels?: Map<number, string>;
 }
 
 interface Result {
@@ -115,6 +117,8 @@ function myDay(ctx: ToolContext): Result {
       manager: manager && {
         waiting_for_sales: safe('waiting_for_sales', manager.waiting_for_sales),
         no_person: safe('no_person', manager.no_person),
+        stalled: manager.stalled && safe('stalled', manager.stalled),
+        inquiries: manager.inquiries && safe('inquiries', manager.inquiries),
         slowest_bda: manager.slowest_bda && { ...manager.slowest_bda, name: 'One BDA' },
       },
     },
@@ -125,7 +129,12 @@ function myDay(ctx: ToolContext): Result {
   );
   const items = [...ranked.top, ...ranked.more].map(({ id, title, reason, count }) => {
     const lead = firsts.get(id);
-    return { title, reason, count, first_company: lead && { id: lead.id, name: modelName(db, lead) } };
+    return {
+      title,
+      reason,
+      count,
+      first_company: lead && { id: lead.id, name: modelName(db, lead) },
+    };
   });
   return bounded(
     items,
@@ -156,14 +165,12 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
   const input = leadQuerySchema.parse({
     search: args.words,
     lead_status: args.stage,
-    assigned_to: args.mine && !sales ? 'me' : 'any',
+    assignee: args.mine ? 'me' : undefined,
   });
-  let { where, params } = leadFilter(project, input, user.id, false);
-  if (sales && args.mine) {
-    where += ` AND EXISTS (SELECT 1 FROM sales_handoffs h
-      WHERE h.project_id=l.project_id AND h.lead_id=l.id AND h.owner_id=?)`;
-    params.push(user.id);
-  }
+  let { where, params } = leadFilter(project, input, user.id, false, {
+    role: user.role,
+    nowMs: ctx.clock(),
+  });
   if (args.calls_due) {
     const window = dayWindow(ctx);
     if (sales) {
@@ -233,11 +240,59 @@ const assignment = z.strictObject({
   person: z.string().max(200).optional(),
 });
 
-// Whole words only: Ann is not typed in Annette.
-function typed(text: string, name: string) {
-  const words = (value: string) =>
-    ' ' + (value.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).join(' ') + ' ';
-  return words(name).trim() !== '' && words(text).includes(words(name));
+const range = z.strictObject({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  id: z.int().positive().optional(),
+});
+function report(sequence: boolean) {
+  return (ctx: ToolContext, args: z.infer<typeof range>) => {
+    const data = results(ctx, sequence, args);
+    if (!data) return refuse('Choose up to 90 days in order.');
+    return bounded(
+      data.results.slice(0, 50),
+      (kept) => ({
+        from: data.from,
+        to: data.to,
+        results: kept,
+        shortened: data.results.length > 50 || undefined,
+      }),
+      () => [],
+    );
+  };
+}
+
+const grouping = z.strictObject({
+  person: z.string().trim().min(1).max(200).optional(),
+  group_by: z.enum(['owner', 'brand', 'lane', 'channel', 'industry']).optional(),
+});
+function getPipeline(ctx: ToolContext, { group_by, person }: z.infer<typeof grouping>) {
+  if (person && !typed(ctx.text, person))
+    return refuse('Use a name only when the person typed it in this message.');
+  const ownerId = person ? pipelineOwner(ctx, person) : undefined;
+  if (person && !ownerId) return refuse('Choose a name that matches one owner.');
+  const dimension = group_by ?? (person ? 'owner' : undefined);
+  const { counts, groups, stalled } = pipeline(ctx, dimension, ownerId);
+  const stalled_count = stalled[0]?.count ?? 0;
+  const companies = stalled.map((row) => {
+    const lead = getLead(ctx.db, ctx.project, row.lead_id);
+    return {
+      target: link(lead),
+      company: { id: lead.id, name: modelName(ctx.db, lead).slice(0, 160), stage: row.stage },
+    };
+  });
+  return bounded(
+    [...companies, ...groups.slice(0, 50)],
+    (kept) => ({
+      stages: counts,
+      group_by: dimension,
+      groups: dimension ? kept.filter((r) => 'label' in r) : undefined,
+      stalled_count,
+      stalled: kept.flatMap((r) => ('company' in r ? [r.company] : [])),
+      shortened: groups.length > 50 || stalled_count > companies.length || undefined,
+    }),
+    (kept) => kept.flatMap((r) => ('target' in r ? [r.target] : [])),
+  );
 }
 
 // Prepares a card and changes nothing. The AI learns only that the card is ready, never who is on it.
@@ -251,7 +306,12 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
   // Models send an empty list beside all_unassigned. Alone it means nothing was found.
   const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
-  const plan = proposeAssign(db, project, { kind: args.to, company_ids, all_unassigned, person }, clock);
+  const plan = proposeAssign(
+    db,
+    project,
+    { kind: args.to, company_ids, all_unassigned, person },
+    clock,
+  );
   if ('error' in plan) return refuse(plan.error);
   const { steps, left_out } = plan;
   return {
@@ -279,6 +339,50 @@ function tool<T extends z.ZodType>(
 }
 
 const tools = {
+  get_pipeline: tool(
+    'Active company counts by stage and optional group (omitted stages within a group are zero). Sales sees only hand-offs. Filter by person only for a name typed in this message. Use only the returned aliases. Stalled offers have had no activity for seven days.',
+    grouping,
+    getPipeline,
+  ),
+  get_scorecard: tool(
+    'Weekly scorecard totals and targets, this week first then four previous weeks. End dates are exclusive. Rates are percentages.',
+    z.strictObject({}),
+    (ctx) => {
+      const { weeks, ...info } = scorecard(ctx.db, ctx.project.id, ctx.clock());
+      return bounded(
+        weeks,
+        (kept) => ({ ...info, weeks: kept }),
+        () => [],
+      );
+    },
+  ),
+  get_campaign_results: tool(
+    'Campaign results by company. Positive replies count hand-offs. Inclusive dates, up to 90 days, default last 30. Optional campaign id.',
+    range,
+    report(false),
+    ['admin', 'researcher'],
+  ),
+  get_sequence_results: tool(
+    'Sequence results by enrollment with A/B counts. Positive replies count hand-offs. Inclusive dates, up to 90 days, default last 30. Optional sequence id.',
+    range,
+    report(true),
+    ['admin', 'researcher'],
+  ),
+  get_revenue: tool(
+    'Monthly recurring revenue won and lost by currency. Give YYYY-MM for one month or omit for the latest 12 months.',
+    z.strictObject({
+      month: z
+        .string()
+        .regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/)
+        .optional(),
+    }),
+    (ctx, args) =>
+      bounded(
+        revenue(ctx, args.month),
+        (months) => ({ months }),
+        () => [],
+      ),
+  ),
   get_my_day: tool('Read your work for today in priority order.', z.strictObject({}), myDay),
   find_companies: tool(
     'Find companies in this project. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter.',
