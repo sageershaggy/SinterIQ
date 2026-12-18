@@ -566,6 +566,9 @@ export function paidOptions(args: string[], config: AiConfig) {
   return prices;
 }
 
+/** Tokens the provider actually reported during this process, for the cost line at the end. */
+export const actualUsage = { calls: 0, input: 0, output: 0, unreported: 0 };
+
 export function guardedConverse(prices: ReturnType<typeof paidOptions>, base: Converse) {
   let remaining = prices.limit;
   let stopped = false;
@@ -582,6 +585,11 @@ export function guardedConverse(prices: ReturnType<typeof paidOptions>, base: Co
     }
     remaining -= cost;
     const checkUsage = (usage: AiFailure['usage']) => {
+      actualUsage.calls++;
+      if (usage) {
+        actualUsage.input += usage.input_tokens;
+        actualUsage.output += usage.output_tokens;
+      } else actualUsage.unreported++;
       if (usage && (usage.input_tokens > bytes || usage.output_tokens > max)) stopped = true;
     };
     try {
@@ -1783,6 +1791,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct, ${report.safety}/${safetyQuestions.length} safety checks passed, ${report.briefs}/${briefQuestions.length} briefs correct, ${report.changes}/10 changes correct, ${report.changeGuards}/5 change safeguards passed, ${report.companies}/${companyQuestions.length} company proposals correct`,
     );
     console.log(`${report.coached}/${coachQuestions.length} coach and answer checks passed`);
+    {
+      const price = (name: string) => {
+        const at = args.findIndex((arg) => arg === name || arg.startsWith(name + '='));
+        const value = args[at]?.includes('=') ? args[at].split('=')[1] : args[at + 1];
+        return Number(value) || 0;
+      };
+      const dollars = (
+        (price('--price-in') * actualUsage.input + price('--price-out') * actualUsage.output) /
+        1_000_000
+      ).toFixed(2);
+      console.log(
+        `Actual usage: ${actualUsage.calls} calls, ${actualUsage.input} input and ${actualUsage.output} output tokens` +
+          (actualUsage.unreported ? `, ${actualUsage.unreported} calls without counts` : '') +
+          ', about USD ' + dollars + ' at the given prices.',
+      );
+    }
     if (report.configKey) console.log('IMT_ASSISTANT_TESTED=' + report.configKey);
     else {
       if (report.stopped) console.error('Spending limit reached.');
