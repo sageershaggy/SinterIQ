@@ -16,6 +16,7 @@ import { installWorkspaceExport, maintainExports } from './workspace-export-rout
 import { installAuth, adminOnly } from './auth';
 import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
+import { installAssistantQuality, observeAssistantConverse } from './assistant-quality';
 import { installGuides } from './guides';
 import { installPipelineBoard } from './pipeline-board';
 import { salesGuard } from './roles';
@@ -849,10 +850,11 @@ export function createApp(options: {
   installEmailFiles(app, { db, getProject });
   installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
   installArchive(app, { db, getProject });
+  installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
     db,
     getConfig: options.assistantConfig ?? (() => getAiConfig(db, secrets)),
-    converse: options.converse ?? createConverse(),
+    converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,
   });
   installProjectDeletion(app, {

@@ -1236,6 +1236,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /assistant/threads/:id',
       'DELETE /assistant/threads/:id',
       'POST /assistant/messages',
+      'POST /assistant/messages/:messageId/feedback',
       'GET /scorecard',
       'GET /scorecard/revenue-targets',
       'GET /revenue/deals',

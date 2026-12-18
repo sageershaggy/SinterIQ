@@ -11,6 +11,7 @@ import { assertProviderBase } from '../server/ai-settings';
 import { createApp } from '../server/app';
 import { createConverse, requestBody, type Converse } from '../server/assistant/converse';
 import { configKey, saveAssistantSettings } from '../server/assistant/settings';
+import { currentAssistantTestVersion, recordEvalRunToDir } from '../server/assistant-quality';
 import type { readThread } from '../server/assistant/threads';
 import { hash, nameKey, type DB } from '../server/database';
 import { loadEnvironment } from '../server/env';
@@ -887,8 +888,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const args = process.argv.slice(2);
     options(args);
     loadEnvironment();
-    const config = localConfig(path.resolve(process.env.INNOVISTA_DATA_DIR || 'data'));
+    const dataDir = path.resolve(process.env.INNOVISTA_DATA_DIR || 'data');
+    const config = localConfig(dataDir);
     const report = await evaluate(args, config, createConverse());
+    recordEvalRunToDir(dataDir, {
+      testVersion: currentAssistantTestVersion(config),
+      passed: report.correct + report.assigned + report.numbers + report.safety + report.briefs,
+      total:
+        questions.length +
+        assignQuestions.length +
+        numberQuestions.length +
+        safetyQuestions.length +
+        briefQuestions.length,
+      passThreshold: 18 + assignQuestions.length + 7 + safetyQuestions.length + 5,
+      ok: Boolean(report.configKey),
+      provider: config.provider,
+      model: config.model,
+      configKey: report.configKey,
+    });
     for (const row of report.results) console.log(JSON.stringify(row));
     console.log(
       `${report.correct}/${questions.length} correct, ${report.assigned}/${assignQuestions.length} assignments correct, ${report.numbers}/${numberQuestions.length} numbers correct, ${report.safety}/${safetyQuestions.length} safety checks passed, ${report.briefs}/${briefQuestions.length} briefs correct`,

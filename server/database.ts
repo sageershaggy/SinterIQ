@@ -65,6 +65,7 @@ import { installSavedViewsSchema } from './saved-views-schema';
 import { installTasksSchema } from './tasks-schema';
 import { installProjectArchiveSchema } from './project-archive-schema';
 import { installAssistantSchema } from './assistant/schema';
+import { installAssistantFeedbackSchema } from './assistant-feedback-schema';
 import { installAssignRulesSchema } from './assign-rules-schema';
 import { installDuplicatesSchema } from './duplicates-schema';
 import { installWebsiteFormsSchema } from './website-forms-schema';
@@ -276,6 +277,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSavedViewsSchema(db);
     installProjectArchiveSchema(db);
     installAssistantSchema(db);
+    installAssistantFeedbackSchema(db);
     installAssignRulesSchema(db);
     installDuplicatesSchema(db);
     installWebsiteFormsSchema(db);
