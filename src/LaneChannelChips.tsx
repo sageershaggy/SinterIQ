@@ -1,10 +1,10 @@
-import { useViewAs } from './ViewAs';
 import { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { ImtLists } from '../shared/campaigns';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { laneToneClass } from './theme';
+import { useViewAs } from './ViewAs';
 import './LaneChannelChips.css';
 
 /**
@@ -26,7 +26,8 @@ export function LaneChannelChips({
 }) {
   const { readOnly } = useViewAs();
   const canEdit =
-    user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id);
+    !readOnly &&
+    (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id));
 
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<ImtLists | null>(null);
@@ -82,6 +83,7 @@ export function LaneChannelChips({
       : [];
 
   async function save() {
+    if (readOnly) return;
     setBusy(true);
     setError('');
     try {

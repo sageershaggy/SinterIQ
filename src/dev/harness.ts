@@ -963,6 +963,7 @@ const routes: Array<[RegExp, (route: string) => unknown]> = [
         calls: 30,
         comments: 12,
         campaigns: 2,
+        sequences: 1,
         queued_sequences: 40,
         contacts: 15,
         members: 2,

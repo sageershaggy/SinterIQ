@@ -19,6 +19,26 @@ function money(row: Opportunity) {
   return value == null ? '—' : (code ?? '') + ' ' + value.toLocaleString();
 }
 const stageLabels = { OPEN: 'Open', WON: 'Won', LOST: 'Lost' };
+export const historyFieldLabels: Record<string, string> = {
+  expected_value: 'Expected value per month',
+  expected_currency: 'Currency',
+  expected_close_date: 'Expected close date',
+  confidence: 'Confidence',
+  sales_next_step: 'Next step',
+  name: 'Deal name',
+  owner_id: 'Sales owner',
+  stage: 'Stage',
+};
+export function formatHistoryValue(field: string, value: string | null | undefined): string {
+  if (!value) return '—';
+  if (field === 'confidence' && value in dealConfidenceLabels) {
+    return dealConfidenceLabels[value as keyof typeof dealConfidenceLabels];
+  }
+  if (field === 'stage' && value in stageLabels) {
+    return stageLabels[value as keyof typeof stageLabels];
+  }
+  return value;
+}
 export function Opportunities({ data, user, readOnly, currencies, save, reload }: Props) {
   const [all, showAll] = useState(false);
   const [selected, select] = useState<Opportunity | 'new'>();
@@ -271,8 +291,9 @@ export function Opportunities({ data, user, readOnly, currencies, save, reload }
                     {history.map((c) => (
                       <p key={c.id}>
                         {c.changed_at.slice(0, 10)} · {c.changed_by} ·{' '}
-                        {c.field.replaceAll('_', ' ')} · {c.previous_value || '—'} →{' '}
-                        {c.new_value || '—'}
+                        {historyFieldLabels[c.field] ?? c.field.replaceAll('_', ' ')} ·{' '}
+                        {formatHistoryValue(c.field, c.previous_value)} →{' '}
+                        {formatHistoryValue(c.field, c.new_value)}
                       </p>
                     ))}
                   </details>

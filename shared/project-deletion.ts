@@ -16,6 +16,7 @@ export interface ProjectDeletionSummary {
     calls: number;
     comments: number;
     campaigns: number;
+    /** Outreach email sequences (funnels) in this project. */
     sequences: number;
     /** Sequence enrollments still due to send; they stop with the project. */
     queued_sequences: number;

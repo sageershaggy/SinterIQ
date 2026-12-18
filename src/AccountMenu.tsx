@@ -71,7 +71,9 @@ export function AccountMenu({
   useEffect(() => {
     if (!open) return;
     const items = () => [
-      ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+      ...(root.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+      ) ?? []),
     ];
     items()[0]?.focus();
     const outside = (event: MouseEvent) => {
@@ -82,10 +84,24 @@ export function AccountMenu({
         setOpen(false);
         trigger.current?.focus();
       } else if (event.key === 'Tab') setOpen(false);
-      else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-        event.preventDefault();
+      else if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
         const list = items();
-        const index = list.indexOf(document.activeElement as HTMLElement);
+        const activeEl = document.activeElement as HTMLElement;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          if (activeEl?.getAttribute('role') !== 'menuitemradio') return;
+          const radios = [
+            ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)') ??
+              []),
+          ];
+          const rIdx = radios.indexOf(activeEl);
+          if (rIdx < 0) return;
+          event.preventDefault();
+          const next = (rIdx + (event.key === 'ArrowRight' ? 1 : -1) + radios.length) % radios.length;
+          radios[next]?.focus();
+          return;
+        }
+        event.preventDefault();
+        const index = list.indexOf(activeEl);
         const next =
           event.key === 'Home'
             ? 0
@@ -265,8 +281,9 @@ export function AccountMenu({
                 <button
                   key={option.value}
                   type="button"
+                  role="menuitemradio"
                   className={themePref === option.value ? 'is-selected' : ''}
-                  aria-pressed={themePref === option.value}
+                  aria-checked={themePref === option.value}
                   data-readonly-allow="1"
                   onClick={() => setThemePref(option.value)}
                 >

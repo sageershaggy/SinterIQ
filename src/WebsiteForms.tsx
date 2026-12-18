@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, Code2, Copy, Edit3, Globe, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import type { Campaign } from '../shared/campaigns';
+import { campaignStatusLabels, type Campaign, type CampaignStatus } from '../shared/campaigns';
 import type { WebsiteForm, WebsiteFormSnippet } from '../shared/website-forms';
 import { api, date, json } from './api';
 import { Alert, DataTable, Menu, PageHeader, Spinner } from './ui';
@@ -246,7 +246,7 @@ export function WebsiteForms({
                       <option value="">Choose a campaign…</option>
                       {campaigns.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name} ({c.status})
+                          {c.name} ({campaignStatusLabels[c.status] ?? c.status})
                         </option>
                       ))}
                     </select>
@@ -327,7 +327,13 @@ export function WebsiteForms({
                     </td>
                     <td data-label="Campaign">
                       {form.campaign_name}
-                      <span className="wf-meta"> ({form.campaign_status})</span>
+                      <span className="wf-meta">
+                        {' '}
+                        (
+                        {campaignStatusLabels[form.campaign_status as CampaignStatus] ??
+                          form.campaign_status}
+                        )
+                      </span>
                     </td>
                     <td data-label="Status">
                       <span className={`wf-pill ${form.active ? 'is-ok' : 'is-off'}`}>

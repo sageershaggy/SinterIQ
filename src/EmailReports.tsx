@@ -5,6 +5,7 @@ import {
   type BestSendTimeCell,
   type EmailPerformanceReport,
 } from '../shared/email-reports';
+import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
 import { api } from './api';
 import { Alert, Badge, DataTable, EmptyState, Spinner } from './ui';
 import './C4EmailTools.css';
@@ -150,7 +151,8 @@ export function EmailReports({ projectId }: { projectId: number }) {
                   <strong>{row.funnel_name}</strong>
                 </td>
                 <td data-label="Step">
-                  Step {row.step_number} · {row.channel}
+                  Step {row.step_number} ·{' '}
+                  {stepChannelLabels[row.channel as FunnelStepChannel] ?? row.channel}
                   <div className="muted" style={{ fontSize: 11 }}>
                     {row.label}
                   </div>

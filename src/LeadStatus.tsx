@@ -26,6 +26,7 @@ export function LeadStatus({
   onSaved,
   guidance,
   readOnly: disabled,
+  disabledReason,
   userRole = 'researcher',
 }: {
   /** The lead's API path, /projects/:id/leads/:id. */
@@ -34,11 +35,25 @@ export function LeadStatus({
   onSaved: (crm: LeadCrm) => void;
   guidance?: ReactNode;
   readOnly?: boolean;
+  disabledReason?: string;
   /** Stored role of the signed-in account, used to list only permitted moves. */
   userRole?: Role;
 }) {
-  const { readOnly: viewing, readOnlyTip } = useViewAs();
-  const readOnly = disabled || viewing || (lead.stage === 'NOT_A_FIT' && userRole !== 'admin');
+  const { viewAs, readOnly: contextReadOnly, readOnlyTip } = useViewAs();
+  const viewing = Boolean(viewAs);
+  const notAFitLocked = lead.stage === 'NOT_A_FIT' && userRole !== 'admin';
+  const readOnly = disabled || contextReadOnly || notAFitLocked;
+  const disabledTip = viewing
+    ? readOnlyTip
+    : disabledReason
+      ? disabledReason
+      : lead.archived_at
+        ? 'This company is archived. Unarchive it first.'
+        : notAFitLocked
+          ? 'Only a Manager can reopen a Not a fit company.'
+          : contextReadOnly || disabled
+            ? readOnlyTip
+            : undefined;
   const stage: Stage = lead.stage || lead.pipeline_status || defaultStage;
   const changes: StageChange[] = lead.stage_changes || lead.pipeline_changes || [];
   const allowed = allowedStageMoves(lead, stage, userRole);
@@ -133,7 +148,7 @@ export function LeadStatus({
               disabled={!target || readOnly || busy}
               title={
                 readOnly
-                  ? readOnlyTip
+                  ? disabledTip
                   : target
                     ? stageLabels[target]
                     : 'Select a stage on the path first.'

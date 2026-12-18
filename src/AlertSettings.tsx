@@ -155,7 +155,7 @@ export function AlertSettings({
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!projectId) return;
+    if (readOnly || !projectId) return;
     setBusy('save');
     setError('');
     try {
@@ -194,7 +194,7 @@ export function AlertSettings({
   }
 
   async function sendTest() {
-    if (!projectId) return;
+    if (readOnly || !projectId) return;
     setBusy('test');
     setError('');
     try {
@@ -216,7 +216,7 @@ export function AlertSettings({
   }
 
   async function clearWebhook() {
-    if (!projectId) return;
+    if (readOnly || !projectId) return;
     setBusy('clear');
     setError('');
     try {
@@ -247,9 +247,11 @@ export function AlertSettings({
         )}
       </div>
       <p className="muted">
-        Push instant Slack, Discord or generic JSON alerts per project on human email replies,
-        repeat email opens (2+), and high-winability Upwork signals. Payloads include company or
-        signal summaries and app links only — never personal contact emails or phone numbers.
+        Send instant Slack, Discord, or generic JSON webhook alerts and bell notifications per
+        project for human email replies, repeat email opens (2+), high-winability Upwork signals,
+        waiting Sales hand-offs, won and lost deals, automatic mailbox pauses, and bell-only call
+        and callback reminders. Payloads include company or signal summaries and app links only —
+        never personal contact emails or phone numbers.
       </p>
       {error && <Alert>{error}</Alert>}
       {!projects.length ? (
@@ -282,6 +284,8 @@ export function AlertSettings({
                   value={webhookUrl}
                   onChange={(e) => setWebhookUrl(e.target.value)}
                   maxLength={2000}
+                  disabled={!!busy || readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
                   autoComplete="new-password"
                   spellCheck={false}
                   {...notACredential}
@@ -301,12 +305,12 @@ export function AlertSettings({
               </label>
 
               <div className="alert-settings-toggles">
-                <label className="checkbox-label">
+                <label className="checkbox-label" title={readOnly ? readOnlyTip : undefined}>
                   <input
                     type="checkbox"
                     checked={enabled}
                     onChange={(e) => setEnabled(e.target.checked)}
-                    disabled={!!busy}
+                    disabled={!!busy || readOnly}
                   />
                   <span>
                     <strong>Enable real-time alerts for this project</strong>
@@ -314,12 +318,12 @@ export function AlertSettings({
                   </span>
                 </label>
 
-                <label className="checkbox-label">
+                <label className="checkbox-label" title={readOnly ? readOnlyTip : undefined}>
                   <input
                     type="checkbox"
                     checked={onReply}
                     onChange={(e) => setOnReply(e.target.checked)}
-                    disabled={!!busy}
+                    disabled={!!busy || readOnly}
                   />
                   <span>
                     <strong>Human email replies</strong>
@@ -329,12 +333,12 @@ export function AlertSettings({
                   </span>
                 </label>
 
-                <label className="checkbox-label">
+                <label className="checkbox-label" title={readOnly ? readOnlyTip : undefined}>
                   <input
                     type="checkbox"
                     checked={onHotOpen}
                     onChange={(e) => setOnHotOpen(e.target.checked)}
-                    disabled={!!busy}
+                    disabled={!!busy || readOnly}
                   />
                   <span>
                     <strong>Hot repeat email opens (2+)</strong>
@@ -342,12 +346,12 @@ export function AlertSettings({
                   </span>
                 </label>
 
-                <label className="checkbox-label">
+                <label className="checkbox-label" title={readOnly ? readOnlyTip : undefined}>
                   <input
                     type="checkbox"
                     checked={onHighUpwork}
                     onChange={(e) => setOnHighUpwork(e.target.checked)}
-                    disabled={!!busy}
+                    disabled={!!busy || readOnly}
                   />
                   <span>
                     <strong>High-winability Upwork signals</strong>
@@ -474,7 +478,8 @@ export function AlertSettings({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={!!busy || !settings.has_webhook_url}
+                  disabled={!!busy || readOnly || !settings.has_webhook_url}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => void sendTest()}
                 >
                   {busy === 'test' ? (
@@ -490,7 +495,8 @@ export function AlertSettings({
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={!!busy}
+                    disabled={!!busy || readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => void clearWebhook()}
                   >
                     <Trash2 size={15} />

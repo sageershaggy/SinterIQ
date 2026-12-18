@@ -1,4 +1,3 @@
-import { useViewAs } from './ViewAs';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState } from 'react';
@@ -9,6 +8,7 @@ import { leadLink } from './navigation';
 import { GateLock, isGateMessage } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
 import { Alert, Badge, Modal, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './BulkEmailDrafts.css';
 
 interface TemplateOption {
@@ -126,6 +126,7 @@ export function BulkEmailDrafts({
   }
 
   async function generateBatch() {
+    if (readOnly) return;
     setGenerating(true);
     setError('');
     try {
@@ -153,6 +154,7 @@ export function BulkEmailDrafts({
   }
 
   async function saveDraft(item: BatchDraftItem) {
+    if (readOnly) return;
     setSaving(true);
     setError('');
     try {
@@ -186,6 +188,7 @@ export function BulkEmailDrafts({
   }
 
   async function sendDraft(item: BatchDraftItem) {
+    if (readOnly) return;
     if (!item.to.trim()) {
       updateItem(item.lead_id, { send_error: 'Enter or select a recipient email address first.' });
       return;
@@ -238,7 +241,11 @@ export function BulkEmailDrafts({
             <div className="bulk-drafts-grid">
               <label>
                 Base email template (optional)
-                <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                <select
+                  value={templateId}
+                  disabled={readOnly}
+                  onChange={(e) => setTemplateId(e.target.value)}
+                >
                   <option value="">None — write fresh from qualification evidence</option>
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -249,7 +256,11 @@ export function BulkEmailDrafts({
               </label>
               <label>
                 Outreach angle
-                <select value={angle} onChange={(e) => setAngle(e.target.value as typeof angle)}>
+                <select
+                  value={angle}
+                  disabled={readOnly}
+                  onChange={(e) => setAngle(e.target.value as typeof angle)}
+                >
                   {angles.map((a) => (
                     <option key={a.value} value={a.value}>
                       {a.label}
@@ -265,6 +276,7 @@ export function BulkEmailDrafts({
                 maxLength={400}
                 placeholder="e.g. Mention our Dubai trading digital transformation & AI automation services"
                 value={instruction}
+                disabled={readOnly}
                 onChange={(e) => setInstruction(e.target.value)}
               />
             </label>
@@ -272,6 +284,7 @@ export function BulkEmailDrafts({
               <input
                 type="checkbox"
                 checked={overwrite}
+                disabled={readOnly}
                 onChange={(e) => setOverwrite(e.target.checked)}
               />
               Overwrite existing saved drafts for these leads
@@ -280,7 +293,8 @@ export function BulkEmailDrafts({
               <button
                 type="button"
                 className="button primary"
-                disabled={readOnly || generating} title={readOnly ? readOnlyTip : undefined}
+                disabled={readOnly || generating}
+                title={readOnly ? readOnlyTip : undefined}
                 onClick={() => void generateBatch()}
               >
                 {generating ? (
@@ -402,7 +416,7 @@ export function BulkEmailDrafts({
                               <input
                                 type="email"
                                 value={active.to}
-                                disabled={Boolean(active.sent)}
+                                disabled={readOnly || Boolean(active.sent)}
                                 placeholder="name@company.com"
                                 onChange={(e) =>
                                   updateItem(active.lead_id, { to: e.target.value, send_error: '' })
@@ -414,7 +428,7 @@ export function BulkEmailDrafts({
                                 Pick decision-maker
                                 <select
                                   value={active.to}
-                                  disabled={Boolean(active.sent)}
+                                  disabled={readOnly || Boolean(active.sent)}
                                   onChange={(e) =>
                                     updateItem(active.lead_id, {
                                       to: e.target.value,
@@ -439,7 +453,7 @@ export function BulkEmailDrafts({
                             <input
                               type="text"
                               value={active.subject}
-                              disabled={Boolean(active.sent)}
+                              disabled={readOnly || Boolean(active.sent)}
                               onChange={(e) =>
                                 updateItem(active.lead_id, { subject: e.target.value })
                               }
@@ -451,6 +465,8 @@ export function BulkEmailDrafts({
                             projectId={projectId}
                             value={active.html}
                             mergeFields={mergeFields}
+                            readOnly={readOnly || Boolean(active.sent)}
+                            readOnlyTip={readOnlyTip}
                             label="Email body (supports fallbacks like {{contact_first_name|there}})"
                             onChange={(html) => updateItem(active.lead_id, { html })}
                             onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
@@ -460,14 +476,15 @@ export function BulkEmailDrafts({
                             <button
                               type="button"
                               className="button primary"
-                              title={readOnly ? readOnlyTip : undefined}
                               disabled={
-                                readOnly || sending ||
+                                readOnly ||
+                                sending ||
                                 Boolean(active.sent) ||
                                 !mailbox?.configured ||
                                 !active.to.trim() ||
                                 !active.subject.trim()
                               }
+                              title={readOnly ? readOnlyTip : undefined}
                               onClick={() => void sendDraft(active)}
                             >
                               {sending ? (
@@ -482,7 +499,8 @@ export function BulkEmailDrafts({
                             <button
                               type="button"
                               className="button secondary"
-                              disabled={readOnly || saving || Boolean(active.sent)} title={readOnly ? readOnlyTip : undefined}
+                              disabled={readOnly || saving || Boolean(active.sent)}
+                              title={readOnly ? readOnlyTip : undefined}
                               onClick={() => void saveDraft(active)}
                             >
                               <Mail size={15} />

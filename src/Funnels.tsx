@@ -44,7 +44,6 @@ import type {
 } from '../shared/funnels';
 import {
   emptyCounts,
-  fitBandLabels,
   funnelCompleted,
   funnelGenerateAngleLabels,
   funnelGenerateAngles,
@@ -64,7 +63,6 @@ import {
   emptyFunnelFilters,
   filterFunnels,
   funnelAudiences,
-  funnelCampaignLabels,
   funnelCampaigns,
   funnelCompletedHint,
   funnelPerformanceFilters,
@@ -101,8 +99,21 @@ import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
 import { TemplateLibrary } from './TemplateLibrary';
 import { OutboxPanel } from './OutboxPanel';
 import { EmailReports } from './EmailReports';
+import { VoiceWarnings } from './VoiceWarnings';
 import { useViewAs } from './ViewAs';
 import './Funnels.css';
+
+const sequenceBandLabels: Record<FitBand, string> = {
+  ANY: 'Any fit score',
+  HIGH: 'Fit 80–100 · high-priority sequence',
+  EMAIL: 'Fit 50–79 · email sequence',
+};
+
+const sequenceBandFilterLabels: Record<FitBand, string> = {
+  HIGH: 'High-priority sequence (fit 80–100)',
+  EMAIL: 'Email sequence (fit 50–79)',
+  ANY: 'Any fit score',
+};
 
 const starterSteps: FunnelStep[] = [
   {
@@ -286,8 +297,8 @@ export default function Funnels({
       reload();
       notify(
         status === 'ACTIVE'
-          ? 'Funnel started. Due messages will enter the delivery queue.'
-          : 'Funnel paused.',
+          ? 'Sequence started. Due messages will enter the delivery queue.'
+          : 'Sequence paused.',
       );
     } catch (e) {
       setError((e as Error).message);
@@ -319,16 +330,22 @@ export default function Funnels({
         <div>
           <span className="eyebrow">OUTREACH WITH A PLAN</span>
           <h1>
-            Email funnels<span className="heading-dot">.</span>
+            Sequences<span className="heading-dot">.</span>
           </h1>
           <p>
-            Each funnel shows the messages it sends, the lead data it uses and where every lead is.
+            Each sequence shows the steps it runs, the company data it uses and where every company
+            is.
           </p>
         </div>
         {tab === 'sequences' && user.role === 'admin' && (
-          <button className="button primary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing('new')}>
+          <button
+            className="button primary"
+            disabled={readOnly}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => setEditing('new')}
+          >
             <Plus size={16} />
-            New funnel
+            New sequence
           </button>
         )}
       </div>
@@ -348,7 +365,7 @@ export default function Funnels({
           <div>
             <strong>Delivery setup needed</strong>
             <p>
-              Starting a funnel requires this project’s mailbox, a copy address and a public HTTPS
+              Starting a sequence requires this project’s mailbox, a copy address and a public HTTPS
               app address. You can prepare sequences and queues now.
             </p>
           </div>
@@ -361,7 +378,7 @@ export default function Funnels({
       )}
       {error && <Alert>{error}</Alert>}
       {loading ? (
-        <Spinner text="Loading funnels…" />
+        <Spinner text="Loading sequences…" />
       ) : !active ? (
         <>
           <div className="funnel-policy">
@@ -392,7 +409,7 @@ export default function Funnels({
               ) : (
                 <Empty
                   icon={<SearchX size={30} />}
-                  title="No funnels match"
+                  title="No sequences match"
                   action={
                     <button
                       className="button secondary"
@@ -412,21 +429,26 @@ export default function Funnels({
               title="Build your first email sequence"
               action={
                 user.role === 'admin' && (
-                  <button className="button primary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing('new')}>
-                    Create funnel
+                  <button
+                    className="button primary"
+                    disabled={readOnly}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => setEditing('new')}
+                  >
+                    Create sequence
                   </button>
                 )
               }
             >
-              Keep different audiences in their own funnels. Enrollment and delivery remain visible
-              at every step.
+              Keep different audiences in their own sequences. Enrollment and delivery remain
+              visible at every step.
             </Empty>
           )}
         </>
       ) : (
         <>
           <button className="text-button" onClick={() => setSelected(null)}>
-            <ArrowLeft size={15} /> All funnels
+            <ArrowLeft size={15} /> All sequences
           </button>
           <div className="funnel-detail-heading">
             <div>
@@ -453,13 +475,14 @@ export default function Funnels({
                 )}
                 <button
                   className="button primary"
-                  disabled={readOnly || busy} title={readOnly ? readOnlyTip : undefined}
+                  disabled={readOnly || busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() =>
                     active.status === 'ACTIVE' ? void changeStatus('PAUSED') : setStarting(true)
                   }
                 >
                   {active.status === 'ACTIVE' ? <Pause size={15} /> : <Play size={15} />}
-                  {active.status === 'ACTIVE' ? 'Pause funnel' : 'Review & start'}
+                  {active.status === 'ACTIVE' ? 'Pause sequence' : 'Review & start'}
                 </button>
               </>
             )}
@@ -579,7 +602,7 @@ export default function Funnels({
             setEditing(null);
             setSelected(f.id);
             reload();
-            notify('Funnel saved as a draft.');
+            notify('Sequence saved as a draft.');
           }}
         />
       )}
@@ -608,7 +631,7 @@ export default function Funnels({
               and an unsubscribe link.{' '}
               {active.stop_on_reply
                 ? 'A reply received in this project’s mailbox stops the remaining follow-ups.'
-                : 'This funnel keeps sending after a reply; record a response to stop it.'}{' '}
+                : 'This sequence keeps sending after a reply; record a response to stop it.'}{' '}
               A bounced address and an opt-out stop it automatically. Messages already handed to the
               mailbox cannot be recalled.
             </p>
@@ -648,6 +671,7 @@ export default function Funnels({
               <TemplateLibrary
                 projectId={project.id}
                 isAdmin={user.role === 'admin'}
+                currentUserId={user.id}
                 brands={brands}
                 notify={notify}
               />
@@ -720,7 +744,7 @@ function FunnelReach({ counts, trackOpens }: { counts: FunnelCounts; trackOpens:
         <span
           title={
             uncounted
-              ? 'This funnel does not count opens.'
+              ? 'This sequence does not count opens.'
               : counts.open_rate === null
                 ? nothingSent
                 : 'Opened, of those sent'
@@ -833,7 +857,7 @@ function FunnelSummary({
         </span>
       </div>
       <div className="funnel-tags">
-        <span>{fitBandLabels[funnel.fit_band || 'ANY']}</span>
+        <span>{sequenceBandLabels[funnel.fit_band || 'ANY']}</span>
         <span>
           <MessageSquareReply size={12} />
           {funnel.stop_on_reply ? 'Stops when the lead replies' : 'Keeps going after a reply'}
@@ -964,7 +988,7 @@ function FunnelToolbar({
             type="search"
             value={filters.search}
             onChange={(e) => set({ search: e.target.value })}
-            placeholder="Search name, audience, campaign or subject"
+            placeholder="Search name, audience, fit band or subject"
           />
         </label>
         <button
@@ -1007,7 +1031,7 @@ function FunnelToolbar({
           className="funnel-filter-panel"
           id={panel}
           role="group"
-          aria-label="Filter funnels"
+          aria-label="Filter sequences"
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             setOpen(false);
@@ -1047,15 +1071,15 @@ function FunnelToolbar({
             </select>
           </label>
           <label>
-            Campaign
+            Fit band
             <select
               value={filters.campaign}
               onChange={(e) => set({ campaign: e.target.value as FitBand | '' })}
             >
-              <option value="">All campaigns</option>
+              <option value="">All fit bands</option>
               {funnelCampaigns.map((value) => (
                 <option key={value} value={value}>
-                  {funnelCampaignLabels[value]}
+                  {sequenceBandFilterLabels[value]}
                 </option>
               ))}
             </select>
@@ -1117,8 +1141,8 @@ function FunnelToolbar({
       <div className="funnel-results" aria-live="polite">
         <span>
           {narrowed
-            ? shown + ' of ' + funnels.length + ' funnels'
-            : funnels.length + (funnels.length === 1 ? ' funnel' : ' funnels')}
+            ? shown + ' of ' + funnels.length + ' sequences'
+            : funnels.length + (funnels.length === 1 ? ' sequence' : ' sequences')}
         </span>
         {narrowed && (
           <button
@@ -1386,7 +1410,7 @@ function FunnelEditor({
   }
   return (
     <Modal
-      title={initial ? 'Edit funnel' : 'New email funnel'}
+      title={initial ? 'Edit sequence' : 'New sequence'}
       wide
       onClose={() => !busy && !aiBusy && onClose()}
     >
@@ -1394,7 +1418,7 @@ function FunnelEditor({
         <div className="funnel-ai-head">
           <div>
             <strong>
-              <Sparkles size={15} /> Generate funnel with AI
+              <Sparkles size={15} /> Generate sequence with AI
             </strong>
             <small>
               Draft a multi-step sequence (with optional Step 1 A/B test) grounded in this project’s
@@ -1522,28 +1546,10 @@ function FunnelEditor({
         )}
         {aiNotes && (
           <div className="funnel-ai-notes" role="status">
-            <span>
+            <div>
               <strong>AI draft ready:</strong> {aiNotes}
-              {aiVoiceFlags &&
-                (aiVoiceFlags.removed_banned_phrases.length > 0 ||
-                  aiVoiceFlags.flagged_numbers.length > 0) && (
-                  <>
-                    {' '}
-                    {aiVoiceFlags.removed_banned_phrases.length > 0 && (
-                      <span>
-                        Removed banned phrases:{' '}
-                        <strong>{aiVoiceFlags.removed_banned_phrases.join(', ')}</strong>.{' '}
-                      </span>
-                    )}
-                    {aiVoiceFlags.flagged_numbers.length > 0 && (
-                      <span>
-                        Check unverified numbers:{' '}
-                        <strong>{aiVoiceFlags.flagged_numbers.join(', ')}</strong>.
-                      </span>
-                    )}
-                  </>
-                )}
-            </span>
+              <VoiceWarnings flags={aiVoiceFlags} />
+            </div>
             <button
               type="button"
               className="text-button"
@@ -1651,7 +1657,7 @@ function FunnelEditor({
       >
         <div className="form-grid">
           <label>
-            Funnel name
+            Sequence name
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -1672,17 +1678,17 @@ function FunnelEditor({
         </div>
         <div className="form-grid">
           <label>
-            Which leads is this campaign for?
+            Which companies is this sequence for?
             <select value={fitBand} onChange={(e) => setFitBand(e.target.value as FitBand)}>
-              {(Object.keys(fitBandLabels) as FitBand[]).map((band) => (
+              {(Object.keys(sequenceBandLabels) as FitBand[]).map((band) => (
                 <option key={band} value={band}>
-                  {fitBandLabels[band]}
+                  {sequenceBandLabels[band]}
                 </option>
               ))}
             </select>
             <small>
-              When someone emails a lead, this campaign is suggested for leads in this fit-score
-              band. They can still pick another.
+              When someone emails a company, this sequence is suggested for companies in this
+              fit-score band. They can still pick another.
             </small>
           </label>
           <label className="funnel-toggle">
@@ -1725,8 +1731,8 @@ function FunnelEditor({
               Count opens
             </span>
             <small>
-              Adds a 1×1 image to each message to see when it is opened. {opensNote} Opening your
-              own copy with images shown counts too.
+              Adds a 1×1 image to follow-up emails (never the first email) to see when they are
+              opened. {opensNote} Opening your own copy with images shown counts too.
             </small>
           </label>
         </div>
@@ -2464,11 +2470,11 @@ export function EnrollmentPicker({
     };
   }, [base, search, leadIds]);
   return (
-    <Modal title="Add qualified leads to a funnel" onClose={() => !busy && onClose()} wide>
+    <Modal title="Add qualified companies to a sequence" onClose={() => !busy && onClose()} wide>
       <div className="form-stack">
         {error && (isGateMessage(error) ? <GateLock message={error} /> : <Alert>{error}</Alert>)}
         <label>
-          Funnel
+          Sequence
           <select
             value={funnelId}
             onChange={(e) => {
@@ -2476,7 +2482,7 @@ export function EnrollmentPicker({
               setPreview(null);
             }}
           >
-            <option value={0}>Choose a funnel</option>
+            <option value={0}>Choose a sequence</option>
             {funnels.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name} · {label(f.status)}
@@ -2484,7 +2490,7 @@ export function EnrollmentPicker({
             ))}
           </select>
         </label>
-        {!loading && !funnels.length && <p>Create a funnel in the Email funnels section first.</p>}
+        {!loading && !funnels.length && <p>Create a sequence under Sequences first.</p>}
         {!leadIds && (
           <>
             <label>
@@ -2546,7 +2552,8 @@ export function EnrollmentPicker({
         </p>
         {active?.status === 'ACTIVE' && (
           <Alert>
-            This funnel is active. Enrolled leads become eligible for delivery at their scheduled
+            This sequence is active. Enrolled companies become eligible for delivery at their
+            scheduled
             time.
           </Alert>
         )}
@@ -2605,7 +2612,7 @@ export function EnrollmentPicker({
                   { method: 'POST', body: json({ lead_ids: chosen }) },
                 );
                 onSaved(
-                  result.enrolled + ' enrolled; ' + result.skipped + ' already in this funnel.',
+                  result.enrolled + ' enrolled; ' + result.skipped + ' already in this sequence.',
                 );
               } catch (e) {
                 setError((e as Error).message);
@@ -2774,7 +2781,7 @@ function FunnelQueue({
                         <>
                           {funnel.status === 'ACTIVE'
                             ? new Date(row.next_send_at).toLocaleString()
-                            : 'Waiting for funnel to start'}
+                            : 'Waiting for sequence to start'}
                         </>
                       )
                     ) : (

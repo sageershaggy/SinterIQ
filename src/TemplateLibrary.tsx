@@ -34,14 +34,35 @@ const framed = (html: string) =>
   html +
   '</body></html>';
 
+export function canEditTemplate(
+  t: Pick<LibraryTemplate, 'status' | 'owner_id'>,
+  isAdmin: boolean,
+  currentUserId?: number,
+): boolean {
+  if (t.status === 'RETIRED') return false;
+  if (isAdmin) return true;
+  return currentUserId !== undefined && t.owner_id === currentUserId && t.status === 'DRAFT';
+}
+
+export function canManageSnippet(
+  s: Pick<EmailSnippet, 'owner_id'>,
+  isAdmin: boolean,
+  currentUserId?: number,
+): boolean {
+  if (isAdmin) return true;
+  return currentUserId !== undefined && s.owner_id === currentUserId;
+}
+
 export function TemplateLibrary({
   projectId,
   isAdmin,
+  currentUserId,
   brands = [],
   notify,
 }: {
   projectId: number;
   isAdmin: boolean;
+  currentUserId?: number;
   brands?: Brand[];
   notify?: (msg: string) => void;
 }) {
@@ -470,15 +491,17 @@ export function TemplateLibrary({
                       >
                         <History size={13} /> Revisions
                       </button>
-                      <button
-                        type="button"
-                        className="text-button"
-                        title={readOnly ? readOnlyTip : undefined}
-                        disabled={readOnly}
-                        onClick={() => openEditTemplate(t)}
-                      >
-                        <Pencil size={13} /> Edit
-                      </button>
+                      {canEditTemplate(t, isAdmin, currentUserId) && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => openEditTemplate(t)}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                      )}
                       {isAdmin && t.status !== 'APPROVED' && (
                         <button
                           type="button"
@@ -541,24 +564,28 @@ export function TemplateLibrary({
               <td data-label="Owner">{s.owner_name}</td>
               <td data-label="Actions">
                 <div className="c4-row-actions">
-                  <button
-                    type="button"
-                    className="text-button"
-                    title={readOnly ? readOnlyTip : undefined}
-                    disabled={readOnly}
-                    onClick={() => openEditSnippet(s)}
-                  >
-                    <Pencil size={13} /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button danger"
-                    title={readOnly ? readOnlyTip : undefined}
-                    disabled={readOnly || Boolean(busy)}
-                    onClick={() => void deleteSnippet(s)}
-                  >
-                    <Trash2 size={13} /> Delete
-                  </button>
+                  {canManageSnippet(s, isAdmin, currentUserId) && (
+                    <>
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={readOnly}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => openEditSnippet(s)}
+                      >
+                        <Pencil size={13} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button danger"
+                        disabled={readOnly || Boolean(busy)}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => void deleteSnippet(s)}
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               </td>
             </tr>
@@ -664,6 +691,8 @@ export function TemplateLibrary({
               projectId={projectId}
               mergeFields={mergeFields}
               snippets={snippets}
+              readOnly={readOnly}
+              readOnlyTip={readOnlyTip}
               onError={setError}
             />
             <div className="form-actions">

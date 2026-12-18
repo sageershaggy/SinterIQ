@@ -1,51 +1,13 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { roleLabels } from '../shared/roles';
-import type { Account, User } from '../shared/types';
-import {
-  VIEW_AS_READ_ONLY_TIP,
-  viewAsBarText,
-  type ViewAsTarget,
-} from '../shared/view-as';
+import type { Account } from '../shared/types';
+import { viewAsBarText } from '../shared/view-as';
 import { initials } from './AccountMenu';
+import { ViewAsContext, useViewAs, type ViewAsContextValue } from './viewAsContext';
 import './ViewAs.css';
 
-export interface ViewAsContextValue {
-  /** Signed-in account from `/api/auth/me` (never changed by View as). */
-  realUser: User;
-  /** Currently viewed person, or null when in the signed-in user's own view. */
-  viewAs: ViewAsTarget | null;
-  /** True during View as or while reading an archived project. */
-  readOnly: boolean;
-  /** Identity used for display (nav, lists, greeting, account chip). */
-  effectiveUser: User;
-  /** Reason project writes are disabled. */
-  readOnlyTip: string;
-  /** Active BDA and Sales accounts available to view as (Manager only; empty otherwise). */
-  people: Account[];
-  /** True while a start/switch/end request is in flight. */
-  switching: boolean;
-  startViewAs: (accountId: number) => Promise<void>;
-  endViewAs: () => Promise<void>;
-}
-
-const defaultUser: User = { id: 0, username: '', name: '', role: 'researcher' };
-
-export const ViewAsContext = createContext<ViewAsContextValue>({
-  realUser: defaultUser,
-  viewAs: null,
-  readOnly: false,
-  effectiveUser: defaultUser,
-  readOnlyTip: VIEW_AS_READ_ONLY_TIP,
-  people: [],
-  switching: false,
-  startViewAs: async () => undefined,
-  endViewAs: async () => undefined,
-});
-
-export function useViewAs(): ViewAsContextValue {
-  return useContext(ViewAsContext);
-}
+export { ViewAsContext, useViewAs, type ViewAsContextValue };
 
 /** Top status bar shown whenever the Manager is viewing IMT as someone else. */
 export function ViewAsBar() {

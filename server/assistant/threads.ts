@@ -21,6 +21,8 @@ interface Message {
   tools_json: string;
   links_json: string;
   created_at: string;
+  feedback_rating: 'up' | 'down' | null;
+  feedback_reason: string | null;
 }
 
 export function ownedThread(db: DB, projectId: number, user: User, id: string): Thread {
@@ -90,11 +92,15 @@ export function readThread(
   const cursor = before === undefined ? null : positiveId(before);
   const rows = db
     .prepare(
-      `SELECT id,author,content,skill,tools_json,links_json,created_at FROM assistant_messages
-       WHERE project_id=? AND thread_id=? AND (? IS NULL OR id<?)
-       ORDER BY id DESC LIMIT 51`,
+      `SELECT m.id,m.author,m.content,m.skill,m.tools_json,m.links_json,m.created_at,
+              f.rating AS feedback_rating,f.reason AS feedback_reason
+       FROM assistant_messages m
+       LEFT JOIN assistant_feedback f
+         ON f.project_id=m.project_id AND f.message_id=m.id AND f.account_id=?
+       WHERE m.project_id=? AND m.thread_id=? AND (? IS NULL OR m.id<?)
+       ORDER BY m.id DESC LIMIT 51`,
     )
-    .all(projectId, id, cursor, cursor) as Message[];
+    .all(user.id, projectId, id, cursor, cursor) as Message[];
   const more = rows.length > 50;
   if (more) rows.pop();
   const actions = threadActions(
@@ -108,22 +114,27 @@ export function readThread(
   const company = db
     .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
     .pluck();
-  const messages = rows.reverse().map(({ tools_json, links_json, ...message }) => {
-    const targets = JSON.parse(links_json) as LinkTarget[];
-    const links = targets.flatMap(({ view, company_id, company_created_at }) => {
-      if (view !== 'leads' || !company_id || !company_created_at) return [];
-      const label = company.get(projectId, company_id, company_created_at);
-      return typeof label === 'string'
-        ? [{ label, href: `#projects/${projectId}/leads/${company_id}/profile` }]
-        : [];
+  const messages = rows
+    .reverse()
+    .map(({ tools_json, links_json, feedback_rating, feedback_reason, ...message }) => {
+      const targets = JSON.parse(links_json) as LinkTarget[];
+      const links = targets.flatMap(({ view, company_id, company_created_at }) => {
+        if (view !== 'leads' || !company_id || !company_created_at) return [];
+        const label = company.get(projectId, company_id, company_created_at);
+        return typeof label === 'string'
+          ? [{ label, href: `#projects/${projectId}/leads/${company_id}/profile` }]
+          : [];
+      });
+      return {
+        ...message,
+        tools: JSON.parse(tools_json) as string[],
+        links,
+        action: actions.get(message.id) ?? null,
+        feedback: feedback_rating
+          ? { rating: feedback_rating, reason: feedback_reason ?? null }
+          : null,
+      };
     });
-    return {
-      ...message,
-      tools: JSON.parse(tools_json) as string[],
-      links,
-      action: actions.get(message.id) ?? null,
-    };
-  });
   return { thread, messages, next_before: more ? messages[0].id : null };
 }
 

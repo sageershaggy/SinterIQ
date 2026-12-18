@@ -201,7 +201,7 @@ export function AssistantSettingsView({
       </div>
 
       <p className="muted">
-        Control read-only assistant chat for your team and set the monthly token limit.
+        Control assistant chat for your team and set the monthly token limit.
       </p>
 
       {error && (

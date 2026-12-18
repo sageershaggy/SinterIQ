@@ -526,7 +526,7 @@ export function MailboxSettings({
                 onChange={(e) => setForm({ ...form, copy_to: e.target.value })}
               />
               <small>
-                Receives a BCC of sent messages. Required before starting an email funnel in this
+                Receives a BCC of sent messages. Required before starting a sequence in this
                 project.
               </small>
             </label>

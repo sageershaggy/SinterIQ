@@ -98,12 +98,11 @@ export function QuickDecisionCard({
           <h3>
             <Zap size={16} />
             Fast decision
-            <small> · Jev</small>
           </h3>
           <p className="muted">
             {shown
               ? quickVerdictHints[shown.verdict]
-              : 'Jev judges this company against every training rule in about a second, to decide what to qualify in full. It never changes the qualification.'}
+              : 'Judges this company against every approved training rule in about a second to help decide what to check in full. It never changes the qualification.'}
           </p>
         </div>
         <div className="quick-actions">
@@ -157,7 +156,7 @@ export function QuickDecisionCard({
           </div>
           {shown.stale && (
             <p className="fine-print quick-stale">
-              The lead or the training changed since this decision. Decide again to judge the
+              The company or the training changed since this decision. Decide again to judge the
               current version.
             </p>
           )}
@@ -169,9 +168,9 @@ export function QuickDecisionCard({
             </>
           )}
           <p className="fine-print">
-            A call is only made when Jev is at least 60% sure (70% for an exclusion); otherwise the
-            rule reads Unable to verify. Jev quotes nothing: the full qualification is the one that
-            cites evidence.
+            A call is only made when confidence is at least 60% (70% for an exclusion); otherwise
+            the rule reads Unable to verify. Fast decisions do not quote sources — run a full
+            qualification for cited evidence.
           </p>
         </>
       )}

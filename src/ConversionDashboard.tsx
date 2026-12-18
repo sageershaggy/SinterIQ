@@ -487,24 +487,24 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
         </section>
       </div>
 
-      {/* 4. Top Email Funnels */}
+      {/* 4. Top Email Sequences */}
       {top_funnels.length > 0 && (
-        <section className="panel conv-section" aria-label="Top email funnels">
+        <section className="panel conv-section" aria-label="Top email sequences">
           <div className="conv-section-head">
             <div className="conv-section-title">
               <GitBranch size={18} aria-hidden="true" />
               <div>
-                <h2>Top email funnels</h2>
+                <h2>Top email sequences</h2>
                 <p>Sequence open, reply, and conversion performance</p>
               </div>
             </div>
           </div>
           <DataTable
-            label="Top email funnels"
+            label="Top email sequences"
             className="workspace-list conv-table"
             head={
               <>
-                <th>Funnel</th>
+                <th>Sequence</th>
                 <th>Status</th>
                 <th className="num">Sent</th>
                 <th className="num">Open rate</th>
@@ -515,7 +515,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
           >
             {top_funnels.map((f) => (
               <tr key={f.id}>
-                <td data-label="Funnel">
+                <td data-label="Sequence">
                   <strong>{f.name}</strong>
                   {f.variants && (
                     <span className="conv-ab-inline">

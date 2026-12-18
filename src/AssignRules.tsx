@@ -12,6 +12,7 @@ import type { Brand } from '../shared/brands';
 import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
 import { api, json } from './api';
+import { useViewAs } from './ViewAs';
 import { Alert, DataTable, PageHeader, Spinner } from './ui';
 import './AssignRules.css';
 import './WorkspaceLists.css';
@@ -113,11 +114,14 @@ function summarizeTarget(rule: AssignRule): string {
 
 export function AssignRules({
   projectId,
-  readOnly = false,
+  readOnly: readOnlyProp = false,
 }: {
   projectId: number;
   readOnly?: boolean;
 }) {
+  const { readOnly: viewAsReadOnly, readOnlyTip } = useViewAs();
+  const readOnly = readOnlyProp || viewAsReadOnly;
+  const lockTip = viewAsReadOnly ? readOnlyTip : 'This project is archived. Restore it first.';
   const [rules, setRules] = useState<AssignRule[]>([]);
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -359,7 +363,8 @@ export function AssignRules({
               type="button"
               className="c3-btn"
               onClick={() => void loadPreview()}
-              disabled={previewLoading || loading}
+              disabled={readOnly || previewLoading || loading}
+              title={readOnly ? lockTip : undefined}
             >
               <Play size={15} />
               {previewLoading ? 'Checking…' : 'Apply rules to unassigned'}
@@ -745,7 +750,11 @@ export function AssignRules({
               Check which rule would match an existing company without changing its owner.
             </p>
             <div className="c3-test-row">
-              <select value={testLeadId} onChange={(e) => setTestLeadId(e.target.value)}>
+              <select
+                aria-label="Company to test assignment rules"
+                value={testLeadId}
+                onChange={(e) => setTestLeadId(e.target.value)}
+              >
                 <option value="">Choose a company…</option>
                 {sampleLeads.map((l) => (
                   <option key={l.id} value={l.id}>

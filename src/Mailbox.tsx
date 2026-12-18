@@ -588,7 +588,7 @@ export default function Mailbox({
               </div>
               {folder === 'outbox' && (
                 <p className="mail-folder-hint">
-                  Scheduled campaigns and delivery attempts needing attention. An unknown delivery
+                  Scheduled sequences and delivery attempts needing attention. An unknown delivery
                   is never retried automatically.
                 </p>
               )}
@@ -657,7 +657,7 @@ export default function Mailbox({
                     >
                       {folder === 'inbox'
                         ? `Connect an inbox on a mailbox for ${project.name}, then sync it. Only mail this project receives appears here.`
-                        : `Emails and campaigns for leads in ${project.name} will appear here.`}
+                        : `Emails and sequences for companies in ${project.name} will appear here.`}
                     </Empty>
                   )}
                   <div className="mail-pagination">
@@ -713,14 +713,14 @@ export default function Mailbox({
                           {selected.kind === 'draft'
                             ? 'Continue draft'
                             : selected.kind === 'queue'
-                              ? 'Open campaign'
+                              ? 'Open sequence'
                               : 'Open company & templates'}
                         </a>
                       )}
                       <div className="mail-message-body preserve-text">
                         {selected.body ||
                           (selected.kind === 'queue'
-                            ? 'This campaign message is waiting for its scheduled send time and an active campaign.'
+                            ? 'This sequence message is waiting for its scheduled send time and an active sequence.'
                             : selected.kind === 'draft'
                               ? 'Open the draft to see its designed preview and continue editing.'
                               : 'No text preview available.')}

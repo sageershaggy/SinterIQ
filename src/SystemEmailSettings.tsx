@@ -77,7 +77,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
                 value={form.host}
                 onChange={(e) => setForm({ ...form, host: e.target.value })}
                 maxLength={253}
-                placeholder="zengineering.in"
+                placeholder="mail.example.com"
               />
             </label>
             <label>
@@ -101,7 +101,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
                 maxLength={200}
                 autoComplete="off"
-                placeholder="admin@zengineering.in"
+                placeholder="noreply@example.com"
               />
             </label>
             <label>
@@ -134,7 +134,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
                 value={form.from_email}
                 onChange={(e) => setForm({ ...form, from_email: e.target.value })}
                 maxLength={200}
-                placeholder="admin@zengineering.in"
+                placeholder="noreply@example.com"
               />
             </label>
           </div>

@@ -122,9 +122,10 @@ export function ExtensionUsage({ projects }: { projects: Project[] }) {
           Project
           <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">All projects</option>
-            {projects.map(({ id, name }) => (
+            {projects.map(({ id, name, archived_at }) => (
               <option key={id} value={id}>
                 {name}
+                {archived_at ? ' (Archived)' : ''}
               </option>
             ))}
           </select>

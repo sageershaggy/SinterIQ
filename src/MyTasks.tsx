@@ -1,11 +1,28 @@
 import { useState, useEffect } from 'react';
-import { ListChecks, X } from 'lucide-react';
+import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
-import type { Project, Lead } from '../shared/types';
+import type { Account, Project, Lead } from '../shared/types';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
 import { Alert, Badge, PageHeader, Spinner, EmptyState } from './ui';
 import { leadLink } from './navigation';
 import { api, json } from './api';
+
+export interface TaskOwnerOption {
+  id: number;
+  name: string;
+}
+
+export function activeProjectTaskOwners(accounts: Account[], projectId: number): TaskOwnerOption[] {
+  return accounts
+    .filter(
+      (a) =>
+        a.status !== 'revoked' &&
+        a.status !== 'removed' &&
+        (a.role === 'admin' || a.project_ids.includes(projectId)),
+    )
+    .map((a) => ({ id: a.id, name: a.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export function useTaskVersion() {
   const [version, set] = useState(0);
@@ -23,23 +40,52 @@ export async function completeTask(task: TaskItem) {
   });
   window.dispatchEvent(new Event('imt-tasks'));
 }
+export async function reopenTask(task: TaskItem) {
+  await api('/projects/' + task.project_id + '/my-tasks/' + task.id + '/reopen', {
+    method: 'POST',
+    body: json({}),
+  });
+  window.dispatchEvent(new Event('imt-tasks'));
+}
+export async function deleteTask(task: TaskItem) {
+  await api('/projects/' + task.project_id + '/my-tasks/' + task.id, {
+    method: 'DELETE',
+  });
+  window.dispatchEvent(new Event('imt-tasks'));
+}
 
 export function TaskForm({
   projectId,
   leadId,
+  owners,
+  currentUserId,
+  defaultOwnerId,
   onSaved,
 }: {
   projectId: number;
   leadId?: number;
+  owners?: TaskOwnerOption[];
+  currentUserId?: number;
+  defaultOwnerId?: number;
   onSaved?: () => void;
 }) {
+  const initialOwner =
+    defaultOwnerId !== undefined
+      ? String(defaultOwnerId)
+      : currentUserId !== undefined
+        ? String(currentUserId)
+        : '';
   const [title, setTitle] = useState(''),
     [due, setDue] = useState(''),
+    [ownerId, setOwnerId] = useState(initialOwner),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [search, setSearch] = useState(''),
     [options, setOptions] = useState<Lead[]>([]),
     [chosen, setChosen] = useState<number>();
+  useEffect(() => {
+    setOwnerId(initialOwner);
+  }, [initialOwner]);
   useEffect(() => {
     if (!search.trim() || leadId) return;
     let live = true;
@@ -59,6 +105,7 @@ export function TaskForm({
       clearTimeout(timer);
     };
   }, [search, leadId, projectId]);
+  const parsedOwnerId = ownerId ? Number(ownerId) : undefined;
   return (
     <form
       className="crm-form"
@@ -73,10 +120,12 @@ export function TaskForm({
               title,
               due_at: due ? new Date(due).toISOString() : null,
               lead_id: leadId ?? chosen ?? null,
+              ...(parsedOwnerId ? { owner_id: parsedOwnerId } : {}),
             }),
           });
           setTitle('');
           setDue('');
+          setOwnerId(initialOwner);
           setSearch('');
           setChosen(undefined);
           window.dispatchEvent(new Event('imt-tasks'));
@@ -102,6 +151,25 @@ export function TaskForm({
         Due in your local time (optional)
         <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
       </label>
+      {owners && owners.length > 0 && (
+        <label>
+          Assigned to
+          <select
+            aria-label="Assigned to"
+            value={ownerId}
+            onChange={(e) => setOwnerId(e.target.value)}
+          >
+            {(!currentUserId || !owners.some((m) => m.id === currentUserId)) && (
+              <option value="">Myself</option>
+            )}
+            {owners.map((m) => (
+              <option key={m.id} value={String(m.id)}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {!leadId && (
         <>
           <label>
@@ -146,15 +214,24 @@ export function TaskGroups({
   tasks,
   tz,
   onComplete,
+  onReopen,
+  onDelete,
+  canModify,
+  currentUserId,
   filter = 'Open',
   disabled = false,
 }: {
   tasks: TaskItem[];
   tz: string;
   onComplete: (v: TaskItem) => void;
+  onReopen?: (v: TaskItem) => void;
+  onDelete?: (v: TaskItem) => void;
+  canModify?: (v: TaskItem) => boolean;
+  currentUserId?: number;
   filter?: string;
   disabled?: boolean;
 }) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const zone = parseTimeZone(tz) ?? UTC_TIME_ZONE,
     now = Date.now(),
     today = calendarDayInTimeZone(now, zone);
@@ -185,44 +262,131 @@ export function TaskGroups({
           <h3>
             {groups[i]} <Badge tone={i === 0 ? 'negative' : 'neutral'}>{rows.length}</Badge>
           </h3>
-          {rows.map((t) => (
-            <div className="task-row" key={t.id}>
-              <input
-                aria-label={'Complete ' + t.title}
-                type="checkbox"
-                checked={!!t.done_at}
-                disabled={disabled || !!t.done_at}
-                onChange={() => onComplete(t)}
-              />
-              <div>
-                {t.title} {t.owner_removed && <Badge>Owner removed</Badge>}
-                {t.lead_id && <a href={leadLink(t.project_id, t.lead_id)}>{t.lead_name}</a>}
+          {rows.map((t) => {
+            const modifiable = !disabled && (canModify ? canModify(t) : true);
+            const checkboxDisabled = !modifiable || (!!t.done_at && !onReopen);
+            const confirming = confirmDeleteId === t.id && modifiable;
+            return (
+              <div className="task-row" key={t.id}>
+                <input
+                  aria-label={(t.done_at ? 'Reopen ' : 'Complete ') + t.title}
+                  type="checkbox"
+                  checked={!!t.done_at}
+                  disabled={checkboxDisabled}
+                  onChange={() => (t.done_at ? onReopen?.(t) : onComplete(t))}
+                />
+                <div>
+                  {t.title}{' '}
+                  {t.owner_removed ? (
+                    <Badge>Owner removed</Badge>
+                  ) : (
+                    currentUserId !== undefined &&
+                    t.owner_id !== currentUserId &&
+                    t.owner_label && <Badge>{t.owner_label}</Badge>
+                  )}
+                  {t.lead_id && <a href={leadLink(t.project_id, t.lead_id)}>{t.lead_name}</a>}
+                </div>
+                <div className="crm-line task-row-actions">
+                  <small>{t.due_label}</small>
+                  {onDelete && modifiable && (
+                    confirming ? (
+                      <>
+                        <button
+                          type="button"
+                          className="text-button danger"
+                          aria-label={'Confirm delete ' + t.title}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDelete(t);
+                          }}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="text-button danger"
+                        aria-label={'Delete ' + t.title}
+                        onClick={() => setConfirmDeleteId(t.id)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" /> Delete
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
-              <small>{t.due_label}</small>
-            </div>
-          ))}
+            );
+          })}
         </section>
       ),
   );
 }
-type Props = { project: Project; readOnly: boolean; owner?: number; refresh: number };
+type Props = {
+  project: Project;
+  readOnly: boolean;
+  owner?: number;
+  isManager?: boolean;
+  currentUserId?: number;
+  refresh: number;
+};
 export function MyTasks({
   project,
   readOnly,
   owner,
+  isManager = false,
+  currentUserId,
   refresh,
   docked = false,
 }: Props & { docked?: boolean }) {
   const [data, set] = useState<TaskListResponse>(),
     [error, setError] = useState(''),
     [filter, setFilter] = useState('Open'),
+    [ownerFilter, setOwnerFilter] = useState(''),
+    [members, setMembers] = useState<TaskOwnerOption[]>([]),
     [busy, setBusy] = useState(false),
     [adding, setAdding] = useState(false);
   const version = useTaskVersion();
+  const canManageTeam = isManager && !readOnly && !owner;
+
+  useEffect(() => {
+    setOwnerFilter('');
+  }, [project.id]);
+
+  useEffect(() => {
+    if (!canManageTeam) {
+      setMembers([]);
+      return;
+    }
+    let live = true;
+    api<Account[]>('/users')
+      .then((list) => {
+        if (live) setMembers(activeProjectTaskOwners(list, project.id));
+      })
+      .catch(() => {
+        if (live) setMembers([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [canManageTeam, project.id]);
+
+  const effectiveOwner = owner ? String(owner) : ownerFilter;
+
   useEffect(() => {
     let live = true;
     api<TaskListResponse>(
-      '/projects/' + project.id + '/my-tasks?filter=all' + (owner ? '&owner_id=' + owner : ''),
+      '/projects/' +
+        project.id +
+        '/my-tasks?filter=all' +
+        (effectiveOwner ? '&owner_id=' + encodeURIComponent(effectiveOwner) : ''),
     )
       .then((d) => {
         if (live) {
@@ -236,10 +400,25 @@ export function MyTasks({
     return () => {
       live = false;
     };
-  }, [project.id, owner, version, refresh]);
+  }, [project.id, effectiveOwner, version, refresh]);
   const locked = readOnly || !!project.archived_at;
   const actions = (
     <div className="crm-line">
+      {!docked && canManageTeam && (
+        <select
+          aria-label="Filter by teammate"
+          value={ownerFilter}
+          onChange={(e) => setOwnerFilter(e.target.value)}
+        >
+          <option value="">My tasks</option>
+          {members.map((m) => (
+            <option key={m.id} value={String(m.id)}>
+              {m.name}
+            </option>
+          ))}
+          <option value="removed">Owner removed</option>
+        </select>
+      )}
       {!docked && (
         <select aria-label="Task filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {['Open', ...groups].map((g) => (
@@ -254,6 +433,8 @@ export function MyTasks({
       )}
     </div>
   );
+  const selectedNumericOwner =
+    ownerFilter && ownerFilter !== 'removed' ? Number(ownerFilter) : undefined;
   return (
     <div className="crm-panel">
       {docked ? (
@@ -275,6 +456,9 @@ export function MyTasks({
       {adding && !locked && (
         <TaskForm
           projectId={project.id}
+          owners={canManageTeam ? members : undefined}
+          currentUserId={currentUserId}
+          defaultOwnerId={selectedNumericOwner}
           onSaved={() => {
             setAdding(false);
             setFilter('Open');
@@ -287,11 +471,38 @@ export function MyTasks({
           tasks={data.tasks}
           tz={data.tz}
           disabled={locked || busy}
+          currentUserId={currentUserId}
+          canModify={(t) =>
+            isManager || currentUserId === undefined || t.owner_id === currentUserId
+          }
           filter={filter}
           onComplete={async (t) => {
             setBusy(true);
+            setError('');
             try {
               await completeTask(t);
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onReopen={async (t) => {
+            setBusy(true);
+            setError('');
+            try {
+              await reopenTask(t);
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onDelete={async (t) => {
+            setBusy(true);
+            setError('');
+            try {
+              await deleteTask(t);
             } catch (e) {
               setError((e as Error).message);
             } finally {

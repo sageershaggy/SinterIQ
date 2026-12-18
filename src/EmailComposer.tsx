@@ -112,7 +112,7 @@ export function VideoEmailComposer({
           Subject
           <input
             value={message.subject}
-            readOnly={isSales || busy}
+            readOnly={readOnly || isSales || busy}
             onChange={(e) => setMessage({ ...message, subject: e.target.value })}
           />
         </label>
@@ -123,6 +123,7 @@ export function VideoEmailComposer({
             value={message.html}
             projectId={projectId}
             mergeFields={[]}
+            readOnly={readOnly || busy}
             onChange={(html) => setMessage((m) => ({ ...m, html }))}
             onError={setError}
           />
@@ -916,12 +917,12 @@ export function EmailComposer({
                       })
                       .join(', ') +
                     '.'
-                  : 'This campaign has no follow-ups.'}{' '}
+                  : 'This sequence has no follow-ups.'}{' '}
                 {sent.campaign.funnel_status !== 'ACTIVE' &&
-                  'They wait until an administrator starts this campaign.'}
+                  'They wait until a Manager starts this sequence.'}
               </p>
               <button className="text-button" onClick={onCampaign}>
-                See the campaign on this lead
+                See the sequence on this company
               </button>
             </>
           ) : (
@@ -957,6 +958,7 @@ export function EmailComposer({
           suggested={offer.suggested}
           selected={campaignId}
           score={lead.stale ? null : lead.score}
+          readOnly={readOnly}
           onSelect={(id) => void chooseCampaign(id)}
           onContinue={() => setStage('edit')}
         />
@@ -970,7 +972,18 @@ export function EmailComposer({
   return (
     <div className="composer compose">
       {preserveDraft && (
-        <p>Another draft is saved. <button className="text-button" type="button" onClick={() => setPreserveDraft(false)}>Replace it with this draft</button></p>
+        <p>
+          Another draft is saved.{' '}
+          <button
+            className="text-button"
+            type="button"
+            disabled={readOnly}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => setPreserveDraft(false)}
+          >
+            Replace it with this draft
+          </button>
+        </p>
       )}
       {error &&
         (isGateMessage(error) ? (
@@ -982,14 +995,20 @@ export function EmailComposer({
         <div className="compose-campaign">
           {campaign ? <GitBranch size={17} /> : <Mail size={17} />}
           <span>
-            <small>STEP 2 OF 2 · {campaign ? 'CAMPAIGN' : 'ONE-OFF'}</small>
+            <small>STEP 2 OF 2 · {campaign ? 'SEQUENCE' : 'ONE-OFF'}</small>
             <strong>
               {campaign
                 ? campaign.name + ' · step 1 of ' + campaign.steps.length
                 : 'One-off email'}
             </strong>
           </span>
-          <button type="button" className="text-button" disabled={!!doc.reply_to_message_id} onClick={() => setStage('pick')}>
+          <button
+            type="button"
+            className="text-button"
+            disabled={readOnly || !!doc.reply_to_message_id}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => setStage('pick')}
+          >
             Change
           </button>
         </div>
@@ -1002,14 +1021,16 @@ export function EmailComposer({
               type="button"
               className="button secondary small"
               aria-haspopup="menu"
-              aria-expanded={templateMenu}
+              aria-expanded={!readOnly && templateMenu}
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => setTemplateMenu((open) => !open)}
             >
               <LayoutTemplate size={14} />
               Templates
               <ChevronDown size={13} />
             </button>
-            {templateMenu && (
+            {!readOnly && templateMenu && (
               <div className="compose-template-menu" role="menu">
                 {libraryTemplates.length > 0 && (
                   <div role="group" aria-label="Approved library templates">
@@ -1067,7 +1088,8 @@ export function EmailComposer({
           <button
             type="button"
             className="button secondary small"
-            disabled={!doc.subject.trim() || !doc.html}
+            disabled={readOnly || !doc.subject.trim() || !doc.html}
+            title={readOnly ? readOnlyTip : undefined}
             onClick={() => {
               setTemplateName('');
               setTemplateDialog(true);
@@ -1138,7 +1160,13 @@ export function EmailComposer({
       {campaign && blocked && (
         <Alert>
           {blocked}{' '}
-          <button type="button" className="text-button" onClick={() => void chooseCampaign(null)}>
+          <button
+            type="button"
+            className="text-button"
+            disabled={readOnly}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={() => void chooseCampaign(null)}
+          >
             Send as a one-off email instead
           </button>
         </Alert>
@@ -1170,7 +1198,13 @@ export function EmailComposer({
                 <div className="compose-from-brand">
                   <BrandChip lead={lead} brands={brands} />
                   {!lead.brand_fixed_at && onChangeBrand && (
-                    <button type="button" className="text-button" onClick={onChangeBrand}>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={onChangeBrand}
+                    >
                       Change brand
                     </button>
                   )}
@@ -1183,6 +1217,7 @@ export function EmailComposer({
                 type="email"
                 value={doc.to}
                 maxLength={200}
+                disabled={readOnly}
                 placeholder="No contact email on this lead yet"
                 onChange={(e) => setDoc((current) => ({ ...current, to: e.target.value }))}
               />
@@ -1193,6 +1228,7 @@ export function EmailComposer({
                 value={doc.subject}
                 maxLength={200}
                 required
+                disabled={readOnly}
                 onChange={(e) => setDoc((current) => ({ ...current, subject: e.target.value }))}
               />
             </label>
@@ -1201,6 +1237,7 @@ export function EmailComposer({
               <input
                 value={doc.preview_text}
                 maxLength={200}
+                disabled={readOnly}
                 placeholder="The line an inbox shows after the subject"
                 onChange={(e) =>
                   setDoc((current) => ({ ...current, preview_text: e.target.value }))
@@ -1214,6 +1251,8 @@ export function EmailComposer({
             projectId={projectId}
             mergeFields={mergeFields}
             snippets={snippets}
+            readOnly={readOnly}
+            readOnlyTip={readOnlyTip}
             onError={setError}
           />
           {firstEmail !== null && (
@@ -1239,7 +1278,8 @@ export function EmailComposer({
             <button
               type="button"
               className="button secondary small"
-              disabled={uploading || attachments.length >= emailFileLimits.count}
+              disabled={readOnly || uploading || attachments.length >= emailFileLimits.count}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => attachInput.current?.click()}
             >
               <Paperclip size={14} />
@@ -1250,10 +1290,12 @@ export function EmailComposer({
               type="file"
               multiple
               hidden
+              disabled={readOnly}
               accept={attachmentAccept}
               onChange={(e) => {
                 const files = [...(e.target.files || [])];
                 e.target.value = '';
+                if (readOnly) return;
                 void attach(files);
               }}
             />
@@ -1274,6 +1316,8 @@ export function EmailComposer({
                       type="button"
                       className="icon-button"
                       aria-label={'Remove ' + file.filename}
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() =>
                         setAttachments((current) => current.filter((item) => item.id !== file.id))
                       }
@@ -1298,25 +1342,7 @@ export function EmailComposer({
               </p>
               <iframe title="Suggested rewrite" sandbox="" srcDoc={framed(suggestion.html)} />
               {suggestion.warning && <Alert>{suggestion.warning}</Alert>}
-              {suggestion.voice_flags &&
-                (suggestion.voice_flags.removed_banned_phrases.length > 0 ||
-                  suggestion.voice_flags.flagged_numbers.length > 0) && (
-                  <div className="compose-voice-flags" role="status">
-                    {suggestion.voice_flags.removed_banned_phrases.length > 0 && (
-                      <p>
-                        <strong>Removed banned phrases:</strong>{' '}
-                        {suggestion.voice_flags.removed_banned_phrases.join(', ')}
-                      </p>
-                    )}
-                    {suggestion.voice_flags.flagged_numbers.length > 0 && (
-                      <p>
-                        <strong>Check unverified numbers:</strong>{' '}
-                        {suggestion.voice_flags.flagged_numbers.join(', ')} (not found in the brand
-                        proof kit or company facts)
-                      </p>
-                    )}
-                  </div>
-                )}
+              <VoiceWarnings flags={suggestion.voice_flags} />
               {suggestion.notes && <p className="muted">{suggestion.notes}</p>}
               <div className="form-actions">
                 <button
@@ -1329,6 +1355,8 @@ export function EmailComposer({
                 <button
                   type="button"
                   className="button primary"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => {
                     setDoc((current) => ({
                       ...current,
@@ -1409,12 +1437,12 @@ export function EmailComposer({
             <div>
               <strong>After you send, {campaign.name} continues on its own</strong>
               <small>
-                Set only the date and time of each follow-up. The messages come from the campaign
-                {campaign.stop_on_reply ? ' and stop as soon as the lead replies' : ''}.
+                Set only the date and time of each follow-up. The messages come from the sequence
+                {campaign.stop_on_reply ? ' and stop as soon as the company replies' : ''}.
                 {campaign.status !== 'ACTIVE' &&
-                  ' This campaign is ' +
+                  ' This sequence is ' +
                     label(campaign.status).toLowerCase() +
-                    ', so follow-ups wait until an administrator starts it.'}
+                    ', so follow-ups wait until a Manager starts it.'}
               </small>
             </div>
           </div>
@@ -1436,6 +1464,7 @@ export function EmailComposer({
                       <input
                         type="date"
                         value={followups[index]?.date || ''}
+                        disabled={readOnly}
                         onChange={(e) => {
                           setCustomDates(true);
                           setFollowups((list) =>
@@ -1451,6 +1480,7 @@ export function EmailComposer({
                       <input
                         type="time"
                         value={followups[index]?.time || ''}
+                        disabled={readOnly}
                         onChange={(e) => {
                           setCustomDates(true);
                           setFollowups((list) =>
@@ -1466,7 +1496,7 @@ export function EmailComposer({
               })}
             </ol>
           ) : (
-            <p className="muted">This campaign has a single message, so nothing follows.</p>
+            <p className="muted">This sequence has a single message, so nothing follows.</p>
           )}
           {followupProblem && <p className="compose-followup-problem">{followupProblem}</p>}
         </section>
@@ -1486,7 +1516,7 @@ export function EmailComposer({
             aria-label="AI draft angle"
             className="compose-ai-angle"
             value={angle}
-            disabled={draftingAi || improving}
+            disabled={readOnly || draftingAi || improving}
             onChange={(e) => setAngle(e.target.value as DraftAngle)}
           >
             {(Object.keys(draftAngleLabels) as DraftAngle[]).map((key) => (
@@ -1633,12 +1663,12 @@ export function EmailComposer({
           ) : (
             <>
               <Mail size={15} />
-              {campaign ? 'Send & start campaign' : 'Send email'}
+              {campaign ? 'Send & start sequence' : 'Send email'}
             </>
           )}
         </button>
       </div>
-      {scheduleOpen && (
+      {!readOnly && scheduleOpen && (
         <Modal title="Schedule email" onClose={() => !scheduling && setScheduleOpen(false)}>
           <form
             className="form-stack"
@@ -1699,7 +1729,7 @@ export function EmailComposer({
           </form>
         </Modal>
       )}
-      {templateDialog && (
+      {!readOnly && templateDialog && (
         <Modal title="Save as draft template" onClose={() => setTemplateDialog(false)}>
           <form
             className="form-stack"

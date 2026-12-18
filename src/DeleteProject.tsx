@@ -88,7 +88,8 @@ export function DeleteProjectDialog({
               <strong>{plural(c.comments, 'comment')}</strong>
             </li>
             <li>
-              <strong>{plural(c.campaigns, 'campaign')}</strong>
+              <strong>{plural(c.campaigns, 'campaign')}</strong> and{' '}
+              <strong>{plural(c.sequences, 'sequence')}</strong>
               {c.queued_sequences > 0 ? (
                 <>
                   ; {plural(c.queued_sequences, 'queued follow-up sequence')} stop and nothing more

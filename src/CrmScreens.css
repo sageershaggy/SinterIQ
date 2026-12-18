@@ -179,7 +179,8 @@
   .task-row {
     grid-template-columns: 16px minmax(0, 1fr);
   }
-  .task-row small {
+  .task-row small,
+  .task-row .task-row-actions {
     grid-column: 2;
   }
   .crm-panel {

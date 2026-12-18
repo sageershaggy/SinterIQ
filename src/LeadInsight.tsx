@@ -42,6 +42,7 @@ import {
 import { label, safeHref } from './api';
 import { ContactLockedInfo } from './CompanyFacts';
 import { isLeadLocked, lockMessageFor } from './GateLock';
+import { useViewAs } from './ViewAs';
 import {
   Badge,
   CameToUsChip,
@@ -238,6 +239,15 @@ export function RunFindings({ run }: { run: Run }) {
 }
 
 const fitLabels = { GOOD: 'Good fit', POSSIBLE: 'Possible fit', NONE: 'No need shown' } as const;
+const contactFieldLabels: Record<string, string> = {
+  name: 'name',
+  role: 'job title',
+  buying_role: 'buying role',
+  email: 'email',
+  phone: 'phone',
+  profile_url: 'profile link',
+  linkedin_url: 'LinkedIn profile',
+};
 /**
  * How the lead fits each service the training names: the level, one line on why and the pages
  * that show it, good fits first. Nothing shows for a training without categories or a run saved
@@ -324,7 +334,19 @@ export function LeadHeader({
   brief?: ReactNode;
   children?: ReactNode;
 }) {
-  const writeTip = project.archived_at ? 'Archived project' : FLOW_READ_ONLY_TIP;
+  const { viewAs, readOnly: contextReadOnly, readOnlyTip } = useViewAs();
+  const isReadOnly = readOnly || contextReadOnly || Boolean(project.archived_at);
+  const disabledReason = viewAs
+    ? FLOW_READ_ONLY_TIP
+    : project.archived_at
+      ? 'This project is archived. Restore it first.'
+      : lead?.archived_at
+        ? 'This company is archived. Unarchive it first.'
+        : contextReadOnly
+          ? readOnlyTip
+          : readOnly
+            ? FLOW_READ_ONLY_TIP
+            : undefined;
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
   const emailLocked = isLeadLocked(lead);
@@ -429,7 +451,7 @@ export function LeadHeader({
         actions={
           <>
             {next?.action?.id === 'schedule_call' &&
-              (!readOnly && !emailLocked && nextHref ? (
+              (!isReadOnly && !emailLocked && nextHref ? (
                 <a className="button primary" href={nextHref}>
                   <Phone size={15} /> Schedule call
                 </a>
@@ -439,8 +461,8 @@ export function LeadHeader({
                   className="button secondary"
                   disabled
                   title={
-                    readOnly
-                      ? writeTip
+                    isReadOnly
+                      ? disabledReason
                       : emailLocked
                         ? lockMessageFor(lead)
                         : 'Available at the scheduling step in Sales.'
@@ -454,9 +476,9 @@ export function LeadHeader({
                 type="button"
                 className="button secondary"
                 onClick={onEmail}
-                disabled={!lead || emailLocked || readOnly}
+                disabled={!lead || emailLocked || isReadOnly}
                 title={
-                  emailLocked ? lockMessageFor(lead) : readOnly ? writeTip : undefined
+                  emailLocked ? lockMessageFor(lead) : isReadOnly ? disabledReason : undefined
                 }
                 aria-label={'Create email for ' + (lead?.name || 'company')}
               >
@@ -468,11 +490,11 @@ export function LeadHeader({
               <button
                 type="button"
                 className="button secondary"
-                disabled={!lead || readOnly || busy || researching}
+                disabled={!lead || isReadOnly || busy || researching}
                 onClick={onQualify}
                 title={
-                  readOnly
-                    ? writeTip
+                  isReadOnly
+                    ? disabledReason
                     : ready
                       ? 'Researches any blank details first, then checks every approved rule.'
                       : 'Publish the project training before qualifying.'
@@ -505,11 +527,11 @@ export function LeadHeader({
                     <button
                       type="button"
                       className="button secondary"
-                      disabled={!canResearch || readOnly || busy || researching}
+                      disabled={!canResearch || isReadOnly || busy || researching}
                       onClick={onResearch}
                       title={
-                        readOnly
-                          ? writeTip
+                        isReadOnly
+                          ? disabledReason
                           : 'Reads the company’s own website and fills only what a page proves.'
                       }
                     >
@@ -528,8 +550,8 @@ export function LeadHeader({
                     <button
                       type="button"
                       className="button secondary"
-                      disabled={!lead || readOnly || busy || researching}
-                      title={readOnly ? writeTip : undefined}
+                      disabled={!lead || isReadOnly || busy || researching}
+                      title={isReadOnly ? disabledReason : undefined}
                       onClick={onEdit}
                     >
                       <Pencil size={15} />
@@ -557,13 +579,14 @@ export function LeadHeader({
           key={stage}
           {...status}
           lead={lead}
-          readOnly={readOnly}
+          readOnly={isReadOnly}
+          disabledReason={disabledReason}
           guidance={
             next && (
               <FlowLine guide={next} compact={compact}>
                 {lead.handoff && lane}
                 {showReview && next?.action && next.action.id !== 'schedule_call' ? (
-                  nextHref && !readOnly ? (
+                  nextHref && !isReadOnly ? (
                     <a className="button primary" href={nextHref}>
                       {next.action.label}
                     </a>
@@ -571,8 +594,8 @@ export function LeadHeader({
                     <button
                       type="button"
                       className="button primary"
-                      disabled={!lead || readOnly || nextBusy || busy || researching}
-                      title={readOnly ? writeTip : undefined}
+                      disabled={!lead || isReadOnly || nextBusy || busy || researching}
+                      title={isReadOnly ? disabledReason : undefined}
                       onClick={() => onNext?.(next.action!.id)}
                     >
                       {nextBusy ? <Spinner text="Working…" /> : next.action.label}
@@ -588,8 +611,8 @@ export function LeadHeader({
                     type="button"
                     className="button secondary"
                     onClick={onGiveToSales}
-                    disabled={!lead || readOnly || busy || researching}
-                    title={readOnly ? writeTip : undefined}
+                    disabled={!lead || isReadOnly || busy || researching}
+                    title={isReadOnly ? disabledReason : undefined}
                   >
                     <ArrowRight size={16} />
                     Give to Sales
@@ -733,8 +756,14 @@ export function ContactsCard({
                 <details className="contact-source">
                   <summary>Where this came from</summary>
                   {contact.field_sources && (
-                    <p>Website evidence applies to {Object.entries(contact.field_sources)
-                      .filter(([, source]) => source === 'website').map(([field]) => field).join(', ') || 'no fields'}.</p>
+                    <p>
+                      Website evidence applies to{' '}
+                      {Object.entries(contact.field_sources)
+                        .filter(([, source]) => source === 'website')
+                        .map(([field]) => contactFieldLabels[field] ?? field.replaceAll('_', ' '))
+                        .join(', ') || 'no fields'}
+                      .
+                    </p>
                   )}
                   <blockquote>“{contact.evidence}”</blockquote>
                   <ExternalLink url={contact.source_url}>

@@ -71,8 +71,8 @@ function summarizeUpwork(query: SourceQuery): string {
 }
 
 function sourceDisplayLabel(source: SourceQuery['source']) {
-  if (source === 'upwork') return 'Upwork (GraphQL API)';
-  if (source === 'rss') return 'RSS / Atom feed';
+  if (source === 'upwork') return 'Upwork';
+  if (source === 'rss') return 'RSS / news feed';
   return label(source);
 }
 
@@ -198,7 +198,7 @@ export function SignalSources({
       setScannedCount(result.scanned);
       setNotice(
         result.boards.length
-          ? `Found ${result.boards.length} ATS board${result.boards.length === 1 ? '' : 's'} across ${result.scanned} project lead${result.scanned === 1 ? '' : 's'}.`
+          ? `Found ${result.boards.length} careers board${result.boards.length === 1 ? '' : 's'} across ${result.scanned} project lead${result.scanned === 1 ? '' : 's'}.`
           : `Scanned ${result.scanned} project lead${result.scanned === 1 ? '' : 's'} — no public Greenhouse, Lever, or Ashby boards detected.`,
       );
     } catch (e) {
@@ -270,10 +270,10 @@ export function SignalSources({
             className="button"
             disabled={readOnly || busy}
             onClick={() => void discoverBoards()}
-            title={readOnly ? readOnlyTip : "Scan your project leads' websites for public Greenhouse, Lever, and Ashby job boards"}
+            title={readOnly ? readOnlyTip : "Scan your project companies' websites for public job boards"}
           >
             <Search size={15} />
-            Discover ATS boards from leads
+            Discover hiring boards from companies
           </button>
           {categories.length > 0 && (
             <button
@@ -291,9 +291,8 @@ export function SignalSources({
       </div>
       {source === 'upwork' && !upworkConnected && (
         <p className="muted">
-          Upwork is not connected yet. Save your Upwork Developer API credentials and authorize
-          OAuth 2.0 in <a href="#settings">Workspace settings</a> so these queries can pull jobs
-          automatically.
+          Upwork is not connected yet. Ask a Manager to connect Upwork in{' '}
+          <a href="#settings">Settings</a> so these queries can pull jobs automatically.
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -301,7 +300,8 @@ export function SignalSources({
       {discoveredBoards && discoveredBoards.length > 0 && (
         <div className="ats-discovered-box">
           <p className="muted">
-            Discovered ATS job boards ({discoveredBoards.length} found across {scannedCount} leads):
+            Discovered hiring boards ({discoveredBoards.length} found across {scannedCount}{' '}
+            companies):
           </p>
           <ul className="ats-discovered-list">
             {discoveredBoards.map((board) => (

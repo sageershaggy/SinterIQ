@@ -278,6 +278,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
+                  {p.archived_at ? ' (Archived)' : ''}
                 </option>
               ))}
             </select>
@@ -372,10 +373,14 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
           {!page.items.length && <EmptyState title="No matching requests." />}
           {page.items.map((r) => {
             const isJob = r.method === 'JOB';
+            const matchedProject =
+              r.project_id === null ? null : projects.find((p) => p.id === r.project_id);
             const projectName =
               r.project_id === null
                 ? 'Workspace'
-                : (projects.find((p) => p.id === r.project_id)?.name ?? String(r.project_id));
+                : matchedProject
+                  ? matchedProject.name + (matchedProject.archived_at ? ' (Archived)' : '')
+                  : 'Deleted project #' + r.project_id;
             return (
               <details key={r.id}>
                 <summary>

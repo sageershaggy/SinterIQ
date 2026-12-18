@@ -37,6 +37,8 @@ export function RichEmailEditor({
   snippets,
   label = 'Message',
   placeholder = 'Write your message…',
+  readOnly = false,
+  readOnlyTip,
   onError,
 }: {
   value: string;
@@ -46,6 +48,8 @@ export function RichEmailEditor({
   snippets?: EmailSnippet[];
   label?: string;
   placeholder?: string;
+  readOnly?: boolean;
+  readOnlyTip?: string;
   onError?: (message: string) => void;
 }) {
   const editor = useRef<HTMLDivElement>(null);
@@ -135,6 +139,7 @@ export function RichEmailEditor({
   }
 
   function insertSnippet(snippet: EmailSnippet, replaceSlash: boolean) {
+    if (readOnly) return;
     restore();
     if (replaceSlash) {
       const sel = document.getSelection();
@@ -158,7 +163,7 @@ export function RichEmailEditor({
   }
 
   function emit() {
-    if (!editor.current) return;
+    if (readOnly || !editor.current) return;
     const html = sanitizeEmailHtml(editor.current.innerHTML, { projectId });
     current.current = html;
     onChange(html);
@@ -178,20 +183,24 @@ export function RichEmailEditor({
     }
   }
   function run(command: string, argument?: string) {
+    if (readOnly) return;
     editor.current?.focus();
     document.execCommand(command, false, argument);
     emit();
   }
   function block(tag: 'h2' | 'h3' | 'blockquote') {
+    if (readOnly) return;
     const currentBlock = String(document.queryCommandValue('formatBlock') || '').toLowerCase();
     run('formatBlock', currentBlock === tag ? '<p>' : '<' + tag + '>');
   }
   function insertHtml(html: string) {
+    if (readOnly) return;
     restore();
     document.execCommand('insertHTML', false, sanitizeEmailHtml(html, { projectId }));
     emit();
   }
   async function addImages(files: File[]) {
+    if (readOnly) return;
     const images = files.filter((file) => /^image\/(png|jpeg)$/.test(file.type));
     if (!images.length) {
       onError?.('Add a PNG or JPG image.');
@@ -220,6 +229,7 @@ export function RichEmailEditor({
     }
   }
   function applyLink() {
+    if (readOnly) return;
     const href = safeLink(link);
     if (!href) {
       setLinkError('Use a full https:// address or a mailto: address.');
@@ -238,6 +248,7 @@ export function RichEmailEditor({
     setLinking(false);
   }
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
     if (slashQuery !== null && filteredSnippets.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -279,9 +290,10 @@ export function RichEmailEditor({
     <button
       type="button"
       className={'rte-tool' + (pressed ? ' is-on' : '')}
-      title={title}
+      title={readOnly ? (readOnlyTip ?? 'Read-only') : title}
       aria-label={title}
       aria-pressed={pressed}
+      disabled={readOnly}
       // Keep the text selection: a mousedown on a button would otherwise take the focus.
       onMouseDown={(event) => event.preventDefault()}
       onClick={action}
@@ -331,11 +343,13 @@ export function RichEmailEditor({
             <button
               type="button"
               className="rte-tool rte-tool-wide"
-              title="Insert snippet (or type / in the message)"
+              title={readOnly ? (readOnlyTip ?? 'Read-only') : 'Insert snippet (or type / in the message)'}
               aria-haspopup="menu"
-              aria-expanded={snippetOpen}
+              aria-expanded={!readOnly && snippetOpen}
+              disabled={readOnly}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
+                if (readOnly) return;
                 remember();
                 setFields(false);
                 setSnippetOpen((open) => !open);
@@ -344,7 +358,7 @@ export function RichEmailEditor({
               <Sparkles size={14} />
               Snippet (/)
             </button>
-            {snippetOpen && (
+            {!readOnly && snippetOpen && (
               <div className="rte-menu rte-snippet-menu" role="menu">
                 {availableSnippets.map((snippet) => (
                   <button
@@ -365,10 +379,13 @@ export function RichEmailEditor({
           <button
             type="button"
             className="rte-tool rte-tool-wide"
+            title={readOnly ? (readOnlyTip ?? 'Read-only') : undefined}
             aria-haspopup="menu"
-            aria-expanded={fields}
+            aria-expanded={!readOnly && fields}
+            disabled={readOnly}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
+              if (readOnly) return;
               remember();
               setFields((open) => !open);
             }}
@@ -376,7 +393,7 @@ export function RichEmailEditor({
             <Braces size={15} />
             Merge field
           </button>
-          {fields && (
+          {!readOnly && fields && (
             <div className="rte-menu" role="menu">
               {mergeFields.map((field) => (
                 <button
@@ -402,14 +419,16 @@ export function RichEmailEditor({
           type="file"
           accept="image/png,image/jpeg"
           hidden
+          disabled={readOnly}
           onChange={(event) => {
             const files = [...(event.target.files || [])];
             event.target.value = '';
+            if (readOnly) return;
             void addImages(files);
           }}
         />
       </div>
-      {linking && (
+      {!readOnly && linking && (
         <div className="rte-linkbar">
           <label>
             Link address
@@ -436,7 +455,7 @@ export function RichEmailEditor({
           {linkError && <small className="rte-error">{linkError}</small>}
         </div>
       )}
-      {slashQuery !== null && (
+      {!readOnly && slashQuery !== null && (
         <div className="rte-slash-bar" role="listbox" aria-label="Insert snippet">
           <span className="rte-slash-hint">Snippets matching “/{slashQuery}”</span>
           {filteredSnippets.length === 0 ? (
@@ -464,9 +483,10 @@ export function RichEmailEditor({
       <div
         ref={editor}
         className="rte-surface"
-        contentEditable
+        contentEditable={!readOnly}
         role="textbox"
         aria-multiline="true"
+        aria-readonly={readOnly || undefined}
         aria-label={label}
         data-placeholder={placeholder}
         suppressContentEditableWarning
@@ -475,6 +495,7 @@ export function RichEmailEditor({
         onKeyDown={keys}
         onPaste={(event) => {
           event.preventDefault();
+          if (readOnly) return;
           const files = [...event.clipboardData.files];
           if (files.length) {
             remember();
@@ -489,6 +510,10 @@ export function RichEmailEditor({
           emit();
         }}
         onDrop={(event) => {
+          if (readOnly) {
+            event.preventDefault();
+            return;
+          }
           const files = [...event.dataTransfer.files];
           if (!files.length) return;
           event.preventDefault();
