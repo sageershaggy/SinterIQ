@@ -65,7 +65,7 @@ const scheduleAllowedStages: ReadonlySet<Stage> = new Set([
 
 const dealAllowedStages: ReadonlySet<Stage> = new Set(['PROPOSAL', 'WON', 'LOST']);
 
-const laterAllowedStages: ReadonlySet<Stage> = new Set([
+export const laterAllowedStages: ReadonlySet<Stage> = new Set([
   'REPLIED',
   'AUDIT_SENT',
   'CALL_BOOKED',
@@ -327,7 +327,7 @@ function validateScheduledSlot(
   return iso;
 }
 
-function validateLaterDate(laterOn: string, nowMs: number, hours: WorkingHours): string {
+export function validateLaterDate(laterOn: string, nowMs: number, hours: WorkingHours): string {
   const parsed = calendarDay.safeParse(laterOn);
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Enter a real calendar date.');
@@ -1665,11 +1665,17 @@ export function installSales(
   app.post('/api/projects/:projectId/leads/:leadId/sales/later', salesOrAdmin, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const input = laterBodySchema.parse(req.body);
+    const updated = setLater(project, req.user, leadId, req.body);
+    res.json(updated);
+  });
+
+  function setLater(project: Project, user: User, leadId: number, body: unknown) {
+    if (user.role === 'researcher') throw new HttpError(403, 'You cannot make this change.');
+    const input = laterBodySchema.parse(body);
 
     const updated = db.transaction(() => {
       const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
-      assertSalesCanActOn(handoff, req.user);
+      assertSalesCanActOn(handoff, user);
 
       const stage = currentStage(db, project.id, lead.id);
       if (stage === 'WON' || stage === 'LOST') {
@@ -1683,14 +1689,14 @@ export function installSales(
       const laterOn = validateLaterDate(input.later_on, clock(), hours);
       const stamp = nowIso();
 
-      if (handoff.owner_id === null && req.user.role === 'sales') {
+      if (handoff.owner_id === null && user.role === 'sales') {
         const result = db
           .prepare(
             `UPDATE sales_handoffs
              SET owner_id = ?, taken_at = ?, later_on = ?, updated_at = ?
              WHERE project_id = ? AND lead_id = ? AND owner_id IS NULL`,
           )
-          .run(req.user.id, stamp, laterOn, stamp, project.id, lead.id);
+          .run(user.id, stamp, laterOn, stamp, project.id, lead.id);
         if (result.changes === 0) {
           const winner = db
             .prepare(
@@ -1718,15 +1724,15 @@ export function installSales(
         leadId: lead.id,
         to: 'LATER',
         from: stage,
-        user: req.user,
+        user,
         at: stamp,
       });
 
-      audit(db, project.id, req.user.name, 'sales.later', `${lead.name}: ${laterOn}`);
+      audit(db, project.id, user.name, 'sales.later', `${lead.name}: ${laterOn}`);
       return readLeadSales(db, project.id, lead.id, clock)!;
     })();
-    res.json(updated);
-  });
+    return updated;
+  }
 
   // -------------------------------------------------------------------------
   // 8b. GET /api/projects/:projectId/sales/reasons-summary
@@ -1877,6 +1883,7 @@ export function installSales(
     })();
     res.json(next);
   });
+  return { setLater };
 }
 
 export function parseWorkingHours(body: unknown) {

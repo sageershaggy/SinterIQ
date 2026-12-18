@@ -1,3 +1,6 @@
+import { listDueTasks as due } from '../tasks';
+import { textMask } from './projections';
+
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import {
   calendarDayInTimeZone,
@@ -228,13 +231,54 @@ export function rankDay(
   };
 }
 
-// Inject listDueTasks here when the tasks stream lands. Only the count goes
-// into the brief, never task text or personal notes.
+export function addDueTasks(
+  brief: DayBrief,
+  db: DB,
+  projectId: number,
+  accountId: number,
+  now: number,
+  list: ListDueTasks = due,
+) {
+  let total: number | undefined;
+  const tasks = list(db, projectId, accountId, now, (n) => {
+    total = n;
+  });
+  if (!tasks.length) return;
+  const contacts = db
+    .prepare(
+      `SELECT contact_name FROM leads WHERE project_id=? AND contact_name<>''
+ UNION SELECT name FROM lead_contacts WHERE project_id=? AND name<>''`,
+    )
+    .pluck()
+    .all(projectId, projectId) as string[];
+  // Bound the name matcher even on projects with thousands of contacts.
+  let titles = tasks.flatMap((t) =>
+    t && typeof t === 'object' && 'title' in t && typeof t.title === 'string' ? [t.title] : [],
+  );
+  for (let i = 0; i < Math.max(1, contacts.length); i += 128) {
+    const { clean } = textMask(db, contacts.slice(i, i + 128));
+    titles = titles.map(clean);
+  }
+  titles = titles.map((value) => value.slice(0, 160));
+  const count = total ?? tasks.length;
+  if (count > tasks.length) titles.push('and ' + (count - tasks.length) + ' more');
+  (brief.top.length < 3 ? brief.top : brief.more).push({
+    id: 'due_tasks',
+    count,
+    title: count === 1 ? '1 task is due' : count + ' tasks are due',
+    reason: titles.join(' / ') || 'These tasks are assigned to you.',
+    href: '',
+    action: '',
+  });
+  brief.empty = null;
+}
+
 export type ListDueTasks = (
   db: DB,
   projectId: number,
   accountId: number,
   now: number,
+  reportTotal?: (count: number) => void,
 ) => readonly unknown[];
 
 export function readBrief(
@@ -256,18 +300,6 @@ export function readBrief(
     dayEnd: dayStartIsoInTimeZone(year, month, date, tz, 1),
   });
   const brief = rankDay(queues, day.person, day.today, project.id, tz);
-  const count = listDueTasks?.(db, project.id, day.person.id, now).length ?? 0;
-  if (count) {
-    const items = brief.top.length < 3 ? brief.top : brief.more;
-    items.push({
-      id: 'due_tasks',
-      count,
-      title: count === 1 ? '1 task is due' : count + ' tasks are due',
-      reason: 'These tasks are assigned to you.',
-      href: '#projects/' + project.id + '/tasks',
-      action: 'Show',
-    });
-    brief.empty = null;
-  }
+  addDueTasks(brief, db, project.id, day.person.id, now, listDueTasks);
   return brief;
 }

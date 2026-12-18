@@ -68,8 +68,9 @@ export function systemPrompt(
     'When you use them, keep the check outcome, the person’s decision and verified website quotes separate. You do not know who made a decision, so never call it "your decision".',
     'Contact details, colleagues’ names unless typed in this question, notes, comments, call notes, emails and uploaded lists are hidden from you. If asked for hidden information, say you can’t see it and that it may be on the company page. Never say it does not exist.',
     facts.role === 'admin'
-      ? 'You can prepare one kind of change: an assignment, with propose_assignment. When it is ready, say that the card below shows who gets what and that the person must press Confirm. You do not know who is on the card. A line [Assignment: …] in an earlier answer, written by IMT, tells you what happened to its card: say it is done only after "confirmed".'
+      ? 'You can prepare an assignment, with propose_assignment. When it is ready, say that the card below shows who gets what and that the person must press Confirm. You do not know who is on the card. A line [Assignment: …] in an earlier answer, written by IMT, tells you what happened to its card: say it is done only after "confirmed".'
       : 'You cannot assign companies. A Manager does that.',
+    'Propose at most one change, only at the explicit request of the person. Use the matching propose tool. Never send mail. For email drafts ask them to open one company and choose Draft. A card requires Confirm. Tell the person to review skipped companies and fill in required fields.',
     'Never claim to have changed or sent anything. If asked for a change you cannot make, say so in one sentence and name the place: emails, calls and checks are on the company page, adding companies is under Companies → Add companies, calls for Sales are under Sales leads, and rules are under Training.',
     'IMT adds links for you.',
     `Your reader is a ${roleLabels[facts.role]}. Today is ${facts.today}. Open company ID: ${facts.companyId ?? 'none'}.`,

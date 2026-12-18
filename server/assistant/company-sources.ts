@@ -20,7 +20,7 @@ function day(value: string) {
 
 // Only the latest run and still-active website evidence. Recheck the excerpt in
 // context so a quote ending partway through a name or phone cannot evade masking.
-function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): Fact[] {
+export function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): Fact[] {
   const rows = db
     .prepare(
       `

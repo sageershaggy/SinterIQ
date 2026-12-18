@@ -1,0 +1,173 @@
+import { lazy, Suspense, useState } from 'react';
+import type { Lead } from '../../shared/types';
+import type { VideoPrefill } from '../../shared/video';
+import { datedCallOutcomes } from '../../shared/calls';
+import { textToHtml } from '../../shared/email-html';
+import { Alert, Modal } from '../ui';
+import { api, json } from '../api';
+const EmailComposer = lazy(async () => ({
+  default: (await import('../EmailComposer')).EmailComposer,
+}));
+const VideoEmailComposer = lazy(async () => ({
+  default: (await import('../EmailComposer')).VideoEmailComposer,
+}));
+import type { Action } from './ActionCard';
+
+type Props = { action: Action; base: string; onChanged: () => void };
+export function ChangeCard({ action, base, onChanged }: Props) {
+  const [saved, setSaved] = useState<Action>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [lead, setLead] = useState<Lead>();
+  const [video, setVideo] = useState<VideoPrefill>();
+  const current = action.status === 'waiting' ? (saved ?? action) : action;
+  const { title, rows, request: r } = current.change!;
+  const waiting = current.status === 'waiting';
+  const company = base.replace(/\/assistant$/, '') + '/leads/' + rows[0].id;
+  function close() {
+    setLead(undefined);
+    setVideo(undefined);
+  }
+  async function settle(verb: 'confirm' | 'cancel', fields: Record<string, string> = {}) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { action: result } = await api<{ action: Action }>(
+        base + '/actions/' + current.id + '/' + verb,
+        { method: 'POST', body: json(fields) },
+      );
+      setSaved(result);
+      if (result.status === 'done') {
+        if (r.kind !== 'draft') onChanged();
+        else if (verb === 'confirm') {
+          if (r.video) setVideo(await api<VideoPrefill>(company + '/video/prefill'));
+          else setLead(await api<Lead>(company));
+        }
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="assistant-action" aria-label={title}>
+      <strong>{title}</strong>
+      {r.category && <p>Suggested category · {r.category.toLowerCase().replaceAll('_', ' ')}</p>}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <strong>{row.name}</strong> #{row.id}
+            <br />
+            {row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after}
+          </li>
+        ))}
+      </ul>
+      {r.kind === 'draft' && !r.video && <p className="assistant-draft">{r.body}</p>}
+      {error && <Alert>{error}</Alert>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const fields: Record<string, string> = {};
+          new FormData(e.currentTarget).forEach((value, key) => {
+            fields[key] = String(value);
+          });
+          void settle('confirm', fields);
+        }}
+      >
+        <fieldset key={current.status} disabled={busy || !waiting}>
+          {r.kind === 'handoff' && (
+            <label>
+              Note for Sales
+              <textarea required maxLength={4000} defaultValue={r.note} name="note" />
+            </label>
+          )}
+          {r.kind === 'call' && (
+            <>
+              <label>
+                Call notes
+                <textarea maxLength={4000} defaultValue={r.notes} name="notes" />
+              </label>
+              {datedCallOutcomes.includes(r.outcome) && (
+                <label>
+                  Next action date
+                  <input type="date" name="next_action_at" defaultValue={r.next_action_at} />
+                </label>
+              )}
+            </>
+          )}
+          {r.kind === 'stage' && (
+            <label>
+              Reason{r.to === 'NOT_A_FIT' ? ' (required)' : ''}
+              <textarea
+                maxLength={200}
+                required={r.to === 'NOT_A_FIT'}
+                name="reason"
+                defaultValue={r.reason}
+              />
+            </label>
+          )}
+          {r.kind === 'later' && (
+            <label>
+              Return on
+              <input required type="date" name="later_on" defaultValue={r.later_on} />
+            </label>
+          )}
+          {waiting && (
+            <div className="assistant-row">
+              <button
+                type="submit"
+                className="button primary small"
+                disabled={rows.every((row) => row.skip)}
+              >
+                {r.kind === 'draft' ? 'Confirm and open composer' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => void settle('cancel')}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </fieldset>
+      </form>
+      <p role="status">
+        {waiting
+          ? 'Open · Expires 15 minutes after creation'
+          : current.status === 'done'
+            ? 'Done'
+            : current.status === 'expired'
+              ? 'Expired'
+              : 'Cancelled'}
+      </p>
+      <Suspense fallback={<p>Opening composer...</p>}>
+        {lead && r.kind === 'draft' && (
+          <Modal wide title={'Email ' + lead.name} onClose={close}>
+            <EmailComposer
+              base={company}
+              lead={lead}
+              assistantDraft={{ subject: r.subject, html: textToHtml(r.body) }}
+              onSent={onChanged}
+              onCampaign={close}
+            />
+          </Modal>
+        )}
+        {video && (
+          <VideoEmailComposer
+            base={company}
+            initial={video}
+            isSales
+            onClose={close}
+            onSent={() => {
+              close();
+              onChanged();
+            }}
+          />
+        )}
+      </Suspense>
+    </section>
+  );
+}

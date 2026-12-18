@@ -13,7 +13,7 @@ import type { Project, User } from '../shared/types';
 
 type GetProject = (db: DB, id: number, user: User) => Project;
 
-const allowedHandoffStages: ReadonlySet<Stage> = new Set([
+export const allowedHandoffStages: ReadonlySet<Stage> = new Set([
   'QUALIFIED',
   'CONTACTED',
   'REPLIED',
@@ -173,7 +173,13 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
     }
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const input = createHandoffSchema.parse(req.body);
+    const record = giveToSales(project, req.user, leadId, req.body);
+    res.status(201).json(record);
+  });
+
+  function giveToSales(project: Project, user: User, leadId: number, body: unknown) {
+    if (user.role === 'sales') throw new HttpError(403, 'You cannot make this change.');
+    const input = createHandoffSchema.parse(body);
 
     const record = db.transaction(() => {
       const lead = db
@@ -182,7 +188,7 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
       if (!lead) throw new HttpError(404, 'Lead not found in this project.');
 
       // 1. Caller: owning BDA or Manager.
-      if (req.user.role !== 'admin' && lead.assigned_to !== req.user.id) {
+      if (user.role !== 'admin' && lead.assigned_to !== user.id) {
         throw new HttpError(
           403,
           'Only the person who has this company, or a Manager, can give it to Sales.',
@@ -286,8 +292,8 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
         callLogId,
         target?.id ?? null,
         target?.id ?? null,
-        req.user.id,
-        req.user.name,
+        user.id,
+        user.name,
         stamp,
       );
 
@@ -304,12 +310,12 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
           to: 'REPLIED',
           from: stage,
           reason: 'Given to Sales',
-          user: req.user,
+          user,
         });
       }
 
       // Pass fixed label, never the note text (which stays out of outreach_events, enrollments, and audit).
-      recordOutcome(db, project, lead.id, 'INTERESTED', 'Given to Sales.', req.user.name);
+      recordOutcome(db, project, lead.id, 'INTERESTED', 'Given to Sales.', user.name);
 
       if (target) {
         notifyLead(
@@ -317,7 +323,7 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
           project.id,
           lead.id,
           'handoff',
-          lead.name + ' was given to you by ' + req.user.name + '.',
+          lead.name + ' was given to you by ' + user.name + '.',
           target.id,
         );
       } else {
@@ -346,14 +352,14 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
       audit(
         db,
         project.id,
-        req.user.name,
+        user.name,
         'lead.given_to_sales',
         `${lead.name} given to Sales (${targetPhrase}), ${sourcePhrase}`,
       );
 
       return readHandoff(db, project.id, lead.id)!;
     })();
-
-    res.status(201).json(record);
-  });
+    return record;
+  }
+  return { giveToSales };
 }

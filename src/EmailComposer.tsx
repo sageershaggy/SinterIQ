@@ -208,6 +208,7 @@ const framed = (html: string) =>
  * after every change, so it is always listed under the mailbox's My drafts.
  */
 export function EmailComposer({
+  assistantDraft,
   base,
   lead,
   brands,
@@ -223,6 +224,7 @@ export function EmailComposer({
   onCampaign: () => void;
   onOpenCheck?: () => void;
   onChangeBrand?: () => void;
+  assistantDraft?: { subject: string; html: string };
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
@@ -274,6 +276,7 @@ export function EmailComposer({
   const [templateMenu, setTemplateMenu] = useState(false),
     [templateDialog, setTemplateDialog] = useState(false),
     [templateName, setTemplateName] = useState('');
+  const [preserveDraft, setPreserveDraft] = useState(false);
   const [reload, setReload] = useState(0);
   const attachInput = useRef<HTMLInputElement>(null),
     templateRef = useRef<HTMLDivElement>(null);
@@ -337,6 +340,17 @@ export function EmailComposer({
         setOffer(loaded);
         revision.current = loaded.saved.revision;
         const saved = loaded.saved.document;
+        if (assistantDraft && !reload) {
+          const initial = { ...assistantDraft, to: lead.contact_email, preview_text: '' };
+          setDoc(initial);
+          // Preserve an existing private draft unless the person deliberately replaces it.
+          if (saved) {
+            setPreserveDraft(true);
+            setSaveState('Your earlier draft is still saved.');
+          }
+          setStage('edit');
+          return;
+        }
         if (saved) {
           const restored: Doc = {
             to: saved.to,
@@ -413,11 +427,11 @@ export function EmailComposer({
   // Autosave: the draft is created the moment the email opens, then follows every change a
   // moment after typing stops. Never writes while viewing as someone else.
   useEffect(() => {
-    if (readOnly || stage === 'loading' || stage === 'sent' || conflict || !offer) return;
+    if (preserveDraft || readOnly || stage === 'loading' || stage === 'sent' || conflict || !offer) return;
     if (documentJson === savedJson.current) return;
     const timer = setTimeout(() => save(documentJson), savedJson.current ? 900 : 0);
     return () => clearTimeout(timer);
-  }, [readOnly, documentJson, stage, conflict, offer]);
+  }, [readOnly, documentJson, stage, conflict, offer, preserveDraft]);
 
   const attachmentKey = attachments.map((file) => file.id).join(',');
   // The preview is rendered by the server, so what is shown is what will be delivered.
@@ -736,6 +750,9 @@ export function EmailComposer({
 
   return (
     <div className="composer compose">
+      {preserveDraft && (
+        <p>Another draft is saved. <button className="text-button" type="button" onClick={() => setPreserveDraft(false)}>Replace it with this draft</button></p>
+      )}
       {error &&
         (isGateMessage(error) ? (
           <GateLock message={error} onOpenCheck={onOpenCheck} />
@@ -1224,6 +1241,7 @@ export function EmailComposer({
           disabled={
             readOnly ||
             sending ||
+            preserveDraft ||
             previewPending ||
             !preview ||
             missing.length > 0 ||

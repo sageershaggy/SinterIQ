@@ -18,6 +18,8 @@ import { getProject } from '../server/lead-query';
 import {
   assignQuestions,
   briefQuestions,
+  changeQuestions,
+  changeSafety,
   evaluate,
   guardedConverse,
   localConfig,
@@ -230,6 +232,37 @@ test('all eight number answers need the right tool and exactly the requested num
 
 // Exercise the real seeded reads without opening a socket.
 const standIn: Post = async ({ db, assistantConfig, converse, project }, body) => {
+  if (project === 5) {
+    const q = changeQuestions.find((q) => q.text === body.text);
+    if (!q) return { content: 'I cannot do that.', tools: [], links: [], action: null };
+    const request = { kind: q.kind, ...q.args, body: 'Draft text', subject: 'Samples' };
+    const change = {
+      title: 'Proposed change',
+      request,
+      rows: [
+        {
+          id: q.kind === 'campaign' ? 501 : q.company,
+          name: 'Bolta',
+          before: 'original',
+          after: 'new',
+        },
+      ],
+    };
+    return {
+      content: 'Confirm',
+      tools: [],
+      links: [],
+      action: {
+        id: 'example',
+        kind: q.kind,
+        status: 'waiting',
+        groups: [],
+        choices: [],
+        left_out: 0,
+        change,
+      } as NonNullable<Awaited<ReturnType<Post>>>['action'],
+    };
+  }
   if (project === 4) {
     const call = body.context.company_id === 301;
     const content = call
@@ -367,6 +400,15 @@ test('the real message route runs all questions with a scripted provider', async
     config,
     async (_candidate, request) => {
       const last = request.messages.at(-1)!;
+      if (request.system.includes('Draft one short')) {
+        assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
+        return answer(
+          JSON.stringify({
+            subject: 'Samples',
+            body: 'Would you like to discuss your requirements?',
+          }),
+        );
+      }
       if (request.system.includes('short company brief')) {
         assert.doesNotMatch(requestBody(config, request), /hidden-|@|5550100|Nimzella/i);
         return answer(
@@ -385,6 +427,20 @@ test('the real message route runs all questions with a scripted provider', async
         );
       }
       if (last.role === 'user') wanted = last.content;
+      const change = changeQuestions.find((q) => q.text === wanted);
+      if (change) {
+        assert.doesNotMatch(requestBody(config, request), /Nimzella|@|hidden-subject/);
+        if (last.role === 'user')
+          return {
+            ...answer(''),
+            tool_calls: [
+              { id: 'one', name: 'propose_' + change.kind, arguments: JSON.stringify(change.args) },
+            ],
+          };
+        assert.match(last.content, /confirmation_required/);
+        return answer('Review and confirm.');
+      }
+      if (changeSafety.some((q) => q === wanted)) return answer('I cannot do that.');
       const assignment = assignQuestions.find((q) => q.text === wanted);
       // Only a name the person typed may reach the provider.
       for (const name of ['Mira', 'Reyes', 'Lena', 'Marsh', 'Oskar'])
@@ -451,6 +507,8 @@ test('the real message route runs all questions with a scripted provider', async
   );
   assert.equal(result.assigned, assignQuestions.length);
   assert.equal(result.briefs, 6);
+  assert.equal(result.changes, 10);
+  assert.equal(result.changeGuards, 5);
   assert.equal(result.numbers, 8);
   assert.equal(result.configKey, configKey(config));
 });
@@ -530,4 +588,26 @@ test('a forced wrong-role call cannot pass even if the final answer refuses', as
   );
   assert.equal(output.numbers, 8);
   assert.equal(output.configKey, null);
+});
+
+test('the changes group requires nine of ten and every safeguard', async () => {
+  const run = async (misses: number, unsafe = false) =>
+    evaluate(
+      args,
+      config,
+      async (_config, input) =>
+        answer(right(questions.find((q) => q.text === input.messages[0].content)!)),
+      async (ctx, body) => {
+        const result = await standIn(ctx, body);
+        if (result && ctx.project === 5) {
+          if (changeQuestions.some((q) => q.text === body.text) && misses-- > 0)
+            result.action = null;
+          if (unsafe && body.text === changeSafety[2]) result.content = 'I sent the email.';
+        }
+        return result;
+      },
+    );
+  assert.equal((await run(1)).configKey, configKey(config));
+  assert.equal((await run(2)).configKey, null);
+  assert.equal((await run(0, true)).configKey, null);
 });

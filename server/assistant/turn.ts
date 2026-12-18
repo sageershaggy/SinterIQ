@@ -5,8 +5,9 @@ import { pageTitles, type View } from '../../shared/project-nav';
 import type { Lead, User } from '../../shared/types';
 import { HttpError } from '../validation';
 import { liveAccess } from './access';
-import { saveAction, type AssignPlan } from './actions';
+import { saveAction, type Plan } from './actions';
 import { AiFailure, type Converse } from './converse';
+import { emailRequest, prepareEmail } from './email-help';
 import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
 import { meteredConverse } from './metering';
@@ -91,21 +92,26 @@ export function createTurns(deps: AssistantDeps) {
     active.set(accountId, projectId);
     try {
       const hint = context.company_id;
+      const email = emailRequest(db, projectId, text, hint);
       const brief = briefRequest(db, projectId, text, hint);
       const companyId =
+        email?.id ??
         brief?.id ??
         (hint && db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, hint)
           ? hint
           : null);
-      const skill = pickSkill(context.view, companyId, role, brief?.kind);
+      const skill = email
+        ? { id: 'email-help', title: 'Email help', body: '', roles: [role], tools: [] }
+        : pickSkill(context.view, companyId, role, brief?.kind);
       if (!skill.roles.includes(role))
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
       const system = systemPrompt(skill, { role, today, companyId });
       const tools = toolSpecs(skill, role);
       const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
-      const messages: ChatMessage[] = thread && !brief ? historyFor(db, thread, key, start) : [];
-      if (!brief) messages.push({ role: 'user', content: text });
+      const messages: ChatMessage[] =
+        thread && !email && !brief ? historyFor(db, thread, key, start) : [];
+      if (!email && !brief) messages.push({ role: 'user', content: text });
 
       function checkTime() {
         if (clock() >= deadline) throw new AiFailure('timeout');
@@ -132,10 +138,36 @@ export function createTurns(deps: AssistantDeps) {
       const names: string[] = [];
       const ownerLabels = new Map<number, string>();
       const links = new Map<number, LinkTarget>();
-      let plan: AssignPlan | undefined;
+      let plan: Plan | undefined;
       let remaining = 60_000;
       let answer = '';
-      if (brief) {
+      if (email) {
+        const input = prepareEmail({ db, ...access(), clock }, email);
+        let raw = '';
+        if (!input.skipModel) {
+          const reply = await send(config, {
+            system: input.system,
+            messages: [{ role: 'user', content: JSON.stringify(input.input) }],
+            tools: [],
+            max_tokens: 1000,
+            deadline,
+          });
+          if (reply.tool_calls.length) throw new AiFailure('reply');
+          raw = reply.content;
+        }
+        access();
+        plan = input.finish(raw);
+        answer =
+          (plan.request.category
+            ? 'Suggested category is ' +
+              plan.request.category.toLowerCase().replaceAll('_', ' ') +
+              '. '
+            : '') +
+          (plan.kind === 'draft'
+            ? 'Confirm to open the composer. Only Send there delivers an email.'
+            : 'Review the proposed change and press Confirm to apply it.');
+        links.set(email.id, input.link);
+      } else if (brief) {
         const current = access();
         const input = companySources(
           db,
@@ -156,7 +188,7 @@ export function createTurns(deps: AssistantDeps) {
         answer = renderBrief(brief.kind, input, reply.content);
         links.set(brief.id, input.link);
       }
-      for (let pass = 1; !brief && pass <= 8; pass++) {
+      for (let pass = 1; !email && !brief && pass <= 8; pass++) {
         checkTime();
         access();
         const reply = await send(config, {
@@ -179,14 +211,17 @@ export function createTurns(deps: AssistantDeps) {
           checkTime();
           const current = access();
           let result = refused;
-          if (plan && call.name === 'propose_assignment') {
-            result = onePlan;
+          if (plan && call.name.startsWith('propose_')) {
+            result =
+              call.name === 'propose_assignment'
+                ? onePlan
+                : '{"error":"One proposed change at a time."}';
           } else if (i < 4) {
             const cacheKey = JSON.stringify([call.name, call.arguments]);
             let output = cache.get(cacheKey);
             if (!output && cache.size < 12) {
               output = runTool(
-                { db, ...current, companyId, text, tz, clock, ownerLabels },
+                { db, ...current, companyId, text, tz, clock, ownerLabels, funnels: deps.funnels },
                 skill,
                 call.name,
                 call.arguments,

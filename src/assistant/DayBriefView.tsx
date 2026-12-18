@@ -10,13 +10,15 @@ function DayItems({ items, start }: { items: DayItem[]; start: number }) {
               <strong>{item.title}</strong>
               <p>{item.reason}</p>
             </div>
-            <a
-              className="button secondary small"
-              href={item.href}
-              aria-label={`${item.action} ${item.title}`}
-            >
-              {item.action}
-            </a>
+            {item.href && (
+              <a
+                className="button secondary small"
+                href={item.href}
+                aria-label={`${item.action} ${item.title}`}
+              >
+                {item.action}
+              </a>
+            )}
           </div>
         </li>
       ))}

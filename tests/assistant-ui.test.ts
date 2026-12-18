@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DayBrief, DayItem } from '../shared/assistant';
-import { ActionView, saveAction, type Action, type CardState } from '../src/assistant/ActionCard';
+import { ActionCard, ActionView, saveAction, type Action, type CardState } from '../src/assistant/ActionCard';
 import { api, ApiError } from '../src/api';
 import { readRoute } from '../src/navigation';
 import { pageContext, requestKey } from '../src/assistant/pageContext';
@@ -529,12 +529,12 @@ test('400 and network errors allow another Confirm, 409 leaves only Cancel enabl
   }
 });
 
-test('only managers outside View as get cards, keyed by action across older messages', () => {
+test('only managers get assignment cards while owners can see other changes, keyed by action across older messages', () => {
   const panel = source('assistant/AssistantPanel');
   const chat = source('assistant/Chat');
   assert.ok(panel.includes("canAssign={realUser.role === 'admin' && !viewAs}"));
   assert.ok(chat.includes('key={message.action?.id ?? i}'));
-  assert.ok(chat.includes('canAssign && message.action &&'));
+  assert.ok(chat.includes('canAssign || message.action.change'));
   assert.match(source('assistant/ActionCard'), /\.focus\(\)/);
 });
 
@@ -621,4 +621,21 @@ test('closing the panel during Confirm still refreshes the page and leaves the c
   });
   assert.equal(changed, 1);
   assert.equal(mock.mock.callCount(), 1);
+});
+
+test('change cards show both values, skipped rows, forms and the draft boundary',()=>{
+ function render(request:NonNullable<Action['change']>['request']){
+ const action:Action={kind:request.kind,id:'1',status:'waiting',groups:[],choices:[],left_out:0,
+ change:{title:'Proposal',request,rows:[{id:1,name:'Alpha',before:'Assigned',after:'Qualified'},{id:2,name:'Beta',before:'New',after:'',skip:'Check first'}]}};
+ return renderToStaticMarkup(createElement(ActionCard,{action,base,onChanged:idle}));
+ }
+ const handoff=render({kind:'handoff',note:'Ask about samples'});
+ assert.match(handoff,/Assigned → Qualified/);
+ assert.match(handoff,/Skip — Check first/);
+ assert.match(handoff,/<textarea[^>]*required.*Ask about samples/);
+ assert.match(render({kind:'stage',to:'NOT_A_FIT'}),/name="reason"/);
+ assert.match(render({kind:'later'}),/type="date"/);
+ const draft=render({kind:'draft',mode:'first',subject:'Samples',body:'<script>test</script>'});
+ assert.match(draft,/Confirm and open composer/);
+ assert.doesNotMatch(draft,/<script>|>Send</);
 });

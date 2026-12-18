@@ -191,13 +191,14 @@ function resolveTaskTimeZone(db: DB, rawTz: string | undefined): ParsedTimeZone 
 /**
  * Small exported source for the Start my day brief (owned by W1-C):
  * returns open tasks owned by `accountId` in `projectId` whose due time is at or before `now`
- * (excluding tasks linked to archived leads), oldest due first. Task titles never go to AI.
+ * (excluding tasks linked to archived leads), oldest due first. The assistant masks titles before use.
  */
 export function listDueTasks(
   db: DB,
   projectId: number,
   accountId: number,
   now: number | string | Date = Date.now(),
+  reportTotal?: (count: number) => void,
 ): DueTaskSummary[] {
   const nowMs =
     typeof now === 'number'
@@ -209,7 +210,7 @@ export function listDueTasks(
 
   const rows = db
     .prepare(
-      `SELECT t.id, t.lead_id, l.name AS lead_name, t.title, t.due_at
+      `SELECT COUNT(*) OVER () AS total, t.id, t.lead_id, l.name AS lead_name, t.title, t.due_at
        FROM tasks t
        LEFT JOIN leads l ON l.id = t.lead_id AND l.project_id = t.project_id
        WHERE t.project_id = ?
@@ -222,6 +223,7 @@ export function listDueTasks(
        LIMIT 50`,
     )
     .all(projectId, accountId, cutoffIso) as Array<{
+    total: number;
     id: number;
     lead_id: number | null;
     lead_name: string | null;
@@ -229,6 +231,7 @@ export function listDueTasks(
     due_at: string;
   }>;
 
+  reportTotal?.(rows[0]?.total ?? 0);
   const refMs = Date.parse(cutoffIso);
   return rows.map((row) => ({
     id: row.id,
