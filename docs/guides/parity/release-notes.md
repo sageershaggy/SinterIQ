@@ -90,6 +90,7 @@ Open **Assistant** from the bottom-right utility bar on any active project page.
 
 - **Never changes IMT without your click:** Every record change and paid search waits for you to click **Confirm**.
 - **Never sends emails on its own:** Drafts always open in the email composer for your review.
+- **Never steps outside your role:** It logs your calls with a call **Confirm** card, searches only companies already in your project (Sales are told plainly that external search is not available to them), and tells a BDA that campaigns are managed by a Manager.
 - **Never runs first checks on imported companies:** **Find companies like this** only imports the companies you select.
 - **Never edits personal contacts during website research:** **Fill missing details** only fills company fields, never a person's email or phone.
 - **Never publishes training rules automatically:** **Training coach** saves drafts only; a Manager must click **Publish** separately in **Training**.

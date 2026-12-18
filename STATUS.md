@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-18
 
+## Handoff — batch 2 (evening of 2026-12-18)
+
+- Sandbox runs build #44 (`9e2d9ae`, `feat/imt-assistant` = `release/batch2`): guide book switch, Assistant retry in metering, guide refresh fixes, Assistant prompt fixes, eval scoring with golden corpus, sandbox compose passes the chat locks. Full suite 1957/1957 on `685c7a4`; later commits covered by their focused tests.
+- Assistant chat unlocked on the sandbox with the key from the passing `gpt-6-sol` run (owner approved using it; same provider, endpoint, model and `testVersion` 10). Owner still sets Settings → AI provider (OpenAI + key), Models by task → Assistant chat `gpt-6-sol`, and turns on Enable assistant chat.
+- Paid eval spend on 18 Dec: about $3.60 across six runs ($0.59–0.63 each). Later runs miss 1–2 different, safe answers per run; the scorer now replays recorded runs offline.
+- GitHub Actions still often cannot reach Jenkins; trigger from the VPS with a one-shot `init.groovy.d` script and a Jenkins restart (a restart aborts a running build).
+- Next: regenerate the guide book PDF; keep improving Assistant answers during sandbox use; production untouched.
+
 ## Release readiness
 
 The code is ready pending the last round of fixes now being merged, the final full suite and the Chrome pass. The owner’s go-ahead is still needed for the paid AI test, push and sandbox deployment.
