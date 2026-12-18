@@ -1,11 +1,13 @@
 import type { EmailBlock } from './email-blocks';
 import { blocksToHtml } from '../shared/email-html';
+import { categoryToPurpose, type TemplatePurpose } from '../shared/template-library';
 
 export type TemplateCategory = 'outreach' | 'follow_up' | 'meeting' | 'transactional';
 export interface EmailTemplate {
   id: string;
   name: string;
   category: TemplateCategory;
+  purpose?: TemplatePurpose;
   description: string;
   subject: string;
   preview_text: string;
@@ -220,6 +222,7 @@ export const emailTemplates: EmailTemplate[] = [
 /** The starters as the rich-text editor opens them. */
 export const starterTemplates = emailTemplates.map((template) => ({
   ...template,
+  purpose: template.purpose ?? categoryToPurpose(template.category),
   html: blocksToHtml(template.blocks),
 }));
 export const templateCategories: Array<{ value: TemplateCategory | 'all'; label: string }> = [

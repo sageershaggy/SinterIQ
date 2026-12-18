@@ -1,4 +1,5 @@
-export type FunnelStepChannel = 'email' | 'call';
+export type FunnelStepChannel = 'email' | 'call' | 'task' | 'stop';
+export type FunnelStepCondition = 'if_no_reply';
 
 export interface FunnelStep {
   delay_days: number;
@@ -9,9 +10,11 @@ export interface FunnelStep {
   send_time?: string;
   /** Absent means 'email', so stored email-only funnels keep working. */
   channel?: FunnelStepChannel;
-  /** Short title for a call task step (3 to 120 characters). */
+  /** Explicit branch condition for follow-up steps ("If no reply after N days then..."). */
+  condition?: FunnelStepCondition;
+  /** Short title for a call task or general task step (3 to 120 characters). */
   title?: string;
-  /** Optional script hint shown on a call task step (up to 500 characters). */
+  /** Optional script hint / task note / stop reason (up to 500 characters). */
   note?: string;
   subject?: string;
   to?: string;
@@ -33,15 +36,27 @@ export interface FunnelStep {
   body_b?: string;
   /** Optional A/B test Variant B allowlisted rich-text HTML override. */
   html_b?: string;
+  /** Optional template library id + revision when sourced from a template. */
+  template_id?: number;
+  template_revision?: number;
 }
 export function isCallStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
   return step?.channel === 'call';
+}
+export function isTaskStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
+  return step?.channel === 'task';
+}
+export function isStopStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
+  return step?.channel === 'stop';
+}
+export function isNonEmailStep(step: Pick<FunnelStep, 'channel'> | null | undefined): boolean {
+  return step?.channel === 'call' || step?.channel === 'task' || step?.channel === 'stop';
 }
 export type FunnelVariant = 'A' | 'B';
 export function stepHasVariantB(
   step: Pick<FunnelStep, 'channel' | 'subject_b' | 'body_b' | 'html_b'>,
 ) {
-  if (step.channel === 'call') return false;
+  if (isNonEmailStep(step)) return false;
   return Boolean(
     (step.subject_b && step.subject_b.trim()) ||
       (step.body_b && step.body_b.trim()) ||
@@ -237,6 +252,12 @@ export interface Enrollment {
   contact_id?: number | null;
   /** Assigned A/B test variant for this enrollment. */
   variant?: FunnelVariant;
+  /** Per-company pause metadata (status stays QUEUED so opt-out/bounce/reply still stop it). */
+  paused_at?: string | null;
+  paused_until?: number | null;
+  paused_by?: string;
+  pause_reason?: string;
+  paused?: boolean;
 }
 
 export const funnelGenerateAngles = [
@@ -262,4 +283,5 @@ export interface GeneratedFunnelDraft {
   fit_band: FitBand;
   steps: FunnelStep[];
   notes: string;
+  voice_flags?: import('./brand-voice').VoiceKitFlags;
 }

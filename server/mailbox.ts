@@ -26,6 +26,8 @@ import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
 import { applyReplyUnsubscribe, isHistoricalUnsubscribe } from './outreach';
+import { leadEffectiveBrandId } from './brands';
+import { readBrandVoiceKit, verifiedFactsForLead } from './brand-voice';
 import { stripPersonal } from './signals';
 import {
   classifyReplyWithAi,
@@ -928,6 +930,9 @@ export function createMailbox(options: {
             }
           }
         }
+        const brandId = leadEffectiveBrandId(db, lead);
+        const voiceKit = readBrandVoiceKit(db, brandId);
+        const verifiedFacts = verifiedFactsForLead(db, project, lead);
         const draft = await suggestReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
@@ -950,6 +955,8 @@ export function createMailbox(options: {
             why_qualified: qual.why_qualified,
             best_service: qual.best_service,
             booking_link: projectMail.booking_link || '',
+            brand_voice_kit: voiceKit,
+            verified_facts: verifiedFacts,
           },
         );
         res.json(draft);

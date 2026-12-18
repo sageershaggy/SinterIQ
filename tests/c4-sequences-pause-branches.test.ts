@@ -1,0 +1,417 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { createApp } from '../server/app';
+import { applyUnsubscribe } from '../server/outreach';
+import { recordBounce } from '../server/bounces';
+import type { Generate } from '../server/ai';
+import type { Send } from '../server/email';
+
+const ORIGIN = 'https://c4-seq.example.com';
+const HOST = 'c4-seq.example.com';
+const DAY_MS = 86_400_000;
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
+type Caller = (method: Method, url: string, body?: object) => request.Test;
+
+function makeCaller(agent: ReturnType<typeof request.agent>, csrf: string): Caller {
+  return (method, url, body) => {
+    const req = agent[method]('/api' + url)
+      .set('Host', HOST)
+      .set('Origin', ORIGIN)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', csrf);
+    return body === undefined ? req : req.send(body);
+  };
+}
+
+async function createFixture() {
+  let nowMs = Date.parse('2026-12-16T08:00:00.000Z');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-seq-'));
+  const sent: Parameters<Send>[1][] = [];
+  const noAi: Generate = async () => {
+    throw new Error('Must not call AI');
+  };
+  const instance = createApp({
+    dataDir: dir,
+    origin: ORIGIN,
+    runJobs: false,
+    clock: () => nowMs,
+    generate: noAi,
+    sendMail: async (_cfg, msg) => {
+      msg.beforeSend?.();
+      sent.push(msg);
+    },
+  });
+
+  const adminAgent = request.agent(instance.app);
+  const setup = await adminAgent
+    .post('/api/auth/setup')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Manager', username: 'mgr', password: 'StrongPassword!1234' });
+  assert.equal(setup.status, 201);
+  const admin = makeCaller(adminAgent, setup.body.csrf_token);
+
+  const proj = (await admin('post', '/projects', { name: 'Seq Project' })).body;
+  // Set published training version 1 so leads are eligible for funnel enrollment.
+  const stamp = new Date(nowMs).toISOString();
+  instance.db
+    .prepare(
+      `INSERT INTO training_versions (project_id, version, revision, snapshot_json, created_at, created_by)
+       VALUES (?, 1, 1, '{"project":{"name":"Seq Project","description":"","website":""},"rubric":{"summary":"S","criteria":["C"],"exclusions":[],"questions":[]},"sources":[]}', ?, 'Manager')`,
+    )
+    .run(proj.id, stamp);
+  instance.db
+    .prepare('UPDATE projects SET active_version=1, trained_revision=1, revision=1 WHERE id=?')
+    .run(proj.id);
+
+  const bdaRes = await admin('post', '/users', {
+    name: 'BDA Seq',
+    username: 'bdaseq',
+    password: 'StrongPassword!1234',
+    role: 'researcher',
+  });
+  const bdaId = bdaRes.body.id as number;
+  await admin('put', `/users/${bdaId}/projects`, { project_ids: [proj.id] });
+  const bdaAgent = request.agent(instance.app);
+  const bdaLogin = await bdaAgent
+    .post('/api/auth/login')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'bdaseq', password: 'StrongPassword!1234' });
+  const bda = makeCaller(bdaAgent, bdaLogin.body.csrf_token);
+
+  const salesRes = await admin('post', '/users', {
+    name: 'Sales Seq',
+    username: 'salesseq',
+    password: 'StrongPassword!1234',
+    role: 'sales',
+  });
+  await admin('put', `/users/${salesRes.body.id}/projects`, { project_ids: [proj.id] });
+  const salesAgent = request.agent(instance.app);
+  const salesLogin = await salesAgent
+    .post('/api/auth/login')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'salesseq', password: 'StrongPassword!1234' });
+  const sales = makeCaller(salesAgent, salesLogin.body.csrf_token);
+
+  await admin('put', `/projects/${proj.id}/mailbox/email`, {
+    host: '8.8.8.8',
+    port: 587,
+    username: 'seq@example.com',
+    password: 'fake-password',
+    from_email: 'seq@example.com',
+    from_name: 'Seq Team',
+    signature: 'Best',
+    copy_to: 'copy@example.com',
+  });
+
+  let seq = 0;
+  async function addEligibleLead(name: string) {
+    seq++;
+    const email = `person-${seq}@seq.example`;
+    const lead = (
+      await admin('post', `/projects/${proj.id}/leads`, {
+        name,
+        country: 'Germany',
+        contact_name: `Person ${seq}`,
+        contact_email: email,
+      })
+    ).body;
+    const runId = Number(
+      instance.db
+        .prepare(
+          `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by)
+           VALUES (?,?,1,1,'{"decision":"QUALIFIED","score":90,"confidence":90,"summary":"Good","criteria":[],"exclusions":[],"gaps":[],"next_steps":[],"outreach":{"contact_name":"","contact_role":"","contact_source_ids":[],"why_qualified":"Good fit","call_script":"Call"}}','[]','fake','fake',?,'Manager')`,
+        )
+        .run(proj.id, lead.id, stamp).lastInsertRowid,
+    );
+    instance.db
+      .prepare(
+        "UPDATE leads SET status='QUALIFIED', score=90, latest_run_id=?, training_version=1, qualified_revision=1, assigned_to=? WHERE id=?",
+      )
+      .run(runId, bdaId, lead.id);
+    instance.db
+      .prepare(
+        `INSERT INTO lead_status_events
+          (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+         VALUES (?,?,'NEW','QUALIFIED',NULL,'Manager',?,'person','')`,
+      )
+      .run(proj.id, lead.id, stamp);
+    return { ...lead, contact_email: email };
+  }
+
+  return {
+    ...instance,
+    dir,
+    admin,
+    bda,
+    bdaId,
+    sales,
+    proj,
+    sent,
+    getNow: () => nowMs,
+    setNow: (ms: number) => {
+      nowMs = ms;
+    },
+    addEligibleLead,
+    dispose() {
+      if (instance.db.open) instance.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('per-company sequence pause (until date and indefinitely), resume early, unaffected sibling companies, and opt-out/bounce still stop paused company', async () => {
+  const fx = await createFixture();
+  try {
+    const leadA = await fx.addEligibleLead('Alpha Pumps');
+    const leadB = await fx.addEligibleLead('Beta Pumps');
+    const leadC = await fx.addEligibleLead('Gamma Pumps');
+
+    const created = await fx.admin('post', `/projects/${fx.proj.id}/funnels`, {
+      name: 'Two Step Sequence',
+      skip_weekends: false,
+      steps: [
+        { delay_days: 0, subject: 'Hi {{company}}', body: 'Hello {{company}}, quick plain question.' },
+        { delay_days: 2, subject: 'Second note {{company}}', body: 'Following up with {{company}}.' },
+      ],
+    });
+    assert.equal(created.status, 201, created.text);
+    const funnel = created.body;
+    await fx.admin('patch', `/projects/${fx.proj.id}/funnels/${funnel.id}`, {
+      status: 'ACTIVE',
+      revision: funnel.revision,
+    });
+
+    const enrolled = await fx.bda('post', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [leadA.id, leadB.id, leadC.id],
+    });
+    assert.equal(enrolled.status, 201, enrolled.text);
+
+    const listRes = await fx.bda('get', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments`);
+    const enrA = listRes.body.enrollments.find((e: { lead_id: number }) => e.lead_id === leadA.id);
+    const enrB = listRes.body.enrollments.find((e: { lead_id: number }) => e.lead_id === leadB.id);
+    const enrC = listRes.body.enrollments.find((e: { lead_id: number }) => e.lead_id === leadC.id);
+
+    // Pause Alpha until 5 days later; pause Gamma indefinitely. Leave Beta unpaused.
+    const untilIso = new Date(fx.getNow() + 5 * DAY_MS).toISOString();
+    const pauseA = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrA.id}/pause`,
+      { until: untilIso, reason: 'Waiting for trade show' },
+    );
+    assert.equal(pauseA.status, 200, pauseA.text);
+    assert.equal(pauseA.body.paused, true);
+
+    const pauseC = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrC.id}/pause`,
+      { until: null, reason: 'On hold indefinitely' },
+    );
+    assert.equal(pauseC.status, 200, pauseC.text);
+    assert.equal(pauseC.body.paused, true);
+    assert.equal(pauseC.body.paused_until, null);
+
+    // Sales gets 403 on pause/resume.
+    assert.equal(
+      (
+        await fx.sales(
+          'post',
+          `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrB.id}/pause`,
+          { until: null },
+        )
+      ).status,
+      403,
+    );
+
+    // View as gets 403 on pause/resume.
+    await fx.admin('post', '/admin/view-as', { account_id: fx.bdaId });
+    assert.equal(
+      (
+        await fx.admin(
+          'post',
+          `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrA.id}/resume`,
+        )
+      ).status,
+      403,
+    );
+    await fx.admin('delete', '/admin/view-as');
+
+    // Tick now: ONLY Beta sends! Alpha and Gamma stay paused.
+    await fx.funnels.tick(fx.getNow() + 1000);
+    await fx.funnels.tick(fx.getNow() + 70_000);
+    assert.equal(fx.sent.length, 1);
+    assert.equal(fx.sent[0].to, leadB.contact_email);
+
+    // Early resume Alpha -> Alpha sends on next tick (well before the 5-day pause date).
+    const resumedA = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrA.id}/resume`,
+    );
+    assert.equal(resumedA.status, 200, resumedA.text);
+    assert.equal(resumedA.body.paused, false);
+
+    fx.setNow(fx.getNow() + 140_000);
+    await fx.funnels.tick(fx.getNow());
+    assert.equal(fx.sent.length, 2);
+    assert.equal(fx.sent[1].to, leadA.contact_email);
+
+    // While Gamma is paused indefinitely, unsubscribe still stops Gamma permanently!
+    applyUnsubscribe(fx.db, {
+      recipient: leadC.contact_email,
+      reason: 'Recipient opted out',
+      source: 'link',
+      projectId: fx.proj.id,
+      leadId: leadC.id,
+    });
+    const gammaRow = fx.db
+      .prepare('SELECT status, stop_cause FROM funnel_enrollments WHERE id=?')
+      .get(enrC.id) as { status: string; stop_cause: string };
+    assert.equal(gammaRow.status, 'UNSUBSCRIBED');
+    assert.equal(gammaRow.stop_cause, 'OPTED_OUT');
+
+    // Also verify auto-resume at paused_until date AND hard bounce stopping a paused enrollment.
+    const leadD = await fx.addEligibleLead('Delta Pumps');
+    const leadE = await fx.addEligibleLead('Echo Pumps');
+    await fx.bda('post', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [leadD.id, leadE.id],
+    });
+    const list2 = await fx.bda('get', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments`);
+    const enrD = list2.body.enrollments.find((e: { lead_id: number }) => e.lead_id === leadD.id);
+    const enrE = list2.body.enrollments.find((e: { lead_id: number }) => e.lead_id === leadE.id);
+
+    const deltaUntil = fx.getNow() + 3 * DAY_MS;
+    await fx.bda('post', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrD.id}/pause`, {
+      until: new Date(deltaUntil).toISOString(),
+    });
+    await fx.bda('post', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments/${enrE.id}/pause`, {
+      until: null,
+    });
+
+    // Hard bounce stops paused Echo permanently.
+    recordBounce(
+      fx.db,
+      { recipient: leadE.contact_email, projectId: fx.proj.id, leadId: leadE.id, source: 'SMTP', status: '550' },
+      fx.getNow(),
+    );
+    const echoRow = fx.db
+      .prepare('SELECT status, stop_cause FROM funnel_enrollments WHERE id=?')
+      .get(enrE.id) as { status: string; stop_cause: string };
+    assert.equal(echoRow.status, 'STOPPED');
+    assert.equal(echoRow.stop_cause, 'BOUNCED');
+
+    // Advance past Delta's paused_until -> auto-resumes and sends!
+    fx.setNow(deltaUntil + 120_000);
+    await fx.funnels.tick(fx.getNow());
+    assert.ok(fx.sent.some((m) => m.to === leadD.contact_email));
+    assert.ok(!fx.sent.some((m) => m.to === leadE.contact_email));
+  } finally {
+    fx.dispose();
+  }
+});
+
+test('sequence simple branches: if no reply after N days -> email / call task / general task / stop', async () => {
+  const fx = await createFixture();
+  try {
+    const lead = await fx.addEligibleLead('Branch Works');
+
+    // Validation: stop step cannot precede another step -> 400.
+    const badStop = await fx.admin('post', `/projects/${fx.proj.id}/funnels`, {
+      name: 'Invalid Stop Order',
+      steps: [
+        { delay_days: 0, subject: 'Hi {{company}}', body: 'Hello {{company}}, short opener.' },
+        { channel: 'stop', delay_days: 2, condition: 'if_no_reply', note: 'Stop early' },
+        { channel: 'task', delay_days: 2, condition: 'if_no_reply', title: 'Too late' },
+      ],
+    });
+    assert.equal(badStop.status, 400, badStop.text);
+
+    // Valid 4-step branching sequence: email -> call task -> general task -> stop.
+    const created = await fx.admin('post', `/projects/${fx.proj.id}/funnels`, {
+      name: 'Branching Sequence',
+      skip_weekends: false,
+      steps: [
+        {
+          channel: 'email',
+          delay_days: 0,
+          subject: 'Opener for {{company}}',
+          body: 'Hello {{company}}, quick plain-text question for your team.',
+        },
+        {
+          channel: 'call',
+          condition: 'if_no_reply',
+          delay_days: 2,
+          title: 'Call decision maker',
+          note: 'Mention opener',
+        },
+        {
+          channel: 'task',
+          condition: 'if_no_reply',
+          delay_days: 3,
+          title: 'Check LinkedIn update for company',
+          note: 'Verify if hiring',
+        },
+        {
+          channel: 'stop',
+          condition: 'if_no_reply',
+          delay_days: 4,
+          note: 'No reply after 9 days — stopping sequence.',
+        },
+      ],
+    });
+    assert.equal(created.status, 201, created.text);
+    const funnel = created.body;
+    await fx.admin('patch', `/projects/${fx.proj.id}/funnels/${funnel.id}`, {
+      status: 'ACTIVE',
+      revision: funnel.revision,
+    });
+    await fx.bda('post', `/projects/${fx.proj.id}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [lead.id],
+    });
+
+    // Step 1: email sends now.
+    await fx.funnels.tick(fx.getNow() + 1000);
+    assert.equal(fx.sent.length, 1);
+
+    // Step 2 (+2 days): creates call task in sequence_tasks.
+    fx.setNow(fx.getNow() + 2 * DAY_MS + 60_000);
+    await fx.funnels.tick(fx.getNow());
+    const callTasks = fx.db
+      .prepare('SELECT title, kind FROM sequence_tasks WHERE project_id=? AND lead_id=?')
+      .all(fx.proj.id, lead.id) as Array<{ title: string; kind: string }>;
+    assert.equal(callTasks.length, 1);
+    assert.equal(callTasks[0].title, 'Call decision maker');
+    assert.equal(callTasks[0].kind, 'CALL');
+
+    // Step 3 (+3 days): creates general task in tasks table owned by lead's BDA!
+    fx.setNow(fx.getNow() + 3 * DAY_MS + 60_000);
+    await fx.funnels.tick(fx.getNow());
+    const generalTasks = fx.db
+      .prepare('SELECT title, owner_id FROM tasks WHERE project_id=? AND lead_id=?')
+      .all(fx.proj.id, lead.id) as Array<{ title: string; owner_id: number }>;
+    assert.equal(generalTasks.length, 1);
+    assert.equal(generalTasks[0].title, 'Check LinkedIn update for company');
+    assert.equal(generalTasks[0].owner_id, fx.bdaId);
+
+    // Step 4 (+4 days): stops the sequence cleanly with NO_REPLY_STOP!
+    fx.setNow(fx.getNow() + 4 * DAY_MS + 60_000);
+    await fx.funnels.tick(fx.getNow());
+    const enr = fx.db
+      .prepare('SELECT status, stop_cause, reason FROM funnel_enrollments WHERE project_id=? AND lead_id=?')
+      .get(fx.proj.id, lead.id) as { status: string; stop_cause: string; reason: string };
+    assert.equal(enr.status, 'STOPPED');
+    assert.equal(enr.stop_cause, 'NO_REPLY_STOP');
+    assert.match(enr.reason, /stopping sequence/i);
+  } finally {
+    fx.dispose();
+  }
+});

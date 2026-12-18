@@ -10,6 +10,7 @@ import {
   type Stage,
 } from '../shared/stages';
 import type { Brand } from '../shared/brands';
+import { parseVoiceKitJson } from '../shared/brand-voice';
 
 export const BRANDS_SEED_META_KEY = 'brands_v1';
 export const BRAND_ADOPTION_META_KEY = 'brand_adoption_v1';
@@ -69,6 +70,13 @@ export function installBrandSchema(db: DB) {
     CREATE UNIQUE INDEX IF NOT EXISTS brands_name_active ON brands(lower(trim(name))) WHERE archived_at IS NULL;
   `);
 
+  const brandCols = db.prepare('SELECT name FROM pragma_table_info(?)').all('brands') as Array<{
+    name: string;
+  }>;
+  if (!brandCols.some((c) => c.name === 'voice_kit_json')) {
+    db.exec("ALTER TABLE brands ADD COLUMN voice_kit_json TEXT NOT NULL DEFAULT '{}'");
+  }
+
   const columns = db.prepare('SELECT name FROM pragma_table_info(?)').all('leads') as Array<{
     name: string;
   }>;
@@ -119,6 +127,7 @@ export function serializeBrandRow(row: {
   colour: string;
   sort_order: number;
   archived_at: string | null;
+  voice_kit_json?: string | null;
 }): Brand {
   let services: string[] = [];
   try {
@@ -136,6 +145,7 @@ export function serializeBrandRow(row: {
     colour: row.colour,
     sort_order: row.sort_order,
     archived_at: row.archived_at ?? null,
+    voice_kit: parseVoiceKitJson(row.voice_kit_json),
   };
 }
 
@@ -143,7 +153,7 @@ export function serializeBrandRow(row: {
 export function listActiveBrands(db: DB): Brand[] {
   const rows = db
     .prepare(
-      'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC',
+      'SELECT id,name,services_json,colour,sort_order,archived_at,voice_kit_json FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC',
     )
     .all() as Array<{
     id: number;
@@ -152,6 +162,7 @@ export function listActiveBrands(db: DB): Brand[] {
     colour: string;
     sort_order: number;
     archived_at: string | null;
+    voice_kit_json: string;
   }>;
   return rows.map(serializeBrandRow);
 }
@@ -160,7 +171,7 @@ export function listActiveBrands(db: DB): Brand[] {
 export function getDefaultBrand(db: DB): Brand | null {
   const row = db
     .prepare(
-      'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC LIMIT 1',
+      'SELECT id,name,services_json,colour,sort_order,archived_at,voice_kit_json FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC LIMIT 1',
     )
     .get() as
     | {
@@ -170,6 +181,7 @@ export function getDefaultBrand(db: DB): Brand | null {
         colour: string;
         sort_order: number;
         archived_at: string | null;
+        voice_kit_json: string;
       }
     | undefined;
   return row ? serializeBrandRow(row) : null;

@@ -1,4 +1,5 @@
 import type { LeadServiceFit } from './types';
+import type { BrandVoiceKit } from './brand-voice';
 
 export interface Brand {
   id: number;
@@ -7,6 +8,7 @@ export interface Brand {
   colour: string;
   sort_order: number;
   archived_at?: string | null;
+  voice_kit?: BrandVoiceKit;
 }
 
 export interface BrandScoreComponents {

@@ -207,6 +207,21 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/campaigns', pattern: /^\/campaigns$/i },
   {
     method: 'GET',
+    path: '/campaigns/:id',
+    pattern: new RegExp(`^/campaigns/${id}$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/campaigns/:id/members',
+    pattern: new RegExp(`^/campaigns/${id}/members$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/campaigns/:id/payback',
+    pattern: new RegExp(`^/campaigns/${id}/payback$`, 'i'),
+  },
+  {
+    method: 'GET',
     path: '/campaigns/:id/leads',
     pattern: new RegExp(`^/campaigns/${id}/leads$`, 'i'),
   },
@@ -215,6 +230,28 @@ export const salesAllowlist: ReadonlyArray<{
     path: '/campaigns/:id/form-stats',
     pattern: new RegExp(`^/campaigns/${id}/form-stats$`, 'i'),
   },
+  {
+    method: 'GET',
+    path: '/leads/:leadId/campaigns',
+    pattern: new RegExp(`^/leads/${id}/campaigns$`, 'i'),
+  },
+  { method: 'GET', path: '/templates', pattern: /^\/templates$/i },
+  {
+    method: 'GET',
+    path: '/templates/:id',
+    pattern: new RegExp(`^/templates/${id}$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/templates/:id/revisions',
+    pattern: new RegExp(`^/templates/${id}/revisions$`, 'i'),
+  },
+  {
+    method: 'GET',
+    path: '/templates/:id/preview',
+    pattern: new RegExp(`^/templates/${id}/preview$`, 'i'),
+  },
+  { method: 'GET', path: '/snippets', pattern: /^\/snippets$/i },
   { method: 'GET', path: '/today', pattern: /^\/today$/i },
   { method: 'GET', path: '/assistant/brief', pattern: /^\/assistant\/brief$/i },
   { method: 'GET', path: '/assistant/status', pattern: /^\/assistant\/status$/i },

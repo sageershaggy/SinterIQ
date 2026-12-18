@@ -22,6 +22,14 @@ import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getProjectMailSettings, renderEmail } from './email';
 import { leadEffectiveBrandId, readBrandName } from './brands';
 import {
+  enforceVoiceKitOnEmail,
+  readBrandVoiceKit,
+  verifiedFactsForLead,
+  voiceKitSystemRule,
+  type VoiceKitFlags,
+} from './brand-voice';
+import { defaultSendLaterSlot } from '../shared/send-later';
+import {
   pickMailbox,
   summaryMailboxForCaller,
   tryPickMailboxForPreview,
@@ -76,6 +84,8 @@ const sendSchema = z
     /** The campaign this email starts: it becomes message 1 and the follow-ups are queued. */
     funnel_id: z.number().int().positive().nullable().optional(),
     followups: z.array(z.string().max(40)).max(3).optional(),
+    template_id: z.number().int().positive().nullable().optional(),
+    template_revision: z.number().int().positive().nullable().optional(),
     clear_draft: z.boolean().default(false),
   })
   .strict();
@@ -133,6 +143,7 @@ const buildBatchDraftAiPrompt = (firstEmail: boolean) =>
           'Use only these HTML tags: p, br, a.',
         ]),
     'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
+    voiceKitSystemRule,
     'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
     '"notes" is one or two sentences naming the observation and proof used.',
   ].join(' ');
@@ -159,6 +170,7 @@ const buildImprovePrompt = (firstEmail: boolean) =>
           'Keep every <img> tag and every link URL exactly as given.',
         ]),
     'Never invent facts, figures, clients, prices, claims, guarantees or promises not present in the draft or supplied evidence.',
+    voiceKitSystemRule,
     'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
     '"notes" is one or two sentences on what you changed.',
   ].join(' ');
@@ -180,6 +192,7 @@ const buildDraftAiPrompt = (firstEmail: boolean) =>
           'Use only these HTML tags: p, br, a.',
         ]),
     'Never invent metrics, case studies, clients, prices, guarantees, or unverified claims.',
+    voiceKitSystemRule,
     'Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent.',
     '"notes" is one or two sentences naming the observation and proof used.',
   ].join(' ');
@@ -364,6 +377,13 @@ export function installCompose(
           )
           .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
       : undefined;
+    const draftMeta = db
+      .prepare(
+        'SELECT ai_unapproved, ai_approved_at FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
+      )
+      .get(project.id, lead.id, req.user.id) as
+      | { ai_unapproved: number; ai_approved_at: string | null }
+      | undefined;
     res.json({
       ...draftFor(lead, qual.why_qualified, qual.call_script, {
         bestService: qual.best_service,
@@ -374,6 +394,10 @@ export function installCompose(
       }),
       to: lead.contact_email,
       saved,
+      ai_unapproved: Boolean(draftMeta?.ai_unapproved),
+      ai_approved_at: draftMeta?.ai_approved_at ?? null,
+      blocked_reason: document?.blocked_reason || '',
+      default_send_later: defaultSendLaterSlot(clock(), lead.country),
       mailbox: offerMailbox,
       mailbox_brand: brandName,
       mailbox_error: mailboxError,
@@ -406,6 +430,16 @@ export function installCompose(
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
     const input = sendSchema.parse(req.body);
+    let resolvedTemplateId: number | null = null;
+    let resolvedTemplateRevision: number | null = null;
+    if (input.template_id) {
+      const tplRow = db
+        .prepare('SELECT id, revision FROM project_email_templates WHERE id=? AND project_id=?')
+        .get(input.template_id, project.id) as { id: number; revision: number } | undefined;
+      if (!tplRow) throw new HttpError(400, 'Selected template was not found in this project.');
+      resolvedTemplateId = tplRow.id;
+      resolvedTemplateRevision = input.template_revision ?? tplRow.revision ?? 1;
+    }
     const video = input.video_id
       ? videoDelivery(
           db,
@@ -662,6 +696,13 @@ export function installCompose(
       throw error;
     });
     video?.finish(id);
+    if (resolvedTemplateId !== null) {
+      db.prepare('UPDATE email_messages SET template_id=?, template_revision=? WHERE id=?').run(
+        resolvedTemplateId,
+        resolvedTemplateRevision,
+        id,
+      );
+    }
     if (input.clear_draft)
       db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
         project.id,
@@ -853,6 +894,8 @@ export function installCompose(
       throw new HttpError(400, 'Write a first version; the AI improves what is already there.');
     const evidence = leadEmailEvidence(db, project, lead);
     const firstEmail = isFirstEmail(db, project.id, lead.id);
+    const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, lead));
+    const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
       projectId: project.id,
@@ -862,6 +905,7 @@ export function installCompose(
       subject: input.subject,
       html: serializeEmailHtml(nodes),
       first_email: firstEmail,
+      brand_voice_kit: voiceKit,
       ...evidence,
       merge_fields: mergeFields,
     });
@@ -882,16 +926,25 @@ export function installCompose(
     };
     collect(nodes);
     for (const [id, image] of originals) if (!kept.has(id)) html += '<p>' + image + '</p>';
-    if (!hasContent(html))
+    const rawSubject = parsed.data.subject
+      .replace(/[\r\n]+/g, ' ')
+      .trim()
+      .slice(0, 200);
+    const enforced = enforceVoiceKitOnEmail({
+      subject: rawSubject,
+      html,
+      projectId: project.id,
+      kit: voiceKit,
+      verifiedFacts,
+    });
+    if (!hasContent(enforced.html))
       throw new HttpError(502, 'The AI returned an empty suggestion. Nothing was changed.');
     res.json({
-      subject: parsed.data.subject
-        .replace(/[\r\n]+/g, ' ')
-        .trim()
-        .slice(0, 200),
-      html,
+      subject: (enforced.subject || rawSubject).slice(0, 200),
+      html: enforced.html,
       notes: parsed.data.notes,
       warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
+      voice_flags: enforced.flags,
     });
   });
 
@@ -904,6 +957,8 @@ export function installCompose(
     const input = draftAiSchema.parse(req.body ?? {});
     const evidence = leadEmailEvidence(db, project, lead);
     const firstEmail = isFirstEmail(db, project.id, lead.id);
+    const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, lead));
+    const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
       projectId: project.id,
@@ -912,23 +967,33 @@ export function installCompose(
     })(getAiConfig(db, secrets), buildDraftAiPrompt(firstEmail), {
       angle: input.angle,
       first_email: firstEmail,
+      brand_voice_kit: voiceKit,
       ...evidence,
       merge_fields: mergeFields,
     });
     const parsed = suggestionSchema.safeParse(raw);
     if (!parsed.success)
       throw new HttpError(502, 'The AI returned an unusable draft. Nothing was changed.');
-    const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
-    if (!hasContent(html))
+    const sanitizedHtml = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
+    const rawSubject = parsed.data.subject
+      .replace(/[\r\n]+/g, ' ')
+      .trim()
+      .slice(0, 200);
+    const enforced = enforceVoiceKitOnEmail({
+      subject: rawSubject,
+      html: sanitizedHtml,
+      projectId: project.id,
+      kit: voiceKit,
+      verifiedFacts,
+    });
+    if (!hasContent(enforced.html))
       throw new HttpError(502, 'The AI returned an empty draft. Nothing was changed.');
     res.json({
-      subject: parsed.data.subject
-        .replace(/[\r\n]+/g, ' ')
-        .trim()
-        .slice(0, 200),
-      html,
+      subject: (enforced.subject || 'Quick note').slice(0, 200),
+      html: enforced.html,
       notes: parsed.data.notes,
       warning: evidence.specific_evidence ? '' : thinEvidenceWarning,
+      voice_flags: enforced.flags,
     });
   });
 
@@ -989,6 +1054,7 @@ export function installCompose(
       status: 'generated' | 'existing' | 'skipped' | 'failed';
       reason?: string;
       warning?: string;
+      voice_flags?: VoiceKitFlags;
       error?: string;
     }> = [];
 
@@ -1070,6 +1136,8 @@ export function installCompose(
       try {
         const leadEvidence = leadEmailEvidence(db, project, leadRow);
         const firstEmail = isFirstEmail(db, project.id, leadRow.id);
+        const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, leadRow));
+        const verifiedFacts = verifiedFactsForLead(db, project, leadRow);
         const raw = await meteredGenerate(db, options.generate, {
           feature: 'drafts',
           projectId: project.id,
@@ -1078,6 +1146,7 @@ export function installCompose(
         })(aiConfig, buildBatchDraftAiPrompt(firstEmail), {
           angle: input.angle,
           first_email: firstEmail,
+          brand_voice_kit: voiceKit,
           ...(baseTemplate ? { base_template: baseTemplate } : {}),
           ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
           ...leadEvidence,
@@ -1099,8 +1168,19 @@ export function installCompose(
           });
           continue;
         }
-        const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
-        if (!hasContent(html)) {
+        const sanitizedHtml = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
+        const rawSubject = parsed.data.subject
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 200);
+        const enforced = enforceVoiceKitOnEmail({
+          subject: rawSubject,
+          html: sanitizedHtml,
+          projectId: project.id,
+          kit: voiceKit,
+          verifiedFacts,
+        });
+        if (!hasContent(enforced.html)) {
           drafts.push({
             lead_id: leadRow.id,
             lead_name: leadRow.name,
@@ -1115,10 +1195,8 @@ export function installCompose(
           });
           continue;
         }
-        const subject = parsed.data.subject
-          .replace(/[\r\n]+/g, ' ')
-          .trim()
-          .slice(0, 200);
+        const html = enforced.html;
+        const subject = (enforced.subject || 'Quick note').slice(0, 200);
         const nextDoc: EmailDraftDocument = {
           to: defaultTo,
           subject,
@@ -1128,8 +1206,14 @@ export function installCompose(
         };
         const nextRevision = existing.revision + 1;
         db.prepare(
-          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at) VALUES (?,?,?,?,?,?)
-           ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET revision=excluded.revision,document_json=excluded.document_json,updated_at=excluded.updated_at`,
+          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at)
+           VALUES (?,?,?,?,?,?,1,NULL)
+           ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET
+             revision=excluded.revision,
+             document_json=excluded.document_json,
+             updated_at=excluded.updated_at,
+             ai_unapproved=1,
+             ai_approved_at=NULL`,
         ).run(project.id, leadRow.id, req.user.id, nextRevision, JSON.stringify(nextDoc), now());
         drafts.push({
           lead_id: leadRow.id,
@@ -1141,6 +1225,7 @@ export function installCompose(
           notes: parsed.data.notes,
           draft_revision: nextRevision,
           status: 'generated',
+          voice_flags: enforced.flags,
           ...(leadEvidence.specific_evidence ? {} : { warning: thinEvidenceWarning }),
         });
       } catch (err) {

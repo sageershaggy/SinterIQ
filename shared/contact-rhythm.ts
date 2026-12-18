@@ -73,12 +73,13 @@ export function stepDayNumber(steps: ReadonlyArray<{ delay_days: number }>, inde
   return day;
 }
 
-/** Human-readable step label such as "Day 1: Email", "Day 2: Call", "Day 4: Email". */
+/** Human-readable step label such as "Day 1: Email", "Day 2: Call", "Day 4: Task". */
 export function stepDayLabel(
-  steps: ReadonlyArray<{ delay_days: number; channel?: ContactRhythmChannel }>,
+  steps: ReadonlyArray<{ delay_days: number; channel?: string }>,
   index: number,
 ): string {
   const day = stepDayNumber(steps, index);
-  const channel = steps[index]?.channel === 'call' ? 'Call' : 'Email';
-  return `Day ${day}: ${channel}`;
+  const ch = steps[index]?.channel;
+  const label = ch === 'call' ? 'Call' : ch === 'task' ? 'Task' : ch === 'stop' ? 'Stop' : 'Email';
+  return `Day ${day}: ${label}`;
 }

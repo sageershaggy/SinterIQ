@@ -68,6 +68,9 @@ import { installAssignRulesSchema } from './assign-rules-schema';
 import { installDuplicatesSchema } from './duplicates-schema';
 import { installWebsiteFormsSchema } from './website-forms-schema';
 import { installInboundEscalationSchema } from './inbound-escalation-schema';
+import { installTemplateLibrarySchema } from './template-library-schema';
+import { installSendLaterSchema } from './send-later-schema';
+import { installSequencePauseSchema } from './sequence-pause-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -278,6 +281,9 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installDuplicatesSchema(db);
     installWebsiteFormsSchema(db);
     installInboundEscalationSchema(db);
+    installTemplateLibrarySchema(db);
+    installSendLaterSchema(db);
+    installSequencePauseSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);

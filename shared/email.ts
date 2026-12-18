@@ -66,6 +66,11 @@ export interface EmailDraftDocument {
   attachment_ids?: number[];
   /** Chosen follow-up times, ISO strings, one per later campaign message. */
   followups?: string[];
+  /** Optional template id + revision used to compose this email. */
+  template_id?: number | null;
+  template_revision?: number | null;
+  /** Set when a scheduled send was blocked at send time and returned to drafts. */
+  blocked_reason?: string;
 }
 export interface BounceNotice {
   recipient: string;

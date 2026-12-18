@@ -45,6 +45,9 @@ import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace'
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
+import { installTemplateLibrary } from './template-library';
+import { createSendLater } from './send-later';
+import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
@@ -841,6 +844,10 @@ export function createApp(options: {
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
   installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
+  installTemplateLibrary(app, { db, getProject, getLead });
+  const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
+  sendLater.install(app);
+  installEmailReports(app, { db, getProject });
   installArchive(app, { db, getProject });
   const assistant = installAssistant(app, {
     db,
@@ -3856,6 +3863,16 @@ export function createApp(options: {
       }
     }, 5 * 60_000);
     escalationTimer.unref?.();
+    const sendLaterTimer = setInterval(() => {
+      if (db.open) {
+        void sendLater.tick().catch(() => {
+          // Retry on next cycle.
+        });
+      } else {
+        clearInterval(sendLaterTimer);
+      }
+    }, 30_000);
+    sendLaterTimer.unref?.();
   }
   return {
     app,
@@ -3864,6 +3881,7 @@ export function createApp(options: {
     errorHandler,
     outreach,
     funnels,
+    sendLater,
     mailbox,
     qualificationJobs,
     signalPulls,

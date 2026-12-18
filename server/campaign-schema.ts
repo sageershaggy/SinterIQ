@@ -108,6 +108,66 @@ export function installCampaignSchema(db: DB) {
       PRIMARY KEY (campaign_id, day)
     );
   `);
+
+  // W3-A additive columns on campaigns (type, start/end dates, actual cost & currency).
+  for (const [column, definition] of [
+    ['campaign_type', "TEXT NOT NULL DEFAULT 'AD'"],
+    ['start_date', 'TEXT'],
+    ['end_date', 'TEXT'],
+    ['actual_cost', 'REAL'],
+    ['cost_currency', "TEXT NOT NULL DEFAULT 'USD'"],
+  ] as const) {
+    if (!hasColumn(db, 'campaigns', column)) {
+      db.exec(`ALTER TABLE campaigns ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  // W3-A multi-campaign join table (`leads.campaign_id` stays as "first campaign").
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS campaign_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      member_status TEXT NOT NULL DEFAULT 'ADDED'
+        CHECK(member_status IN ('ADDED','CONTACTED','REPLIED','POSITIVE','WON')),
+      status_override INTEGER NOT NULL DEFAULT 0,
+      added_by_id INTEGER REFERENCES accounts(id),
+      added_by TEXT NOT NULL DEFAULT '',
+      added_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(project_id, campaign_id, lead_id)
+    );
+    CREATE INDEX IF NOT EXISTS campaign_members_campaign
+      ON campaign_members(project_id, campaign_id, id DESC);
+    CREATE INDEX IF NOT EXISTS campaign_members_lead
+      ON campaign_members(project_id, lead_id, added_at ASC, id ASC);
+
+    INSERT OR IGNORE INTO campaign_members
+      (project_id, campaign_id, lead_id, member_status, status_override, added_by_id, added_by, added_at, updated_at)
+    SELECT l.project_id, l.campaign_id, l.id, 'ADDED', 0, NULL, 'IMT', l.created_at, l.created_at
+    FROM leads l
+    JOIN campaigns c ON c.id = l.campaign_id AND c.project_id = l.project_id
+    WHERE l.campaign_id IS NOT NULL;
+
+    CREATE TRIGGER IF NOT EXISTS leads_after_insert_campaign_member
+    AFTER INSERT ON leads
+    WHEN NEW.campaign_id IS NOT NULL
+    BEGIN
+      INSERT OR IGNORE INTO campaign_members
+        (project_id, campaign_id, lead_id, member_status, status_override, added_by_id, added_by, added_at, updated_at)
+      VALUES (NEW.project_id, NEW.campaign_id, NEW.id, 'ADDED', 0, NULL, 'IMT', NEW.created_at, NEW.created_at);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS leads_after_update_campaign_member
+    AFTER UPDATE OF campaign_id ON leads
+    WHEN NEW.campaign_id IS NOT NULL AND (OLD.campaign_id IS NULL OR OLD.campaign_id <> NEW.campaign_id)
+    BEGIN
+      INSERT OR IGNORE INTO campaign_members
+        (project_id, campaign_id, lead_id, member_status, status_override, added_by_id, added_by, added_at, updated_at)
+      VALUES (NEW.project_id, NEW.campaign_id, NEW.id, 'ADDED', 0, NULL, 'IMT', NEW.updated_at, NEW.updated_at);
+    END;
+  `);
 }
 
 /** Read-only planner for the one-time lane/channel backfill. Never guesses a lane. */
