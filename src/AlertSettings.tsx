@@ -3,12 +3,19 @@ import { Bell, CheckCircle2, Save, Send, Trash2, XCircle } from 'lucide-react';
 import type { ProjectAlertSettings } from '../shared/alerts';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Badge, Spinner } from './ui';
+import { Alert, Badge, DataTable, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './AlertSettings.css';
+import './WorkspaceLists.css';
 
 interface AlertChannelRow {
-  key: 'handoff_waiting' | 'deal_won' | 'deal_lost' | 'mailbox_paused' | 'call_starting' | 'callback_due';
+  key:
+    | 'handoff_waiting'
+    | 'deal_won'
+    | 'deal_lost'
+    | 'mailbox_paused'
+    | 'call_starting'
+    | 'callback_due';
   label: string;
   hint: string;
   ownerBellOnly?: boolean;
@@ -234,20 +241,8 @@ export function AlertSettings({
           Real-time alert webhooks
         </h2>
         {settings && (
-          <Badge
-            value={
-              !settings.has_webhook_url
-                ? 'draft'
-                : settings.enabled
-                  ? 'ready'
-                  : 'draft'
-            }
-          >
-            {!settings.has_webhook_url
-              ? 'Not set up'
-              : settings.enabled
-                ? 'Active'
-                : 'Paused'}
+          <Badge value={!settings.has_webhook_url ? 'draft' : settings.enabled ? 'ready' : 'draft'}>
+            {!settings.has_webhook_url ? 'Not set up' : settings.enabled ? 'Active' : 'Paused'}
           </Badge>
         )}
       </div>
@@ -328,7 +323,9 @@ export function AlertSettings({
                   />
                   <span>
                     <strong>Human email replies</strong>
-                    <small>Fires on matched or linked replies; out-of-office auto-replies are excluded.</small>
+                    <small>
+                      Fires on matched or linked replies; out-of-office auto-replies are excluded.
+                    </small>
                   </span>
                 </label>
 
@@ -377,52 +374,64 @@ export function AlertSettings({
                 )}
               </div>
 
-              <div className="alert-settings-matrix" aria-label="Bell and webhook event alerts">
-                <div className="alert-settings-matrix-head">
-                  <span>Event</span>
-                  <span>Bell</span>
-                  <span>Webhook</span>
-                </div>
+              <DataTable
+                className="workspace-list alert-settings-matrix"
+                label="Bell and webhook event alerts"
+                head={
+                  <>
+                    <th>Event</th>
+                    <th>Bell</th>
+                    <th>Webhook</th>
+                  </>
+                }
+              >
                 {channelRows.map((row) => (
-                  <div className="alert-settings-matrix-row" key={row.key}>
-                    <div className="alert-settings-matrix-label">
-                      <strong>{row.label}</strong>
-                      <small>{row.hint}</small>
-                    </div>
-                    <label className="alert-settings-matrix-check" title={readOnly ? readOnlyTip : undefined}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${row.label} — Bell`}
-                        checked={bellFlags[row.key]}
-                        onChange={(e) =>
-                          setBellFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
-                        }
-                        disabled={!!busy || readOnly}
-                      />
-                      <span className="alert-settings-mobile-tag">Bell</span>
-                    </label>
-                    {row.ownerBellOnly ? (
-                      <span className="muted alert-settings-matrix-check">Bell only</span>
-                    ) : (
+                  <tr key={row.key}>
+                    <td data-label="Event">
+                      <div className="alert-settings-matrix-label">
+                        <strong>{row.label}</strong>
+                        <small>{row.hint}</small>
+                      </div>
+                    </td>
+                    <td data-label="Bell">
                       <label
                         className="alert-settings-matrix-check"
                         title={readOnly ? readOnlyTip : undefined}
                       >
                         <input
                           type="checkbox"
-                          aria-label={`${row.label} — Webhook`}
-                          checked={webhookFlags[row.key]}
+                          aria-label={`${row.label} — Bell`}
+                          checked={bellFlags[row.key]}
                           onChange={(e) =>
-                            setWebhookFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                            setBellFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
                           }
                           disabled={!!busy || readOnly}
                         />
-                        <span className="alert-settings-mobile-tag">Webhook</span>
                       </label>
-                    )}
-                  </div>
+                    </td>
+                    <td data-label="Webhook">
+                      {row.ownerBellOnly ? (
+                        <span className="muted alert-settings-matrix-check">Bell only</span>
+                      ) : (
+                        <label
+                          className="alert-settings-matrix-check"
+                          title={readOnly ? readOnlyTip : undefined}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`${row.label} — Webhook`}
+                            checked={webhookFlags[row.key]}
+                            onChange={(e) =>
+                              setWebhookFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                            }
+                            disabled={!!busy || readOnly}
+                          />
+                        </label>
+                      )}
+                    </td>
+                  </tr>
                 ))}
-              </div>
+              </DataTable>
 
               {(settings.last_sent_at || settings.last_error) && (
                 <div

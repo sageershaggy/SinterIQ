@@ -9,9 +9,10 @@ import type {
 } from '../shared/rule-suggestions';
 import type { User } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, Badge, DataTable, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './SuggestedRules.css';
+import './WorkspaceLists.css';
 
 function basisMeta(basis: SuggestionBasis) {
   if (basis === 'WON_VS_LOST') {
@@ -187,9 +188,7 @@ export function SuggestedRules({
     try {
       await api<RuleSuggestionItem>(base + '/' + id + '/dismiss', { method: 'POST' });
       setData((current) =>
-        current
-          ? { ...current, items: current.items.filter((item) => item.id !== id) }
-          : current,
+        current ? { ...current, items: current.items.filter((item) => item.id !== id) } : current,
       );
       setSelectedIds((current) => current.filter((entry) => entry !== id));
       if (editingId === id) setEditingId(null);
@@ -212,7 +211,6 @@ export function SuggestedRules({
     <section className="panel suggested-rules-panel" aria-labelledby="suggested-rules-title">
       <div className="section-title suggested-rules-head">
         <div>
-          <span className="eyebrow">OUTCOME PATTERNS</span>
           <h2 id="suggested-rules-title">
             Suggested rules {items.length > 0 && <span>{items.length}</span>}
           </h2>
@@ -281,149 +279,163 @@ export function SuggestedRules({
                     {isManager ? ' Click Refresh suggestions to check current outcomes.' : ''}
                   </p>
                 ) : (
-                  <div className="suggested-card-list">
+                  <DataTable
+                    className="workspace-list"
+                    label={meta.title}
+                    head={
+                      <>
+                        <th>Type</th>
+                        <th>Rule and evidence</th>
+                        <th>Actions</th>
+                      </>
+                    }
+                  >
                     {basisItems.map((item) => {
                       const isExpanded = Boolean(expandedIds[item.id]);
                       const isEditing = editingId === item.id;
                       return (
-                        <article className="suggested-card" key={item.id}>
-                          <div className="suggested-card-top">
-                            {isManager && (
-                              <input
-                                type="checkbox"
-                                className="suggested-select-box"
-                                checked={selectedIds.includes(item.id)}
-                                disabled={readOnly || !!busy}
-                                title={readOnly ? readOnlyTip : undefined}
-                                aria-label={'Select rule: ' + item.rule_text}
-                                onChange={() => toggleSelect(item.id)}
-                              />
-                            )}
-                            <span
-                              className={
-                                'suggested-kind-pill ' +
-                                (item.kind === 'EXCLUSION' ? 'is-exclusion' : 'is-criterion')
-                              }
-                            >
-                              <Sparkles size={12} aria-hidden="true" />
-                              {item.kind === 'EXCLUSION' ? 'Exclusion' : 'Criterion'}
-                            </span>
-                          </div>
-                          {isEditing && isManager ? (
-                            <form
-                              className="suggested-edit-form"
-                              onSubmit={(e) => void saveEdit(e, item.id)}
-                            >
-                              <input
-                                type="text"
-                                value={editText}
-                                onChange={(e) => setEditText(e.target.value)}
-                                maxLength={800}
-                                required
-                                aria-label="Rule text"
-                                autoFocus
-                              />
-                              <div className="suggested-edit-actions">
-                                <button
-                                  type="submit"
-                                  className="button primary"
-                                  disabled={!!busy}
-                                >
-                                  {busy === 'edit:' + item.id ? <Spinner /> : 'Save'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="button secondary"
-                                  disabled={!!busy}
-                                  onClick={() => setEditingId(null)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          ) : (
-                            <p className="suggested-rule-text">{item.rule_text}</p>
-                          )}
-                          <p className="suggested-evidence">{evidenceLine(item)}</p>
-                          <div className="suggested-card-footer">
-                            <button
-                              type="button"
-                              className="text-button suggested-companies-toggle"
-                              aria-expanded={isExpanded}
-                              onClick={() => toggleCompanies(item.id)}
-                            >
-                              {isExpanded ? (
-                                <ChevronDown size={14} aria-hidden="true" />
-                              ) : (
-                                <ChevronRight size={14} aria-hidden="true" />
+                        <tr key={item.id}>
+                          <td data-label="Type">
+                            <div className="suggested-card-top">
+                              {isManager && (
+                                <input
+                                  type="checkbox"
+                                  className="suggested-select-box"
+                                  checked={selectedIds.includes(item.id)}
+                                  disabled={readOnly || !!busy}
+                                  title={readOnly ? readOnlyTip : undefined}
+                                  aria-label={'Select rule: ' + item.rule_text}
+                                  onChange={() => toggleSelect(item.id)}
+                                />
                               )}
-                              Show companies
-                            </button>
-                            {isManager && !isEditing && (
-                              <div className="suggested-card-actions">
-                                <button
-                                  type="button"
-                                  className="button secondary"
-                                  disabled={readOnly || !!busy}
-                                  title={readOnly ? readOnlyTip : undefined}
-                                  onClick={() => {
-                                    setEditingId(item.id);
-                                    setEditText(item.rule_text);
-                                    setError('');
-                                  }}
-                                >
-                                  <Pencil size={13} aria-hidden="true" />
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="button secondary"
-                                  disabled={readOnly || !!busy}
-                                  title={readOnly ? readOnlyTip : undefined}
-                                  onClick={() => void dismiss(item.id)}
-                                >
-                                  <X size={14} aria-hidden="true" />
-                                  Dismiss
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                          {isExpanded && (
-                            <div className="suggested-companies-box">
-                              <div>
-                                <strong>
-                                  {meta.positiveLabel} ({item.companies.positive.length})
-                                </strong>
-                                {item.companies.positive.length > 0 ? (
-                                  <ul>
-                                    {item.companies.positive.map((company) => (
-                                      <li key={company.id}>{company.name}</li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  <p className="muted">None</p>
-                                )}
-                              </div>
-                              <div>
-                                <strong>
-                                  {meta.negativeLabel} ({item.companies.negative.length})
-                                </strong>
-                                {item.companies.negative.length > 0 ? (
-                                  <ul>
-                                    {item.companies.negative.map((company) => (
-                                      <li key={company.id}>{company.name}</li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  <p className="muted">None</p>
-                                )}
-                              </div>
+                              <Badge tone={item.kind === 'EXCLUSION' ? 'warning' : 'neutral'}>
+                                <Sparkles size={12} aria-hidden="true" />
+                                {item.kind === 'EXCLUSION' ? 'Exclusion' : 'Criterion'}
+                              </Badge>
                             </div>
-                          )}
-                        </article>
+                          </td>
+                          <td className="rule-evidence" data-label="Rule and evidence">
+                            <div>
+                              {isEditing && isManager ? (
+                                <form
+                                  className="suggested-edit-form"
+                                  onSubmit={(e) => void saveEdit(e, item.id)}
+                                >
+                                  <input
+                                    type="text"
+                                    value={editText}
+                                    onChange={(e) => setEditText(e.target.value)}
+                                    maxLength={800}
+                                    required
+                                    aria-label="Rule text"
+                                    autoFocus
+                                  />
+                                  <div className="suggested-edit-actions">
+                                    <button
+                                      type="submit"
+                                      className="button primary"
+                                      disabled={!!busy}
+                                    >
+                                      {busy === 'edit:' + item.id ? <Spinner /> : 'Save'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button secondary"
+                                      disabled={!!busy}
+                                      onClick={() => setEditingId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <p className="suggested-rule-text">{item.rule_text}</p>
+                              )}
+                              <p className="suggested-evidence">{evidenceLine(item)}</p>
+                              {isExpanded && (
+                                <div className="suggested-companies-box">
+                                  <div>
+                                    <strong>
+                                      {meta.positiveLabel} ({item.companies.positive.length})
+                                    </strong>
+                                    {item.companies.positive.length > 0 ? (
+                                      <ul>
+                                        {item.companies.positive.map((company) => (
+                                          <li key={company.id}>{company.name}</li>
+                                        ))}
+                                      </ul>
+                                    ) : (
+                                      <p className="muted">None</p>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <strong>
+                                      {meta.negativeLabel} ({item.companies.negative.length})
+                                    </strong>
+                                    {item.companies.negative.length > 0 ? (
+                                      <ul>
+                                        {item.companies.negative.map((company) => (
+                                          <li key={company.id}>{company.name}</li>
+                                        ))}
+                                      </ul>
+                                    ) : (
+                                      <p className="muted">None</p>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td data-label="Actions">
+                            {' '}
+                            <div className="suggested-card-footer">
+                              <button
+                                type="button"
+                                className="text-button suggested-companies-toggle"
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleCompanies(item.id)}
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown size={14} aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight size={14} aria-hidden="true" />
+                                )}
+                                Show companies
+                              </button>
+                              {isManager && !isEditing && (
+                                <div className="suggested-card-actions">
+                                  <button
+                                    type="button"
+                                    className="button secondary"
+                                    disabled={readOnly || !!busy}
+                                    title={readOnly ? readOnlyTip : undefined}
+                                    onClick={() => {
+                                      setEditingId(item.id);
+                                      setEditText(item.rule_text);
+                                      setError('');
+                                    }}
+                                  >
+                                    <Pencil size={13} aria-hidden="true" />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button secondary"
+                                    disabled={readOnly || !!busy}
+                                    title={readOnly ? readOnlyTip : undefined}
+                                    onClick={() => void dismiss(item.id)}
+                                  >
+                                    <X size={14} aria-hidden="true" />
+                                    Dismiss
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
                       );
                     })}
-                  </div>
+                  </DataTable>
                 )}
                 {basisSummary.basis === 'REPLIED_VS_NOT_A_FIT' && (
                   <p className="fine-print suggested-basis-note">

@@ -15,8 +15,9 @@ import type { ConversionAnalytics } from '../shared/analytics';
 import type { Project } from '../shared/types';
 import { api, date, label } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, Spinner } from './ui';
+import { Alert, Badge, DataTable, Spinner } from './ui';
 import './ConversionDashboard.css';
+import './WorkspaceLists.css';
 
 const pct = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%');
 
@@ -107,8 +108,8 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
             <div>
               <h2>Conversion funnel</h2>
               <p>
-                {funnel.qualified} of {funnel.total} active{' '}
-                {funnel.total === 1 ? 'lead' : 'leads'} qualified · step-to-step progression
+                {funnel.qualified} of {funnel.total} active {funnel.total === 1 ? 'lead' : 'leads'}{' '}
+                qualified · step-to-step progression
               </p>
             </div>
           </div>
@@ -122,8 +123,12 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
         <ol className="conv-funnel-strip">
           {stages.map((stage, idx) => {
             const prev = idx === 0 ? funnel.total : stages[idx - 1].value;
-            const rate = idx === 0 ? stepRate(stage.value, funnel.total) : stepRate(stage.value, prev);
-            const barWidth = stage.value > 0 ? Math.max(8, Math.min(100, Math.round((stage.value / maxStage) * 100))) : 0;
+            const rate =
+              idx === 0 ? stepRate(stage.value, funnel.total) : stepRate(stage.value, prev);
+            const barWidth =
+              stage.value > 0
+                ? Math.max(8, Math.min(100, Math.round((stage.value / maxStage) * 100)))
+                : 0;
             return (
               <li
                 key={stage.key}
@@ -137,7 +142,11 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                   <span className="conv-stage-label">{stage.label}</span>
                   <span
                     className="conv-stage-rate"
-                    title={idx === 0 ? 'Share of active leads qualified' : 'Conversion from previous stage'}
+                    title={
+                      idx === 0
+                        ? 'Share of active leads qualified'
+                        : 'Conversion from previous stage'
+                    }
                   >
                     {rate}
                   </span>
@@ -210,7 +219,8 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
             ) : (
               <p className="conv-bucket-empty">All replies answered.</p>
             )}
-            {actions_today.unanswered_replies.total > actions_today.unanswered_replies.items.length && (
+            {actions_today.unanswered_replies.total >
+              actions_today.unanswered_replies.items.length && (
               <p className="conv-bucket-more">
                 Showing {actions_today.unanswered_replies.items.length} of{' '}
                 {actions_today.unanswered_replies.total}
@@ -260,7 +270,8 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
             ) : (
               <p className="conv-bucket-empty">No overdue callbacks.</p>
             )}
-            {actions_today.overdue_callbacks.total > actions_today.overdue_callbacks.items.length && (
+            {actions_today.overdue_callbacks.total >
+              actions_today.overdue_callbacks.items.length && (
               <p className="conv-bucket-more">
                 Showing {actions_today.overdue_callbacks.items.length} of{' '}
                 {actions_today.overdue_callbacks.total}
@@ -294,7 +305,9 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
                     >
                       <div className="conv-action-main">
                         <strong>{item.lead_name}</strong>
-                        <small>{item.contact_email || item.contact_phone || 'Researched contact'}</small>
+                        <small>
+                          {item.contact_email || item.contact_phone || 'Researched contact'}
+                        </small>
                       </div>
                       <div className="conv-action-meta">
                         <span className="conv-score-pill">Fit {item.score}</span>
@@ -380,34 +393,43 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
             </div>
           </div>
           {by_source.length ? (
-            <div className="table-scroll">
-              <table className="conv-table">
-                <thead>
-                  <tr>
-                    <th>Source</th>
-                    <th className="num">Leads</th>
-                    <th className="num">Qualified</th>
-                    <th className="num">Contacted</th>
-                    <th className="num">Replied</th>
-                    <th className="num">Converted</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {by_source.map((row) => (
-                    <tr key={row.source}>
-                      <td>
-                        <strong>{row.source}</strong>
-                      </td>
-                      <td className="num">{row.total}</td>
-                      <td className="num">{row.qualified}</td>
-                      <td className="num">{row.contacted}</td>
-                      <td className="num">{row.replied}</td>
-                      <td className="num conv-accent-num">{row.converted}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              label="Source attribution"
+              className="workspace-list conv-table"
+              head={
+                <>
+                  <th>Source</th>
+                  <th className="num">Leads</th>
+                  <th className="num">Qualified</th>
+                  <th className="num">Contacted</th>
+                  <th className="num">Replied</th>
+                  <th className="num">Converted</th>
+                </>
+              }
+            >
+              {by_source.map((row) => (
+                <tr key={row.source}>
+                  <td data-label="Source">
+                    <strong>{row.source}</strong>
+                  </td>
+                  <td data-label="Leads" className="num">
+                    {row.total}
+                  </td>
+                  <td data-label="Qualified" className="num">
+                    {row.qualified}
+                  </td>
+                  <td data-label="Contacted" className="num">
+                    {row.contacted}
+                  </td>
+                  <td data-label="Replied" className="num">
+                    {row.replied}
+                  </td>
+                  <td data-label="Converted" className="num conv-accent-num">
+                    {row.converted}
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
           ) : (
             <p className="conv-bucket-empty">Add leads to see source performance.</p>
           )}
@@ -424,32 +446,39 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
             </div>
           </div>
           {by_service.length ? (
-            <div className="table-scroll">
-              <table className="conv-table">
-                <thead>
-                  <tr>
-                    <th>Service category</th>
-                    <th className="num">Qualified</th>
-                    <th className="num">Contacted</th>
-                    <th className="num">Replied</th>
-                    <th className="num">Converted</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {by_service.map((row) => (
-                    <tr key={row.category}>
-                      <td>
-                        <strong>{row.category}</strong>
-                      </td>
-                      <td className="num">{row.qualified}</td>
-                      <td className="num">{row.contacted}</td>
-                      <td className="num">{row.replied}</td>
-                      <td className="num conv-accent-num">{row.converted}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              label="Service attribution"
+              className="workspace-list conv-table"
+              head={
+                <>
+                  <th>Service category</th>
+                  <th className="num">Qualified</th>
+                  <th className="num">Contacted</th>
+                  <th className="num">Replied</th>
+                  <th className="num">Converted</th>
+                </>
+              }
+            >
+              {by_service.map((row) => (
+                <tr key={row.category}>
+                  <td data-label="Service category">
+                    <strong>{row.category}</strong>
+                  </td>
+                  <td data-label="Qualified" className="num">
+                    {row.qualified}
+                  </td>
+                  <td data-label="Contacted" className="num">
+                    {row.contacted}
+                  </td>
+                  <td data-label="Replied" className="num">
+                    {row.replied}
+                  </td>
+                  <td data-label="Converted" className="num conv-accent-num">
+                    {row.converted}
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
           ) : (
             <p className="conv-bucket-empty">
               Qualify leads against published service categories to see attribution.
@@ -470,41 +499,48 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
               </div>
             </div>
           </div>
-          <div className="table-scroll">
-            <table className="conv-table">
-              <thead>
-                <tr>
-                  <th>Funnel</th>
-                  <th>Status</th>
-                  <th className="num">Sent</th>
-                  <th className="num">Open rate</th>
-                  <th className="num">Reply rate</th>
-                  <th className="num">Converted</th>
-                </tr>
-              </thead>
-              <tbody>
-                {top_funnels.map((f) => (
-                  <tr key={f.id}>
-                    <td>
-                      <strong>{f.name}</strong>
-                      {f.variants && (
-                        <span className="conv-ab-inline">
-                          A {pct(f.variants.A.reply_rate)} vs B {pct(f.variants.B.reply_rate)} reply
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <Badge value={f.status}>{label(f.status)}</Badge>
-                    </td>
-                    <td className="num">{f.sent}</td>
-                    <td className="num">{pct(f.open_rate)}</td>
-                    <td className="num">{pct(f.reply_rate)}</td>
-                    <td className="num conv-accent-num">{f.converted}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label="Top email funnels"
+            className="workspace-list conv-table"
+            head={
+              <>
+                <th>Funnel</th>
+                <th>Status</th>
+                <th className="num">Sent</th>
+                <th className="num">Open rate</th>
+                <th className="num">Reply rate</th>
+                <th className="num">Converted</th>
+              </>
+            }
+          >
+            {top_funnels.map((f) => (
+              <tr key={f.id}>
+                <td data-label="Funnel">
+                  <strong>{f.name}</strong>
+                  {f.variants && (
+                    <span className="conv-ab-inline">
+                      A {pct(f.variants.A.reply_rate)} vs B {pct(f.variants.B.reply_rate)} reply
+                    </span>
+                  )}
+                </td>
+                <td data-label="Status">
+                  <Badge value={f.status}>{label(f.status)}</Badge>
+                </td>
+                <td data-label="Sent" className="num">
+                  {f.sent}
+                </td>
+                <td data-label="Open rate" className="num">
+                  {pct(f.open_rate)}
+                </td>
+                <td data-label="Reply rate" className="num">
+                  {pct(f.reply_rate)}
+                </td>
+                <td data-label="Converted" className="num conv-accent-num">
+                  {f.converted}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
         </section>
       )}
     </div>

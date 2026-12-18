@@ -1,62 +1,15 @@
 .c3-page {
-  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   color: var(--ink);
   font-size: var(--fs-14);
-}
-
-.c3-page-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.c3-page-title-group {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.c3-object-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-  background: var(--action-soft);
-  color: var(--action);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.c3-object-label {
-  margin: 0;
-  font-size: var(--fs-12);
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.c3-page-header h2 {
-  margin: 2px 0 4px;
-  font-size: 20px;
-  line-height: 1.25;
 }
 
 .c3-subtitle {
   margin: 0;
   font-size: var(--fs-13);
   color: var(--muted);
-}
-
-.c3-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .c3-panel {
@@ -141,28 +94,6 @@
   background: var(--ok-bg);
   color: var(--ok-ink);
   font-size: var(--fs-13);
-}
-
-.c3-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-13);
-}
-
-.c3-table th {
-  text-align: left;
-  padding: 8px 10px;
-  font-size: var(--fs-12);
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
-}
-
-.c3-table td {
-  padding: 8px 10px;
-  min-height: 40px;
-  border-bottom: 1px solid var(--line-soft);
-  vertical-align: middle;
 }
 
 .c3-table tr.is-disabled td {
@@ -274,30 +205,4 @@
 .c3-muted {
   color: var(--muted);
   font-size: var(--fs-13);
-}
-
-@media (max-width: 720px) {
-  .c3-table thead {
-    display: none;
-  }
-  .c3-table tr {
-    display: block;
-    border: 1px solid var(--line-soft);
-    border-radius: 6px;
-    margin-bottom: 10px;
-    padding: 8px;
-  }
-  .c3-table td {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    border: 0;
-    padding: 4px 0;
-  }
-  .c3-table td::before {
-    content: attr(data-label);
-    font-size: var(--fs-12);
-    color: var(--muted);
-    font-weight: 500;
-  }
 }

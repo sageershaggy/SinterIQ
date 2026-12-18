@@ -11,8 +11,9 @@ import type {
 import { discoveryPlan, discoveryQueryLimit } from '../shared/discovery';
 import type { Project } from '../shared/types';
 import { api, json, label, safeHref } from './api';
-import { Alert, Badge, Modal, Spinner } from './ui';
+import { Alert, Badge, DataTable, Modal, Spinner } from './ui';
 import './LeadDiscovery.css';
+import './WorkspaceLists.css';
 
 type DiscoveryFilter =
   'likely' | 'review' | 'unlikely' | 'all' | 'no_website' | 'weak_website' | 'new_only';
@@ -842,109 +843,136 @@ export function LeadDiscovery({
                   : 'No discovered businesses match this filter.'}
               </p>
             ) : (
-              <ul className="discovery-list">
+              <DataTable
+                className="workspace-list discovery-list"
+                label="Discovered companies"
+                head={
+                  <>
+                    <th>Select</th>
+                    <th>Company</th>
+                    <th>Details</th>
+                  </>
+                }
+              >
                 {visible.map((c) => {
                   const isDup = c.existing_lead_id !== null;
                   return (
-                    <li key={c.place_id} className={isDup ? 'is-duplicate' : ''}>
-                      <input
-                        type="checkbox"
-                        disabled={isDup || !!busy}
-                        checked={!isDup && selected.has(c.place_id)}
-                        onChange={() => toggleOne(c.place_id)}
-                        aria-label={`Select ${c.name}`}
-                      />
-                      <div className="discovery-row-body">
-                        <div className="discovery-row-head">
-                          <strong>{c.name}</strong>
-                          {c.industry && <span className="muted">· {c.industry}</span>}
-                          {c.rating !== null && (
-                            <span className="muted">
-                              · {c.rating.toFixed(1)}★
-                              {c.review_count !== null ? ` (${c.review_count})` : ''}
-                            </span>
-                          )}
-                          {isDup && (
-                            <Badge value="draft">
-                              Already in project · {label(c.existing_status || 'RAW')}
-                              {c.existing_score !== null ? ` (${c.existing_score})` : ''}
-                            </Badge>
-                          )}
-                        </div>
-                        {c.screen && (
-                          <div className="discovery-screen">
-                            <strong>
-                              {
+                    <tr key={c.place_id} className={isDup ? 'is-duplicate' : ''}>
+                      <td data-label="Select">
+                        <input
+                          type="checkbox"
+                          disabled={isDup || !!busy}
+                          checked={!isDup && selected.has(c.place_id)}
+                          onChange={() => toggleOne(c.place_id)}
+                          aria-label={`Select ${c.name}`}
+                        />
+                      </td>
+                      <td data-label="Company">
+                        <div className="discovery-row-body">
+                          <div className="discovery-row-head">
+                            <strong>{c.name}</strong>
+                            {c.industry && <span className="muted">· {c.industry}</span>}
+                            {c.rating !== null && (
+                              <span className="muted">
+                                · {c.rating.toFixed(1)}★
+                                {c.review_count !== null ? ` (${c.review_count})` : ''}
+                              </span>
+                            )}
+                            {isDup && (
+                              <Badge value="draft">
+                                Already in project · {label(c.existing_status || 'RAW')}
+                                {c.existing_score !== null ? ` (${c.existing_score})` : ''}
+                              </Badge>
+                            )}
+                          </div>
+                          {c.screen && (
+                            <div className="discovery-screen">
+                              <strong>
                                 {
-                                  likely: 'Likely buyer',
-                                  review: 'Review',
-                                  unlikely: 'Unlikely buyer',
-                                }[c.screen.decision]
-                              }
-                              {c.screen.service && ' - ' + c.screen.service}
-                            </strong>
-                            <div>{c.screen.reason}</div>
-                            {c.screen.quote && (
-                              <small>
-                                {c.screen.url ? (
-                                  <a href={safeHref(c.screen.url)} target="_blank" rel="noreferrer">
-                                    {c.screen.source}
-                                  </a>
-                                ) : (
-                                  c.screen.source
-                                )}{' '}
-                                <q>{c.screen.quote}</q>
-                              </small>
-                            )}
-                          </div>
-                        )}
-                        <div className="discovery-row-meta">
-                          {(c.city || c.country || c.address) && (
-                            <span>
-                              {[c.city, c.country].filter(Boolean).join(', ') ||
-                                (proposal ? 'Search area: ' + c.address : c.address)}
-                            </span>
-                          )}
-                          {c.website ? (
-                            <a href={safeHref(c.website)} target="_blank" rel="noreferrer">
-                              <Globe size={13} /> {c.website}
-                            </a>
-                          ) : (
-                            <span className="discovery-health-pill is-missing">No website</span>
-                          )}
-                          {c.phone && (
-                            <span>
-                              <Phone size={13} /> {c.phone}
-                            </span>
-                          )}
-                          {c.google_maps_url && (
-                            <a href={safeHref(c.google_maps_url)} target="_blank" rel="noreferrer">
-                              Maps <ExternalLink size={12} />
-                            </a>
+                                  {
+                                    likely: 'Likely buyer',
+                                    review: 'Review',
+                                    unlikely: 'Unlikely buyer',
+                                  }[c.screen.decision]
+                                }
+                                {c.screen.service && ' - ' + c.screen.service}
+                              </strong>
+                              <div>{c.screen.reason}</div>
+                              {c.screen.quote && (
+                                <small>
+                                  {c.screen.url ? (
+                                    <a
+                                      href={safeHref(c.screen.url)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      {c.screen.source}
+                                    </a>
+                                  ) : (
+                                    c.screen.source
+                                  )}{' '}
+                                  <q>{c.screen.quote}</q>
+                                </small>
+                              )}
+                            </div>
                           )}
                         </div>
-                        {(c.site_health_findings.length > 0 || c.site_unreachable) && c.website && (
-                          <div className="discovery-findings">
-                            {c.site_health_findings.map((finding) => (
-                              <span key={finding} className="discovery-health-pill">
-                                {finding}
-                              </span>
-                            ))}
-                            {c.site_unreachable && (
-                              <span
-                                className="discovery-health-pill is-unknown"
-                                title="The site blocked or did not answer the automated check. Open it yourself before calling it weak."
-                              >
-                                Couldn't check site
+                      </td>
+                      <td data-label="Details">
+                        <div>
+                          <div className="discovery-row-meta">
+                            {(c.city || c.country || c.address) && (
+                              <span>
+                                {[c.city, c.country].filter(Boolean).join(', ') ||
+                                  (proposal ? 'Search area: ' + c.address : c.address)}
                               </span>
                             )}
+                            {c.website ? (
+                              <a href={safeHref(c.website)} target="_blank" rel="noreferrer">
+                                <Globe size={13} /> {c.website}
+                              </a>
+                            ) : (
+                              <span className="discovery-health-pill is-missing">No website</span>
+                            )}
+                            {c.phone && (
+                              <span>
+                                <Phone size={13} /> {c.phone}
+                              </span>
+                            )}
+                            {c.google_maps_url && (
+                              <a
+                                href={safeHref(c.google_maps_url)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Maps <ExternalLink size={12} />
+                              </a>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    </li>
+                          {(c.site_health_findings.length > 0 || c.site_unreachable) &&
+                            c.website && (
+                              <div className="discovery-findings">
+                                {c.site_health_findings.map((finding) => (
+                                  <span key={finding} className="discovery-health-pill">
+                                    {finding}
+                                  </span>
+                                ))}
+                                {c.site_unreachable && (
+                                  <span
+                                    className="discovery-health-pill is-unknown"
+                                    title="The site blocked or did not answer the automated check. Open it yourself before calling it weak."
+                                  >
+                                    Couldn't check site
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
-              </ul>
+              </DataTable>
             )}
 
             <div className="discovery-footer">

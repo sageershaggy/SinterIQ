@@ -1,3 +1,4 @@
+import { Badge, EmptyState } from './ui';
 import { useEffect } from 'react';
 import { ArrowRight, CalendarClock, Mail, Phone } from 'lucide-react';
 import type { CallLog, Lead } from '../shared/types';
@@ -8,6 +9,7 @@ import { CallStatusBadge, CallStatusForm, formatDay } from './CallStatus';
 import { ContactLockedInfo, GateLock, isLeadLocked, lockMessageFor } from './GateLock';
 import { useViewAs } from './ViewAs';
 import './LeadCalls.css';
+import './WorkspaceLists.css';
 
 /**
  * A lead's Calls tab: who to call, a call-status form and the call history. Saving adds an entry
@@ -100,7 +102,9 @@ export function LeadCalls({
           onOpenCheck={onOpenCheck}
         />
       )}
-      <h3 className="lead-calls-title">Call history</h3>
+      <h3 className="lead-calls-title">
+        Call history <Badge>{calls.length}</Badge>
+      </h3>
       {calls.length ? (
         <ol className="lead-call-history">
           {calls.map((call) => (
@@ -138,7 +142,7 @@ export function LeadCalls({
           ))}
         </ol>
       ) : (
-        <p className="muted">No calls logged yet.</p>
+        <EmptyState title="No calls logged yet." />
       )}
     </div>
   );

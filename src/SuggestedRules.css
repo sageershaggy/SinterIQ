@@ -20,14 +20,15 @@
 }
 
 .suggested-rules-bases {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 20px;
 }
 
 .suggested-basis-block {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 16px;
+  border-radius: 6px;
+  padding: 12px;
   background: var(--canvas);
 }
 
@@ -67,20 +68,6 @@
   font-size: 13px;
 }
 
-.suggested-card-list {
-  display: grid;
-  gap: 12px;
-}
-
-.suggested-card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  padding: 14px 16px;
-  display: grid;
-  gap: 8px;
-}
-
 .suggested-card-top {
   display: flex;
   align-items: center;
@@ -93,26 +80,6 @@
   margin: 0;
   cursor: pointer;
   accent-color: var(--brand);
-}
-
-.suggested-kind-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.suggested-kind-pill.is-criterion {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-
-.suggested-kind-pill.is-exclusion {
-  background: var(--danger-bg);
-  color: var(--danger);
 }
 
 .suggested-rule-text {
@@ -210,4 +177,11 @@
 
 .suggested-basis-note {
   margin: 12px 0 0;
+}
+
+.suggested-basis-block .workspace-list {
+  margin-top: 8px;
+}
+.suggested-card-top .ui-badge {
+  gap: 4px;
 }

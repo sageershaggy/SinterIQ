@@ -84,10 +84,11 @@
   flex-direction: row;
   align-items: center;
   gap: 7px;
-  padding: 9px 13px;
+  padding: 5px 9px;
+  min-height: 32px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: #fff;
+  border-radius: 5px;
+  background: var(--panel);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -130,10 +131,7 @@
 .call-status-date {
   max-width: 280px;
 }
-.call-optional {
-  font-weight: 400;
-  color: var(--muted);
-}
+
 /* The action sits right under the fields: no divider row, so the form ends where it ends. */
 .call-status-actions {
   display: flex;

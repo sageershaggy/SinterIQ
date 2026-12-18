@@ -1,7 +1,3 @@
-/* "Your research projects": search, then a grid of equally structured project cards.
-   Loaded before index.css, so rules that meet a global element rule (label, input) are written
-   under .plib to stay the more specific ones. */
-
 .plib-toolbar {
   display: flex;
   align-items: center;
@@ -14,7 +10,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 18px;
   letter-spacing: -0.3px;
 }
 .plib-toolbar h2 > span {
@@ -46,7 +42,7 @@
   flex: 1;
   min-width: 0;
   border: 0;
-  padding: 9px 0;
+  padding: 4px 0;
   background: transparent;
   font-size: 13px;
   color: var(--ink);
@@ -84,43 +80,13 @@
   color: var(--ink-secondary);
 }
 
-/* Three across, two on a tablet, one on a phone. Cards in a row stretch to one height. */
-.plib-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-  align-items: stretch;
-}
-.plib-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition:
-    box-shadow 0.15s,
-    border-color 0.15s;
-}
-.plib-card:hover {
-  border-color: var(--line-strong);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-}
-.plib-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 20px 20px 0;
-}
 .plib-monogram {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
   background: var(--brand-soft);
   border: 1px solid var(--line);
   color: var(--brand);
@@ -133,50 +99,12 @@
   border-color: var(--line);
   color: var(--ink-secondary);
 }
-/* Status and the menu share the top-right corner, on one line. */
-.plib-card-flags {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 32px;
-}
-.plib-card-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 20px 0;
-  min-width: 0;
-}
-.plib-card-body h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
-  line-height: 1.3;
-}
-.plib-card-body h3 button {
-  padding: 0;
-  text-align: left;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.plib-card-body h3 button:hover {
-  color: var(--brand);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-/* Always two lines tall, so the numbers below line up across a row. */
 .plib-desc {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: calc(2 * 1.6em);
+  margin: 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--ink-secondary);
@@ -193,78 +121,12 @@
   font-size: 12px;
   color: var(--brand);
 }
-.plib-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 18px 20px 0;
-  padding: 14px 0 16px;
-  border-top: 1px solid var(--line);
-}
-.plib-stats > div {
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 0 8px;
-  border-left: 1px solid var(--line);
-  text-align: center;
-}
-.plib-stats > div:first-child {
-  border-left: 0;
-}
-.plib-stats dd {
-  margin: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-.plib-stats dt {
-  font-size: 11px;
-  font-weight: 550;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--ink-secondary);
-}
-.plib-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px 10px 20px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 12px 12px;
-  background: var(--canvas);
-}
-.plib-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--ink-secondary);
-}
-.plib-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #c5a24c;
-}
-.plib-status.is-ready .plib-dot {
-  background: var(--brand);
-}
 .plib-open {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  min-height: 34px;
+  min-height: 32px;
   padding: 6px 8px;
   border-radius: 6px;
   font-size: 12px;
@@ -282,82 +144,31 @@
   transform: translateX(2px);
 }
 
-/* The ⋯ menu. */
-.plib-menu {
-  position: relative;
-}
-.plib-menu-trigger {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  color: var(--ink-secondary);
-}
-.plib-menu-trigger:hover,
-.plib-menu-trigger[aria-expanded='true'] {
-  background: var(--brand-soft);
-  color: var(--ink);
-}
-.plib-menu-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
-  min-width: 190px;
-  padding: 6px;
-  background: #fff;
+.plib-list {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.15);
-}
-.plib-menu-list [role='menuitem'] {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 10px;
   border-radius: 6px;
+}
+.plib-project,
+.plib-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plib-project {
+  align-items: flex-start;
+  max-width: 36rem;
+}
+.plib-project .text-button {
+  font-size: 14px;
   text-align: left;
-  font-size: 13px;
-  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
-.plib-menu-list [role='menuitem']:hover,
-.plib-menu-list [role='menuitem']:focus-visible {
-  background: var(--brand-soft);
+.plib-actions {
+  flex-wrap: wrap;
 }
-.plib-menu-list [role='menuitem'].is-danger {
-  color: #9f3a2f;
-}
-.plib-menu-list [role='menuitem'].is-danger:hover,
-.plib-menu-list [role='menuitem'].is-danger:focus-visible {
-  background: #fbefec;
-}
-
-@media (max-width: 1200px) {
-  .plib-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 640px) {
-  .plib-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
-  .plib .plib-search {
-    width: 100%;
-  }
-  .plib-card-head {
-    padding: 18px 16px 0;
-  }
-  .plib-card-body {
-    padding: 14px 16px 0;
-  }
-  .plib-stats {
-    margin: 16px 16px 0;
-  }
-  .plib-card-foot {
-    padding: 8px 10px 8px 16px;
-  }
+.plib-list small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
 }

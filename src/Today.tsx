@@ -1,7 +1,7 @@
 import { AuditWeek } from './Audits';
 import { ScorecardTodayLine } from './Scorecard';
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronDown, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { CalendarDays, Plus } from 'lucide-react';
 import type { Brand } from '../shared/brands';
 import {
   UTC_TIME_ZONE,
@@ -28,7 +28,7 @@ import type {
   TodayTaskRow,
 } from '../shared/today';
 import type { Lead, Project, User } from '../shared/types';
-import { initials } from './AccountMenu';
+
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
 import { GiveToSalesDialog } from './GiveToSales';
@@ -43,13 +43,14 @@ import {
   ScheduleCallDialog,
   type SalesDialogTarget,
 } from './SalesDialogs';
-import { Alert, Spinner } from './ui';
+import { Alert, Avatar, DataTable, Menu, PageHeader, Spinner } from './ui';
 import { TodayWhatChanged } from './TodayWhatChanged';
 import { useViewAs } from './ViewAs';
 import './AssignDialog.css';
 import './BrandPanel.css';
 import './SalesLeads.css';
 import './Today.css';
+import './WorkspaceLists.css';
 
 const STRIP_STAGES: readonly Stage[] = [
   'NEW',
@@ -241,8 +242,7 @@ export default function Today({
   const [error, setError] = useState('');
 
   // Manager "Add companies" menu & modals.
-  const addRef = useRef<HTMLDivElement | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
+
   const [importing, setImporting] = useState(false);
   const [inquiring, setInquiring] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -282,24 +282,6 @@ export default function Today({
       cancelled = true;
     };
   }, [project.id, viewerTz.raw, refresh, viewAs?.id]);
-
-  useEffect(() => {
-    if (!addOpen) return;
-    const onPointer = (event: MouseEvent) => {
-      if (addRef.current && !addRef.current.contains(event.target as Node)) {
-        setAddOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAddOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [addOpen]);
 
   useEffect(() => {
     if (data?.kind !== 'sales') return;
@@ -350,80 +332,53 @@ export default function Today({
 
   return (
     <div className="today-page">
-      <div className="today-header">
-        <div>
-          <span className="today-date">{headerDate}</span>
-          <h1>{greeting}</h1>
-        </div>
-        <div className="today-header-actions">
-          {data?.kind === 'manager' && (
-            <div className="export-menu" ref={addRef}>
-              <button
-                type="button"
-                className="button primary"
-                aria-expanded={addOpen}
-                aria-haspopup="true"
-                onClick={() => setAddOpen((open) => !open)}
+      <PageHeader
+        icon={<CalendarDays size={20} />}
+        object={project.name}
+        title="Today"
+        meta={
+          <>
+            {headerDate} · {greeting}
+          </>
+        }
+        actions={
+          <>
+            {data?.kind === 'manager' && (
+              <Menu
+                label="Add companies"
+                primary
+                trigger={
+                  <>
+                    <Plus size={16} /> Add companies
+                  </>
+                }
               >
-                <Plus size={16} />
-                Add companies
-                <ChevronDown size={14} />
-              </button>
-              {addOpen && (
-                <div className="export-dropdown" role="menu" aria-label="Add companies">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAddOpen(false);
-                      setImporting(true);
-                    }}
-                  >
-                    <strong>Upload a database</strong>
-                    <small>A list with email and phone</small>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAddOpen(false);
-                      setInquiring(true);
-                    }}
-                  >
-                    <strong>Add an inquiry</strong>
-                    <small>Phone call, email or by hand</small>
-                  </button>
-                  <a
-                    role="menuitem"
-                    href={`#projects/${project.id}/leads`}
-                    onClick={() => setAddOpen(false)}
-                  >
-                    <strong>Add one company</strong>
-                    <small>Open Lead research to enter one</small>
-                  </a>
-                  <div className="export-divider" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAddOpen(false);
-                      setDiscovering(true);
-                    }}
-                  >
-                    <strong>Find online</strong>
-                    <small>Search by country and industry</small>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {data?.kind === 'sales' && (
-            <a className="button secondary" href={`#projects/${project.id}/sales`}>
-              All Sales leads
-            </a>
-          )}
-        </div>
-      </div>
+                <button type="button" onClick={() => setImporting(true)}>
+                  <strong>Upload a database</strong>
+                  <small>A list with email and phone</small>
+                </button>
+                <button type="button" onClick={() => setInquiring(true)}>
+                  <strong>Add an inquiry</strong>
+                  <small>Phone call, email or by hand</small>
+                </button>
+                <a href={`#projects/${project.id}/leads`}>
+                  <strong>Add one company</strong>
+                  <small>Open Lead research to enter one</small>
+                </a>
+                <button type="button" onClick={() => setDiscovering(true)}>
+                  <strong>Find online</strong>
+                  <small>Search by country and industry</small>
+                </button>
+              </Menu>
+            )}
+            {data?.kind === 'sales' && (
+              <a className="button secondary" href={`#projects/${project.id}/sales`}>
+                All Sales leads
+              </a>
+            )}
+          </>
+        }
+      />
 
       <ScorecardTodayLine projectId={project.id} />
       <AuditWeek />
@@ -463,13 +418,7 @@ export default function Today({
         />
       ) : null}
 
-      {data && (
-        <TodayWhatChanged
-          projectId={project.id}
-          kind={data.kind}
-          refreshKey={refresh}
-        />
-      )}
+      {data && <TodayWhatChanged projectId={project.id} kind={data.kind} refreshKey={refresh} />}
 
       {assigning && (
         <AssignDialog
@@ -652,85 +601,84 @@ function ManagerView({
           {data.bda.length === 0 ? (
             <p className="today-empty-line">No business development members in this project.</p>
           ) : (
-            <div className="table-scroll">
-              <table className="today-team-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Person</th>
-                    <th scope="col">Emails</th>
-                    <th scope="col">Calls</th>
-                    <th scope="col">Checked</th>
-                    <th scope="col">To check</th>
-                    <th scope="col">Given to Sales</th>
+            <DataTable
+              label="Business development today"
+              className="workspace-list today-team-table"
+              head={
+                <>
+                  <th scope="col">Person</th>
+                  <th scope="col">Emails</th>
+                  <th scope="col">Calls</th>
+                  <th scope="col">Checked</th>
+                  <th scope="col">To check</th>
+                  <th scope="col">Given to Sales</th>
+                </>
+              }
+            >
+              {data.bda.map((row) => {
+                const personLink = activityHref(row.account_id);
+                const toCheckLink = leadsFilterLink(
+                  project.id,
+                  {
+                    ...emptyFacets,
+                    assignee: [String(row.account_id)],
+                    lead_status: ['ASSIGNED'],
+                  },
+                  tz,
+                );
+                const checkedLink = leadsFilterLink(
+                  project.id,
+                  {
+                    ...emptyFacets,
+                    assignee: [String(row.account_id)],
+                    lead_status: ['QUALIFIED', 'NOT_A_FIT'],
+                  },
+                  tz,
+                );
+                const givenLink = leadsFilterLink(
+                  project.id,
+                  {
+                    ...emptyFacets,
+                    assignee: [String(row.account_id)],
+                    lead_status: [
+                      'REPLIED',
+                      'AUDIT_SENT',
+                      'CALL_BOOKED',
+                      'PROPOSAL',
+                      'WON',
+                      'LOST',
+                      'LATER',
+                    ],
+                  },
+                  tz,
+                );
+                return (
+                  <tr key={row.account_id}>
+                    <th scope="row">
+                      <a className="today-person-link" href={personLink}>
+                        <Avatar name={row.name} />
+                        <span>{row.name}</span>
+                      </a>
+                    </th>
+                    <td data-label="Emails" className="today-num">
+                      <NumLink value={row.emails} href={personLink} />
+                    </td>
+                    <td data-label="Calls" className="today-num">
+                      <NumLink value={row.calls} href={`#projects/${project.id}/calls`} />
+                    </td>
+                    <td data-label="Checked" className="today-num">
+                      <NumLink value={row.checked} href={checkedLink} />
+                    </td>
+                    <td data-label="To check" className="today-num">
+                      <NumLink value={row.to_check} href={toCheckLink} />
+                    </td>
+                    <td data-label="Given to Sales" className="today-num">
+                      <NumLink value={row.given_to_sales} href={givenLink} />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {data.bda.map((row) => {
-                    const personLink = activityHref(row.account_id);
-                    const toCheckLink = leadsFilterLink(
-                      project.id,
-                      {
-                        ...emptyFacets,
-                        assignee: [String(row.account_id)],
-                        lead_status: ['ASSIGNED'],
-                      },
-                      tz,
-                    );
-                    const checkedLink = leadsFilterLink(
-                      project.id,
-                      {
-                        ...emptyFacets,
-                        assignee: [String(row.account_id)],
-                        lead_status: ['QUALIFIED', 'NOT_A_FIT'],
-                      },
-                      tz,
-                    );
-                    const givenLink = leadsFilterLink(
-                      project.id,
-                      {
-                        ...emptyFacets,
-                        assignee: [String(row.account_id)],
-                        lead_status: [
-                          'REPLIED',
-                          'AUDIT_SENT',
-                          'CALL_BOOKED',
-                          'PROPOSAL',
-                          'WON',
-                          'LOST',
-                          'LATER',
-                        ],
-                      },
-                      tz,
-                    );
-                    return (
-                      <tr key={row.account_id}>
-                        <th scope="row">
-                          <a className="today-person-link" href={personLink}>
-                            <span className="user-avatar">{initials(row.name)}</span>
-                            <span>{row.name}</span>
-                          </a>
-                        </th>
-                        <td className="today-num">
-                          <NumLink value={row.emails} href={personLink} />
-                        </td>
-                        <td className="today-num">
-                          <NumLink value={row.calls} href={`#projects/${project.id}/calls`} />
-                        </td>
-                        <td className="today-num">
-                          <NumLink value={row.checked} href={checkedLink} />
-                        </td>
-                        <td className="today-num">
-                          <NumLink value={row.to_check} href={toCheckLink} />
-                        </td>
-                        <td className="today-num">
-                          <NumLink value={row.given_to_sales} href={givenLink} />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                );
+              })}
+            </DataTable>
           )}
         </section>
 
@@ -744,64 +692,63 @@ function ManagerView({
           {data.sales.length === 0 ? (
             <p className="today-empty-line">No Sales members in this project.</p>
           ) : (
-            <div className="table-scroll">
-              <table className="today-team-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Person</th>
-                    <th scope="col">Calls made</th>
-                    <th scope="col">To schedule</th>
-                    <th scope="col">Booked</th>
-                    <th scope="col">Offers</th>
-                    <th scope="col" title="This month">
-                      Won
+            <DataTable
+              label="Sales today"
+              className="workspace-list today-team-table"
+              head={
+                <>
+                  <th scope="col">Person</th>
+                  <th scope="col">Calls made</th>
+                  <th scope="col">To schedule</th>
+                  <th scope="col">Booked</th>
+                  <th scope="col">Offers</th>
+                  <th scope="col" title="This month">
+                    Won
+                  </th>
+                </>
+              }
+            >
+              {data.sales.map((row) => {
+                const personLink = activityHref(row.account_id);
+                return (
+                  <tr key={row.account_id}>
+                    <th scope="row">
+                      <a className="today-person-link" href={personLink}>
+                        <Avatar name={row.name} />
+                        <span>{row.name}</span>
+                      </a>
                     </th>
+                    <td data-label="Calls made" className="today-num">
+                      <NumLink value={row.calls_made} href={`#projects/${project.id}/calls`} />
+                    </td>
+                    <td data-label="To schedule" className="today-num">
+                      <NumLink
+                        value={row.to_schedule}
+                        href={`#projects/${project.id}/sales?tab=schedule&who=${row.account_id}`}
+                      />
+                    </td>
+                    <td data-label="Booked" className="today-num">
+                      <NumLink
+                        value={row.booked}
+                        href={`#projects/${project.id}/sales?tab=call&who=${row.account_id}`}
+                      />
+                    </td>
+                    <td data-label="Offers" className="today-num">
+                      <NumLink
+                        value={row.offers}
+                        href={`#projects/${project.id}/sales?tab=offer&who=${row.account_id}`}
+                      />
+                    </td>
+                    <td data-label="Won" className="today-num">
+                      <NumLink
+                        value={row.won}
+                        href={`#projects/${project.id}/sales?tab=closed&who=${row.account_id}`}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {data.sales.map((row) => {
-                    const personLink = activityHref(row.account_id);
-                    return (
-                      <tr key={row.account_id}>
-                        <th scope="row">
-                          <a className="today-person-link" href={personLink}>
-                            <span className="user-avatar">{initials(row.name)}</span>
-                            <span>{row.name}</span>
-                          </a>
-                        </th>
-                        <td className="today-num">
-                          <NumLink value={row.calls_made} href={`#projects/${project.id}/calls`} />
-                        </td>
-                        <td className="today-num">
-                          <NumLink
-                            value={row.to_schedule}
-                            href={`#projects/${project.id}/sales?tab=schedule&who=${row.account_id}`}
-                          />
-                        </td>
-                        <td className="today-num">
-                          <NumLink
-                            value={row.booked}
-                            href={`#projects/${project.id}/sales?tab=call&who=${row.account_id}`}
-                          />
-                        </td>
-                        <td className="today-num">
-                          <NumLink
-                            value={row.offers}
-                            href={`#projects/${project.id}/sales?tab=offer&who=${row.account_id}`}
-                          />
-                        </td>
-                        <td className="today-num">
-                          <NumLink
-                            value={row.won}
-                            href={`#projects/${project.id}/sales?tab=closed&who=${row.account_id}`}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                );
+              })}
+            </DataTable>
           )}
         </section>
       </div>

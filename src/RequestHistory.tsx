@@ -2,8 +2,9 @@ import { useEffect, useId, useState, type CSSProperties, type ReactNode } from '
 import { Activity } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api } from './api';
-import { Alert } from './ui';
+import { Alert, Badge, EmptyState, Spinner } from './ui';
 import './RequestHistory.css';
+import './WorkspaceLists.css';
 
 type Usage = {
   run_id?: number;
@@ -359,8 +360,8 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
               onChange={(e) => update('until', e.target.value)}
             />
           </label>
-          <button type="submit" className="secondary">
-            {busy ? 'Loading...' : 'Load requests'}
+          <button type="submit" className="button secondary">
+            {busy ? <Spinner text="Loading..." /> : 'Load requests'}
           </button>
         </fieldset>
       </form>
@@ -368,7 +369,7 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
       {page && (
         <div aria-live="polite">
           {page.dropped > 0 && <Alert>{page.dropped} requests could not be recorded.</Alert>}
-          {!page.items.length && <p>No matching requests.</p>}
+          {!page.items.length && <EmptyState title="No matching requests." />}
           {page.items.map((r) => {
             const isJob = r.method === 'JOB';
             const projectName =
@@ -501,7 +502,7 @@ function Operations({
           else void inspect();
         }}
       >
-        {loading ? 'Loading...' : data ? 'Hide operations' : 'Inspect operations'}
+        {loading ? <Spinner text="Loading..." /> : data ? 'Hide operations' : 'Inspect operations'}
       </button>
       {failed && <Alert>Request details unavailable.</Alert>}
       {data && (
@@ -582,9 +583,10 @@ function Operations({
                       {target ? ' · ' + target : ''}
                     </strong>
                     <div className="rh-tags">
-                      <span className={'rh-tag ' + (item.ok ? 'is-ok' : 'is-bad')}>
+                      <Badge tone={item.ok ? 'positive' : 'negative'}>
+                        {' '}
                         {item.ok ? 'Completed' : 'Failed'}
-                      </span>
+                      </Badge>
                       {item.status !== null && <span className="rh-tag">HTTP {item.status}</span>}
                       {item.error_code && (
                         <span className="rh-tag is-bad">Error {item.error_code}</span>

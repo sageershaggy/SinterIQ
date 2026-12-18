@@ -1,3 +1,4 @@
+import { DataTable } from './ui';
 import { useId, useState, type CSSProperties } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileWarning } from 'lucide-react';
 import type { Rubric, Source } from '../shared/types';
@@ -5,6 +6,7 @@ import { refusedAsCopy } from '../shared/research';
 import type { SourceUpload, TrainingGraph } from '../shared/research';
 import { date } from './api';
 import './TrainingInsight.css';
+import './WorkspaceLists.css';
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
@@ -48,7 +50,13 @@ export function SourceStatus({
 }
 
 /** Uploads that did not make it into the library, with the reason, so none fails silently. */
-export function UploadProblems({ uploads, sources }: { uploads: SourceUpload[]; sources: Source[] }) {
+export function UploadProblems({
+  uploads,
+  sources,
+}: {
+  uploads: SourceUpload[];
+  sources: Source[];
+}) {
   // A failure whose content is in the library after all — the same file uploaded again, or a
   // copy refused because the library had it — is no longer a problem; nor is one later uploaded
   // successfully under the same name (attempts logged before file fingerprints were kept).
@@ -162,7 +170,9 @@ export function TrainingDiff({
           {changes} change{changes === 1 ? '' : 's'} · not in use until you approve and publish
         </span>
       </div>
-      {summaryChanged && <p className="diff-note">The business context and ideal customer text changed.</p>}
+      {summaryChanged && (
+        <p className="diff-note">The business context and ideal customer text changed.</p>
+      )}
       {section('Positive criteria', criteria)}
       {section('Exclusion rules', exclusions)}
       {section('Service categories', categories)}
@@ -541,39 +551,38 @@ export function TrainingGraphView({
       </p>
       <details className="graph-table">
         <summary>Show the graph as a table</summary>
-        {/* Scrolls inside its own box on a phone instead of widening the page. */}
-        <div className="graph-table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Rule</th>
-                <th scope="col">Linked sources</th>
-                <th scope="col">Meets</th>
-                <th scope="col">Does not meet</th>
-                <th scope="col">Unable to verify</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rules.map((rule) => (
-                <tr key={rule.code}>
-                  <th scope="row">
-                    {rule.code} · {rule.text}
-                  </th>
-                  <td>
-                    {rule.links.length
-                      ? rule.links
-                          .map((id) => sources.find((source) => source.id === id)?.title)
-                          .join(', ')
-                      : '—'}
-                  </td>
-                  <td>{rule.outcome?.meets ?? '—'}</td>
-                  <td>{rule.outcome?.does_not_meet ?? '—'}</td>
-                  <td>{rule.outcome?.unable ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+
+        <DataTable
+          label="Training rules and linked sources"
+          className="workspace-list graph-table-scroll"
+          head={
+            <>
+              <th scope="col">Rule</th>
+              <th scope="col">Linked sources</th>
+              <th scope="col">Meets</th>
+              <th scope="col">Does not meet</th>
+              <th scope="col">Unable to verify</th>
+            </>
+          }
+        >
+          {rules.map((rule) => (
+            <tr key={rule.code}>
+              <th scope="row">
+                {rule.code} · {rule.text}
+              </th>
+              <td data-label="Linked sources">
+                {rule.links.length
+                  ? rule.links
+                      .map((id) => sources.find((source) => source.id === id)?.title)
+                      .join(', ')
+                  : '—'}
+              </td>
+              <td data-label="Meets">{rule.outcome?.meets ?? '—'}</td>
+              <td data-label="Does not meet">{rule.outcome?.does_not_meet ?? '—'}</td>
+              <td data-label="Unable to verify">{rule.outcome?.unable ?? '—'}</td>
+            </tr>
+          ))}
+        </DataTable>
       </details>
     </div>
   );

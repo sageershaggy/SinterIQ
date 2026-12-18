@@ -12,9 +12,10 @@ import {
 } from '../shared/research-log';
 import { api, safeHref } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, Empty, Spinner } from './ui';
+import { Alert, Badge, Empty, PageHeader, Spinner, Tabs } from './ui';
 import { ResearchTrail } from './ResearchTrail';
 import './ResearchLog.css';
+import './WorkspaceLists.css';
 
 const kinds: Array<{ id: 'all' | ResearchLogKind; label: string }> = [
   { id: 'all', label: 'Everything' },
@@ -242,140 +243,134 @@ export default function ResearchLog({
   }
   return (
     <div className="research-log">
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">THE RESEARCH RECORD</span>
-          <h1>
-            Research log<span className="heading-dot">.</span>
-          </h1>
-          <p>
-            What was researched on each lead in {project.name}, when and by whom — and what it found
-            or changed, with the page behind every value.
-          </p>
-        </div>
-      </div>
-      <div className="result-tabs research-log-tabs" role="tablist" aria-label="Research history">
-        <button
-          role="tab"
-          aria-selected={tab === 'log'}
-          className={tab === 'log' ? 'active' : ''}
-          onClick={() => setTab('log')}
-        >
-          <ListChecks size={16} />
-          Research log
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'activity'}
-          className={tab === 'activity' ? 'active' : ''}
-          onClick={() => setTab('activity')}
-        >
-          <History size={16} />
-          All project activity
-        </button>
-      </div>
-      {tab === 'activity' ? (
-        activity
-      ) : (
-        <section className="panel research-log-panel" aria-label="Research log">
-          <div className="log-toolbar">
-            <div className="log-kinds" role="group" aria-label="Show">
-              {kinds.map((item) => (
-                <button
-                  key={item.id}
-                  aria-pressed={kind === item.id}
-                  className={kind === item.id ? 'active' : ''}
-                  onClick={() => setKind(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            {lead ? (
-              <span className="log-lead-filter">
-                Only <strong>{lead.name}</strong>
-                <button
-                  aria-label={'Show every lead, not only ' + lead.name}
-                  onClick={() => setLead(null)}
-                >
-                  <X size={14} />
-                </button>
-              </span>
-            ) : (
-              <span className="log-hint">Select a company to see only its history.</span>
-            )}
-          </div>
-          {error && <Alert>{error}</Alert>}
-          {loading && !entries.length ? (
-            <Spinner text="Loading the research log…" />
-          ) : !entries.length && !error ? (
-            <Empty icon={<History />} title="No research recorded yet">
-              Research a lead’s missing details or analyze it against the training, and each step
-              appears here with what it found.
-            </Empty>
-          ) : (
-            <div className="log-days" aria-busy={loading}>
-              {days.map((day) => (
-                <section key={day.label} className="log-day">
-                  <h2>{day.label}</h2>
-                  {day.items.map((entry) => (
-                    <article key={entry.id} className={'log-entry is-' + entry.kind}>
-                      <span className="log-icon" aria-hidden="true">
-                        {icons[entry.kind]}
-                      </span>
-                      <div className="log-body">
-                        <header>
-                          <button
-                            className="log-lead"
-                            title={'Show only ' + entry.lead_name}
-                            onClick={() => setLead({ id: entry.lead_id, name: entry.lead_name })}
-                          >
-                            {entry.lead_name}
-                          </button>
-                          <span className="log-kind">{kindLabels[entry.kind]}</span>
-                          <span className="log-when">
-                            <time
-                              dateTime={entry.created_at}
-                              title={new Date(entry.created_at).toLocaleString()}
-                            >
-                              {timeOf(entry.created_at)}
-                            </time>{' '}
-                            · {entry.created_by}
-                          </span>
-                        </header>
-                        {entry.kind === 'research' && <ResearchDetails entry={entry} />}
-                        {entry.kind === 'qualification' && <QualificationDetails entry={entry} />}
-                        {entry.kind === 'review' && <ReviewDetails entry={entry} />}
-                      </div>
-                      <a
-                        className="icon-button log-open"
-                        href={
-                          entry.kind === 'research'
-                            ? leadLink(project.id, entry.lead_id, 'profile')
-                            : leadLink(project.id, entry.lead_id, 'qualification', false, 'history')
-                        }
-                        aria-label={'Open ' + entry.lead_name}
-                        title={'Open ' + entry.lead_name}
+      <PageHeader
+        icon={<ListChecks size={20} />}
+        object={project.name}
+        title="Research log"
+        meta={tab === 'log' ? `${entries.length} entries shown` : undefined}
+      />
+      <Tabs
+        label="Research history"
+        value={tab}
+        onChange={(id) => setTab(id === 'activity' ? 'activity' : 'log')}
+        tabs={[
+          {
+            id: 'log',
+            label: 'Research log',
+            content: (
+              <section className="panel research-log-panel" aria-label="Research log">
+                <div className="log-toolbar">
+                  <div className="log-kinds" role="group" aria-label="Show">
+                    {kinds.map((item) => (
+                      <button
+                        key={item.id}
+                        aria-pressed={kind === item.id}
+                        className={kind === item.id ? 'active' : ''}
+                        onClick={() => setKind(item.id)}
                       >
-                        <ArrowUpRight size={16} />
-                      </a>
-                    </article>
-                  ))}
-                </section>
-              ))}
-              {next && (
-                <button
-                  className="button secondary log-older"
-                  disabled={loadingMore}
-                  onClick={() => void older()}
-                >
-                  {loadingMore ? <Spinner text="Loading…" /> : 'Show older entries'}
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      )}
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  {lead ? (
+                    <span className="log-lead-filter">
+                      Only <strong>{lead.name}</strong>
+                      <button
+                        aria-label={'Show every lead, not only ' + lead.name}
+                        onClick={() => setLead(null)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="log-hint">Select a company to see only its history.</span>
+                  )}
+                </div>
+                {error && <Alert>{error}</Alert>}
+                {loading && !entries.length ? (
+                  <Spinner text="Loading the research log…" />
+                ) : !entries.length && !error ? (
+                  <Empty icon={<History />} title="No research recorded yet">
+                    Research a lead’s missing details or analyze it against the training, and each
+                    step appears here with what it found.
+                  </Empty>
+                ) : (
+                  <div className="log-days" aria-busy={loading}>
+                    {days.map((day) => (
+                      <section key={day.label} className="log-day">
+                        <h2>{day.label}</h2>
+                        {day.items.map((entry) => (
+                          <article key={entry.id} className={'log-entry is-' + entry.kind}>
+                            <span className="log-icon" aria-hidden="true">
+                              {icons[entry.kind]}
+                            </span>
+                            <div className="log-body">
+                              <header>
+                                <button
+                                  className="log-lead"
+                                  title={'Show only ' + entry.lead_name}
+                                  onClick={() =>
+                                    setLead({ id: entry.lead_id, name: entry.lead_name })
+                                  }
+                                >
+                                  {entry.lead_name}
+                                </button>
+                                <span className="log-kind">{kindLabels[entry.kind]}</span>
+                                <span className="log-when">
+                                  <time
+                                    dateTime={entry.created_at}
+                                    title={new Date(entry.created_at).toLocaleString()}
+                                  >
+                                    {timeOf(entry.created_at)}
+                                  </time>{' '}
+                                  · {entry.created_by}
+                                </span>
+                              </header>
+                              {entry.kind === 'research' && <ResearchDetails entry={entry} />}
+                              {entry.kind === 'qualification' && (
+                                <QualificationDetails entry={entry} />
+                              )}
+                              {entry.kind === 'review' && <ReviewDetails entry={entry} />}
+                            </div>
+                            <a
+                              className="icon-button log-open"
+                              href={
+                                entry.kind === 'research'
+                                  ? leadLink(project.id, entry.lead_id, 'profile')
+                                  : leadLink(
+                                      project.id,
+                                      entry.lead_id,
+                                      'qualification',
+                                      false,
+                                      'history',
+                                    )
+                              }
+                              aria-label={'Open ' + entry.lead_name}
+                              title={'Open ' + entry.lead_name}
+                            >
+                              <ArrowUpRight size={16} />
+                            </a>
+                          </article>
+                        ))}
+                      </section>
+                    ))}
+                    {next && (
+                      <button
+                        className="button secondary log-older"
+                        disabled={loadingMore}
+                        onClick={() => void older()}
+                      >
+                        {loadingMore ? <Spinner text="Loading…" /> : 'Show older entries'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+            ),
+          },
+          { id: 'activity', label: 'All project activity', content: activity },
+        ]}
+      />
     </div>
   );
 }

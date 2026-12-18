@@ -15,7 +15,7 @@ import {
 import type { NotificationFeed, NotificationItem } from '../shared/notifications';
 import { api, date, json } from './api';
 import { leadLink, type LeadSection, type LeadTab } from './navigation';
-import { Alert } from './ui';
+import { Alert, Badge, EmptyState } from './ui';
 import { useViewAs } from './ViewAs';
 import './Notifications.css';
 
@@ -150,7 +150,7 @@ export function Notifications({ refresh }: { refresh: number }) {
         >
           <div className="section-title">
             <h3>
-              Updates <span className="muted">{unread} unread</span>
+              Updates <Badge tone={unread ? 'warning' : 'neutral'}>{unread} unread</Badge>
             </h3>
             <button
               className="text-button"
@@ -171,9 +171,9 @@ export function Notifications({ refresh }: { refresh: number }) {
             </Alert>
           )}
           {!items.length && (
-            <p className="muted">
+            <EmptyState title="No updates yet">
               Training, imports, research, assignments and email updates will appear here.
-            </p>
+            </EmptyState>
           )}
           <div className="notification-list">
             {items.map((item) => (

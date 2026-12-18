@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Play,
-  Plus,
-  Route,
-  Search,
-  Trash2,
-  Edit3,
-} from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Play, Plus, Route, Search, Trash2, Edit3 } from 'lucide-react';
 import type {
   AssignRule,
   AssignRuleApplyResult,
@@ -22,8 +12,9 @@ import type { Brand } from '../shared/brands';
 import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, PageHeader, Spinner } from './ui';
 import './AssignRules.css';
+import './WorkspaceLists.css';
 
 interface RuleDraft {
   id: number | null;
@@ -110,7 +101,10 @@ function summarizeConditions(
 function summarizeTarget(rule: AssignRule): string {
   if (rule.target_type === 'leave_unassigned') return 'Leave unassigned';
   if (rule.target_type === 'person') {
-    return rule.target_account_name || (rule.target_account_id ? `Account #${rule.target_account_id}` : 'No person');
+    return (
+      rule.target_account_name ||
+      (rule.target_account_id ? `Account #${rule.target_account_id}` : 'No person')
+    );
   }
   return rule.target_account_names.length
     ? `Fewest open among: ${rule.target_account_names.join(', ')}`
@@ -202,8 +196,7 @@ export function AssignRules({
           editing.target_type === 'person' && editing.target_account_id
             ? Number(editing.target_account_id)
             : null,
-        target_account_ids:
-          editing.target_type === 'fewest_open' ? editing.target_account_ids : [],
+        target_account_ids: editing.target_type === 'fewest_open' ? editing.target_account_ids : [],
       };
 
       if (editing.id === null) {
@@ -355,41 +348,35 @@ export function AssignRules({
 
   return (
     <section className="c3-page c3-assign-rules">
-      <header className="c3-page-header">
-        <div className="c3-page-title-group">
-          <span className="c3-object-icon" aria-hidden="true">
-            <Route size={18} />
-          </span>
-          <div>
-            <p className="c3-object-label">Project settings</p>
-            <h2>Assignment rules</h2>
-            <p className="c3-subtitle">
-              Rules run top to bottom when a company is added. The first match wins.
-            </p>
-          </div>
-        </div>
-        <div className="c3-header-actions">
-          <button
-            type="button"
-            className="c3-btn"
-            onClick={() => void loadPreview()}
-            disabled={previewLoading || loading}
-          >
-            <Play size={15} />
-            {previewLoading ? 'Checking…' : 'Apply rules to unassigned'}
-          </button>
-          {!readOnly && (
+      <PageHeader
+        icon={<Route size={20} />}
+        object="Project settings"
+        title="Assignment rules"
+        meta="Rules run from top to bottom when a company is added. The first match wins."
+        actions={
+          <>
             <button
               type="button"
-              className="c3-btn c3-btn-primary"
-              onClick={() => setEditing({ ...emptyDraft })}
+              className="c3-btn"
+              onClick={() => void loadPreview()}
+              disabled={previewLoading || loading}
             >
-              <Plus size={15} />
-              New rule
+              <Play size={15} />
+              {previewLoading ? 'Checking…' : 'Apply rules to unassigned'}
             </button>
-          )}
-        </div>
-      </header>
+            {!readOnly && (
+              <button
+                type="button"
+                className="c3-btn c3-btn-primary"
+                onClick={() => setEditing({ ...emptyDraft })}
+              >
+                <Plus size={15} />
+                New rule
+              </button>
+            )}
+          </>
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
       {notice && (
@@ -406,92 +393,98 @@ export function AssignRules({
           <div className="c3-panel">
             {rules.length === 0 ? (
               <div className="c3-empty">
-                <p>No assignment rules yet. Companies follow the usual assignment flow until you add one.</p>
+                <p>
+                  No assignment rules yet. Companies follow the usual assignment flow until you add
+                  one.
+                </p>
               </div>
             ) : (
-              <table className="c3-table">
-                <thead>
-                  <tr>
+              <DataTable
+                label="Assignment rules"
+                className="workspace-list c3-table"
+                head={
+                  <>
                     <th>Order</th>
                     <th>Rule</th>
                     <th>When</th>
                     <th>Assign to</th>
                     <th>On</th>
                     <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rules.map((rule, idx) => (
-                    <tr key={rule.id} className={rule.enabled ? '' : 'is-disabled'}>
-                      <td data-label="Order">
-                        <div className="c3-order-controls">
-                          <span className="c3-order-num">{idx + 1}</span>
-                          {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                className="c3-icon-btn"
-                                aria-label={`Move ${rule.name} up`}
-                                disabled={idx === 0}
-                                onClick={() => void moveRule(idx, -1)}
-                              >
-                                <ArrowUp size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="c3-icon-btn"
-                                aria-label={`Move ${rule.name} down`}
-                                disabled={idx === rules.length - 1}
-                                onClick={() => void moveRule(idx, 1)}
-                              >
-                                <ArrowDown size={14} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td data-label="Rule">
-                        <strong>{rule.name}</strong>
-                      </td>
-                      <td data-label="When">{summarizeConditions(rule.conditions, campaigns, brands)}</td>
-                      <td data-label="Assign to">{summarizeTarget(rule)}</td>
-                      <td data-label="On">
-                        <label className="c3-switch">
-                          <input
-                            type="checkbox"
-                            checked={rule.enabled}
-                            disabled={readOnly}
-                            onChange={() => void toggleEnabled(rule)}
-                          />
-                          <span>{rule.enabled ? 'On' : 'Off'}</span>
-                        </label>
-                      </td>
-                      <td data-label="Actions">
+                  </>
+                }
+              >
+                {rules.map((rule, idx) => (
+                  <tr key={rule.id} className={rule.enabled ? '' : 'is-disabled'}>
+                    <td data-label="Order">
+                      <div className="c3-order-controls">
+                        <span className="c3-order-num">{idx + 1}</span>
                         {!readOnly && (
-                          <div className="c3-row-actions">
+                          <>
                             <button
                               type="button"
                               className="c3-icon-btn"
-                              aria-label={`Edit ${rule.name}`}
-                              onClick={() => setEditing(draftFromRule(rule))}
+                              aria-label={`Move ${rule.name} up`}
+                              disabled={idx === 0}
+                              onClick={() => void moveRule(idx, -1)}
                             >
-                              <Edit3 size={14} />
+                              <ArrowUp size={14} />
                             </button>
                             <button
                               type="button"
-                              className="c3-icon-btn c3-icon-danger"
-                              aria-label={`Delete ${rule.name}`}
-                              onClick={() => void removeRule(rule)}
+                              className="c3-icon-btn"
+                              aria-label={`Move ${rule.name} down`}
+                              disabled={idx === rules.length - 1}
+                              onClick={() => void moveRule(idx, 1)}
                             >
-                              <Trash2 size={14} />
+                              <ArrowDown size={14} />
                             </button>
-                          </div>
+                          </>
                         )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                    </td>
+                    <td data-label="Rule">
+                      <strong>{rule.name}</strong>
+                    </td>
+                    <td data-label="When">
+                      {summarizeConditions(rule.conditions, campaigns, brands)}
+                    </td>
+                    <td data-label="Assign to">{summarizeTarget(rule)}</td>
+                    <td data-label="On">
+                      <label className="c3-switch">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          disabled={readOnly}
+                          onChange={() => void toggleEnabled(rule)}
+                        />
+                        <span>{rule.enabled ? 'On' : 'Off'}</span>
+                      </label>
+                    </td>
+                    <td data-label="Actions">
+                      {!readOnly && (
+                        <div className="c3-row-actions">
+                          <button
+                            type="button"
+                            className="c3-icon-btn"
+                            aria-label={`Edit ${rule.name}`}
+                            onClick={() => setEditing(draftFromRule(rule))}
+                          >
+                            <Edit3 size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="c3-icon-btn c3-icon-danger"
+                            aria-label={`Delete ${rule.name}`}
+                            onClick={() => void removeRule(rule)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
             )}
           </div>
 
@@ -719,28 +712,29 @@ export function AssignRules({
               {preview.matches.length === 0 ? (
                 <p className="c3-muted">No unassigned companies match your active rules.</p>
               ) : (
-                <table className="c3-table">
-                  <thead>
-                    <tr>
+                <DataTable
+                  label="Assignment preview"
+                  className="workspace-list c3-table"
+                  head={
+                    <>
                       <th>Company</th>
                       <th>Rule</th>
                       <th>Person</th>
+                    </>
+                  }
+                >
+                  {preview.matches.map((m) => (
+                    <tr key={m.lead_id}>
+                      <td data-label="Company">{m.lead_name}</td>
+                      <td data-label="Rule">{m.rule_name}</td>
+                      <td data-label="Person">
+                        {m.action === 'leave_unassigned'
+                          ? 'Leave unassigned'
+                          : (m.assignee_name ?? '—')}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {preview.matches.map((m) => (
-                      <tr key={m.lead_id}>
-                        <td data-label="Company">{m.lead_name}</td>
-                        <td data-label="Rule">{m.rule_name}</td>
-                        <td data-label="Person">
-                          {m.action === 'leave_unassigned'
-                            ? 'Leave unassigned'
-                            : (m.assignee_name ?? '—')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  ))}
+                </DataTable>
               )}
             </div>
           )}

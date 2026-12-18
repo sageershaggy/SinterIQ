@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Download, Filter, History, RotateCcw } from 'lucide-react';
 import type { Project } from '../shared/types';
 import { api, date } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, Spinner } from './ui';
 import './AuditLog.css';
+import './WorkspaceLists.css';
 
 interface AuditRow {
   uid: string;
@@ -263,40 +264,39 @@ export function AuditLog({ projects }: { projects: Project[] }) {
         <p className="muted audit-log-empty">No events match these filters.</p>
       ) : data ? (
         <>
-          <div className="table-scroll">
-            <table className="audit-log-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Person</th>
-                  <th>Project</th>
-                  <th>Action</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((row) => (
-                  <tr key={row.uid}>
-                    <td className="audit-log-time" data-label="Time">
-                      {date(row.created_at)}
-                    </td>
-                    <td className="audit-log-person" data-label="Person">
-                      {row.actor || 'System'}
-                    </td>
-                    <td className="audit-log-project" data-label="Project">
-                      {row.project_name || 'Workspace'}
-                    </td>
-                    <td className="audit-log-action" data-label="Action">
-                      {row.action_label}
-                    </td>
-                    <td className="audit-log-detail" data-label="Details">
-                      {row.detail}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label="Audit history"
+            className="workspace-list audit-log-table"
+            head={
+              <>
+                <th>Time</th>
+                <th>Person</th>
+                <th>Project</th>
+                <th>Action</th>
+                <th>Details</th>
+              </>
+            }
+          >
+            {data.items.map((row) => (
+              <tr key={row.uid}>
+                <td className="audit-log-time" data-label="Time">
+                  {date(row.created_at)}
+                </td>
+                <td className="audit-log-person" data-label="Person">
+                  {row.actor || 'System'}
+                </td>
+                <td className="audit-log-project" data-label="Project">
+                  {row.project_name || 'Workspace'}
+                </td>
+                <td className="audit-log-action" data-label="Action">
+                  {row.action_label}
+                </td>
+                <td className="audit-log-detail" data-label="Details">
+                  {row.detail}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
 
           <div className="audit-log-pager">
             <span className="muted">

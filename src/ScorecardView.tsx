@@ -1,10 +1,7 @@
+import { DataTable } from './ui';
 import { Fragment, useState } from 'react';
 import { BarChart3, Check, ChevronDown, ChevronRight, X } from 'lucide-react';
-import {
-  UTC_TIME_ZONE,
-  calendarDayInTimeZone,
-  parseTimeZone,
-} from '../shared/lead-filters';
+import { UTC_TIME_ZONE, calendarDayInTimeZone, parseTimeZone } from '../shared/lead-filters';
 import {
   formatLostWithoutValue,
   formatRevenueList,
@@ -84,18 +81,18 @@ function MetricCell({
 function SubRowCells({ row, showRevenue }: { row: ScorecardCounts; showRevenue: boolean }) {
   return (
     <>
-      <td>{row.contacts}</td>
-      <td>{formatScorecardRate(row.reply_rate)}</td>
-      <td>{row.positive}</td>
-      <td>{row.audits}</td>
-      <td>{row.calls_booked}</td>
-      <td>{row.proposals}</td>
-      <td>{row.wins}</td>
-      <td>{formatScorecardRate(row.bounce_rate)}</td>
+      <td data-label="New contacts">{row.contacts}</td>
+      <td data-label="Reply rate">{formatScorecardRate(row.reply_rate)}</td>
+      <td data-label="Positive replies">{row.positive}</td>
+      <td data-label="Audits sent">{row.audits}</td>
+      <td data-label="Calls booked">{row.calls_booked}</td>
+      <td data-label="Proposals">{row.proposals}</td>
+      <td data-label="Wins">{row.wins}</td>
+      <td data-label="Bounce rate">{formatScorecardRate(row.bounce_rate)}</td>
       {showRevenue && (
         <>
-          <td>–</td>
-          <td>–</td>
+          <td data-label="Revenue added">–</td>
+          <td data-label="Revenue lost">–</td>
         </>
       )}
     </>
@@ -122,9 +119,7 @@ function RevenueCell({
 
   const content = (
     <>
-      <span className="scorecard-rev-primary">
-        {primary ? formatRevenueMoney(primary) : '–'}
-      </span>
+      <span className="scorecard-rev-primary">{primary ? formatRevenueMoney(primary) : '–'}</span>
       {extras.map((item) => (
         <span key={item.currency} className="scorecard-rev-extra">
           + {formatRevenueMoney(item)}
@@ -272,12 +267,7 @@ export function ScorecardStrip({
         )}
       </section>
       <div className="scorecard-strip-actions">
-        <button
-          type="button"
-          className="button secondary"
-          aria-expanded={open}
-          onClick={onToggle}
-        >
+        <button type="button" className="button secondary" aria-expanded={open} onClick={onToggle}>
           <BarChart3 size={15} aria-hidden="true" />
           {open ? 'Hide scorecard' : 'Open scorecard'}
         </button>
@@ -349,11 +339,7 @@ export function ScorecardTable({
             ))}
           </div>
           {isAdmin && (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={onEditTargets}
-            >
+            <button type="button" className="button secondary" onClick={onEditTargets}>
               Edit targets
             </button>
           )}
@@ -365,145 +351,140 @@ export function ScorecardTable({
         </div>
       </div>
 
-      <div className="table-scroll">
-        <table className="scorecard-table">
-          <thead>
-            <tr>
-              <th>Week</th>
-              <th>New contacts</th>
-              <th>Reply rate</th>
-              <th>Positive replies</th>
-              <th>Audits sent</th>
-              <th>Calls booked</th>
-              <th>Proposals</th>
-              <th>Wins</th>
-              <th>Bounce rate</th>
-              {hasRevenue && (
-                <>
-                  <th>Revenue added</th>
-                  <th>Revenue lost</th>
-                </>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {weeks.map((week, idx) => {
-              const isOpen = canSplit && Boolean(expanded[week.start]);
-              const label = formatScorecardWeekStart(week.start, idx === 0);
-              const shortWeekLabel = formatScorecardWeekStart(week.start, false);
-              const inclusiveEnd = previousCalendarDay(week.end);
-              return (
-                <Fragment key={week.start}>
-                  <tr>
-                    <td className="scorecard-week-cell">
-                      {canSplit ? (
-                        <button
-                          type="button"
-                          className="scorecard-week-toggle"
-                          aria-expanded={isOpen}
-                          onClick={() => toggleWeek(week.start)}
-                        >
-                          {isOpen ? (
-                            <ChevronDown size={14} aria-hidden="true" />
-                          ) : (
-                            <ChevronRight size={14} aria-hidden="true" />
-                          )}
-                          <span>{label}</span>
-                        </button>
+      <DataTable
+        label="Monday review scorecard"
+        className="workspace-list scorecard-table"
+        head={
+          <>
+            <th>Week</th>
+            <th>New contacts</th>
+            <th>Reply rate</th>
+            <th>Positive replies</th>
+            <th>Audits sent</th>
+            <th>Calls booked</th>
+            <th>Proposals</th>
+            <th>Wins</th>
+            <th>Bounce rate</th>
+            {hasRevenue && (
+              <>
+                <th>Revenue added</th>
+                <th>Revenue lost</th>
+              </>
+            )}
+          </>
+        }
+      >
+        {weeks.map((week, idx) => {
+          const isOpen = canSplit && Boolean(expanded[week.start]);
+          const label = formatScorecardWeekStart(week.start, idx === 0);
+          const shortWeekLabel = formatScorecardWeekStart(week.start, false);
+          const inclusiveEnd = previousCalendarDay(week.end);
+          return (
+            <Fragment key={week.start}>
+              <tr>
+                <td data-label="Week" className="scorecard-week-cell">
+                  {canSplit ? (
+                    <button
+                      type="button"
+                      className="scorecard-week-toggle"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleWeek(week.start)}
+                    >
+                      {isOpen ? (
+                        <ChevronDown size={14} aria-hidden="true" />
                       ) : (
-                        label
+                        <ChevronRight size={14} aria-hidden="true" />
                       )}
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.contacts} target={targets.contacts} />
-                    </td>
-                    <td>
-                      <MetricCell
-                        value={week.total.reply_rate}
-                        target={targets.reply_rate}
-                        isRate
-                      />
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.positive} target={targets.positive} />
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.audits} target={targets.audits} />
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.calls_booked} target={targets.calls_booked} />
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.proposals} target={targets.proposals} />
-                    </td>
-                    <td>
-                      <MetricCell value={week.total.wins} target={targets.wins} />
-                    </td>
-                    <td>
-                      <MetricCell
-                        value={week.total.bounce_rate}
-                        target={targets.bounce_rate}
-                        isRate
-                        lowerIsBetter
-                      />
-                    </td>
-                    {hasRevenue && (
-                      <>
-                        <td className="scorecard-rev-cell">
-                          <RevenueCell
-                            items={week.revenue_added ?? []}
-                            onClick={
-                              onOpenDeals
-                                ? () =>
-                                    onOpenDeals({
-                                      title: `Revenue added · ${shortWeekLabel}`,
-                                      from: week.start,
-                                      to: inclusiveEnd,
-                                      outcome: 'WON',
-                                    })
-                                : undefined
-                            }
-                          />
-                        </td>
-                        <td className="scorecard-rev-cell">
-                          <RevenueCell
-                            items={week.revenue_lost ?? []}
-                            unvalued={week.lost_without_value ?? 0}
-                            isLost
-                            onClick={
-                              onOpenDeals
-                                ? () =>
-                                    onOpenDeals({
-                                      title: `Revenue lost · ${shortWeekLabel}`,
-                                      from: week.start,
-                                      to: inclusiveEnd,
-                                      outcome: 'LOST',
-                                    })
-                                : undefined
-                            }
-                          />
-                        </td>
-                      </>
-                    )}
-                  </tr>
-                  {isOpen &&
-                    week.rows.map((row) => (
-                      <tr
-                        key={week.start + ':' + row.key}
-                        className={
-                          'scorecard-subrow' + (isFallbackRowKey(row.key) ? ' is-muted' : '')
+                      <span>{label}</span>
+                    </button>
+                  ) : (
+                    label
+                  )}
+                </td>
+                <td data-label="New contacts">
+                  <MetricCell value={week.total.contacts} target={targets.contacts} />
+                </td>
+                <td data-label="Reply rate">
+                  <MetricCell value={week.total.reply_rate} target={targets.reply_rate} isRate />
+                </td>
+                <td data-label="Positive replies">
+                  <MetricCell value={week.total.positive} target={targets.positive} />
+                </td>
+                <td data-label="Audits sent">
+                  <MetricCell value={week.total.audits} target={targets.audits} />
+                </td>
+                <td data-label="Calls booked">
+                  <MetricCell value={week.total.calls_booked} target={targets.calls_booked} />
+                </td>
+                <td data-label="Proposals">
+                  <MetricCell value={week.total.proposals} target={targets.proposals} />
+                </td>
+                <td data-label="Wins">
+                  <MetricCell value={week.total.wins} target={targets.wins} />
+                </td>
+                <td data-label="Bounce rate">
+                  <MetricCell
+                    value={week.total.bounce_rate}
+                    target={targets.bounce_rate}
+                    isRate
+                    lowerIsBetter
+                  />
+                </td>
+                {hasRevenue && (
+                  <>
+                    <td data-label="Revenue added" className="scorecard-rev-cell">
+                      <RevenueCell
+                        items={week.revenue_added ?? []}
+                        onClick={
+                          onOpenDeals
+                            ? () =>
+                                onOpenDeals({
+                                  title: `Revenue added · ${shortWeekLabel}`,
+                                  from: week.start,
+                                  to: inclusiveEnd,
+                                  outcome: 'WON',
+                                })
+                            : undefined
                         }
-                      >
-                        <td>{row.key}</td>
-                        <SubRowCells row={row} showRevenue={hasRevenue} />
-                      </tr>
-                    ))}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                      />
+                    </td>
+                    <td data-label="Revenue lost" className="scorecard-rev-cell">
+                      <RevenueCell
+                        items={week.revenue_lost ?? []}
+                        unvalued={week.lost_without_value ?? 0}
+                        isLost
+                        onClick={
+                          onOpenDeals
+                            ? () =>
+                                onOpenDeals({
+                                  title: `Revenue lost · ${shortWeekLabel}`,
+                                  from: week.start,
+                                  to: inclusiveEnd,
+                                  outcome: 'LOST',
+                                })
+                            : undefined
+                        }
+                      />
+                    </td>
+                  </>
+                )}
+              </tr>
+              {isOpen &&
+                week.rows.map((row) => (
+                  <tr
+                    key={week.start + ':' + row.key}
+                    className={'scorecard-subrow' + (isFallbackRowKey(row.key) ? ' is-muted' : '')}
+                  >
+                    <td data-label={by === 'lane' ? 'Lane' : by === 'brand' ? 'Brand' : 'Channel'}>
+                      {row.key}
+                    </td>
+                    <SubRowCells row={row} showRevenue={hasRevenue} />
+                  </tr>
+                ))}
+            </Fragment>
+          );
+        })}
+      </DataTable>
     </section>
   );
 }
@@ -572,65 +553,68 @@ export function RevenueDealsDrawerView({
                 </span>
               </div>
               {data.deals.length === 200 && (
-                <p className="muted">Showing up to 200 deals. The total includes all matching deals.</p>
+                <p className="muted">
+                  Showing up to 200 deals. The total includes all matching deals.
+                </p>
               )}
               {data.deals.length === 0 ? (
                 <p className="muted">No deals in this period.</p>
               ) : (
-                <table className="revenue-deals-table">
-                  <thead>
-                    <tr>
+                <DataTable
+                  label="Revenue deals"
+                  className="workspace-list revenue-deals-table"
+                  head={
+                    <>
                       <th>Company</th>
                       <th>Plan</th>
                       <th>Monthly value</th>
                       <th>Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.deals.map((deal) => (
-                      <tr key={deal.lead_id}>
-                        <td>
-                          <a
-                            className="revenue-deal-link"
-                            href={leadLink(projectId, deal.lead_id, 'profile')}
-                            onClick={onClose}
-                          >
-                            {deal.name}
-                          </a>
-                          {deal.archived && <span className="revenue-archived-tag">Archived</span>}
-                        </td>
-                        <td>
-                          <div>{deal.plan || '–'}</div>
-                          {deal.lost_reason && (
-                            <div className="revenue-deal-sub">{deal.lost_reason}</div>
-                          )}
-                        </td>
-                        <td className="revenue-deal-num">
-                          {deal.monthly_value !== null ? (
-                            formatRevenueMoney({
+                    </>
+                  }
+                >
+                  {data.deals.map((deal) => (
+                    <tr key={deal.lead_id}>
+                      <td data-label="Company">
+                        <a
+                          className="revenue-deal-link"
+                          href={leadLink(projectId, deal.lead_id, 'profile')}
+                          onClick={onClose}
+                        >
+                          {deal.name}
+                        </a>
+                        {deal.archived && <span className="revenue-archived-tag">Archived</span>}
+                      </td>
+                      <td data-label="Plan">
+                        <div>{deal.plan || '–'}</div>
+                        {deal.lost_reason && (
+                          <div className="revenue-deal-sub">{deal.lost_reason}</div>
+                        )}
+                      </td>
+                      <td data-label="Monthly value" className="revenue-deal-num">
+                        {deal.monthly_value !== null ? (
+                          formatRevenueMoney({
+                            currency: deal.currency,
+                            amount: deal.monthly_value,
+                          })
+                        ) : (
+                          <span className="muted">No value recorded</span>
+                        )}
+                        {deal.setup_fee !== null && deal.setup_fee > 0 && (
+                          <div className="revenue-deal-sub">
+                            Setup{' '}
+                            {formatRevenueMoney({
                               currency: deal.currency,
-                              amount: deal.monthly_value,
-                            })
-                          ) : (
-                            <span className="muted">No value recorded</span>
-                          )}
-                          {deal.setup_fee !== null && deal.setup_fee > 0 && (
-                            <div className="revenue-deal-sub">
-                              Setup{' '}
-                              {formatRevenueMoney({
-                                currency: deal.currency,
-                                amount: deal.setup_fee,
-                              })}
-                            </div>
-                          )}
-                        </td>
-                        <td className="revenue-deal-date">
-                          {formatClosedDayInZone(deal.closed_at, tz)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                              amount: deal.setup_fee,
+                            })}
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Date" className="revenue-deal-date">
+                        {formatClosedDayInZone(deal.closed_at, tz)}
+                      </td>
+                    </tr>
+                  ))}
+                </DataTable>
               )}
             </>
           ) : null}
@@ -654,10 +638,7 @@ export function ScorecardTodayLineView({
       <span>
         This week: {contacts} contacts, {replyText} replies, {positive} positive
       </span>
-      <a
-        className="scorecard-today-link"
-        href={`#projects/${projectId}/leads?scorecard=open`}
-      >
+      <a className="scorecard-today-link" href={`#projects/${projectId}/leads?scorecard=open`}>
         Open scorecard
       </a>
     </div>

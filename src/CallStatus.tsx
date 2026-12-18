@@ -8,9 +8,10 @@ import {
 } from '../shared/calls';
 import { api, json } from './api';
 import { GateLock, isGateMessage } from './GateLock';
-import { Alert, Spinner } from './ui';
+import { Alert, FormField, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CallStatus.css';
+import './WorkspaceLists.css';
 
 /** A call status as a coloured pill. Unknown values still render, as their raw name. */
 export function CallStatusBadge({ outcome }: { outcome: CallOutcome | null }) {
@@ -140,10 +141,7 @@ export function CallStatusForm({
           <small>Optional. It orders the Calls list and shows as the next action.</small>
         </label>
       )}
-      <label>
-        <span>
-          Notes <span className="call-optional">(optional)</span>
-        </span>
+      <FormField label="Notes (optional)">
         <textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
@@ -151,7 +149,7 @@ export function CallStatusForm({
           maxLength={4000}
           placeholder="Who you spoke to, what they said, and what happens next."
         />
-      </label>
+      </FormField>
       {error &&
         (isGateMessage(error) ? (
           <GateLock message={error} onOpenCheck={onOpenCheck} href={openCheckHref} />

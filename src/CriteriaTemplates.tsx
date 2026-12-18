@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import type { CriteriaTemplate } from '../shared/types';
 import { api } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { Alert, EmptyState, Modal, Spinner } from './ui';
 import './CriteriaTemplates.css';
 
 /**
@@ -43,15 +43,14 @@ export function CriteriaTemplatePicker({
     <Modal title="Add a qualification criteria document" onClose={onClose}>
       <div className="form-stack">
         <p className="muted">
-          Start from written criteria instead of a blank page. The document is added to the source
-          library like an upload; run Train AI to turn it into draft rules, then review and
-          publish.
+          Add a criteria document to the source library. Run Train AI to draft rules, then review
+          and publish them.
         </p>
         {(loadError || error) && <Alert>{loadError || error}</Alert>}
         {!templates ? (
           !loadError && <Spinner text="Loading criteria documents…" />
         ) : !templates.length ? (
-          <p>No criteria documents are installed on this server.</p>
+          <EmptyState title="No criteria documents are installed on this server." />
         ) : (
           <div className="criteria-template-list" role="radiogroup" aria-label="Criteria documents">
             {templates.map((template) => (

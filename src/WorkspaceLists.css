@@ -1,0 +1,148 @@
+.training-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.training-sources .source-title {
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.training-sources :is(small, .source-date),
+.training-layout .source-hint {
+  display: block;
+  font-size: 12px;
+}
+.training-sources td {
+  vertical-align: top;
+}
+.training-layout > * {
+  min-width: 0;
+}
+.mail-center .mail-folders button {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+/* Compact controls for the project pages and embedded panels that use these lists. */
+:is(
+    .today-page,
+    .inbox-page,
+    .calls-page,
+    .research-log,
+    .signals-layout,
+    .training-layout,
+    .mail-center,
+    .mailboxes-panel,
+    .incoming-replies,
+    .call-status-form,
+    .lead-import,
+    .discovery-modal,
+    .scorecard-wrap,
+    .team-activity-controls,
+    .audit-log-filters,
+    .request-history,
+    .alert-settings,
+    .suggested-rules-panel,
+    .workspace-list
+  )
+  :is(
+    .button,
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='file'], [type='hidden'], [type='range'])
+  ) {
+  min-height: var(--ui-control);
+  max-width: 100%;
+  padding: 4px 9px;
+  font-size: 13px;
+  border-radius: 5px;
+}
+:is(
+    .today-page,
+    .inbox-page,
+    .calls-page,
+    .research-log,
+    .signals-layout,
+    .training-layout,
+    .mail-center,
+    .lead-import,
+    .discovery-modal,
+    .request-history,
+    .alert-settings,
+    .suggested-rules-panel,
+    .workspace-list
+  )
+  .button {
+  white-space: normal;
+  line-height: 1.25;
+}
+:is(.today-page, .signals-layout, .training-layout, .research-log) .panel {
+  padding: 16px;
+  border-radius: 6px;
+  min-width: 0;
+}
+:is(.ii-page, .dup-page, .wf-page, .c3-page, .signals-layout, .inbox-page) > .ui-header {
+  margin-bottom: 0;
+}
+/* Width constraints belong on the table. Keep the scrolling container inside its panel. */
+.ui-table.workspace-list {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--panel);
+  font-size: 13px;
+}
+.workspace-list table th[scope='row'] {
+  position: static;
+  background: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+.workspace-list tbody tr:focus-within {
+  background: var(--action-soft);
+}
+.workspace-list :focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+}
+.workspace-list table td {
+  overflow-wrap: break-word;
+}
+@media (max-width: 650px) {
+  .ui-table.workspace-list table {
+    min-width: 0;
+  }
+  .ui-table.workspace-list table :is(td, th[scope='row']) {
+    white-space: normal;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  /* DataTable visually hides header cells without controls on phones.
+     Body row headings identify the person or rule and stay visible. */
+  .ui-table.workspace-list table tbody th[scope='row'] {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    overflow: visible;
+  }
+  /* Keep compound fields together under their label, including bare text next to a badge. */
+  .workspace-list table td[data-label]:has(> :nth-child(2)),
+  .workspace-list.signals-list table td[data-label],
+  .workspace-list table td.rule-evidence {
+    display: block;
+  }
+  .workspace-list td[data-label]::before {
+    display: block;
+    font-weight: 500;
+  }
+  .workspace-list td > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .workspace-list .button {
+    white-space: normal;
+  }
+}

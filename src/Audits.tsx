@@ -1,3 +1,4 @@
+import { Badge, FormField } from './ui';
 import { CalendarCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useViewAs } from './ViewAs';
@@ -33,9 +34,9 @@ export function AuditWeek() {
   return week ? (
     <p>
       Audits this week ({week.week_start}) ·{' '}
-      <strong>
+      <Badge>
         {week.used} of {week.cap}
-      </strong>
+      </Badge>
     </p>
   ) : null;
 }
@@ -135,10 +136,9 @@ export function CompanyAudit({
                 void save();
               }}
             >
-              <label>
-                How was the audit delivered? (optional)
+              <FormField label="How was the audit delivered? (optional)">
                 <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-              </label>
+              </FormField>
               <button
                 className="button primary"
                 disabled={busy || readOnly}
@@ -208,8 +208,7 @@ export function AuditSettings() {
             }
           }}
         >
-          <label>
-            Audits per week
+          <FormField label="Audits per week">
             <input
               required
               disabled={busy || readOnly}
@@ -219,7 +218,7 @@ export function AuditSettings() {
               value={value.weekly_cap}
               onChange={(e) => setValue({ ...value, weekly_cap: Number(e.target.value) })}
             />
-          </label>
+          </FormField>
           <small className="muted">
             Shared across projects. The week starts on Monday. Set the limit to zero to switch off
             audits.

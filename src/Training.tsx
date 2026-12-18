@@ -35,7 +35,17 @@ import {
   NotAddedAgain,
   ReadingNow,
 } from './TrainingLibraryStatus';
-import { Alert, Badge, Empty, ExternalLink, GrowingTextarea, Modal, Spinner } from './ui';
+import {
+  Alert,
+  Badge,
+  DataTable,
+  Empty,
+  ExternalLink,
+  GrowingTextarea,
+  Modal,
+  PageHeader,
+  Spinner,
+} from './ui';
 import {
   SourceStatus,
   TrainedNotice,
@@ -47,6 +57,7 @@ import { CriteriaTemplatePicker } from './CriteriaTemplates';
 import { QualificationJob } from './QualificationJob';
 import { useViewAs } from './ViewAs';
 import { SuggestedRules } from './SuggestedRules';
+import './WorkspaceLists.css';
 
 interface Version {
   version: number;
@@ -380,19 +391,19 @@ export default function Training({
               : '';
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">KNOWLEDGE BEFORE QUALIFICATION</span>
-          <h1>Train with what you know.</h1>
-          <p>The sources and rules that guide every qualification for {project.name}.</p>
-        </div>
-        <div className="training-heading-actions">
+      <PageHeader
+        icon={<BookOpen size={20} />}
+        object={project.name}
+        title="Training"
+        meta={
           <Badge value={ready ? 'ready' : 'draft'}>
             {ready
               ? 'Published · v' + project.active_version
               : 'Draft · revision ' + project.revision}
           </Badge>
-          {canPublish && (
+        }
+        actions={
+          canPublish && (
             <>
               {isManager && ready && !dirty && (
                 <span className="muted training-draft-hint">
@@ -416,9 +427,9 @@ export default function Training({
                 Publish version {nextVersion}
               </button>
             </>
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
       {error && <Alert>{error}</Alert>}
       {justPublished && isManager && ready && (
         <div className="inline-notice training-requalify-prompt" role="status">
@@ -587,48 +598,70 @@ export default function Training({
             {loading ? (
               <Spinner text="Loading source library…" />
             ) : sources.length ? (
-              <div className="source-list">
+              <DataTable
+                label="Source library"
+                className="workspace-list training-sources"
+                head={
+                  <>
+                    <th>Source</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </>
+                }
+              >
                 {sources.map((source) => (
-                  <div className="source-item" key={source.id}>
-                    <span className={'source-icon ' + source.kind}>
-                      {source.kind === 'website' ? <Globe size={21} /> : <FileText size={21} />}
-                    </span>
-                    <div>
-                      <button className="source-title" onClick={() => setPreview(source)}>
-                        {source.title}
+                  <tr key={source.id}>
+                    <td data-label="Source">
+                      <div className="training-source">
+                        <span className={'source-icon ' + source.kind}>
+                          {source.kind === 'website' ? <Globe size={21} /> : <FileText size={21} />}
+                        </span>
+                        <div>
+                          <button className="source-title" onClick={() => setPreview(source)}>
+                            {source.title}
+                          </button>
+                          <small>
+                            {source.kind === 'website'
+                              ? 'Website snapshot'
+                              : source.kind === 'document'
+                                ? 'Training document'
+                                : 'Research notes'}
+                          </small>
+                        </div>
+                      </div>
+                    </td>
+                    <td data-label="Status">
+                      <div>
+                        <SourceStatus
+                          source={source}
+                          upload={uploads.find(
+                            (item) => item.source_id === source.id && item.status === 'READ',
+                          )}
+                          publishedHashes={publishedHashes}
+                          activeVersion={project.active_version}
+                        />
+                        <DuplicateFlag
+                          duplicate={duplicates.find((item) => item.id === source.id)}
+                        />
+                        <span className="source-date">Added {date(source.created_at)}</span>
+                      </div>
+                    </td>
+                    <td data-label="Actions">
+                      <button
+                        className="icon-button"
+                        title={readOnly ? readOnlyTip : 'Remove source'}
+                        aria-label={'Remove ' + source.title}
+                        disabled={readOnly || !!busy}
+                        onClick={() => setRemove(source)}
+                      >
+                        <Trash2 size={15} />
                       </button>
-                      <small>
-                        {source.kind === 'website'
-                          ? 'Website snapshot'
-                          : source.kind === 'document'
-                            ? 'Training document'
-                            : 'Research notes'}
-                      </small>
-                      <SourceStatus
-                        source={source}
-                        upload={uploads.find(
-                          (item) => item.source_id === source.id && item.status === 'READ',
-                        )}
-                        publishedHashes={publishedHashes}
-                        activeVersion={project.active_version}
-                      />
-                      <DuplicateFlag duplicate={duplicates.find((item) => item.id === source.id)} />
-                      <span className="source-date">Added {date(source.created_at)}</span>
-                    </div>
-                    <button
-                      className="icon-button"
-                      title={readOnly ? readOnlyTip : 'Remove source'}
-                      aria-label={'Remove ' + source.title}
-                      disabled={readOnly || !!busy}
-                      onClick={() => setRemove(source)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
+                    </td>
+                  </tr>
                 ))}
-              </div>
+              </DataTable>
             ) : (
-              <Empty icon={<FileText size={26} />} title="Give your research some context">
+              <Empty icon={<FileText size={26} />} title="No training sources yet">
                 Upload your ideal customer profile, product guide, qualification handbook or a
                 research brief.
               </Empty>
@@ -648,7 +681,7 @@ export default function Training({
           {!ready && (
             <section className="panel training-checklist">
               <div className="section-title">
-                <h2>Ready to qualify?</h2>
+                <h2>Publishing checklist</h2>
                 <ShieldCheckIcon />
               </div>
               {checklist.map((item) => (
@@ -756,14 +789,13 @@ export default function Training({
         <section className="panel rubric-panel">
           <div className="section-title">
             <div>
-              <span className="eyebrow">THE QUALIFICATION STANDARD</span>
               <h2>Project training rules</h2>
             </div>
             <Sparkles size={21} />
           </div>
           <p className="muted">
-            Train AI reads every source and drafts updated rules, or write them yourself. Nothing
-            is used for qualification until you approve and publish it.
+            Train AI reads every source and drafts updated rules, or write them yourself. Nothing is
+            used for qualification until you approve and publish it.
           </p>
           {project.pending_feedback_count > 0 && (
             <div className="inline-notice">
@@ -993,7 +1025,6 @@ export default function Training({
       <section className="panel training-graph-panel" ref={graphRef} aria-labelledby="graph-title">
         <div className="section-title">
           <div>
-            <span className="eyebrow">GRAPH VIEW</span>
             <h2 id="graph-title">How the training connects</h2>
           </div>
         </div>
@@ -1129,7 +1160,9 @@ export default function Training({
               AI call for this version.
             </p>
             {!isManager ? (
-              <p>Publish these rules for future checks? Existing results will need requalification.</p>
+              <p>
+                Publish these rules for future checks? Existing results will need requalification.
+              </p>
             ) : impactLoading ? (
               <Spinner text="Checking impact…" />
             ) : impactError ? (
@@ -1175,7 +1208,8 @@ export default function Training({
                     score (it is criteria met out of {impact.criteria_after}, not out of{' '}
                     {impact.criteria_before}).
                   </>
-                ) : impact.criteria_before > 0 && impact.criteria_after !== impact.criteria_before ? (
+                ) : impact.criteria_before > 0 &&
+                  impact.criteria_after !== impact.criteria_before ? (
                   <>
                     {' '}
                     Changing the criteria changes every score (it is criteria met out of{' '}
