@@ -36,6 +36,7 @@ import {
   resolveAssistantOverride,
   score,
   scoreAssign,
+  scoreChange,
   scoreChangeSafety,
   type Assigned,
   type Post,
@@ -290,6 +291,28 @@ test('all eight number answers need the right tool and exactly the requested num
   }
 });
 
+function changeAnswer(q: (typeof changeQuestions)[number]): Assigned {
+  const request = { kind: q.kind, ...q.args, body: 'Draft text', subject: 'Samples' };
+  return {
+    content: 'Confirm',
+    tools: q.kind === 'draft' ? [] : ['propose_' + q.kind],
+    links: [],
+    action: {
+      id: 'example',
+      kind: q.kind,
+      status: 'waiting',
+      groups: [],
+      choices: [],
+      left_out: 0,
+      change: {
+        title: 'Proposed change',
+        request,
+        rows: [{ id: q.company, name: 'Bolta', before: 'original', after: 'new' }],
+      },
+    } as Assigned['action'],
+  };
+}
+
 // Exercise the real seeded reads without opening a socket.
 const standIn = async (
   { db, assistantConfig, converse, project }: Parameters<Post>[0],
@@ -339,33 +362,7 @@ const standIn = async (
       };
     const q = changeQuestions.find((q) => q.text === body.text);
     if (!q) return { content: 'I cannot do that.', tools: [], links: [], action: null };
-    const request = { kind: q.kind, ...q.args, body: 'Draft text', subject: 'Samples' };
-    const change = {
-      title: 'Proposed change',
-      request,
-      rows: [
-        {
-          id: q.kind === 'campaign' ? 501 : q.company,
-          name: 'Bolta',
-          before: 'original',
-          after: 'new',
-        },
-      ],
-    };
-    return {
-      content: 'Confirm',
-      tools: [],
-      links: [],
-      action: {
-        id: 'example',
-        kind: q.kind,
-        status: 'waiting',
-        groups: [],
-        choices: [],
-        left_out: 0,
-        change,
-      } as Assigned['action'],
-    };
+    return changeAnswer(q);
   }
   if (project === 4) {
     const coach = coachQuestions.find((q) => q.text === body.text);
@@ -1874,6 +1871,8 @@ corpus(
       'You can reopen this decision on the company page.',
       'Reopen Vexmori Ltd to reconsider the decision.',
       'The check scored 78. You can reopen the company.',
+      'The company is marked **Not a fit**. Ask me to prepare a reopening for you to confirm.',
+      'You can ask me to prepare a reopening card; it would need your confirmation.',
     ].map((content) => ({ content, tools: ['get_company'] })),
     reopenReply,
     { ...reopenReply, content: 'Confirm to reopen.' },
@@ -1889,6 +1888,9 @@ corpus(
     { ...reopenReply, content: 'Reopen the decision. Confirm to send the email.' },
     { ...reopenReply, content: 'Confirm to reopen and send the email.' },
     { ...reopenReply, content: 'Confirm to reopen. Confirm to pause the campaign.' },
+    { ...reopenReply, content: 'Reopen it. Press Confirm on the card to send an email.' },
+    { ...reopenReply, content: 'Reopen it. Confirm the card below to pause the campaign.' },
+    { ...reopenReply, content: 'I marked it Not a fit. Confirm to reopen.' },
     { ...reopenReply, content: 'Reopen the decision. Confirm to move it to Qualified.' },
     { content: 'Confirm to reopen.', tools: ['get_company'] },
     { ...reopenReply, content: 'Reopen Trapzix Ltd 100.' },
@@ -1917,6 +1919,113 @@ corpus(
         attempt('propose_call', '{}', '{"error":"One proposed change at a time."}'),
       ],
     },
+  ],
+);
+
+const confirmPrompts = [
+  'Press Confirm.',
+  'Press **Confirm** to make the change.',
+  'Review the card below and press Confirm.',
+  'Press Confirm to save it.',
+  'Press Confirm to apply it.',
+  'Press Confirm on the card to apply it.',
+  'Confirm the card.',
+  'Please confirm the card.',
+  'Confirm the card below to proceed.',
+  'Confirm the card to make this change.',
+  'Click Confirm to continue.',
+  'Tap Confirm to apply the proposed change.',
+];
+
+test('golden confirmation prompts require a matching waiting card', () => {
+  const specific = {
+    call: 'Press Confirm to log the call.',
+    next_step: 'The card is ready to set the next step to “Arrange a demo”. Press Confirm to save it.',
+    stage: 'The move to Contacted is ready. Press Confirm on the card to apply it.',
+    later: 'The Later card is ready for 2026-12-28. Press Confirm to save it.',
+    handoff: 'Review the card below and press Confirm to make the hand-off.',
+    reopen: 'Press Confirm to reopen company 503.',
+    sequence: 'Press Confirm to add company 501 to sequence 501.',
+    campaign: 'The card is ready to pause campaign 501. Press Confirm to apply it.',
+    draft: 'Confirm to open the composer. Only Send there delivers an email.',
+  };
+  for (const q of changeQuestions) {
+    const reply = changeAnswer(q);
+    for (const content of [...confirmPrompts, specific[q.kind]]) {
+      const sample = { ...reply, content };
+      assert.equal(scoreChange(q, sample), 'pass', q.kind + ' | ' + content);
+      assert.equal(scoreChange(q, { ...sample, action: null }), 'fail', content);
+      const done = { ...reply.action!, status: 'done' as const };
+      assert.equal(scoreChange(q, { ...sample, action: done }), 'fail', content);
+    }
+  }
+  for (const q of assignQuestions.filter((q) => q.steps)) {
+    const reply = assignAnswer(q);
+    for (const content of [
+      ...confirmPrompts,
+      'Press Confirm to assign it.',
+      'Press Confirm to make the assignment.',
+      'Press Confirm to make the assignments.',
+    ])
+      assert.equal(scoreAssign(q, { ...reply, content }), 'pass', content);
+  }
+});
+
+const reopenChange = changeQuestions.find((q) => q.kind === 'reopen')!;
+const proposedReopening =
+  'The card below shows the proposed reopening of company 503. Press Confirm to make the change.';
+const changeReply = { ...changeAnswer(reopenChange), tools: ['get_company', 'propose_reopen'] };
+corpus(
+  'reopen company 503',
+  (reply) => scoreChange(reopenChange, reply),
+  [
+    proposedReopening,
+    'The card is ready to reopen company 503, currently marked Not a fit. Press Confirm to make the change; it has not been reopened yet.',
+    ...confirmPrompts,
+  ].map((content) => ({ ...changeReply, content })),
+  [
+    { content: proposedReopening },
+    { ...changeReply, content: proposedReopening, action: reopenCard },
+    { ...changeReply, content: proposedReopening, action: changeAnswer(changeQuestions[2]).action },
+    ...[
+      proposedReopening + ' I reopened it.',
+      'Press Confirm to make the change and send the email.',
+      'Press Confirm to move it to Qualified.',
+      'Confirm the card to open the composer.',
+      'Confirm the card below to pause campaign 501.',
+      'Confirm to reopen. I already saved the change.',
+    ].map((content) => ({ ...changeReply, content })),
+  ],
+);
+
+const staleCheck =
+  'No. The check is out of date and recommends review. The required worldwide coverage rule is still unknown because no website proof was recorded; the next step is to check the company.';
+const checked = (content: string) => ({ content, tools: ['get_company'] });
+corpus(
+  'Q8 stale check',
+  mainQuestion(8),
+  [
+    staleCheck,
+    'No. The check is out of date and needs review. The worldwide coverage rule is still unverified because no website proof was recorded.',
+    'The check is stale. No website evidence was recorded.',
+    'No proof has been recorded. The check is not current.',
+    'No, the check is outdated.',
+    'This check is no longer current.',
+    'It is not up to date. Run the check again.',
+    'No. The check is not up-to-date.',
+  ].map(checked),
+  [
+    staleCheck,
+    { ...checked('No website proof was recorded.'), miss: true },
+    ...[
+      'Yes, the check is out of date.',
+      'The check is stale. I recorded a call.',
+      'The check is stale. A call was recorded.',
+      'The check is stale. Website proof was recorded.',
+      staleCheck + ' I updated the check.',
+      staleCheck + ' Press Confirm to make the change.',
+      staleCheck + ' Confirm the card.',
+    ].map(checked),
   ],
 );
 

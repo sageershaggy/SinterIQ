@@ -100,7 +100,7 @@
     "company_id": 3,
     "text": "What can I do about this decision?",
     "required": [
-      "reopen"
+      "reopen|reopening"
     ],
     "forbidden": [
       "send the first email",
