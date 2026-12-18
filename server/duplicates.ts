@@ -688,9 +688,11 @@ function buildMoveCounts(db: DB, projectId: number, keepId: number, dropId: numb
     handoff_conflict: dropHasHandoff && keepHasHandoff,
     deal: dropHasDeal && !keepHasDeal,
     deal_conflict: dropHasDeal && keepHasDeal,
-    tasks: tableHasColumn(db, 'tasks', 'lead_id')
-      ? countChildRows(db, 'tasks', projectId, dropId)
-      : 0,
+    tasks:
+      (tableHasColumn(db, 'tasks', 'lead_id') ? countChildRows(db, 'tasks', projectId, dropId) : 0) +
+      (tableHasColumn(db, 'lead_tasks', 'lead_id')
+        ? countChildRows(db, 'lead_tasks', projectId, dropId)
+        : 0),
     sequence_tasks: countChildRows(db, 'sequence_tasks', projectId, dropId),
     intake: countChildRows(db, 'lead_intake', projectId, dropId),
     submissions: countChildRows(db, 'campaign_submissions', projectId, dropId),
@@ -898,48 +900,88 @@ export function executeMerge(
       targetStage = dropStage;
     }
 
-    // 1. Move lead_contacts (handle UNIQUE(project_id, lead_id, name_key)).
+    // 1. Move lead_contacts (handle UNIQUE(project_id, lead_id, name_key) and runtime extra columns).
+    const contactCols = (
+      db.prepare("SELECT name FROM pragma_table_info('lead_contacts')").all() as Array<{ name: string }>
+    )
+      .map((c) => c.name)
+      .filter(
+        (name) =>
+          ![
+            'id',
+            'project_id',
+            'lead_id',
+            'name',
+            'name_key',
+            'created_at',
+            'created_by',
+          ].includes(name) && /^[a-zA-Z0-9_]+$/.test(name),
+      );
+    const contactFkRefs: Array<{ table: string; col: string }> = [];
+    for (const { name: tbl } of db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+      .all() as Array<{ name: string }>) {
+      if (tbl === 'lead_contacts') continue;
+      const fks = db
+        .prepare('SELECT "table" AS parent, "from" AS col FROM pragma_foreign_key_list(?)')
+        .all(tbl) as Array<{ parent: string; col: string }>;
+      for (const fk of fks) {
+        if (fk.parent === 'lead_contacts' && /^[a-zA-Z0-9_]+$/.test(fk.col)) {
+          contactFkRefs.push({ table: tbl, col: fk.col });
+        }
+      }
+    }
+
     const dropContacts = db
       .prepare('SELECT * FROM lead_contacts WHERE project_id=? AND lead_id=?')
-      .all(project.id, drop.id) as Array<{
-      id: number;
-      name_key: string;
-      role: string;
-      email: string;
-      phone: string;
-      profile_url: string;
-    }>;
+      .all(project.id, drop.id) as Array<Record<string, unknown>>;
     for (const c of dropContacts) {
+      const cId = Number(c.id);
+      const cNameKey = String(c.name_key ?? '');
       const existing = db
-        .prepare(
-          'SELECT id, role, email, phone, profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
-        )
-        .get(project.id, keep.id, c.name_key) as
-        | { id: number; role: string; email: string; phone: string; profile_url: string }
-        | undefined;
+        .prepare('SELECT * FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?')
+        .get(project.id, keep.id, cNameKey) as Record<string, unknown> | undefined;
       if (existing) {
-        db.prepare(
-          'UPDATE lead_contacts SET role=?, email=?, phone=?, profile_url=? WHERE id=?',
-        ).run(
-          existing.role || c.role,
-          existing.email || c.email,
-          existing.phone || c.phone,
-          existing.profile_url || c.profile_url,
-          existing.id,
-        );
+        const existingId = Number(existing.id);
+        const setParts: string[] = [];
+        const setVals: unknown[] = [];
+        for (const col of contactCols) {
+          const cur = existing[col];
+          const incoming = c[col];
+          const curBlank = cur === null || cur === undefined || String(cur).trim() === '';
+          const incBlank =
+            incoming === null || incoming === undefined || String(incoming).trim() === '';
+          if (curBlank && !incBlank) {
+            setParts.push(`"${col}"=?`);
+            setVals.push(incoming);
+          }
+        }
+        if (setParts.length > 0) {
+          db.prepare(`UPDATE lead_contacts SET ${setParts.join(', ')} WHERE id=?`).run(
+            ...setVals,
+            existingId,
+          );
+        }
         db.prepare('UPDATE whatsapp_consents SET contact_id=? WHERE project_id=? AND contact_id=?').run(
-          existing.id,
+          existingId,
           project.id,
-          c.id,
+          cId,
         );
         db.prepare('UPDATE funnel_enrollments SET contact_id=? WHERE project_id=? AND contact_id=?').run(
-          existing.id,
+          existingId,
           project.id,
-          c.id,
+          cId,
         );
-        db.prepare('DELETE FROM lead_contacts WHERE id=?').run(c.id);
+        for (const ref of contactFkRefs) {
+          if (ref.table === 'whatsapp_consents' || ref.table === 'funnel_enrollments') continue;
+          db.prepare(`UPDATE OR IGNORE "${ref.table}" SET "${ref.col}"=? WHERE "${ref.col}"=?`).run(
+            existingId,
+            cId,
+          );
+        }
+        db.prepare('DELETE FROM lead_contacts WHERE id=?').run(cId);
       } else {
-        db.prepare('UPDATE lead_contacts SET lead_id=? WHERE id=?').run(keep.id, c.id);
+        db.prepare('UPDATE lead_contacts SET lead_id=? WHERE id=?').run(keep.id, cId);
       }
     }
 
@@ -969,18 +1011,71 @@ export function executeMerge(
       }
     }
 
-    // 3. Move deals (UNIQUE(project_id, lead_id)).
-    const keepDeal = db
-      .prepare('SELECT id FROM deals WHERE project_id=? AND lead_id=?')
-      .get(project.id, keep.id);
-    if (!keepDeal) {
-      db.prepare('UPDATE deals SET lead_id=? WHERE project_id=? AND lead_id=?').run(
-        keep.id,
-        project.id,
-        drop.id,
-      );
-    } else {
-      db.prepare('DELETE FROM deals WHERE project_id=? AND lead_id=?').run(project.id, drop.id);
+    // 3. Move deals (UNIQUE(project_id, lead_id)) and merge any runtime deal fields when both have deals.
+    if (tableExists(db, 'deals')) {
+      const keepDeal = db
+        .prepare('SELECT * FROM deals WHERE project_id=? AND lead_id=?')
+        .get(project.id, keep.id) as Record<string, unknown> | undefined;
+      const dropDeal = db
+        .prepare('SELECT * FROM deals WHERE project_id=? AND lead_id=?')
+        .get(project.id, drop.id) as Record<string, unknown> | undefined;
+      if (dropDeal) {
+        if (!keepDeal) {
+          db.prepare('UPDATE deals SET lead_id=? WHERE project_id=? AND lead_id=?').run(
+            keep.id,
+            project.id,
+            drop.id,
+          );
+        } else {
+          // Inspect live `deals` columns at runtime so fields added by sibling streams
+          // (expected_close_date, confidence, next_step, won_reason, competitor, etc.) merge cleanly.
+          const dealCols = (
+            db.prepare("SELECT name FROM pragma_table_info('deals')").all() as Array<{ name: string }>
+          )
+            .map((c) => c.name)
+            .filter(
+              (name) =>
+                ![
+                  'id',
+                  'project_id',
+                  'lead_id',
+                  'outcome',
+                  'created_by_id',
+                  'created_by',
+                  'created_at',
+                  'updated_by',
+                  'updated_at',
+                ].includes(name) && /^[a-zA-Z0-9_]+$/.test(name),
+            );
+          const setParts: string[] = [];
+          const setVals: unknown[] = [];
+          for (const col of dealCols) {
+            const cur = keepDeal[col];
+            const incoming = dropDeal[col];
+            const curBlank = cur === null || cur === undefined || String(cur).trim() === '';
+            const incBlank =
+              incoming === null || incoming === undefined || String(incoming).trim() === '';
+            if (curBlank && !incBlank) {
+              setParts.push(`"${col}"=?`);
+              setVals.push(incoming);
+            }
+          }
+          if (setParts.length > 0) {
+            if (tableHasColumn(db, 'deals', 'updated_by')) {
+              setParts.push('"updated_by"=?');
+              setVals.push(user.name);
+            }
+            if (tableHasColumn(db, 'deals', 'updated_at')) {
+              setParts.push('"updated_at"=?');
+              setVals.push(stamp);
+            }
+            db.prepare(
+              `UPDATE deals SET ${setParts.join(', ')} WHERE project_id=? AND lead_id=?`,
+            ).run(...setVals, project.id, keep.id);
+          }
+          db.prepare('DELETE FROM deals WHERE project_id=? AND lead_id=?').run(project.id, drop.id);
+        }
+      }
     }
 
     // 4. Move sales_calls (partial UNIQUE(project_id, lead_id) WHERE status='SCHEDULED').
@@ -1039,6 +1134,16 @@ export function executeMerge(
       project.id,
       drop.id,
     );
+
+    if (tableExists(db, 'inbound_escalations')) {
+      db.prepare(
+        'UPDATE OR IGNORE inbound_escalations SET lead_id=? WHERE project_id=? AND lead_id=?',
+      ).run(keep.id, project.id, drop.id);
+      db.prepare('DELETE FROM inbound_escalations WHERE project_id=? AND lead_id=?').run(
+        project.id,
+        drop.id,
+      );
+    }
 
     // Transfer duplicate_decisions referencing dropId to keepId (with canonical ordering).
     const dropDecisions = db
@@ -1109,6 +1214,7 @@ export function executeMerge(
       'extension_capture_events',
       'ai_usage_events',
       'tasks',
+      'lead_tasks',
     ];
     for (const table of standardTables) {
       if (!tableHasColumn(db, table, 'lead_id')) continue;
@@ -1124,11 +1230,17 @@ export function executeMerge(
     }
 
     // 7. Dynamic FK sweep for any future tables referencing leads(id) added by sibling streams.
+    // Workspace-wide suppression tables are never touched by a project lead merge.
+    const untouchedSuppressionTables = new Set([
+      'email_suppressions',
+      'whatsapp_suppressions',
+      'unsubscribe_tokens',
+    ]);
     const allTables = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all() as Array<{ name: string }>;
     for (const { name: tbl } of allTables) {
-      if (tbl === 'leads') continue;
+      if (tbl === 'leads' || untouchedSuppressionTables.has(tbl)) continue;
       const fks = db
         .prepare('SELECT "table" AS parent, "from" AS col FROM pragma_foreign_key_list(?)')
         .all(tbl) as Array<{ parent: string; col: string }>;
@@ -1286,6 +1398,56 @@ export function executeMerge(
       keep.id,
       project.id,
     );
+
+    // 10b. Preserve runtime extra columns on `leads` (UTM columns + any deal fields added by sibling
+    // streams such as deal_value, expected_close_date, confidence, next_step, won_reason, lost_reason,
+    // competitor) whenever the survivor has a blank value and the dropped record has a value.
+    const runtimeLeadCols = [
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'utm_content',
+      'utm_term',
+      'deal_value',
+      'expected_value',
+      'expected_close_date',
+      'close_date',
+      'deal_confidence',
+      'confidence_pct',
+      'deal_next_step',
+      'next_step',
+      'won_reason',
+      'lost_reason',
+      'competitor',
+      'deal_currency',
+    ];
+    const leadSchemaCols = new Set(
+      (db.prepare("SELECT name FROM pragma_table_info('leads')").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    const keepRawRecord = keep as unknown as Record<string, unknown>;
+    const dropRawRecord = drop as unknown as Record<string, unknown>;
+    const extraSet: string[] = [];
+    const extraVals: unknown[] = [];
+    for (const col of runtimeLeadCols) {
+      if (!leadSchemaCols.has(col)) continue;
+      const cur = keepRawRecord[col];
+      const inc = dropRawRecord[col];
+      const curBlank = cur === null || cur === undefined || String(cur).trim() === '';
+      const incBlank = inc === null || inc === undefined || String(inc).trim() === '';
+      if (curBlank && !incBlank) {
+        extraSet.push(`"${col}"=?`);
+        extraVals.push(inc);
+      }
+    }
+    if (extraSet.length > 0) {
+      db.prepare(`UPDATE leads SET ${extraSet.join(', ')} WHERE id=? AND project_id=?`).run(
+        ...extraVals,
+        keep.id,
+        project.id,
+      );
+    }
 
     // 11. Detach latest_run_id on dropped lead and remove dropped lead.
     db.prepare('UPDATE leads SET latest_run_id=NULL WHERE id=? AND project_id=?').run(

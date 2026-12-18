@@ -435,4 +435,246 @@ test('assignment rules: preview and confirm-before-change for unassigned compani
   assert.equal(currentStage(fx.db, fx.projectId, l1), 'ASSIGNED');
   assert.equal(currentStage(fx.db, fx.projectId, l2), 'ASSIGNED');
   assert.equal(currentStage(fx.db, fx.projectId, l3), 'NEW');
+
+  // Confirm went through applyAssignment: notifications, audit_events and lead_status_events written.
+  const assignNotifs = fx.db
+    .prepare(
+      "SELECT account_id FROM notifications WHERE project_id=? AND kind='assignment' ORDER BY account_id",
+    )
+    .all(fx.projectId) as Array<{ account_id: number }>;
+  assert.deepEqual(
+    assignNotifs.map((n) => n.account_id),
+    [asma.id, shahmin.id].sort((a, b) => a - b),
+  );
+  const assignAudit = fx.db
+    .prepare("SELECT detail FROM audit_events WHERE project_id=? AND action='leads.assigned' ORDER BY id DESC LIMIT 1")
+    .get(fx.projectId) as { detail: string } | undefined;
+  assert.ok(assignAudit?.detail.includes('assigned by rules'));
+});
+
+test('assignment rules: run on every creation path (manual, extension, import, discovery, hosted form, website form)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c3-rules-paths-'));
+  let clockMs = Date.parse('2026-06-15T10:00:00.000Z');
+  const origin = 'https://rules-paths.example.com';
+  const host = 'rules-paths.example.com';
+  const instance = createApp({
+    dataDir: dir,
+    origin,
+    generate: noAi,
+    runJobs: false,
+    clock: () => clockMs,
+  });
+  t.after(() => {
+    if (instance.db.open) instance.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const makeCall =
+    (agent: ReturnType<typeof request.agent>, csrf: string) =>
+    (method: HttpMethod, url: string, body?: object) => {
+      const r = agent[method]('/api' + url)
+        .set('Host', host)
+        .set('Origin', origin)
+        .set('X-Requested-With', 'Innovista')
+        .set('X-CSRF-Token', csrf);
+      return body === undefined ? r : r.send(body);
+    };
+
+  const adminAgent = request.agent(instance.app);
+  const setup = await makeCall(adminAgent, '')('post', '/auth/setup', {
+    name: 'Manager Paths',
+    username: 'mgr_paths',
+    password: adminPassword,
+  });
+  assert.equal(setup.status, 201, setup.text);
+  const csrf = setup.body.csrf_token as string;
+  const admin = makeCall(adminAgent, csrf);
+
+  const proj = await admin('post', '/projects', { name: 'All Paths Project' });
+  const projectId = proj.body.id as number;
+
+  const mkBda = async (username: string, name: string) => {
+    const u = await admin('post', '/users', { name, username, password: memberPassword, role: 'researcher' });
+    assert.equal(u.status, 201);
+    await admin('put', `/users/${u.body.id}/projects`, { project_ids: [projectId] });
+    return u.body.id as number;
+  };
+
+  const bdaDe = await mkBda('bda_de', 'German BDA');
+  const bdaInbound = await mkBda('bda_in', 'Inbound BDA');
+  const bdaFallback = await mkBda('bda_fb', 'Fallback BDA');
+
+  // Rules:
+  // 1. came_to_us=true -> bdaInbound
+  // 2. country=Germany -> bdaDe
+  // 3. catch-all (empty conditions) -> bdaFallback
+  await admin('post', `/projects/${projectId}/assignment-rules`, {
+    name: 'Inbound first',
+    conditions: { came_to_us: true },
+    target_type: 'person',
+    target_account_id: bdaInbound,
+  });
+  await admin('post', `/projects/${projectId}/assignment-rules`, {
+    name: 'Germany',
+    conditions: { country: 'Germany' },
+    target_type: 'person',
+    target_account_id: bdaDe,
+  });
+  await admin('post', `/projects/${projectId}/assignment-rules`, {
+    name: 'Default fallback',
+    conditions: {},
+    target_type: 'person',
+    target_account_id: bdaFallback,
+  });
+
+  // 1. Manual creation
+  const manualRes = await admin('post', `/projects/${projectId}/leads`, {
+    name: 'Manual DE GmbH',
+    country: 'Germany',
+  });
+  assert.equal(manualRes.status, 201, manualRes.text);
+  assert.equal(manualRes.body.assigned_to, bdaDe);
+  assert.equal(currentStage(instance.db, projectId, manualRes.body.id), 'ASSIGNED');
+
+  // 2. Chrome extension creation
+  const extRes = await adminAgent
+    .post(`/api/projects/${projectId}/leads`)
+    .set('Host', host)
+    .set('Origin', origin)
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', csrf)
+    .set('X-Innovista-Capture', 'chrome')
+    .send({ name: 'Extension DE GmbH', country: 'Germany' });
+  assert.equal(extRes.status, 201, extRes.text);
+  assert.equal(extRes.body.assigned_to, bdaDe);
+  assert.equal(extRes.body.created_via, 'extension');
+  assert.equal(currentStage(instance.db, projectId, extRes.body.id), 'ASSIGNED');
+
+  // 3. CSV import creation
+  const csvBody = 'Company,Country,Website\nImported DE GmbH,Germany,https://imported-de.example\nImported UK Ltd,UK,https://imported-uk.example\n';
+  const impRes = await adminAgent
+    .post(`/api/projects/${projectId}/leads/import`)
+    .set('Host', host)
+    .set('Origin', origin)
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', csrf)
+    .attach('file', Buffer.from(csvBody, 'utf8'), 'leads.csv');
+  assert.equal(impRes.status, 200, impRes.text);
+  const impDe = instance.db
+    .prepare('SELECT id, assigned_to FROM leads WHERE project_id=? AND name=?')
+    .get(projectId, 'Imported DE GmbH') as { id: number; assigned_to: number | null };
+  const impUk = instance.db
+    .prepare('SELECT id, assigned_to FROM leads WHERE project_id=? AND name=?')
+    .get(projectId, 'Imported UK Ltd') as { id: number; assigned_to: number | null };
+  assert.equal(impDe.assigned_to, bdaDe);
+  assert.equal(impUk.assigned_to, bdaFallback);
+
+  // 4. Discovery import creation
+  const discRes = await admin('post', `/projects/${projectId}/leads/discover/import`, {
+    leads: [
+      {
+        place_id: 'place-de-1',
+        name: 'Discovery DE GmbH',
+        country: 'Germany',
+        city: 'Munich',
+        industry: 'Engineering',
+        website: 'https://discovery-de.example',
+      },
+    ],
+    qualify: false,
+  });
+  assert.equal(discRes.status, 200, discRes.text);
+  const discLead = instance.db
+    .prepare('SELECT id, assigned_to, created_via FROM leads WHERE project_id=? AND name=?')
+    .get(projectId, 'Discovery DE GmbH') as { id: number; assigned_to: number | null; created_via: string };
+  assert.equal(discLead.assigned_to, bdaDe);
+  assert.equal(discLead.created_via, 'discovery');
+  assert.equal(currentStage(instance.db, projectId, discLead.id), 'ASSIGNED');
+
+  // 5a & 5b. Hosted campaign form (/c/:token) and Website form (/f/:signedToken)
+  const brand = await admin('post', '/brands', {
+    name: 'Paths Brand',
+    services: ['AI'],
+    colour: '#2f6f4e',
+  });
+  const camp = await admin('post', `/projects/${projectId}/campaigns`, {
+    name: 'Paths Campaign',
+    channel: 'LinkedIn ad',
+    brand_id: brand.body.id,
+    service: 'AI',
+    lane: 'UAE SMEs',
+    headline: 'Contact us',
+    intro: 'Tell us more.',
+    consent_text: 'I agree that Paths Brand may contact me about this inquiry. Opt out anytime.',
+    privacy_url: 'https://paths.example/privacy',
+    assign_to: null,
+    daily_cap: 100,
+  });
+  const liveRes = await admin('post', `/projects/${projectId}/campaigns/${camp.body.id}/status`, {
+    status: 'LIVE',
+  });
+  assert.equal(liveRes.status, 200, liveRes.text);
+  const link = await admin('get', `/projects/${projectId}/campaigns/${camp.body.id}/link`);
+  assert.equal(link.status, 200, link.text);
+  const campToken = String(link.body.url).split('/c/')[1];
+
+  const getForm = await request(instance.app).get(`/c/${campToken}`).set('Host', host);
+  const tMatch = /name="t" value="([^"]+)"/.exec(getForm.text);
+  assert.ok(tMatch);
+  clockMs += 3_000;
+  const hostedRes = await request(instance.app)
+    .post(`/c/${campToken}`)
+    .set('Host', host)
+    .set('Origin', origin)
+    .set('Content-Type', 'application/x-www-form-urlencoded')
+    .send(
+      new URLSearchParams({
+        company: 'Hosted Form Inbound Co',
+        email: 'hi@hosted-form.example',
+        consent: 'yes',
+        homepage: '',
+        t: tMatch[1],
+      }).toString(),
+    );
+  assert.equal(hostedRes.status, 200, hostedRes.text);
+  const hostedLead = instance.db
+    .prepare('SELECT id, assigned_to FROM leads WHERE project_id=? AND name=?')
+    .get(projectId, 'Hosted Form Inbound Co') as { id: number; assigned_to: number | null };
+  assert.equal(hostedLead.assigned_to, bdaInbound);
+  assert.equal(currentStage(instance.db, projectId, hostedLead.id), 'ASSIGNED');
+
+  const wf = await admin('post', `/projects/${projectId}/website-forms`, {
+    campaign_id: camp.body.id,
+    name: 'Paths Web Form',
+  });
+  const snip = await admin('get', `/projects/${projectId}/website-forms/${wf.body.id}/snippet`);
+  const signedToken = String(snip.body.url).split('/f/')[1];
+
+  const wfRes = await request(instance.app)
+    .post(`/f/${signedToken}`)
+    .set('Host', host)
+    .set('Origin', 'https://client-site.example')
+    .set('Accept', 'application/json')
+    .set('Content-Type', 'application/json')
+    .send({
+      company: 'Website Form Inbound Co',
+      email: 'hi@website-form.example',
+      consent: 'yes',
+      homepage: '',
+    });
+  assert.equal(wfRes.status, 200, wfRes.text);
+  const wfLead = instance.db
+    .prepare('SELECT id, assigned_to FROM leads WHERE project_id=? AND name=?')
+    .get(projectId, 'Website Form Inbound Co') as { id: number; assigned_to: number | null };
+  assert.equal(wfLead.assigned_to, bdaInbound);
+  assert.equal(currentStage(instance.db, projectId, wfLead.id), 'ASSIGNED');
+
+  // Verify inactive person falls through to the next matching rule on live creation too.
+  instance.db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(bdaDe);
+  const fallthroughRes = await admin('post', `/projects/${projectId}/leads`, {
+    name: 'Fallthrough DE GmbH',
+    country: 'Germany',
+  });
+  assert.equal(fallthroughRes.status, 201, fallthroughRes.text);
+  assert.equal(fallthroughRes.body.assigned_to, bdaFallback);
 });

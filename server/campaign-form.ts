@@ -649,6 +649,93 @@ export function installCampaignForm(
     return Boolean(row);
   }
 
+  function isActiveProjectViewer(projectId: number, accountId: number): boolean {
+    const row = db
+      .prepare(
+        `SELECT a.id FROM accounts a
+         WHERE a.id = ? AND a.active = 1 AND a.removed_at IS NULL
+           AND (a.role = 'admin' OR EXISTS (
+             SELECT 1 FROM project_members m WHERE m.project_id = ? AND m.account_id = a.id
+           ))`,
+      )
+      .get(accountId, projectId);
+    return Boolean(row);
+  }
+
+  function activeManagerIds(): number[] {
+    return (
+      db
+        .prepare("SELECT id FROM accounts WHERE role='admin' AND active=1 AND removed_at IS NULL")
+        .all() as Array<{ id: number }>
+    ).map((r) => r.id);
+  }
+
+  /**
+   * Direct owner notification when a form or website-form submission matches an existing company.
+   * Never gated by the campaign-level hourly throttle:
+   * - Archived company: notifies active Managers (leaving the company archived).
+   * - Handed-over company: notifies the active Sales owner directly (or Managers + requested/BDA owner if unclaimed).
+   * - Assigned company: notifies the active assigned BDA/Manager directly.
+   * - Unowned (or inactive owner): notifies active Managers directly.
+   */
+  function notifyRepeatContact(
+    campaign: Pick<LiveCampaignRow, 'id' | 'project_id' | 'name'>,
+    leadId: number,
+  ): void {
+    const existing = db
+      .prepare('SELECT id, assigned_to, archived_at FROM leads WHERE id=? AND project_id=?')
+      .get(leadId, campaign.project_id) as
+      | { id: number; assigned_to: number | null; archived_at: string | null }
+      | undefined;
+    if (!existing) return;
+
+    const handoff = db
+      .prepare('SELECT owner_id, requested_owner_id FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+      .get(campaign.project_id, leadId) as
+      | { owner_id: number | null; requested_owner_id: number | null }
+      | undefined;
+
+    const recipients = new Set<number>();
+    let title: string;
+
+    if (existing.archived_at !== null) {
+      title = `Archived company contacted us again via ${campaign.name}.`;
+      for (const id of activeManagerIds()) recipients.add(id);
+    } else {
+      title = `Contacted us again via ${campaign.name}.`;
+      if (handoff) {
+        if (handoff.owner_id !== null && isActiveProjectViewer(campaign.project_id, handoff.owner_id)) {
+          recipients.add(handoff.owner_id);
+        } else {
+          if (
+            handoff.requested_owner_id !== null &&
+            isActiveProjectViewer(campaign.project_id, handoff.requested_owner_id)
+          ) {
+            recipients.add(handoff.requested_owner_id);
+          }
+          if (
+            existing.assigned_to !== null &&
+            isActiveProjectViewer(campaign.project_id, existing.assigned_to)
+          ) {
+            recipients.add(existing.assigned_to);
+          }
+          for (const id of activeManagerIds()) recipients.add(id);
+        }
+      } else if (
+        existing.assigned_to !== null &&
+        isActiveProjectViewer(campaign.project_id, existing.assigned_to)
+      ) {
+        recipients.add(existing.assigned_to);
+      } else {
+        for (const id of activeManagerIds()) recipients.add(id);
+      }
+    }
+
+    for (const accountId of recipients) {
+      notifyLead(db, campaign.project_id, leadId, 'contacted_again', title, accountId);
+    }
+  }
+
   function maybeNotifySubmission(
     campaign: Pick<LiveCampaignRow, 'id' | 'project_id' | 'name'>,
     leadId: number,
@@ -1117,6 +1204,9 @@ export function installCampaignForm(
           }
         }
 
+        if (outcome! === 'DUPLICATE') {
+          notifyRepeatContact(fresh, leadId!);
+        }
         maybeNotifySubmission(fresh, leadId!, assignedId);
         audit(db, fresh.project_id, 'Campaign form', 'campaign.submission', `${fresh.name}: ${outcome!}`);
         incrementStat(fresh.id, fresh.project_id, outcome! === 'CREATED' ? 'created' : 'duplicate');
@@ -1556,6 +1646,9 @@ export function installCampaignForm(
           }
         }
 
+        if (outcome! === 'DUPLICATE') {
+          notifyRepeatContact(fresh, leadId!);
+        }
         maybeNotifySubmission(fresh, leadId!, assignedId);
         audit(
           db,

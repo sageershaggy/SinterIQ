@@ -22,6 +22,7 @@ import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { applyAssignmentRulesOnCreate, installAssignmentRules } from './assign-rules';
 import { findCrossProjectDomains, installDuplicates } from './duplicates';
 import { installCheckOutcomes } from './check-outcomes';
+import { escalateOverdueInquiries, installInboundEscalation } from './inbound-escalation';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
@@ -180,6 +181,7 @@ import {
 } from './lead-filters';
 import {
   canReach,
+  contactedAgainSql,
   getInternalLead,
   getLead,
   getProject,
@@ -617,6 +619,7 @@ export function createApp(options: {
   installAssignmentRules(app, { db, getProject });
   installDuplicates(app, { db, getProject });
   installCheckOutcomes(app, { db, getProject, clock: options.clock });
+  installInboundEscalation(app, { db, getProject, clock: options.clock });
   app.get('/api/workspace/limits', adminOnly, (_req, res) => {
     if (!hasPlan(db)) throw new HttpError(404, 'No plan configured.');
     res.json(limitsFor(db));
@@ -1603,7 +1606,9 @@ export function createApp(options: {
       .prepare(
         'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
           stageSql +
-          ') stage,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
+          ') stage,(' +
+          contactedAgainSql +
+          ') contacted_again_at,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
           quickSummarySql +
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -3816,6 +3821,18 @@ export function createApp(options: {
       }
     }, 24 * 60 * 60_000);
     dnaRetentionTimer.unref?.();
+    const escalationTimer = setInterval(() => {
+      if (db.open) {
+        try {
+          escalateOverdueInquiries(db, { clock: options.clock });
+        } catch {
+          // Retry escalation check on the next cycle.
+        }
+      } else {
+        clearInterval(escalationTimer);
+      }
+    }, 5 * 60_000);
+    escalationTimer.unref?.();
   }
   return {
     app,

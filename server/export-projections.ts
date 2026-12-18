@@ -50,6 +50,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   funnels:
     'id,project_id,name,audience,steps_json,status,revision,created_at,created_by,stop_on_reply,skip_weekends,fit_band,updated_at,track_opens',
   import_screen_verdicts: 'project_id,training_version,row_hash,verdict,reason,rule,created_at',
+  inbound_escalations: 'project_id,lead_id,came_to_us_at,escalated_at,working_minutes,notified_count',
   incoming_messages:
     'id,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,project_id,lead_id,read_at,linked_at,created_at,mailbox_project_id,reply_category,reply_summary,ooo_return_date,mailbox_id,handled_at,reply_category_by',
   lead_audits:
