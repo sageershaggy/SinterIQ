@@ -132,6 +132,7 @@ import {
   stageSql,
 } from './stages';
 import { countSalesNew, installSales, readScheduledCall, readWorkingHours } from './sales';
+import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
@@ -628,6 +629,7 @@ export function createApp(options: {
     clock: options.clock,
   });
   installWebsiteFormRoutes(app, { db, secrets, getProject, origin });
+  installOpportunityProjections(app, db);
   const { giveToSales } = installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });

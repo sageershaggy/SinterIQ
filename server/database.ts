@@ -22,6 +22,7 @@ import { installQuickDecisionSchema } from './quick-decision-schema';
 import { installCrmSchema, installStageSchema } from './crm-schema';
 import { installHandoffSchema } from './handoff-schema';
 import { installSalesSchema } from './sales-schema';
+import { installOpportunitiesSchema } from './opportunities-schema';
 import { installDealFieldsSchema } from './deal-fields-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
@@ -283,6 +284,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installWebsiteFormsSchema(db);
     installInboundEscalationSchema(db);
     runStageMigration(db, dataDir);
+    installOpportunitiesSchema(db);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);
     preserveLegacyResearch(db, legacyPath);

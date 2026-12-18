@@ -61,8 +61,7 @@ function addAmount(map: Map<string, number>, currency: string, amount: number) {
 }
 
 /**
- * Computes monthly revenue added and lost per currency for deals whose latest move into their
- * outcome stage fell within `[fromIso, toIso)` and whose company is still in that stage.
+ * Computes monthly revenue added and lost per currency for deals closed in `[fromIso, toIso)`.
  * Archived companies are included. Currencies are never combined.
  */
 export function revenueBetween(
@@ -73,26 +72,16 @@ export function revenueBetween(
 ): RevenueSummary {
   const rows = db
     .prepare(
-      `SELECT d.currency, d.outcome,
+      `SELECT d.currency, d.stage AS outcome,
               COUNT(*) AS deals,
               COALESCE(SUM(d.monthly_value), 0) AS monthly_value,
               COALESCE(SUM(d.setup_fee), 0) AS setup_fee,
               SUM(CASE WHEN d.monthly_value IS NULL THEN 1 ELSE 0 END) AS without_value
-       FROM deals d
-       JOIN lead_status_events e
-         ON e.id = (
-           SELECT MAX(s.id) FROM lead_status_events s
-           WHERE s.project_id = d.project_id AND s.lead_id = d.lead_id AND s.to_status = d.outcome
-         )
-       WHERE d.project_id = ?
-         AND julianday(e.created_at) >= julianday(?)
-         AND julianday(e.created_at) < julianday(?)
-         AND (
-           SELECT s2.to_status FROM lead_status_events s2
-           WHERE s2.project_id = d.project_id AND s2.lead_id = d.lead_id
-           ORDER BY s2.id DESC LIMIT 1
-         ) = d.outcome
-       GROUP BY d.currency, d.outcome`,
+       FROM opportunities d
+       WHERE d.project_id = ? AND d.stage IN ('WON','LOST')
+         AND julianday(d.closed_at) >= julianday(?)
+         AND julianday(d.closed_at) < julianday(?)
+       GROUP BY d.currency, d.stage`,
     )
     .all(projectId, fromIso, toIso) as Array<{
     currency: string;
@@ -125,7 +114,7 @@ export function revenueBetween(
 }
 
 /**
- * Current recurring monthly revenue across all companies currently in stage `WON`, per currency.
+ * Current recurring monthly revenue across all won deals, per currency.
  * Archived companies are included. Currencies are never combined.
  */
 export function recurringNow(db: DB, projectId: number): Money[] {
@@ -133,15 +122,10 @@ export function recurringNow(db: DB, projectId: number): Money[] {
     .prepare(
       `SELECT d.currency,
               COALESCE(SUM(d.monthly_value), 0) AS monthly_value
-       FROM deals d
+       FROM opportunities d
        WHERE d.project_id = ?
-         AND d.outcome = 'WON'
+         AND d.stage = 'WON'
          AND d.monthly_value IS NOT NULL
-         AND (
-           SELECT s2.to_status FROM lead_status_events s2
-           WHERE s2.project_id = d.project_id AND s2.lead_id = d.lead_id
-           ORDER BY s2.id DESC LIMIT 1
-         ) = 'WON'
        GROUP BY d.currency`,
     )
     .all(projectId) as Array<{ currency: string; monthly_value: number }>;
@@ -165,9 +149,9 @@ export function dealsBetween(
   const safeLimit = Math.max(1, Math.min(DEFAULT_DEALS_LIMIT, Math.floor(limit)));
   const rows = db
     .prepare(
-      `SELECT d.lead_id,
+      `SELECT d.id AS deal_id, d.name AS deal_name, d.lead_id,
               l.name,
-              d.plan,
+              CASE WHEN d.legacy_deal_id IS NULL THEN d.name ELSE d.plan END AS plan,
               d.monthly_value,
               d.setup_fee,
               d.currency,
@@ -175,27 +159,19 @@ export function dealsBetween(
               d.reason_code,
               d.competitor_name,
               l.archived_at,
-              e.created_at AS closed_at
-       FROM deals d
+              d.closed_at
+       FROM opportunities d
        JOIN leads l ON l.id = d.lead_id AND l.project_id = d.project_id
-       JOIN lead_status_events e
-         ON e.id = (
-           SELECT MAX(s.id) FROM lead_status_events s
-           WHERE s.project_id = d.project_id AND s.lead_id = d.lead_id AND s.to_status = d.outcome
-         )
        WHERE d.project_id = ?
-         AND d.outcome = ?
-         AND julianday(e.created_at) >= julianday(?)
-         AND julianday(e.created_at) < julianday(?)
-         AND (
-           SELECT s2.to_status FROM lead_status_events s2
-           WHERE s2.project_id = d.project_id AND s2.lead_id = d.lead_id
-           ORDER BY s2.id DESC LIMIT 1
-         ) = d.outcome
-       ORDER BY julianday(e.created_at) DESC, d.lead_id DESC
+         AND d.stage = ?
+         AND julianday(d.closed_at) >= julianday(?)
+         AND julianday(d.closed_at) < julianday(?)
+       ORDER BY julianday(d.closed_at) DESC, d.id DESC
        LIMIT ?`,
     )
     .all(projectId, outcome, fromIso, toIso, safeLimit) as Array<{
+    deal_id: number;
+    deal_name: string;
     lead_id: number;
     name: string;
     plan: string;
@@ -210,6 +186,8 @@ export function dealsBetween(
   }>;
 
   return rows.map((row) => ({
+    deal_id: row.deal_id,
+    deal_name: row.deal_name,
     lead_id: row.lead_id,
     name: row.name,
     plan: row.plan,
@@ -241,23 +219,13 @@ export function scorecardRevenue(
   const rows = db
     .prepare(
       `SELECT d.currency,
-              d.outcome,
+              d.stage AS outcome,
               d.monthly_value,
-              e.created_at AS closed_at,
+              d.closed_at,
               (SELECT value FROM settings WHERE key = 'deal_currencies') AS currencies_json
-       FROM deals d
-       JOIN lead_status_events e
-         ON e.id = (
-           SELECT MAX(s.id) FROM lead_status_events s
-           WHERE s.project_id = d.project_id AND s.lead_id = d.lead_id AND s.to_status = d.outcome
-         )
+       FROM opportunities d
        WHERE d.project_id = ?
-         AND d.outcome IN ('WON', 'LOST')
-         AND (
-           SELECT s2.to_status FROM lead_status_events s2
-           WHERE s2.project_id = d.project_id AND s2.lead_id = d.lead_id
-           ORDER BY s2.id DESC LIMIT 1
-         ) = d.outcome`,
+         AND d.stage IN ('WON', 'LOST')`,
     )
     .all(projectId) as Array<{
     currency: string;

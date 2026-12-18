@@ -747,13 +747,15 @@ test('13. query count: scorecard adds exactly one revenue query per call, not on
       currency: 'USD',
     });
 
+    // Open forecasts use the same table. Count only the closed revenue query here.
+    const closedRevenue = /\bopportunities\b[\s\S]*?'WON',\s*'LOST'/i;
     const origPrepare = fx.db.prepare;
     let prepared: string[] = [];
     let dealExecutions = 0;
     fx.db.prepare = ((sql: string) => {
       prepared.push(sql);
       const stmt = origPrepare.call(fx.db, sql);
-      if (/\bdeals\b/i.test(sql)) {
+      if (closedRevenue.test(sql)) {
         const origAll = stmt.all.bind(stmt) as (...args: unknown[]) => unknown[];
         return new Proxy(stmt, {
           get(target, prop) {
@@ -783,7 +785,7 @@ test('13. query count: scorecard adds exactly one revenue query per call, not on
         { includeRevenue: true },
       );
       const withRevTotal = prepared.length;
-      const withRevDealsPrepares = prepared.filter((s) => /\bdeals\b/i.test(s)).length;
+      const withRevDealsPrepares = prepared.filter((s) => closedRevenue.test(s)).length;
       assert.equal(withRevDealsPrepares, 1, 'Expected 1 deals prepare for 6-week scorecard');
       assert.equal(dealExecutions, 1, 'Expected 1 deals query execution for 6-week scorecard');
 
@@ -797,7 +799,7 @@ test('13. query count: scorecard adds exactly one revenue query per call, not on
         { includeRevenue: false },
       );
       const withoutRevTotal = prepared.length;
-      const withoutRevDealsPrepares = prepared.filter((s) => /\bdeals\b/i.test(s)).length;
+      const withoutRevDealsPrepares = prepared.filter((s) => closedRevenue.test(s)).length;
       assert.equal(withoutRevDealsPrepares, 0, 'Scorecard with includeRevenue=false must run 0 deals queries');
       assert.equal(dealExecutions, 0);
       assert.ok(
@@ -813,7 +815,7 @@ test('13. query count: scorecard adds exactly one revenue query per call, not on
         `/projects/${fx.projectId}/scorecard?week=2026-12-15&weeks=6&tz=UTC`,
       );
       assert.equal(res.status, 200, res.text);
-      assert.equal(prepared.filter((s) => /\bdeals\b/i.test(s)).length, 1);
+      assert.equal(prepared.filter((s) => closedRevenue.test(s)).length, 1);
       assert.equal(dealExecutions, 1);
     } finally {
       fx.db.prepare = origPrepare;

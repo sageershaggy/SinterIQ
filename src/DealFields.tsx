@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Opportunities } from './Opportunities';
+import type { DealList } from '../server/opportunities';
 import { Pencil } from 'lucide-react';
 import {
   dealConfidences,
@@ -188,14 +190,14 @@ export function DealCard({
   readOnly: boolean;
   onChanged: () => void;
 }) {
-  const [data, set] = useState<LeadDealFields>(),
+  const [data, set] = useState<DealList>(),
     [codes, setCodes] = useState<string[]>([]),
     [error, setError] = useState('');
   const url = base + '/deal-fields';
   useEffect(() => {
     let live = true;
     Promise.all([
-      api<LeadDealFields>(url),
+      api<DealList>(url),
       api<RevenueTargetsResponse>('/projects/' + lead.project_id + '/scorecard/revenue-targets'),
     ])
       .then(([d, t]) => {
@@ -214,18 +216,33 @@ export function DealCard({
   }, [url, lead.project_id, refresh]);
   if (error) return <Alert>{error}</Alert>;
   if (!data) return <Spinner />;
-  const canEdit = user.role !== 'researcher';
+  const first = data.opportunities[0];
+  const owner = first ? first.owner_id : data.owner_id;
+  const canEdit =
+    !readOnly && (user.role === 'admin' || (user.role === 'sales' && owner === user.id));
+  const save = async (patch: object) => {
+    set(await api<DealList>(url, { method: 'PATCH', body: json(patch) }));
+    onChanged();
+  };
   return (
-    <DealFields
-      data={data}
-      currencies={codes}
-      editDeal={!readOnly && canEdit}
-      editStep={!readOnly && (canEdit || user.id === lead.assigned_to)}
-      onReload={onChanged}
-      onSave={async (patch) => {
-        set(await api<LeadDealFields>(url, { method: 'PATCH', body: json(patch) }));
-        onChanged();
-      }}
-    />
+    <>
+      <DealFields
+        key={first?.id}
+        data={data.opportunities.length > 1 ? { ...data, has_handoff: false } : data}
+        currencies={codes}
+        editDeal={canEdit && (!first || first.stage === 'OPEN')}
+        editStep={!readOnly && (canEdit || user.id === lead.assigned_to)}
+        onReload={onChanged}
+        onSave={save}
+      />
+      <Opportunities
+        data={data}
+        user={user}
+        readOnly={readOnly}
+        currencies={codes}
+        save={save}
+        reload={onChanged}
+      />
+    </>
   );
 }

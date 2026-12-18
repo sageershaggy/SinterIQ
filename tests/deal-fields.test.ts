@@ -188,15 +188,15 @@ test('1. Open deal fields: Sales and Manager edit fields with optimistic concurr
     assert.equal(body1.updated_at, '2026-12-10T10:00:00.000Z');
 
     // Stale updated_at -> 409 Conflict.
-    const stalePatch = await f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+    const stalePatch = await f.salesA.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_value: 9000,
       updated_at: null,
     });
     assert.equal(stalePatch.status, 409, stalePatch.text);
 
-    // Another Sales in the same project (Sales B) moves close date LATER -> push #1.
+    // The owner moves close date LATER -> push #1.
     f.setClock('2026-12-12T09:00:00.000Z');
-    const patch2 = await f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+    const patch2 = await f.salesA.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
       expected_close_date: '2026-12-28',
       confidence: 'likely',
       updated_at: body1.updated_at,
@@ -242,7 +242,7 @@ test('1. Open deal fields: Sales and Manager edit fields with optimistic concurr
         expected_value: 5100,
         updated_at: body5.updated_at,
       }),
-      f.salesB.call('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
+      f.admin('patch', `/projects/${f.p1.id}/leads/${lead.id}/deal-fields`, {
         expected_value: 5200,
         updated_at: body5.updated_at,
       }),
@@ -276,8 +276,8 @@ test('1. Open deal fields: Sales and Manager edit fields with optimistic concurr
       changed_at: string;
     }>;
     assert.ok(historyRows.some((r) => r.field === 'expected_value' && r.previous_value === '' && r.new_value === '4000' && r.changed_by === 'Sales Alpha'));
-    assert.ok(historyRows.some((r) => r.field === 'expected_close_date' && r.previous_value === '2026-12-20' && r.new_value === '2026-12-28' && r.changed_by === 'Sales Beta'));
-    assert.ok(historyRows.some((r) => r.field === 'confidence' && r.previous_value === 'possible' && r.new_value === 'likely' && r.changed_by === 'Sales Beta'));
+    assert.ok(historyRows.some((r) => r.field === 'expected_close_date' && r.previous_value === '2026-12-20' && r.new_value === '2026-12-28' && r.changed_by === 'Sales Alpha'));
+    assert.ok(historyRows.some((r) => r.field === 'confidence' && r.previous_value === 'possible' && r.new_value === 'likely' && r.changed_by === 'Sales Alpha'));
     assert.ok(historyRows.some((r) => r.field === 'sales_next_step' && r.new_value === 'Send revised quote by Thursday' && r.changed_by === 'Sales Alpha'));
 
     // Qualification revision, review, score and decision MUST NOT change.

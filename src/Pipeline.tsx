@@ -206,11 +206,11 @@ export default function Pipeline({
         current?.flatMap((c) => {
           if (c.stage !== column.stage) return [c];
           if (!next) return [];
-          const existing = new Set(c.cards.map((card) => card.id));
+          const existing = new Set(c.cards.map(cardKey));
           return [
             {
               ...next,
-              cards: [...c.cards, ...next.cards.filter((card) => !existing.has(card.id))],
+              cards: [...c.cards, ...next.cards.filter((card) => !existing.has(cardKey(card)))],
             },
           ];
         }) ?? null,
@@ -256,7 +256,10 @@ export default function Pipeline({
     };
   }, [project.id, selectedStage, assignee, refresh, mode, page, columns]);
 
-  const activeTotal = columns?.reduce((sum, c) => sum + c.count, 0);
+  const activeTotal = columns?.reduce(
+    (sum, c) => sum + (mode === 'table' ? (c.companies ?? c.count) : c.count),
+    0,
+  );
 
   const drilldownHref = leadsFilterLink(project.id, {
     ...filters,
@@ -554,7 +557,8 @@ export default function Pipeline({
                   </div>
                   <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
                     {visibleStages.map((stage) => {
-                      const count = columns.find((c) => c.stage === stage)!.count;
+                      const column = columns.find((c) => c.stage === stage)!;
+                      const count = column.companies ?? column.count;
                       const active = selectedStage === stage;
                       return (
                         <button
@@ -685,6 +689,10 @@ export default function Pipeline({
 }
 
 type MoveActions = { start: () => void; end: () => void; menu: () => void };
+function cardKey(card: BoardCard) {
+  return card.deal_id ? 'deal-' + card.deal_id : 'lead-' + card.id;
+}
+
 function ColumnCards({
   today,
   actions,
@@ -723,7 +731,7 @@ function ColumnCards({
       {!count && <p className="muted">No companies</p>}
       {cards.map((card, index) => (
         <CompanyCard
-          key={card.id}
+          key={cardKey(card)}
           projectId={projectId}
           lead={card}
           today={today}
@@ -792,10 +800,13 @@ function CompanyCard({
     >
       <a draggable={false} ref={linkRef} className="pipeline-company-name" href={href}>
         {lead.name}
+        {lead.deal_name && <> · {lead.deal_name}</>}
       </a>
-      <Menu label={'Actions for ' + lead.name}>
+      <Menu label={'Actions for ' + lead.name + (lead.deal_name ? ' · ' + lead.deal_name : '')}>
         <a href={href}>Open</a>
-        {actions && <button onClick={actions.menu}>Move to…</button>}
+        {actions && (
+          <button onClick={actions.menu}>{lead.deal_id ? 'Move company…' : 'Move to…'}</button>
+        )}
       </Menu>
       <BoardDeal {...lead} today={today} />
       <footer>

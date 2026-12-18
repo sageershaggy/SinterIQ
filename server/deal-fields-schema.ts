@@ -4,13 +4,7 @@ import type { DB } from './database';
  * Installs W1-D commercial deal-field columns and dedicated change history (`deal_field_history`),
  * kept separate from research provenance (`lead_field_history`).
  *
- * Wave 4 multi-deal plan:
- * - Today one company has at most one Sales hand-off, so open forecast fields
- *   (`expected_value`, `expected_currency`, `expected_close_date`, `confidence`, `close_date_pushes`)
- *   live on `sales_handoffs` and `sales_next_step` / `sales_next_step_at` live on `leads`.
- * - In Wave 4 (several deals per customer), forecast fields move onto per-deal rows (`deals` /
- *   `opportunities`) and `deal_field_history` adds an optional `deal_id` column, while all reads,
- *   writes and forecast math stay centralized in `server/deal-fields.ts`.
+ * Legacy forecast columns stay readable. opportunities-schema attaches history to deals.
  */
 export function installDealFieldsSchema(db: DB) {
   const handoffCols = db

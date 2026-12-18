@@ -358,8 +358,8 @@ test('3. Workspace export includes EVERY new W1-D table and column with real val
     assert.equal(p1LeadCsv.sales_next_step, 'P1 Send final SOW');
     assert.equal(p1LeadCsv.sales_next_step_at, '2026-12-15T10:00:00.000Z');
 
-    // sales_handoffs.csv -> expected_value, expected_currency, expected_close_date, confidence, close_date_pushes
-    const handoffRows = readTable('sales_handoffs');
+    // opportunities.csv -> expected_value, expected_currency, expected_close_date, confidence, close_date_pushes
+    const handoffRows = readTable('opportunities');
     const p1HandoffCsv = handoffRows.find((r) => r.project_id === String(p1.id));
     assert.ok(p1HandoffCsv);
     assert.equal(p1HandoffCsv.expected_value, '4200');
@@ -434,6 +434,7 @@ test('3. Workspace export includes EVERY new W1-D table and column with real val
 
     for (const table of [
       'deal_field_history',
+      'opportunities',
       'project_revenue_targets',
       'tasks',
       'sales_handoffs',

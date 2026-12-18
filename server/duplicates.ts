@@ -1150,6 +1150,13 @@ export function executeMerge(
       }
     }
 
+    // W4-A1. Each opportunity keeps its identity, owner and linked history.
+    db.prepare('UPDATE opportunities SET lead_id=? WHERE project_id=? AND lead_id=?').run(
+      keep.id,
+      project.id,
+      drop.id,
+    );
+
     // 4. Move sales_calls (partial UNIQUE(project_id, lead_id) WHERE status='SCHEDULED').
     const keepHasScheduledCall = Boolean(
       db
