@@ -303,6 +303,37 @@ test('remove HTML-encoded accented signature after Thanks', () => {
   );
 });
 
+test('signature checks stay under 100 ms per 10,000-character hostile line', () => {
+  for (const line of [
+    '@'.repeat(5000) + '.'.repeat(4998) + ' x',
+    'a@' + 'a.'.repeat(4998) + ' x',
+    '1'.repeat(9998) + ' x',
+    'a' + ' '.repeat(9998) + 'x',
+  ]) {
+    assert.equal(line.length, 10_000);
+    const reply = 'Thanks,\n' + line;
+    const start = performance.now();
+    const result = replyBodyForAi(reply);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 100, `Signature check took ${elapsed.toFixed(1)} ms`);
+    assert.equal(result, reply);
+  }
+});
+
+test('short answers after Thanks survive signature detection', () => {
+  for (const answer of [
+    'June 15', '15 June', '2027-06-15', 'Monday and Tuesday', 'Friday', 'Next Monday',
+    'Yes', 'No', 'YES', 'No Thanks', 'Interested', 'Not Interested', 'Available',
+  ]) {
+    const reply = 'Thanks,\n' + answer;
+    assert.equal(replyBodyForAi(reply), reply, answer);
+    assert.equal(replyBodyForAi(reply + '\nRegards,\nJane Doe'), reply, answer);
+  }
+  for (const signature of ['Jane Doe', 'Jane Doe\nEmail: jane.doe+work@eu.acme.example']) {
+    assert.equal(replyBodyForAi('Sounds good.\nThanks,\n' + signature), 'Sounds good.');
+  }
+});
+
 test('thanks followed by a name or title and a real answer stays in the reply', () => {
   const answer = 'Thanks,\nDirector declined the quote';
   assert.equal(replyBodyForAi(answer), answer);

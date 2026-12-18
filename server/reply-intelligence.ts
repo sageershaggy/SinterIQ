@@ -540,6 +540,17 @@ function validIsoDay(value: string | null | undefined): string | null {
 const signOff = /^(?:best(?: wishes| regards)?|kind regards|warm regards|regards|sincerely|thanks(?: again)?|thank you|cheers|yours sincerely|mit freundlichen gr\u00fc(?:ss|\u00df)en|viele gr\u00fc(?:ss|\u00df)e|(?:bien )?cordialement|saludos|atentamente|saluti)(?=$|[\s,!.:-])/iu;
 const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meinem .+ gesendet|envoy\u00e9 de mon |enviado desde mi )/iu;
 
+// A short answer can look like a name, a street address or even a phone number.
+const shortAnswer = /^(?:yes|no|yep|nope|ok(?:ay)?|sure|maybe|absolutely|confirmed|sounds good|(?:not )?(?:interested|available)|today|tomorrow|next week)\b/i;
+const weekdayAnswer = /^(?:(?:next|this|on|either) )?(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i;
+function isReplyAnswer(line: string) {
+  if (/@|https?:|www\./i.test(line)) return false;
+  if (shortAnswer.test(line) || weekdayAnswer.test(line)) return true;
+  if (/^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$/.test(line)) return true;
+  const month = /^(?:([a-z]+)\.?\s+\d{1,2}|\d{1,2}\s+([a-z]+))\b/i.exec(line);
+  return !!month && Object.hasOwn(monthMap, (month[1] || month[2]).toLowerCase());
+}
+
 export function replyBodyForAi(body: string) {
   const lines = extractNewReplyText(body).split('\n');
   // Footer boilerplate often contains imperatives such as "please notify".
@@ -566,8 +577,11 @@ export function replyBodyForAi(body: string) {
     // A conversational "Thanks" can precede an answer with no request words.
     // A number in the middle of a sentence alone is not a phone or address.
     if (/^thank/i.test(closing[0])) {
+      if (tail.length > 12 || isReplyAnswer(suffix) || tail.some(isReplyAnswer)) return false;
+      // Keep @ and domain separators out of the repeated fields. A failed match must
+      // never search through combinations of possible email or phone delimiters.
       const contactLine =
-        /^(?:(?:phone|tel(?:ephone|efon)?|mobile|mob|cell|direct|office|fax|e-?mail|mail|web(?:site)?|url|linkedin|[mtpfewd])\s*[:.]\s*)?(?:\S+@\S+\.\S+|https?:\/\/\S+|www\.\S+|(?=(?:.*\d){5})[+\d()./\u00b7\p{Pd} ]{5,})$/iu;
+        /^(?:(?:phone|tel(?:ephone|efon)?|mobile|mob|cell|direct|office|fax|e-?mail|mail|web(?:site)?|url|linkedin|[mtpfewd])\s*[:.]\s*)?(?:[^\s@]{1,64}@(?:[\p{L}\p{N}-]{1,63}\.){1,127}[\p{L}\p{N}-]{1,63}|https?:\/\/\S+|www\.\S+|(?=(?:\D*\d){5})[+\d()./\u00b7\p{Pd} ]{5,})$/iu;
       const usAddress = /^\d+[a-z]?(?:-\d+[a-z]?)?\s+\p{Lu}[\p{L}\p{M}\d .,'’/-]{1,65}$/u;
       const euStreet =
         /^\p{Lu}[\p{L}\p{M}.'’-]*(?: (?:\p{Lu}[\p{L}\p{M}.'’-]*|de|la|del|della|der|du|des|da|di|le|les|van|von|am|an|im|zu|zur|zum)){0,4} \d{1,5}[a-z]?(?:[-/]\d{1,5}[a-z]?)?$/u;
@@ -590,9 +604,14 @@ export function replyBodyForAi(body: string) {
         postalCity.test(s) ||
         cityRegion.test(s) ||
         (!singleWordSentence.test(s) && (looksLikeName(s) || entityOrTitle.test(s)));
-      const signatureLine = (s: string) =>
-        s.split(/\s*[|·•]\s*/).every((part) => part.length > 0 && signaturePart(part));
-      if (tail.length > 12 || !tail.every(signatureLine)) return false;
+      const parts = tail.flatMap((s) => s.split(/[|·•]/).map((part) => part.trim()));
+      if (!parts.every(signaturePart)) return false;
+      // A lone title-cased phrase or address pattern is weak evidence on its own.
+      if (!suffix && parts.length === 1) {
+        const [part] = parts;
+        const name = looksLikeName(part) && (index > 0 || part.includes(' '));
+        if (!name && !contactLine.test(part)) return false;
+      }
     }
     return !tail.some((s) => !mobileFooter.test(s) && !contact.test(s) && request.test(s));
   });
