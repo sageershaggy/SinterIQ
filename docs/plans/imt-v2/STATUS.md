@@ -5,6 +5,18 @@ Updated after every merge. Last update: 17 Dec 2026.
 
 > **Who is orchestrating now: CLAUDE (since 17 Dec 2026), with Codex as second coder and reviewer, and agy as assistant.**
 
+## Salesforce-parity programme (started 18 Dec 2026): start here
+Plan: [salesforce-parity/README.md](salesforce-parity/README.md). The user approved everything and asked for no back-and-forth.
+Running (each in its own worktree; reports go to the session scratchpad `briefs/report-<stream>.md`):
+- W1-A UX foundation: Codex in `SinterIQ-assistant-a`.
+- W1-B safety, alerts, audit: agy in `-b`.
+- W1-C assistant numbers: Codex in `-c`.
+- W1-D deal data, contacts, tasks: agy in `-e`.
+- W2-B lead flow (started early): agy in `-f` (new worktree, `node_modules` is a junction to the integration copy).
+- Codex review of the programme plan (read only).
+Local test IMT now runs from `SinterIQ-assistant-d` (frozen at the tested build, port 3100). Do not merge into `-d`.
+Next: review each stream's diff, merge into `feat/imt-assistant`, full suite, then write and start Wave 2 (W2-A screens, W2-C prepare me).
+
 ## Assistant Release 2 (17 Dec 2026)
 
 - **Ask IMT (read-only chat, shipped locked):** Tasks 2.1 to 2.15 built locally on the assistant worktree, not pushed or deployed. Adds private per-person conversations, Manager settings (`Settings → Assistant`) and double lock (`IMT_ASSISTANT_CHAT=1` + `IMT_ASSISTANT_TESTED`), durable monthly token budget, safe projections, built-in read-only skills/tools, live access re-checks, chat panel UI (`Assistant` with `Start my day` and `Ask IMT`), offline evaluation harness and spending guard, updated guides under `docs/guides/assistant/`, and Access/Privacy/Skills/Cost invariants in `AGENTS.md`. The fresh Codex review found 20 points: 17 fixed, 3 declined with reasons (View as switched on and off inside one answer by the same Manager; finding a person's record by a name the user typed; more than 500 calls due for one BDA). Local paid test on 17 Dec 2026 with OpenAI `gpt-6-luna`: 19/20 on the first run, 20/20 after clearer instructions, all answers read by Claude. Chat is unlocked only on the local test IMT. The user then asked for assigning from chat: a Manager asks, checks a card and presses Confirm ([plan](../../superpowers/plans/2026-12-17-imt-assistant-confirm-assign.md)). Built, reviewed by Codex (11 points: 10 fixed, 1 declined because a company name may contain a colleague's first name) and checked in Chrome with a scripted AI. The paid test for this version passed on 18 Dec 2026 with OpenAI `gpt-6-luna` (20 of 20 questions, 5 of 5 assignments), and the local test IMT now runs it. Full suite: 1,349 tests, 0 failures. Next: the user tries it locally, then sandbox with their approval.
