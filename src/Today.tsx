@@ -41,6 +41,7 @@ import {
   DealDialog,
   LaterDialog,
   ScheduleCallDialog,
+  scheduleCallTip,
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { ActionWithTip, Alert, Avatar, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
@@ -511,6 +512,8 @@ export default function Today({
       {data?.kind === 'sales' && salesDialog && (
         <SalesTodayDialogs
           projectId={project.id}
+          archived={Boolean(project.archived_at)}
+          readOnly={readOnly}
           user={user}
           data={data}
           brands={brands}
@@ -993,7 +996,7 @@ function BdaView({
   );
 }
 
-function SalesView({
+export function SalesView({
   project,
   user,
   data,
@@ -1041,6 +1044,12 @@ function SalesView({
         ? `${row.owner!.name} has this company.`
         : undefined;
     const disabled = readOnly || Boolean(busyKey) || ownedByOther;
+    const scheduleTip = scheduleCallTip(
+      Boolean(project.archived_at),
+      row.later_on,
+      data.sales_today_day,
+      row.stage,
+    );
 
     if (mode === 'new') {
       return (
@@ -1049,8 +1058,8 @@ function SalesView({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => onDialog({ kind: 'schedule', row })}
             >
               Schedule call
@@ -1079,8 +1088,8 @@ function SalesView({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => onDialog({ kind: 'schedule', row })}
             >
               Move call
@@ -1120,8 +1129,8 @@ function SalesView({
             <button
               type="button"
               className="button primary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => onDialog({ kind: 'schedule', row })}
             >
               Schedule call
@@ -1288,8 +1297,10 @@ function SalesView({
   );
 }
 
-function SalesTodayDialogs({
+export function SalesTodayDialogs({
   projectId,
+  archived,
+  readOnly,
   user,
   data,
   brands,
@@ -1298,6 +1309,8 @@ function SalesTodayDialogs({
   onSaved,
 }: {
   projectId: number;
+  archived: boolean;
+  readOnly: boolean;
   user: User;
   data: SalesToday;
   brands: Brand[];
@@ -1311,10 +1324,26 @@ function SalesTodayDialogs({
   );
 
   if (dialog.kind === 'schedule') {
+    const liveRow = [
+      ...data.new_leads,
+      ...data.calls_today,
+      ...data.to_schedule,
+      ...data.offers_waiting,
+    ].find(
+      (row) => row.lead_id === dialog.row.lead_id && row.open_call?.id === dialog.row.open_call?.id,
+    );
+    if (
+      !liveRow ||
+      readOnly ||
+      (user.role === 'sales' && liveRow.owner !== null && liveRow.owner.id !== user.id) ||
+      scheduleCallTip(archived, liveRow.later_on, data.sales_today_day, liveRow.stage)
+    ) {
+      return null;
+    }
     return (
       <ScheduleCallDialog
         projectId={projectId}
-        target={rowToTarget(dialog.row)}
+        target={rowToTarget(liveRow)}
         user={user}
         workingHours={data.working_hours}
         salesPeople={data.sales_people}

@@ -462,31 +462,67 @@ export function createMailbox(options: {
           }
           // Match an app-generated unpredictable Message-ID AND its original recipient. No guessed contact matching.
           // Stays project-level (not mailbox-level) so forwarded replies to another inbox of the same project match.
-          const matches = new Map<string, { project_id: number; lead_id: number }>();
+          const matches = new Map<
+            string,
+            { project_id: number; lead_id: number; archived_at: string | null }
+          >();
           for (const reference of mail.references) {
             // Only this project's own sent mail can claim the reply: a mailbox must never
             // link a message to a lead in a project it does not belong to.
             const rows = db
               .prepare(
-                `SELECT DISTINCT m.project_id,m.lead_id FROM email_messages m
+                `SELECT DISTINCT m.project_id,m.lead_id,l.archived_at FROM email_messages m
               JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
               WHERE m.project_id=? AND m.internet_message_id=? AND lower(trim(m.to_email))=? AND m.created_at<=?`,
               )
               .all(projectId, reference, mail.from_email, mail.received_at) as Array<{
               project_id: number;
               lead_id: number;
+              archived_at: string | null;
             }>;
             rows.forEach((row) => matches.set(`${row.project_id}:${row.lead_id}`, row));
           }
           if (matches.size === 1) {
             const match = [...matches.values()][0];
-            const alert = linkedReply(
-              Number(inserted.lastInsertRowid),
-              match.project_id,
-              match.lead_id,
-              mail,
-            );
-            if (alert) pendingAlerts.push(alert);
+            if (match.archived_at) {
+              // Archived companies skip reply side effects, but opt-outs are always honoured.
+              const heuristic = detectReplyHeuristic(
+                mail.subject || '',
+                mail.body || '',
+                mail.received_at,
+              );
+              if (
+                heuristic.category === 'UNSUBSCRIBE' &&
+                heuristic.auto_suppress &&
+                !isHistoricalUnsubscribe(db, {
+                  projectId: match.project_id,
+                  leadId: match.lead_id,
+                  fromEmail: mail.from_email,
+                  receivedAt: mail.received_at,
+                  internetMessageId: mail.message_id,
+                })
+              ) {
+                const incomingId = Number(inserted.lastInsertRowid);
+                applyReplyUnsubscribe(db, {
+                  projectId: match.project_id,
+                  leadId: match.lead_id,
+                  fromEmail: mail.from_email,
+                  notes: 'Incoming reply #' + incomingId + ': recipient asked not to be emailed again.',
+                  reason: 'Recipient requested unsubscribe in a reply.',
+                  actor: 'Mailbox',
+                  source: 'auto_reply',
+                  incomingMessageId: incomingId,
+                });
+              }
+            } else {
+              const alert = linkedReply(
+                Number(inserted.lastInsertRowid),
+                match.project_id,
+                match.lead_id,
+                mail,
+              );
+              if (alert) pendingAlerts.push(alert);
+            }
           }
         }
         db.prepare(

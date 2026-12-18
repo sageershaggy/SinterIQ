@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from 'entities';
 import { providerKit, screenDraftInput, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
@@ -59,15 +60,14 @@ const imtFooterLinePatterns: ReadonlyArray<RegExp> = [
 ];
 
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0*39;|&apos;|&#x0*27;|&rsquo;|&lsquo;|&#8217;|&#8216;/gi, "'")
-    .replace(/&ldquo;|&rdquo;|&#8220;|&#8221;/gi, '"')
-    .replace(/&middot;|&#183;/gi, '·');
+  return input.replace(/&(?:[a-z][a-z0-9]{1,31}|#(?:x[\da-f]{1,8}|\d{1,8}));/gi, (entity) => {
+    const decoded = decodeHTMLStrict(entity);
+    const value = decoded === entity ? decodeHTMLStrict(entity.toLowerCase()) : decoded;
+    if (value === '\u00a0') return ' ';
+    if (value === '\u2018' || value === '\u2019') return "'";
+    if (value === '\u201c' || value === '\u201d') return '"';
+    return value;
+  });
 }
 
 /**
@@ -566,12 +566,32 @@ export function replyBodyForAi(body: string) {
     // A conversational "Thanks" can precede an answer with no request words.
     // A number in the middle of a sentence alone is not a phone or address.
     if (/^thank/i.test(closing[0])) {
-      const signatureLine = (s: string) =>
-        looksLikeName(s) ||
+      const contactLine =
+        /^(?:(?:phone|tel(?:ephone|efon)?|mobile|mob|cell|direct|office|fax|e-?mail|mail|web(?:site)?|url|linkedin|[mtpfewd])\s*[:.]\s*)?(?:\S+@\S+\.\S+|https?:\/\/\S+|www\.\S+|(?=(?:.*\d){5})[+\d()./\u00b7\p{Pd} ]{5,})$/iu;
+      const usAddress = /^\d+[a-z]?(?:-\d+[a-z]?)?\s+\p{Lu}[\p{L}\p{M}\d .,'’/-]{1,65}$/u;
+      const euStreet =
+        /^\p{Lu}[\p{L}\p{M}.'’-]*(?: (?:\p{Lu}[\p{L}\p{M}.'’-]*|de|la|del|della|der|du|des|da|di|le|les|van|von|am|an|im|zu|zur|zum)){0,4} \d{1,5}[a-z]?(?:[-/]\d{1,5}[a-z]?)?$/u;
+      const postalCity =
+        /^(?:[A-Z]{1,2}-)?\d{4,6}(?:-\d{3,4})? \p{Lu}[\p{L}\p{M}.'’-]*(?:,? \p{Lu}[\p{L}\p{M}.'’-]*){0,4}$/u;
+      const cityRegion =
+        /^\p{Lu}[\p{L}\p{M}.'’-]*(?: \p{Lu}[\p{L}\p{M}.'’-]*){0,3},\s*(?:[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z][A-Z\d]|\p{Lu}[\p{L}\p{M}.'’-]*(?: \p{Lu}[\p{L}\p{M}.'’-]*){0,3}(?: (?:\d{4,6}(?:-\d{3,4})?|[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z][A-Z\d]))?)$/u;
+      const properWord = "\\p{Lu}[\\p{L}\\p{M}.'’-]*(?:/\\p{Lu}[\\p{L}\\p{M}.'’-]*)*,?";
+      const entityOrTitle = new RegExp(
+        `^${properWord}(?: (?:[&/\\p{Pd}]|of|and|for|und|de|la|van|von|${properWord})){0,7}$`,
+        'u',
+      );
+      const singleWordSentence = /^\p{Lu}[\p{L}\p{M}'’-]+\.$/u;
+      const signaturePart = (s: string) =>
+        /^--+$/.test(s) ||
         mobileFooter.test(s) ||
-        /^(?:(?:phone|tel|mobile|email|web)\s*[:.]\s*)?(?:\S+@\S+|https?:\/\/\S+|www\.\S+|[+\d(). -]{5,})$/i.test(s) ||
-        /^\d+\s+\p{Lu}[\p{L}\d .,'-]{1,65}$/u.test(s) ||
-        (title.test(s) && /^(?:\p{Lu}[\p{L}-]*|of|and)(?: (?:\p{Lu}[\p{L}-]*|of|and)){0,5}$/u.test(s));
+        contactLine.test(s) ||
+        usAddress.test(s) ||
+        euStreet.test(s) ||
+        postalCity.test(s) ||
+        cityRegion.test(s) ||
+        (!singleWordSentence.test(s) && (looksLikeName(s) || entityOrTitle.test(s)));
+      const signatureLine = (s: string) =>
+        s.split(/\s*[|·•]\s*/).every((part) => part.length > 0 && signaturePart(part));
       if (tail.length > 12 || !tail.every(signatureLine)) return false;
     }
     return !tail.some((s) => !mobileFooter.test(s) && !contact.test(s) && request.test(s));

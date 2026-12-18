@@ -126,16 +126,29 @@ export function providerScreen(privacy?: ProviderPrivacy) {
       full.add(short ? '(?<!\\p{L})' + pattern + '(?!\\p{L})' : pattern);
     };
     addFull(words);
-    if (/^(?:mr|ms|mrs|miss|dr|prof|professor|sir|herr|frau)$/i.test(words[0] ?? ''))
-      addFull(words.slice(1));
+    const honorific = /^(?:mr|ms|mrs|miss|dr|prof|professor|sir|herr|frau)$/i;
+    for (let i = 0; honorific.test(words[i] ?? ''); i++) addFull(words.slice(i + 1));
   }
   const namePattern = parts.size
     ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
     : null;
   const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
   const phoneNumber = /(?:\+\s*)?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
-  const address =
-    /[^\s<>@,;()/?=&:.]{1,128}(?:\s*\.\s*[\p{L}\p{N}_+-]+)*\s*@\s*[\p{L}\p{N}_-]+(?:\s*\.\s*[\p{L}\p{N}_-]+(?:(?:\s+\.\s*|\.)[\p{L}\p{N}_-]+)*)?/gu;
+  // Horizontal spaces only around dots so sentence periods and line breaks are never swallowed.
+  const h = '[ \\t\\u00a0]';
+  const address = new RegExp(
+    '(?:' +
+      `(?<![\\p{L}\\p{N},]${h}*)(?<![\\p{L}\\p{N}_+-])` +
+      `(?:[\\p{Ll}\\p{N}][^\\s<>@,;()/?=&:.]{0,127}(?:${h}*\\.${h}*[\\p{L}\\p{N}_+-]+)+` +
+      `|\\p{Lu}(?:${h}*\\.${h}*[\\p{L}\\p{N}_+-]+)+` +
+      `|\\p{Lu}[\\p{L}\\p{N}_+-]{1,127}(?:${h}*\\.${h}*\\p{Lu}[\\p{L}\\p{N}_+-]*)+)` +
+      `|[^\\s<>@,;()/?=&:.]{1,128}(?:(?:\\.|${h}+\\.${h}*)[\\p{L}\\p{N}_+-]+)*` +
+    ')' +
+    `${h}*(?:\\r?\\n${h}*)?@${h}*(?:\\r?\\n${h}*)?` +
+    '[\\p{L}\\p{N}_-]+' +
+    `(?:(?:\\.|${h}+\\.${h}*|\\.${h}+(?=[a-z]{2,24}(?![\\p{L}\\p{N}_:-])))[\\p{L}\\p{N}_-]+)*`,
+    'gu',
+  );
   const patterns = [
     /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:in|pub|profile\/view)\b[^\s<>"')]+/gi,
     /\b(?:mailto|tel):[^\s<>]+/gi,
