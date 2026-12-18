@@ -51,6 +51,9 @@ import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
 import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
+import { pairExtension, pingExtension } from './extensionBridge';
+import { CalendarSettings, useIntegration } from './CalendarSettings';
+import { SlackSettings } from './SlackSettings';
 import { WhatsAppSettings } from './WhatsAppSettings';
 import { TeamActivity } from './TeamActivity';
 import { useViewAs } from './ViewAs';
@@ -686,6 +689,11 @@ export default function Settings({
           {user.role === 'admin' && <SignupDomains notify={notify} />}
           {user.role === 'admin' && <WhatsAppSettings notify={notify} />}
           <ExtensionSettings />
+          {!readOnly && <>
+            <WebsiteStatus notify={notify} />
+            <CalendarSettings manager={user.role === 'admin'} notify={notify} query={query} />
+            <SlackSettings manager={user.role === 'admin'} notify={notify} />
+          </>}
           <section className="panel">
             <div className="section-title">
               <h2>
@@ -870,6 +878,35 @@ export default function Settings({
         </Modal>
       )}
     </>
+  );
+}
+
+function WebsiteStatus({ notify }: { notify: (message: string) => void }) {
+  const url = '/account/extension/status';
+  const { data, busy, run, error } = useIntegration<{ enabled: boolean; paired: boolean }>(url, notify);
+  const [installed, setInstalled] = useState(false);
+  useEffect(() => {
+    void pingExtension().then(setInstalled);
+    void run(async () => {});
+  }, []);
+  if (!data?.enabled || (!installed && !data.paired)) return null;
+  async function pair() {
+    const { code } = await api<{ code: string }>(url, { method: 'POST' });
+    if (!(await pairExtension(code)))
+      throw new Error('Update the Chrome extension and try again.');
+  }
+  return (
+    <section className="panel integration-panel">
+      <h2>Company status in Chrome</h2>
+      <p>When you open the extension, it sends the current website’s domain to IMT. Access ends when you sign out. Connect again after restarting Chrome.</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="integration-actions">
+        {installed && <button className="button secondary" disabled={busy} onClick={() => void run(pair, 'Chrome connected.')}>
+          {data.paired ? 'Reconnect Chrome' : 'Connect Chrome'}
+        </button>}
+        {data.paired && <button className="button secondary" disabled={busy} onClick={() => void run(() => api(url, { method: 'DELETE' }), 'Chrome disconnected.')}>Disconnect Chrome</button>}
+      </div>
+    </section>
   );
 }
 /** Revoked access takes the calling assignments with it, so say how many leads came back. */

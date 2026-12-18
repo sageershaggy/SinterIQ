@@ -1,0 +1,34 @@
+.integration-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.integration-panel details {
+  margin-top: 12px;
+}
+.integration-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.integration-panel .form-stack {
+  margin-top: 12px;
+}
+.integration-panel .ui-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+}
+.integration-panel .integration-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.integration-panel .integration-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.integration-panel .integration-check input {
+  width: auto;
+}

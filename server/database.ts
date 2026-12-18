@@ -71,6 +71,9 @@ import { installAssignRulesSchema } from './assign-rules-schema';
 import { installDuplicatesSchema } from './duplicates-schema';
 import { installWebsiteFormsSchema } from './website-forms-schema';
 import { installInboundEscalationSchema } from './inbound-escalation-schema';
+import { installCalendarSchema } from './calendar-sync-schema';
+import { installSlackSchema } from './slack-schema';
+import { installExtensionStatusSchema } from './extension-status';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -283,6 +286,9 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installDuplicatesSchema(db);
     installWebsiteFormsSchema(db);
     installInboundEscalationSchema(db);
+    installCalendarSchema(db);
+    installSlackSchema(db);
+    installExtensionStatusSchema(db);
     runStageMigration(db, dataDir);
     installOpportunitiesSchema(db);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())

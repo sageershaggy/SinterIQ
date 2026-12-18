@@ -5,16 +5,44 @@
     <title>Send to IMT</title>
     <style>
       body {
-        min-width: 265px;
+        width: 295px;
+        color: #233f40;
         padding: 12px;
         font:
           14px system-ui,
           sans-serif;
       }
+      article {
+        border-left: 3px solid #d19724;
+        padding: 9px 10px;
+        margin-bottom: 8px;
+        background: #f2f6f5;
+        overflow-wrap: anywhere;
+      }
+      article p {
+        margin: 5px 0;
+        font-size: 13px;
+      }
+      a {
+        color: #185957;
+        font-weight: 600;
+      }
+      button {
+        background: #245755;
+        color: white;
+        border: 0;
+        padding: 8px 14px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
-    <p>Send this page to IMT to save it to company DNA, as a buying signal, company lead, or decision-maker contact.</p>
+    <div id="company" aria-live="polite"></div>
+    <p>
+      Send this page to IMT to save it to company DNA, as a buying signal, company lead, or
+      decision-maker contact.
+    </p>
     <button id="send" type="button">Send to IMT</button>
     <p id="status" role="status"></p>
     <script src="popup.js"></script>
