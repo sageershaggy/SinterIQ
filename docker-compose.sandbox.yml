@@ -36,6 +36,10 @@ services:
       INNOVISTA_ORIGIN: ${INNOVISTA_ORIGIN}
       INNOVISTA_EXTENSION_STORE_URL: ${INNOVISTA_EXTENSION_STORE_URL:-}
 
+      # Assistant chat locks; see AGENTS.md. Both stay off unless the env file sets them.
+      IMT_ASSISTANT_CHAT: ${IMT_ASSISTANT_CHAT:-0}
+      IMT_ASSISTANT_TESTED: ${IMT_ASSISTANT_TESTED:-}
+
       # Exactly one trusted reverse proxy in front (the host nginx).
       INNOVISTA_TRUST_PROXY: "1"
 
