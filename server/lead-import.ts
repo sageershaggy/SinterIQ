@@ -1,3 +1,4 @@
+import { aiConfigForTask } from './ai-task-config';
 import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -7,7 +8,7 @@ import { applyAssignmentRulesOnCreate } from './assign-rules';
 import { findCrossProjectDomains } from './duplicates';
 import { advanceStage, currentStage } from './stages';
 import { readChannels, readLanes } from './workspace-lists';
-import { getAiConfig, type Generate } from './ai';
+import { type Generate } from './ai';
 import { claimScreening } from './limits';
 import { meteredGenerate } from './ai-cost';
 import { notifyProject } from './notifications';
@@ -1152,11 +1153,12 @@ export function installLeadImport(
       const results =
         fast ??
         (await screenRows(
-          getAiConfig(db, options.secrets),
+          aiConfigForTask(db, options.secrets, 'screening'),
           snapshot.rubric,
           rows,
           meteredGenerate(db, options.generate, {
             feature: 'other',
+            task: 'screening',
             projectId: project.id,
             actor: req.user.name,
           }),

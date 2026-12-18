@@ -1,3 +1,4 @@
+import { aiConfigForTask } from './ai-task-config';
 import { providerPrivacy, providerKit, screenDraftInput } from './email-projection';
 import { endGeneration, recordGeneration } from './draft-review';
 import { approvedTemplate } from './template-access';
@@ -8,7 +9,7 @@ import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
 import { assertStageOpen, gateMessage, stageOpen } from './gate';
 import { currentStage } from './stages';
-import { getAiConfig, type Generate } from './ai';
+import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import {
   applyMerge,
@@ -911,11 +912,12 @@ export function installCompose(
     const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
+      task: 'writing',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
     })(
-      getAiConfig(db, secrets),
+      aiConfigForTask(db, secrets, 'writing'),
       buildImprovePrompt(firstEmail),
       screenDraftInput(
         {
@@ -983,11 +985,12 @@ export function installCompose(
     const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
       feature: 'drafts',
+      task: 'writing',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
     })(
-      getAiConfig(db, secrets),
+      aiConfigForTask(db, secrets, 'writing'),
       buildDraftAiPrompt(firstEmail),
       screenDraftInput(
         {
@@ -1037,7 +1040,7 @@ export function installCompose(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = batchDraftAiSchema.parse(req.body ?? {});
     const uniqueIds = [...new Set(input.lead_ids)];
-    const aiConfig = getAiConfig(db, secrets);
+    const aiConfig = aiConfigForTask(db, secrets, 'writing');
     const mailConfig = summaryMailboxForCaller(db, project.id, req.user.id, req.user.role);
 
     // Optional base template (project template "project:<id>" or built-in starter template id).
@@ -1160,6 +1163,7 @@ export function installCompose(
         const verifiedFacts = verifiedFactsForLead(db, project, leadRow);
         const raw = await meteredGenerate(db, options.generate, {
           feature: 'drafts',
+          task: 'writing',
           projectId: project.id,
           leadId: leadRow.id,
           actor: req.user.name,

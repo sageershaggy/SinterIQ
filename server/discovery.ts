@@ -618,6 +618,7 @@ export function installDiscovery(
           config,
           generate: meteredGenerate(db, deps.generate, {
             feature: 'other',
+            task: 'screening',
             projectId: project.id,
             actor: user.name,
           }),

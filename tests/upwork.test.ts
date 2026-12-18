@@ -307,6 +307,10 @@ test('Upwork OAuth 2.0 encrypts credentials, connects, tests, syncs services, po
 
   // 5. Polling honors configured 15-minute interval (not locked to 24h)
   graphqlCalls = 0;
+  await f.admin('put', '/settings/ai-tasks').send({
+    revision: 1,
+    tasks: { screening: 'quick', qualification: 'judge', writing: 'writer', dna: 'reader', assistant: 'dialogue' },
+  }).expect(200);
   const t0 = new Date('2026-12-07T10:00:00.000Z');
   await f.signalPulls.runDuePulls(t0);
   assert.equal(graphqlCalls, 2);
@@ -344,6 +348,10 @@ test('Upwork OAuth 2.0 encrypts credentials, connects, tests, syncs services, po
   assert.equal(drafted.status, 200, drafted.text);
   assert.equal(drafted.body.signal.workflow_status, 'SHORTLISTED');
   assert.match(drafted.body.signal.proposal_draft, /AI automation/i);
+  assert.deepEqual(
+    f.db.prepare('SELECT DISTINCT task, model FROM ai_usage_events ORDER BY task').all(),
+    [{ task: 'screening', model: 'quick' }, { task: 'writing', model: 'writer' }],
+  );
 
   // Assign to project admin & advance stage to PROPOSAL_SENT
   const adminId = ctx.body.members[0].id as number;

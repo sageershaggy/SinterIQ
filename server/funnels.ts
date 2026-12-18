@@ -1,3 +1,4 @@
+import { aiConfigForTask } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
@@ -5,7 +6,7 @@ import { rateLimit } from 'express-rate-limit';
 import { createCompanyImage } from './company-image';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
-import { getAiConfig, type Generate } from './ai';
+import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { audit, now, type DB, type Secrets } from './database';
 import { assertStageOpen, stageOpen } from './gate';
@@ -1448,10 +1449,11 @@ export function createFunnels(options: {
 
       const raw = await meteredGenerate(db, generate, {
         feature: 'drafts',
+        task: 'writing',
         projectId: p.id,
         actor: req.user.name,
       })(
-        getAiConfig(db, secrets),
+        aiConfigForTask(db, secrets, 'writing'),
         generateFunnelPrompt,
         screenDraftInput({
           project: {

@@ -236,7 +236,10 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   await t.test(
     'A valid AI script is saved once with metered usage and private audit details',
     async () => {
-      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('model',?)").run(fixtureModel);
+      await admin('put', '/settings/ai-tasks', {
+        revision: 1,
+        tasks: { screening: 'quick', qualification: 'judge', writing: fixtureModel, dna: 'reader', assistant: 'dialogue' },
+      }).expect(200);
       await admin('put', '/settings/ai-cost/prices', {
         prices: { [fixtureModel]: { in_per_m: 2, out_per_m: 6 } },
       }).expect(200);

@@ -1,3 +1,4 @@
+import { aiConfigForTask } from './ai-task-config';
 import { providerPrivacy, screenDraftInput } from './email-projection';
 import { staticInstruction } from './inspection-prompts';
 import type { Express, RequestHandler } from 'express';
@@ -6,7 +7,7 @@ import { ruleTerms } from './rule-search';
 import { safeWebsiteUrl } from './enrich';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
-import { getAiConfig, type AiConfig, type Generate } from './ai';
+import { type AiConfig, type Generate } from './ai';
 import { recordAiUsage } from './ai-cost';
 import { fetchWebsite } from './network';
 import { recordExtensionCapture } from './extension-usage';
@@ -661,6 +662,7 @@ export async function runDna(
       if (inputTokens !== null || outputTokens !== null) {
         recordAiUsage(db, {
           feature: 'dna',
+          task: 'dna',
           projectId,
           leadId,
           provider: options.config.provider,
@@ -678,6 +680,7 @@ export async function runDna(
       if (inputTokens !== null || outputTokens !== null) {
         recordAiUsage(db, {
           feature: 'dna',
+          task: 'dna',
           projectId,
           leadId,
           provider: options.config.provider,
@@ -812,6 +815,7 @@ export async function runDna(
     }
     recordAiUsage(db, {
       feature: 'dna',
+      task: 'dna',
       projectId,
       leadId,
       provider: options.config.provider,
@@ -902,7 +906,7 @@ export interface DnaRouteDeps {
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   robotsRequest?: RobotsRequestFn;
-  findWebsite?: (project: Project, lead: Lead, actor: string, config: AiConfig) => Promise<void>;
+  findWebsite?: (project: Project, lead: Lead, actor: string) => Promise<void>;
   single: <T>(key: string, work: () => Promise<T>) => Promise<T>;
   limit: RequestHandler;
 }
@@ -937,7 +941,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       );
     }
     return deps.single('dna:' + lead.id, async () => {
-      const config = getAiConfig(db, secrets);
+      const config = aiConfigForTask(db, secrets, 'dna');
       if (!config.api_key && !deps.hasFakeAi) {
         throw new HttpError(409, 'Configure an AI provider in Settings before running analysis.');
       }
@@ -948,7 +952,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         ...(deps.findWebsite
           ? {
               findWebsite: async (currentLead) => {
-                await deps.findWebsite!(project, currentLead, user.name, config);
+                await deps.findWebsite!(project, currentLead, user.name);
               },
             }
           : {}),
