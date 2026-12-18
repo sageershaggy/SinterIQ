@@ -1,3 +1,4 @@
+import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
 import type { Lead } from '../shared/types';
 import type { BrandVoiceKit } from '../shared/brand-voice';
@@ -11,9 +12,12 @@ export function providerKit(kit: BrandVoiceKit) {
 }
 
 export function providerPrivacy(db: DB, lead: Lead) {
-  const contacts = db
-    .prepare('SELECT name,phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
-    .all(lead.project_id, lead.id) as { name: string; phone: string }[];
+  const names = contactNames(db, lead);
+  if (namesPerson(lead, names)) names.push(lead.name);
+  const phones = db
+    .prepare('SELECT phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
+    .pluck()
+    .all(lead.project_id, lead.id) as string[];
   const senders = db
     .prepare(
       "SELECT DISTINCT from_name FROM incoming_messages WHERE project_id=? AND lead_id=? AND from_name<>''",
@@ -21,8 +25,8 @@ export function providerPrivacy(db: DB, lead: Lead) {
     .pluck()
     .all(lead.project_id, lead.id) as string[];
   return {
-    names: [lead.contact_name, ...contacts.map((c) => c.name), ...senders],
-    phones: [lead.contact_phone, ...contacts.map((c) => c.phone)],
+    names: [...names, ...senders],
+    phones: [lead.contact_phone, ...phones],
     notes: lead.notes || '',
   };
 }
@@ -64,7 +68,7 @@ function detectionText(raw: string) {
   };
   for (let pass = 0; pass < 3; pass++) {
     const before = text;
-    transform(/[^\x00-\x7f]/gu, (c) => c.normalize('NFKC'));
+    transform(/[\uff01-\uff5e]/gu, (c) => c.normalize('NFKC'));
     transform(
       /%(?:f[0-4](?:%[89ab][\da-f]){3}|e[\da-f](?:%[89ab][\da-f]){2}|[cd][\da-f]%[89ab][\da-f]|[\da-f]{2})/gi,
       (part) => {
@@ -75,26 +79,45 @@ function detectionText(raw: string) {
         }
       },
     );
-    transform(/&(?:commat|#0*64|#x0*40);/gi, () => '@');
+    transform(/&(?:commat|period|nbsp|amp|#(?:x[\da-f]{1,8}|\d{1,8}));/gi, (entity) => {
+      const code = entity.slice(1, -1).toLowerCase();
+      if (code === 'commat') return '@';
+      if (code === 'period') return '.';
+      if (code === 'nbsp') return ' ';
+      if (code === 'amp') return '&';
+      const n = code.startsWith('#x') ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+      return n <= 0x10ffff ? String.fromCodePoint(n) : entity;
+    });
     if (before === text) break;
   }
+  // Decode first so an escaped combining mark and its base occupy one span.
+  // Leave the source (including its accent form) intact outside redactions.
+  transform(/[^\x00-\x7f]\p{M}*|[\x00-\x7f]\p{M}+/gu, (part) =>
+    part
+      .normalize('NFC')
+      .normalize('NFKD')
+      .replace(/[\p{M}\u200b-\u200d\ufeff]/gu, ''),
+  );
   return { text, start, end };
 }
 
 export function providerScreen(privacy?: ProviderPrivacy) {
   const normalize = (s: string) => detectionText(s).text;
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const names = new Set(
-    privacy?.names.flatMap((n) => normalize(n || '').split(/\s+/)).filter((n) => n.length >= 2),
-  );
-  const namePattern = names.size
-    ? new RegExp(
-        '(?<![\\p{L}\\p{M}])(?:' + [...names].map(escape).join('|') + ')(?![\\p{L}\\p{M}])',
-        'giu',
-      )
+  const parts = new Set<string>();
+  const full = new Set<string>();
+  for (const name of privacy?.names ?? []) {
+    const words = normalize(name || '').match(/[\p{L}\p{N}]+/gu) ?? [];
+    for (const word of words) if (word.length >= 2) parts.add(escape(word));
+    if (words.length > 1) full.add(words.map(escape).join('[\\s._+’\\x27\\p{Pd}]*'));
+  }
+  const namePattern = parts.size
+    ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
     : null;
-  const phoneNumber = /\+?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
-  const address = /[^\s<>@,;()]{1,128}\s*@\s*[^\s<>@,;()]+/gu;
+  const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
+  const phoneNumber = /(?:\+\s*)?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
+  const address =
+    /[^\s<>@,;()/?=&:]{1,128}(?:\s+\.\s*[\p{L}\p{N}_+-]+)*\s*@\s*[\p{L}\p{N}_-]+(?:(?:\s+\.\s*|\.)[\p{L}\p{N}_-]+)*/gu;
   const patterns = [
     /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:in|pub|profile\/view)\b[^\s<>"')]+/gi,
     /\b(?:mailto|tel):[^\s<>]+/gi,
@@ -108,11 +131,12 @@ export function providerScreen(privacy?: ProviderPrivacy) {
   const notes = normalize(privacy?.notes || '').trim();
   if (notes) patterns.push(new RegExp(notes.split(/\s+/).map(escape).join('\\s+'), 'giu'));
   if (namePattern) patterns.push(namePattern);
+  if (fullNamePattern) patterns.push(fullNamePattern);
 
   return (raw: string, redact: (original: string) => string = () => '[redacted]') => {
     const { text, start, end } = detectionText(raw);
-    // A percent-encoded space is inside the URL, even though the decoded
-    // detection text contains whitespace there.
+    // Hosts and query keys are structural. Screen path segments and values
+    // against the decoded copy, including spaces inside a percent-encoded URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
     for (const pattern of patterns) {
@@ -120,11 +144,22 @@ export function providerScreen(privacy?: ProviderPrivacy) {
       for (const match of text.matchAll(pattern)) {
         const i = match.index;
         const originalStart = start?.[i] ?? i;
-        if (
-          pattern === namePattern &&
-          urls.some((u) => originalStart >= u.index && originalStart < u.index + u[0].length)
-        )
-          continue;
+        if (pattern === namePattern || pattern === fullNamePattern) {
+          const url = urls.find(
+            (u) => originalStart >= u.index && originalStart < u.index + u[0].length,
+          );
+          if (url) {
+            const prefix = url[0].slice(0, originalStart - url.index);
+            if (/^internal:/i.test(url[0]) || !/[/?#]/.test(prefix.replace(/^https?:\/\//i, '')))
+              continue;
+            if (
+              pattern === namePattern &&
+              (/[?&][^=&#]*$/.test(prefix) ||
+                (!prefix.includes('?') && /^(?:book|meeting|intro|schedule|call)$/i.test(match[0])))
+            )
+              continue;
+          }
+        }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
         const j = i + match[0].replace(/[.,;:!?]+$/, '').length;
         spans.push([originalStart, end?.[j - 1] ?? j]);
@@ -149,6 +184,7 @@ export function providerScreen(privacy?: ProviderPrivacy) {
 // These are server-defined identifiers and validated enums in the projections.
 const identifiers = new Set([
   'key',
+  'question_key',
   'angle',
   'reply_category',
   'greeting_style',

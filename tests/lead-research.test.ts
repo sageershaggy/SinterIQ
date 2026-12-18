@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { createApp } from '../server/app';
 import { getInternalLead, getProject } from '../server/lead-query';
 import { createLeadResearch } from '../server/lead-research';
+import { researchMissing } from '../server/enrich';
+import type { Lead } from '../shared/types';
 import { screenDraftInput } from '../server/email-projection';
 
 test('delta: screen encoded and spaced channels without changing safe URLs or enum values', () => {
@@ -178,3 +180,31 @@ test('ordinary research keeps notes and contact channels out of discovery, extra
     assert.doesNotMatch(stored, /Jonas Brandt/);
   }
 });
+
+for (const raw of [false, true]) {
+  test('two people in one passage leave channels unassigned, raw values=' + raw, async () => {
+    const content = 'Director Jane Doe and John Smith, john@acme.example, +44 7700 123456.';
+    const result = await researchMissing({
+      lead: {
+        name: 'Acme Pumps Ltd', website: 'https://acme.example', contact_name: 'Jane Doe',
+      } as Lead,
+      config: {
+        provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+      },
+      fetchPage: async (url) => ({ url, content, truncated: false }),
+      generate: async (_, _system, input) => {
+        const { text } = (input as { pages: { text: string }[] }).pages[0];
+        assert.doesNotMatch(text, /jane|john|@|7700/i);
+        const evidence = raw ? content : text;
+        const [email, phone] = raw ? ['john@acme.example', '+44 7700 123456'] : text.split(', ').slice(1);
+        return {
+          fields: [{ field: 'contact_email', value: email, evidence }],
+          contacts: [{ name: 'Jane Doe', email, phone: phone.replace(/\.$/, ''), evidence }],
+        };
+      },
+    });
+    assert.deepEqual(result.contacts?.map(({name, email, phone}) => ({name, email, phone})),
+      [{ name: 'Jane Doe', email: '', phone: '' }]);
+    assert.ok(!result.proposals.some((p) => p.field === 'contact_email'));
+  });
+}

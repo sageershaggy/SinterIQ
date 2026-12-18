@@ -1395,3 +1395,25 @@ for (const withId of [false, true]) {
     assert.equal((await book({ ...slot, request_id: crypto.randomUUID() })).status, 409);
   });
 }
+
+test('returning from Later permits a new booking intent for the original future slot', async (t) => {
+  const f = await createFixture('2026-01-12T06:00:00.000Z');
+  t.after(() => f.dispose());
+  const lead = await f.giveLeadToSales(f.project1.id, 'Rebooking');
+  const base = '/projects/' + f.project1.id + '/leads/' + lead.id + '/sales';
+  const book = (request_id: string) => f.salesA.call('post', base + '/calls', {
+    request_id, scheduled_at: '2026-01-19T08:00:00Z', channel: 'PHONE', caller_id: f.salesA.id,
+  }).expect(201);
+  const original = crypto.randomUUID();
+  const first = (await book(original)).body.open_call;
+  await f.salesA.call('post', base + '/later', { later_on: '2026-01-15' }).expect(200);
+  f.setClock('2026-01-15T04:00:00.000Z');
+  assert.equal((await book(original)).body.open_call, null);
+  const fresh = crypto.randomUUID();
+  const second = (await book(fresh)).body.open_call;
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.scheduled_at, first.scheduled_at);
+  const retry = await book(fresh);
+  assert.equal(retry.body.open_call.id, second.id);
+  assert.equal(retry.body.calls.length, 2);
+});

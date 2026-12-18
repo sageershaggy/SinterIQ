@@ -26,6 +26,7 @@ import {
   DealDialog,
   LaterDialog,
   ScheduleCallDialog,
+  scheduleCallTip,
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { Alert, Empty, Spinner } from './ui';
@@ -150,6 +151,12 @@ export default function SalesLeads({
     [data, tab],
   );
 
+  // A refresh drops archived companies from the list and can move one to Later.
+  const bookingRow = dialog?.kind === 'schedule'
+    ? data?.rows.find((row) =>
+        row.lead_id === dialog.row.lead_id && row.open_call?.id === dialog.row.open_call?.id)
+    : undefined;
+
   const busyIsos = useMemo(
     () =>
       (data?.rows ?? [])
@@ -218,6 +225,7 @@ export default function SalesLeads({
   }
 
   function renderRowActions(row: SalesLeadRow) {
+    if (!data) return null;
     const ownedByOther =
       user.role === 'sales' && row.owner !== null && row.owner.id !== user.id;
     const disabledReason = readOnly
@@ -227,6 +235,7 @@ export default function SalesLeads({
         : undefined;
     const disabled = readOnly || Boolean(busyKey) || ownedByOther;
 
+    const scheduleTip = scheduleCallTip(Boolean(project.archived_at), row.later_on, data.today);
     switch (row.step) {
       case 'new':
         return (
@@ -234,8 +243,8 @@ export default function SalesLeads({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule', row })}
             >
               Schedule call
@@ -268,8 +277,8 @@ export default function SalesLeads({
             <button
               type="button"
               className="button primary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule', row })}
             >
               Schedule call
@@ -291,8 +300,8 @@ export default function SalesLeads({
             <button
               type="button"
               className="button secondary small"
-              disabled={disabled}
-              title={disabledReason}
+              disabled={disabled || Boolean(scheduleTip)}
+              title={disabledReason ?? scheduleTip}
               onClick={() => setDialog({ kind: 'schedule', row })}
             >
               Move call
@@ -347,8 +356,8 @@ export default function SalesLeads({
           <button
             type="button"
             className="button secondary small"
-            disabled={disabled}
-            title={disabledReason}
+            disabled={disabled || Boolean(scheduleTip)}
+            title={disabledReason ?? scheduleTip}
             onClick={() => setDialog({ kind: 'schedule', row })}
           >
             Schedule call
@@ -576,10 +585,11 @@ export default function SalesLeads({
         )}
       </section>
 
-      {dialog?.kind === 'schedule' && data && (
+      {bookingRow && data && !readOnly &&
+        !scheduleCallTip(Boolean(project.archived_at), bookingRow.later_on, data.today) && (
         <ScheduleCallDialog
           projectId={project.id}
-          target={rowToTarget(dialog.row)}
+          target={rowToTarget(bookingRow)}
           user={user}
           workingHours={data.working_hours}
           salesPeople={data.sales_people}

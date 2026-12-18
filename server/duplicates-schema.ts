@@ -1,6 +1,48 @@
 import type { DB } from './database';
 import { snapshotDatabase } from './snapshot';
 
+const reserve = 1_000_000;
+const maxFloor = Number.MAX_SAFE_INTEGER - reserve;
+const validFloor = (id: number) => Number.isSafeInteger(id) && id >= 0 && id <= maxFloor;
+
+// Capture only the fixed ID positions written by each action. Company names
+// and unrelated audit details can themselves contain arbitrary "#123" text.
+const merge = /^Merged "[^"]*" \(#(\d+)\) into "[^"]*" \(#(\d+)\)\.$/;
+const pair = /^Pair #(\d+) and #(\d+)$/;
+const deal = /^Company #(\d+), deal #\d+, [a-z_]+(?:, [a-z_]+)*$/;
+const auditReferences = new Map([
+  ['leads.merged', merge],
+  ['duplicates.marked_different', pair],
+  ['duplicates.decided_later', pair],
+  ['sales.opportunity_closed', /^Company #(\d+), deal #\d+, (?:WON|LOST)$/],
+  ['sales.deal_fields_updated', deal],
+  ['sales.opportunity_created', deal],
+  ['lead.sales_next_step_updated', /^Company #(\d+)$/],
+  ['mailbox.reply_classified', /^Lead #(\d+), message #\d+: [A-Z_]+$/],
+  ['mailbox.reply_handled', /^Lead #(\d+), message #\d+$/],
+  [
+    'intake.overdue_escalated',
+    /^Company #(\d+) waited (?:\d+ min|\d+h(?: \d+m)?) without owner action\.$/,
+  ],
+]);
+
+// These ledgers intentionally have no foreign key to the deleted company.
+const retainedIds = new Set([
+  'email_bounces.lead_id',
+  'email_deliveries.lead_id',
+  'qualification_jobs.current_lead_id',
+]);
+
+// SQLite quotes JSON keys containing underscores in json_tree.fullkey.
+const jsonReferences = new Map([
+  ['assistant_messages.links_json', /^\$\[\d+\]\."?company_id"?$/],
+  [
+    'assistant_actions.plan_json',
+    /^\$\.(?:steps\[\d+\]\."?lead_id"?|company\.details\[\d+\]\.id|company\.seed\.id|company\."?remaining_ids"?\[\d+\])$/,
+  ],
+  ['rule_suggestions.lead_ids_json', /^\$\.(?:positive|negative)\[\d+\]$/],
+]);
+
 // Read the installed schema, since installations can be several releases behind
 // and some ledgers deliberately retain IDs without a foreign key.
 function seedLeadSequence(db: DB, rebuilt = false) {
@@ -12,68 +54,80 @@ function seedLeadSequence(db: DB, rebuilt = false) {
     .get();
   const marker =
     hasMeta && db.prepare("SELECT value FROM meta WHERE key='lead_id_floor_v1'").pluck().get();
-  if (!rebuilt && Number(marker) > 0 && sequence >= Number(marker)) return;
+  const floor = Number(marker || 0);
+  if (!validFloor(sequence) || !validFloor(floor)) return;
+  if (!rebuilt && floor > 0 && sequence >= floor) return;
   const live = Number(db.prepare('SELECT max(id) FROM leads').pluck().get());
-  let high = Math.max(sequence, live, Number(marker || 0));
+  let high = Math.max(sequence, live, floor);
   const columns = db
     .prepare(
       `
-    SELECT s.name AS tbl, c.name AS col, f."table" AS parent
+    SELECT s.name AS tbl, c.name AS col, c.type AS type, f."table" AS parent
     FROM sqlite_schema s JOIN pragma_table_info(s.name) c
     LEFT JOIN pragma_foreign_key_list(s.name) f ON f."from"=c.name
     WHERE s.type='table' AND s.name NOT LIKE 'sqlite_%'
   `,
     )
-    .all() as { tbl: string; col: string; parent: string | null }[];
+    .all() as { tbl: string; col: string; type: string; parent: string | null }[];
   const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
-  for (const { tbl, col, parent } of columns) {
+  for (const { tbl, col, type, parent } of columns) {
+    const column = tbl + '.' + col;
     const field = quote(col);
     const table = quote(tbl);
-    if (
-      parent === 'leads' ||
-      /(?:^|_)(?:lead|company)(?:_[ab])?_id$/i.test(col) ||
-      (/merge/i.test(tbl) && /^(?:drop|keep|winner|loser|survivor|removed)_id$/.test(col))
-    ) {
-      const value = db.prepare(`SELECT max(${field}) FROM ${table}`).pluck().get();
-      if (Number.isSafeInteger(Number(value))) high = Math.max(high, Number(value));
-    }
-    const audit = tbl === 'audit_events' && col === 'detail';
-    if (
-      audit ||
-      (tbl === 'lead_field_history' && col === 'evidence') ||
-      (tbl === 'lead_status_events' && col === 'reason')
-    ) {
-      const filter = audit
-        ? "instr(detail,'#')>0 OR json_valid(detail)"
-        : `${field} LIKE 'Merged%company #%'`;
-      for (const text of db
-        .prepare(`SELECT ${field} FROM ${table} WHERE ${filter}`)
+    if (/^(?:INT|INTEGER)$/i.test(type) && (parent === 'leads' || retainedIds.has(column))) {
+      const value = db
+        .prepare(`SELECT max(${field}) FROM ${table} WHERE typeof(${field})='integer'`)
         .pluck()
-        .iterate()) {
-        // Includes both "(#id)" entries in a merge and "Pair #a and #b".
-        for (const match of String(text).matchAll(
-          /(?:(?:\b(?:lead|company|pair|and)\s+|\()#|"(?:lead|company)_?id"\s*:\s*)(\d+)\b/gi,
-        )) {
-          if (Number.isSafeInteger(Number(match[1]))) high = Math.max(high, Number(match[1]));
-        }
+        .get();
+      high = Math.max(high, Number(value));
+    }
+    const has = (name: string) => columns.some((c) => c.tbl === tbl && c.col === name);
+    if (tbl === 'audit_events' && col === 'detail') {
+      // Older detail-only histories support just the exact merge format.
+      const action = has('action') ? 'action' : "'leads.merged'";
+      const rows = db.prepare(
+        `SELECT ${action} AS kind, detail FROM audit_events WHERE instr(detail,'#')>0`,
+      );
+      for (const { kind, detail } of rows.iterate() as Iterable<{ kind: string; detail: string }>) {
+        const match = auditReferences.get(kind)?.exec(detail);
+        if (match) high = Math.max(high, ...match.slice(1).map(Number));
       }
     }
     if (
-      col === 'lead_ids_json' ||
-      (tbl === 'assistant_messages' && col === 'links_json') ||
-      (tbl === 'assistant_actions' && col === 'plan_json')
+      (tbl === 'lead_field_history' && col === 'evidence') ||
+      (tbl === 'lead_status_events' && col === 'reason')
     ) {
-      const id = db
+      const pattern =
+        col === 'reason'
+          ? /^Merged duplicate company #(\d+)$/
+          : /^Merged from duplicate company #(\d+)(?: \([\s\S]*\))?$/;
+      const origin = col === 'evidence' && has('origin') ? " AND origin='person'" : '';
+      const rows = db
+        .prepare(`SELECT ${field} FROM ${table} WHERE ${field} LIKE 'Merged%company #%'${origin}`)
+        .pluck();
+      for (const value of rows.iterate()) {
+        const match = pattern.exec(String(value));
+        if (match) high = Math.max(high, Number(match[1]));
+      }
+    }
+    const path = jsonReferences.get(column);
+    if (path) {
+      // For campaign and training plans rows[].id refers to a different object.
+      const kind = tbl === 'assistant_actions' && has('kind') ? 't.kind' : 'NULL';
+      const ids = db
         .prepare(
-          `SELECT max(j.atom) FROM ${table} t,
+          `SELECT ${kind} AS kind, j.fullkey, j.atom FROM ${table} t,
         json_tree(CASE WHEN json_valid(t.${field}) THEN t.${field} END) j
-        WHERE j.type='integer' AND (? OR j.key IN ('lead_id','company_id','leadId','companyId')
-          OR j.path IN ('$.company_ids','$.lead_ids','$.company.remaining_ids')
-          OR (j.key='id' AND (j.path GLOB '$.rows[[]*' OR j.path GLOB '$.company.details[[]*')))`,
+        WHERE j.type='integer'`,
         )
-        .pluck()
-        .get(Number(col === 'lead_ids_json'));
-      if (Number.isSafeInteger(Number(id))) high = Math.max(high, Number(id));
+        .iterate() as Iterable<{ kind: string | null; fullkey: string; atom: number }>;
+      for (const { kind, fullkey, atom } of ids) {
+        const companyRow =
+          kind &&
+          /^(?:call|next_step|stage|later|handoff|reopen|sequence|draft|decline)$/.test(kind) &&
+          /^\$\.rows\[\d+\]\.id$/.test(fullkey);
+        if (companyRow || path.test(fullkey)) high = Math.max(high, atom);
+      }
     }
   }
   // A pre-migration deletion can have left no trace. Reserve a gap once on
@@ -82,7 +136,8 @@ function seedLeadSequence(db: DB, rebuilt = false) {
     (rebuilt && !hasMeta && high === live) ||
     (!marker && hasMeta && db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
   )
-    high = Math.max(high, live + 1_000_000);
+    high = Math.max(high, live + reserve);
+  if (!validFloor(high)) return;
   if (high > sequence) {
     if (!db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='leads'").run(high).changes)
       db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('leads',?)").run(high);
