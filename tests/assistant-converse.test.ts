@@ -297,3 +297,61 @@ test('reasoning is switched off only for the OpenAI models whose tools need it',
     assert.equal(effort(openai, model), undefined, model);
   assert.equal(effort('https://model.example/v1', 'gpt-6-luna'), undefined);
 });
+
+test('OpenAI models that refuse tools with reasoning on get one free retry with reasoning off', async () => {
+  const openai = { ...config, base_url: 'https://api.openai.com/v1', preset: 'custom' as const };
+  const needsOff = {
+    error: {
+      message:
+        'Function tools with reasoning_effort are not supported for gpt-6-sol in /v1/chat/completions.',
+    },
+  };
+  const bodies: Record<string, unknown>[] = [];
+  const ok = createConverse(async (_url, options) => {
+    bodies.push(JSON.parse(options!.body!));
+    return bodies.length === 1
+      ? response(needsOff, 400)
+      : response({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls } }], usage });
+  });
+  const reply = await ok({ ...openai, model: 'gpt-6-sol' }, request());
+  assert.equal(reply.tool_calls.length, 2);
+  assert.deepEqual(reply.usage, tokens);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].reasoning_effort, undefined);
+  assert.equal(bodies[1].reasoning_effort, 'none');
+
+  // A model that also refuses reasoning off gets a clear message and costs nothing.
+  let sent = 0;
+  const refused = createConverse(async () => {
+    sent++;
+    return sent === 1
+      ? response(needsOff, 400)
+      : response(
+          { error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model." } },
+          400,
+        );
+  });
+  await assert.rejects(refused({ ...openai, model: 'gpt-6.1-sol' }, request()), (error) => {
+    assert.ok(error instanceof AiFailure);
+    assert.equal(error.kind, 'tools');
+    assert.equal(error.charged, false);
+    assert.match(error.message, /cannot use Assistant tools/);
+    return true;
+  });
+  assert.equal(sent, 2);
+
+  // No retry for other 400s, other hosts, or requests without tools.
+  for (const [target, input, body] of [
+    [openai, request(), { error: { message: 'Bad request' } }],
+    [config, request(), needsOff],
+    [openai, { ...request(), tools: [] as ConverseRequest["tools"] }, needsOff],
+  ] as const) {
+    let count = 0;
+    const once = createConverse(async () => {
+      count++;
+      return response(body, 400);
+    });
+    await assert.rejects(once({ ...target, model: 'gpt-6-sol' }, input), { kind: 'model' });
+    assert.equal(count, 1);
+  }
+});

@@ -29,6 +29,8 @@ const messages = {
   timeout: 'The AI request timed out.',
   reply: 'The AI provider returned an incomplete or invalid reply.',
   network: 'Could not reach the AI provider.',
+  tools:
+    'The selected AI model cannot use Assistant tools. Choose another model for Assistant chat.',
 };
 export class AiFailure extends HttpError {
   constructor(
@@ -58,17 +60,29 @@ function wireMessage(message: ChatMessage) {
 
 // OpenAI's Chat Completions refuses tools on GPT-6 Luna unless reasoning is off, and its own tool
 // examples switch it off for GPT-5.6. Other models may reject the field, so it is sent only here.
+// Other OpenAI models that refuse tools with reasoning on get one retry with reasoning off.
 const reasoningOff = /^gpt-(?:5\.[46]|6-luna)(?:-|$)/;
+const toolsNeedReasoningOff = /function tools with reasoning_effort are not supported/i;
+const reasoningOffRefused = /reasoning_effort.{0,40}does not support 'none'/i;
 
-export function requestBody(config: AiConfig, request: ConverseRequest): string {
-  const openai = new URL(config.base_url).hostname === 'api.openai.com';
+function isOpenAi(config: AiConfig) {
+  return new URL(config.base_url).hostname === 'api.openai.com';
+}
+
+export function requestBody(
+  config: AiConfig,
+  request: ConverseRequest,
+  forceReasoningOff = false,
+): string {
+  const openai = isOpenAi(config);
   return JSON.stringify({
     model: config.model,
     messages: [{ role: 'system', content: request.system }, ...request.messages.map(wireMessage)],
     tools: request.tools.length
       ? request.tools.map((tool) => ({ type: 'function', function: tool }))
       : undefined,
-    reasoning_effort: openai && reasoningOff.test(config.model) ? 'none' : undefined,
+    reasoning_effort:
+      openai && (forceReasoningOff || reasoningOff.test(config.model)) ? 'none' : undefined,
     [openai ? 'max_completion_tokens' : 'max_tokens']: Math.min(request.max_tokens, 4000),
   });
 }
@@ -115,7 +129,11 @@ function readReply(status: number, text: string): ConverseReply {
     const code = data?.error?.code;
     const kind = failureKind(status === 200 && typeof code === 'number' ? code : status, code);
     // A 4xx answer is a refusal before any work. After a server error, work may have been done.
-    throw new AiFailure(kind, usage !== null || status === 408 || status >= 500 || status < 300, usage);
+    throw new AiFailure(
+      kind,
+      usage !== null || status === 408 || status >= 500 || status < 300,
+      usage,
+    );
   }
   // A successful generation may have cost tokens even if its reply cannot be used.
   const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
@@ -146,33 +164,65 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
     if (!config.api_key) throw new AiFailure('key');
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');
-    let response;
-    try {
-      response = await send(assertProviderBase(config.base_url) + '/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + config.api_key,
-          'Content-Type': 'application/json',
-        },
-        body: requestBody(config, request),
-        followRedirects: false,
-        deadline: request.deadline,
-        timeout: 60_000,
-      });
-    } catch (error) {
-      const timedOut =
-        (error instanceof HttpError && error.status === 504) ||
-        (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
-        (error as NodeJS.ErrnoException)?.code === 'ETIMEDOUT';
-      // Unless the request certainly never left, the provider may have done and charged the work.
-      const neverSent =
-        error instanceof UnsentTimeout ||
-        (error instanceof HttpError && error.status === 400) ||
-        ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'].includes(
-          (error as NodeJS.ErrnoException)?.code ?? '',
-        );
-      throw new AiFailure(timedOut ? 'timeout' : 'network', !neverSent);
+    const first = await post(send, config, request, false);
+    if (
+      first.status === 400 &&
+      isOpenAi(config) &&
+      request.tools.length > 0 &&
+      !reasoningOff.test(config.model) &&
+      toolsNeedReasoningOff.test(errorMessage(first.text))
+    ) {
+      // A clear 400 refusal did no work, so this single retry cannot charge twice.
+      const second = await post(send, config, request, true);
+      if (second.status === 400 && reasoningOffRefused.test(errorMessage(second.text)))
+        throw new AiFailure('tools');
+      return readReply(second.status, second.text);
     }
-    return readReply(response.status, response.text);
+    return readReply(first.status, first.text);
   };
+}
+
+function errorMessage(text: string): string {
+  try {
+    const message = JSON.parse(text)?.error?.message;
+    return typeof message === 'string' ? message : '';
+  } catch {
+    return '';
+  }
+}
+
+async function post(
+  send: typeof publicRequest,
+  config: AiConfig,
+  request: ConverseRequest,
+  forceReasoningOff: boolean,
+) {
+  let response;
+  try {
+    response = await send(assertProviderBase(config.base_url) + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + config.api_key,
+        'Content-Type': 'application/json',
+      },
+      body: requestBody(config, request, forceReasoningOff),
+      followRedirects: false,
+      deadline: request.deadline,
+      timeout: 60_000,
+    });
+  } catch (error) {
+    const timedOut =
+      (error instanceof HttpError && error.status === 504) ||
+      (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
+      (error as NodeJS.ErrnoException)?.code === 'ETIMEDOUT';
+    // Unless the request certainly never left, the provider may have done and charged the work.
+    const neverSent =
+      error instanceof UnsentTimeout ||
+      (error instanceof HttpError && error.status === 400) ||
+      ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'].includes(
+        (error as NodeJS.ErrnoException)?.code ?? '',
+      );
+    throw new AiFailure(timedOut ? 'timeout' : 'network', !neverSent);
+  }
+  return response;
 }
