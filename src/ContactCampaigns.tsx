@@ -1,3 +1,4 @@
+import { isNonEmailStep, stepChannelLabels } from '../shared/funnels';
 import { useState } from 'react';
 import { CalendarClock, CircleCheck, GitBranch, MailCheck, X } from 'lucide-react';
 import type { Lead } from '../shared/types';
@@ -199,11 +200,11 @@ export function ContactCampaigns({
                 </p>
                 <ol>
                   {joined.schedule.map((time, index) => {
-                    const call = chosen?.steps[index]?.channel === 'call';
+                    const channel = chosen?.steps[index]?.channel ?? 'email';
                     return (
                       <li key={index}>
                         <CalendarClock size={12} aria-hidden="true" />
-                        {call ? 'Call task' : 'Message ' + (index + 1)} on {when(time)}
+                        Step {index + 1} · {stepChannelLabels[channel]} on {when(time)}
                       </li>
                     );
                   })}
@@ -248,7 +249,7 @@ export function ContactCampaigns({
                       <strong>{campaign.name}</strong>
                       <small>
                         {campaign.steps.length}{' '}
-                        {campaign.steps.some((step) => step.channel === 'call')
+                        {campaign.steps.some(isNonEmailStep)
                           ? campaign.steps.length === 1
                             ? 'step'
                             : 'steps'

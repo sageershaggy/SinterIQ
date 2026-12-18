@@ -517,6 +517,10 @@ test('a scheduled reply keeps its incoming message when restored from Outbox', a
     reply_to_message_id: id,
   };
   await fx.bda('put', email + '/draft', { ...doc, revision: 0 }).expect(200);
+  await fx.bda('post', email + '/schedule', {
+    ...doc, html: '<p>See https://example.org/details</p>',
+    scheduled_for: defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for,
+  }).expect(400);
   const queued = await fx.bda('post', email + '/schedule', {
     ...composerMessage(doc, [], true),
     scheduled_for: defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for,
@@ -700,4 +704,78 @@ test('12 · template revision survives draft restore and scheduled delivery', as
       .get(),
     { template_id: tpl.body.id, template_revision: 1 },
   );
+});
+
+test('project inbox failure holds scheduled sends before and during transport until recovery', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Inbox Works');
+  fx.db
+    .prepare(
+      `INSERT INTO mailboxes(project_id,brand_id,imap_enabled,imap_last_error,created_at,created_by)
+    VALUES (?,?,1,'failed','','test')`,
+    )
+    .run(fx.proj.id, fx.brand1.id);
+  const sync = (error: string) =>
+    fx.db
+      .prepare('UPDATE mailboxes SET imap_last_error=? WHERE project_id=? AND imap_enabled=1')
+      .run(error, fx.proj.id);
+  await fx.sendLater.tick(a.due);
+  assert.equal(fx.sent.length, 0);
+  sync('');
+  fx.hooks.before = async () => {
+    sync('failed');
+  };
+  await fx.bda('post', a.email, a.doc).expect(409);
+  assert.equal(fx.sent.length, 0);
+  sync('');
+  await fx.sendLater.tick(a.due);
+  assert.equal(fx.sent.length, 0);
+  assert.equal(fx.db.prepare('SELECT status FROM scheduled_emails').pluck().get(), 'SCHEDULED');
+  fx.hooks.before = undefined;
+  sync('');
+  await fx.sendLater.tick(a.due);
+  assert.equal(fx.sent.length, 1);
+});
+
+test('composer refuses a project or company archived during transport', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  for (const table of ['leads', 'projects']) {
+    const a = await queued(fx, table + ' Works');
+    fx.hooks.before = async () => {
+      if (table === 'leads')
+        fx.db
+          .prepare("UPDATE leads SET archived_at='now' WHERE project_id=? AND id=?")
+          .run(fx.proj.id, a.lead.id);
+      else fx.db.prepare("UPDATE projects SET archived_at='now' WHERE id=?").run(fx.proj.id);
+    };
+    await fx.bda('post', a.email, a.doc).expect(409);
+    assert.equal(fx.sent.length, 0);
+  }
+});
+
+test('overdue Saturday mail waits for Monday opening and keeps its original time', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Weekend Works');
+  await fx.sendLater.tick(Date.parse('2026-12-19T20:00:00Z'));
+  const monday = Date.parse('2026-12-21T07:00:00Z');
+  assert.equal(fx.sent.length, 0);
+  assert.deepEqual(
+    fx.db.prepare('SELECT scheduled_for,original_scheduled_for FROM scheduled_emails').get(),
+    { scheduled_for: monday, original_scheduled_for: a.due },
+  );
+  await fx.sendLater.tick(monday);
+  assert.equal(fx.sent.length, 1);
+});
+
+test('schedule and edit reject addresses absent from the company', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Address Works');
+  const to = 'unknown@example.org';
+  await fx.bda('post', a.email + '/schedule', { ...a.doc, to, scheduled_for: a.due }).expect(400);
+  await fx.bda('put', a.url, { to }).expect(400);
+  assert.equal(fx.db.prepare('SELECT to_email FROM scheduled_emails').pluck().get(), a.doc.to);
 });

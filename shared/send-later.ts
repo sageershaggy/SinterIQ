@@ -365,7 +365,33 @@ export function validateSendLaterTime(
   return { ok: true, zone, offsetHours, timezoneLabel: label };
 }
 
+/** First opening at or after now, using the saved recipient zone even after a DST change. */
+export function nextWorkingSlot(now: number, zone: string) {
+  const hours = DEFAULT_RECIPIENT_WORKING_HOURS;
+  const local = recipientLocalParts(now, zone);
+  if (hours.days.includes(local.isoWeekday) && local.time >= hours.start && local.time < hours.end)
+    return now;
+  for (let i = 0; i <= 7; i++) {
+    const date = new Date(Date.UTC(local.year, local.month - 1, local.day + i));
+    if (!hours.days.includes(date.getUTCDay() || 7)) continue;
+    const start = recipientLocalToUtcMs(date.toISOString().slice(0, 10), hours.start, zone);
+    if (start !== null && start > now) return start;
+  }
+  throw new Error('No recipient working day available.');
+}
+
+export function formatScheduledTime(
+  item: Pick<ScheduledEmailItem, 'scheduled_for' | 'recipient_zone' | 'lead_country'>,
+) {
+  return new Date(item.scheduled_for).toLocaleString([], {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: item.recipient_zone || recipientZone(item.lead_country),
+  });
+}
+
 export interface ScheduledEmailItem {
+  original_scheduled_for?: number | null;
   can_restore?: boolean;
   revision: number;
   contact_locked: boolean;

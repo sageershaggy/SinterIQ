@@ -1,4 +1,4 @@
-import { contactNames } from './email-projection';
+import { providerPrivacy } from './email-projection';
 import { recordGeneration } from './draft-review';
 import { traceInbox } from './operations';
 import { tracedJob } from './request-telemetry';
@@ -874,6 +874,7 @@ export function createMailbox(options: {
         const result = await classifyReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
+            privacy: providerPrivacy(db, lead),
             subject: message.subject,
             body: message.body,
             received_at: message.received_at,
@@ -938,7 +939,7 @@ export function createMailbox(options: {
         const draft = await suggestReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
-            privateNames: [...contactNames(db, lead), message.from_name],
+            privacy: providerPrivacy(db, lead),
             inbound_subject: message.subject,
             inbound_body: message.body,
             reply_category: message.reply_category || '',

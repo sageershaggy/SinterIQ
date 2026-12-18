@@ -6,6 +6,7 @@ import {
   recipientZone,
   type ScheduledEmailItem,
   type ScheduledEmailStatus,
+  formatScheduledTime,
 } from '../shared/send-later';
 import { api, json } from './api';
 import { Alert, Badge, DataTable, EmptyState, Modal, Spinner } from './ui';
@@ -225,10 +226,7 @@ export function OutboxPanel({
                 <td data-label="Send time">
                   <div>
                     <CalendarClock size={12} style={{ marginRight: 4 }} />
-                    {new Date(item.scheduled_iso).toLocaleString([], {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    })}
+                    {formatScheduledTime(item)}
                   </div>
                   <small className="muted">{item.recipient_tz_label}</small>
                 </td>

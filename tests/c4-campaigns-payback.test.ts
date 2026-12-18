@@ -276,6 +276,25 @@ test('campaigns: types, dates, cost/currency, multi-campaign membership, member 
     assert.equal(patchStatus.status, 200, patchStatus.text);
     assert.equal(patchStatus.body.member_status, 'POSITIVE');
 
+    instance.db
+      .prepare("UPDATE leads SET archived_at='now' WHERE project_id=? AND id=?")
+      .run(proj.id, lead2.id);
+    const base = '/projects/' + proj.id + '/campaigns';
+    const list = (await admin('get', base)).body.campaigns;
+    for (const campaign of [adCamp, eventCamp]) {
+      const id = campaign.body.id;
+      const summary = list.find((c: { id: number }) => c.id === id);
+      assert.equal(summary.leads, 1);
+      assert.equal(summary.qualified, 1);
+      assert.equal(summary.interested, 1);
+      const detail = (await admin('get', base + '/' + id + '/leads')).body;
+      assert.equal(detail.total, 1);
+      assert.deepEqual(
+        detail.leads.map((l: { id: number }) => l.id),
+        [lead1.id],
+      );
+    }
+
     // View as cannot mutate campaign members -> 403.
     await admin('post', '/admin/view-as', { account_id: bda.id });
     assert.equal(

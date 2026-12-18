@@ -9,7 +9,8 @@ import { getAiConfig, type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { audit, now, type DB, type Secrets } from './database';
 import { assertStageOpen, stageOpen } from './gate';
-import { advanceStage, currentStage } from './stages';
+import { lockedStages, type Stage } from '../shared/stages';
+import { advanceStage, currentStage, stageSql } from './stages';
 import { adminOnly } from './auth';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import { getProjectMailSettings, renderEmail, type SmtpConfig } from './email';
@@ -44,6 +45,8 @@ import {
 } from './first-email-guards';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import {
+  DeliveryHold,
+  inboxHealthySql,
   assertCanContact,
   recipientKey,
   suppressRecipient,
@@ -491,6 +494,12 @@ export function enrollmentFlags(dated = false) {
         WHERE b.recipient=e.recipient AND b.project_id=e.project_id AND b.lead_id=e.lead_id
           AND b.created_at>=e.created_at${during('b.created_at')})`,
   };
+}
+
+export function serializeEnrollment(row: unknown) {
+  const { lead_stage, ...enrollment } = row as Record<string, unknown> & { lead_stage: Stage };
+  const contact_locked = !lead_stage || !stageOpen(lead_stage);
+  return { ...enrollment, recipient: contact_locked ? '' : enrollment.recipient, contact_locked };
 }
 
 export function createFunnels(options: {
@@ -1727,10 +1736,11 @@ export function createFunnels(options: {
         .parse(req.query);
       const search = '%' + input.search.replace(/[!%_]/g, '!$&') + '%';
       const where =
-        "e.project_id=? AND e.funnel_id=? AND (l.name LIKE ? ESCAPE '!' OR e.recipient LIKE ? ESCAPE '!')";
+        `e.project_id=? AND e.funnel_id=? AND (l.name LIKE ? ESCAPE '!' OR
+          (${stageSql} NOT IN (${lockedStages.map((stage) => "'" + stage + "'").join(',')}) AND e.recipient LIKE ? ESCAPE '!'))`;
       const rows = db
         .prepare(
-          'SELECT e.*,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE ' +
+          'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE ' +
             where +
             ' ORDER BY e.id DESC LIMIT 50 OFFSET ?',
         )
@@ -1740,7 +1750,7 @@ export function createFunnels(options: {
       const nowMs = clock();
       res.json({
         enrollments: rows.map((row) => ({
-          ...row,
+          ...serializeEnrollment(row),
           paused: Boolean(
             row.paused_at && (row.paused_until == null || Number(row.paused_until) > nowMs),
           ),
@@ -1773,7 +1783,7 @@ export function createFunnels(options: {
         .parse(req.body ?? {});
       const row = db
         .prepare(
-          'SELECT e.*, l.name AS lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
+          'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as
         | (Record<string, unknown> & { id: number; lead_id: number; lead_name: string; status: string })
@@ -1818,10 +1828,10 @@ export function createFunnels(options: {
 
       const updated = db
         .prepare(
-          'SELECT e.*, l.name AS lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
+          'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as Record<string, unknown>;
-      res.json({ ...updated, paused: true });
+      res.json({ ...serializeEnrollment(updated), paused: true });
     });
 
     /** Resume a paused company's sequence early without waiting for the pause end date. */
@@ -1831,7 +1841,7 @@ export function createFunnels(options: {
       const enrollmentId = positiveId(req.params.enrollmentId);
       const row = db
         .prepare(
-          'SELECT e.*, l.name AS lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
+          'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as
         | (Record<string, unknown> & {
@@ -1864,10 +1874,10 @@ export function createFunnels(options: {
 
       const updated = db
         .prepare(
-          'SELECT e.*, l.name AS lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
+          'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as Record<string, unknown>;
-      res.json({ ...updated, paused: false });
+      res.json({ ...serializeEnrollment(updated), paused: false });
     });
     app.post(base + '/:funnelId/enrollments', (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
@@ -2222,7 +2232,9 @@ export function createFunnels(options: {
                 'SELECT 1 FROM sequence_step_tasks WHERE project_id=? AND enrollment_id=? AND step=?',
               )
               .get(stepJob.project_id, stepJob.id, stepJob.next_step);
-            if (!already) {
+            // The inner savepoint rolls back the task if its mapping fails. The outer
+            // transaction can then block the step without committing an orphan task.
+            if (!already) db.transaction(() => {
               const taskTitle = ((step.title || '').trim() || 'Follow-up task').slice(0, 160);
               const taskId = Number(
                 db
@@ -2244,18 +2256,19 @@ export function createFunnels(options: {
                   ).lastInsertRowid,
               );
               db.prepare(
-                `INSERT OR IGNORE INTO sequence_step_tasks
-                  (project_id,enrollment_id,funnel_id,step,task_id,created_at)
-                 VALUES (?,?,?,?,?,?)`,
+                `INSERT INTO sequence_step_tasks
+                  (project_id,lead_id,enrollment_id,funnel_id,step,task_id,created_at)
+                 VALUES (?,?,?,?,?,?,?)`,
               ).run(
                 stepJob.project_id,
+                stepJob.lead_id,
                 stepJob.id,
                 stepJob.funnel_id,
                 stepJob.next_step,
                 taskId,
                 stamp,
               );
-            }
+            })();
           }
 
           const next = stepJob.next_step + 1;
@@ -2315,13 +2328,14 @@ export function createFunnels(options: {
       outreach.recover();
       db.prepare(
         `UPDATE funnel_enrollments SET status='BLOCKED',reason='Delivery interrupted; inspect email history before contacting again.',updated_at=?
-        WHERE status='SENDING' AND updated_at<?`,
+        WHERE status='SENDING' AND updated_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=funnel_enrollments.project_id AND p.archived_at IS NULL)`,
       ).run(now(), new Date(clock() - 10 * 60_000).toISOString());
       // Auto-resume per-company pauses whose resume date has arrived.
       db.prepare(
         `UPDATE funnel_enrollments
          SET paused_at=NULL, paused_until=NULL, paused_by='', pause_reason='', updated_at=?
-         WHERE status='QUEUED' AND paused_at IS NOT NULL AND paused_until IS NOT NULL AND paused_until<=?`,
+         WHERE status='QUEUED' AND paused_at IS NOT NULL AND paused_until IS NOT NULL AND paused_until<=?
+           AND EXISTS (SELECT 1 FROM projects p WHERE p.id=funnel_enrollments.project_id AND p.archived_at IS NULL)`,
       ).run(new Date(time).toISOString(), time);
       // Process due call/task/stop steps before email selection without consuming the per-minute email slot.
       processDueNonEmailSteps(time);
@@ -2339,9 +2353,9 @@ export function createFunnels(options: {
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.paused_at IS NULL AND e.next_send_at<=?
             AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')='email'
+            AND ${inboxHealthySql('e.project_id')}
             AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
               AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''
-              AND NOT (m.imap_enabled=1 AND m.imap_last_error<>'')
               AND m.paused_at IS NULL
               AND m.spf_status<>'fail' AND m.dkim_status<>'fail' AND m.dmarc_status<>'fail')`,
           )
@@ -2550,8 +2564,7 @@ export function createFunnels(options: {
           job.project_id,
         );
       } catch (error) {
-        if (error instanceof DailyCapReachedError) {
-          console.info('[mail] Deferred enrollment ' + job.id + ' until daily mailbox cap resets.');
+        if (error instanceof DailyCapReachedError || error instanceof DeliveryHold) {
           db.prepare(
             `UPDATE funnel_enrollments SET status='QUEUED',updated_at=?
             WHERE id=? AND project_id=? AND status='SENDING'`,

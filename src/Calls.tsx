@@ -345,6 +345,8 @@ export default function Calls({
                       <button
                         type="button"
                         className="button primary small"
+                        disabled={readOnly}
+                        title={readOnly ? readOnlyTip : undefined}
                         onClick={() =>
                           setUpdating({
                             lead_id: task.lead_id,
@@ -362,7 +364,8 @@ export default function Calls({
                     <button
                       type="button"
                       className="button secondary small"
-                      disabled={skippingId === task.id}
+                      disabled={readOnly || skippingId === task.id}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => void skipTask(task)}
                     >
                       {skippingId === task.id ? (
@@ -692,7 +695,7 @@ export default function Calls({
           </p>
         )}
       </section>
-      {updating && (
+      {!readOnly && updating && (
         <Modal title="Update call status" onClose={() => setUpdating(null)}>
           <div className="calls-update">
             <div className="calls-update-lead">

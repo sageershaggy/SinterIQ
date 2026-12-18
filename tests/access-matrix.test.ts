@@ -68,6 +68,13 @@ type Layer = {
   };
 };
 
+// Assigned BDAs manage campaign membership. Campaign settings remain Manager-only.
+const campaignMemberWrites = new Set([
+  'post /campaigns/:id/members',
+  'patch /campaigns/:id/members/:leadId',
+  'delete /campaigns/:id/members/:leadId',
+]);
+
 // Keep the policy independent of the presence of adminOnly. Losing the middleware
 // must still fail the test. Some handlers check the role after checking membership.
 function requiresManager(method: Method, path: string) {
@@ -98,6 +105,7 @@ function requiresManager(method: Method, path: string) {
   const rel = path.slice(project.length);
   if (/^\/(alerts|assignment-rules|mailboxes|mailbox|website-forms)(\/|$)/.test(rel)) return true;
   if (/^\/signals\/(queries|upwork\/sync-services|discover-boards)(\/|$)/.test(rel)) return true;
+  if (campaignMemberWrites.has(method + ' ' + rel)) return false;
   if (rel.startsWith('/campaigns')) return write || /\/(link|submissions)$/.test(rel);
   return [
     'delete /',
@@ -662,6 +670,11 @@ function expected(route: Route, caller: Caller, url: string): number[] | undefin
   }
   // Some routes check the role before resolving membership, others hide the project first.
   if (caller === 'Outsider' && scoped) return [403, 404];
+  if (path.startsWith(project) && campaignMemberWrites.has(method + ' ' + path.slice(project.length))) {
+    if (caller === 'Sales') return [403];
+    // The fixture has no campaign. Assigned BDAs must reach the project-scoped lookup.
+    if (caller === 'BDA' || caller === 'Manager') return [404];
+  }
   if (managerOnly && ['BDA', 'Sales', 'Outsider'].includes(caller)) return [403];
   if (caller === 'Sales' && path.startsWith(project)) {
     const rel = url.slice('/api/projects/1'.length);

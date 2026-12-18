@@ -1026,3 +1026,35 @@ test('Finding 9: calendar PATCH 404/410 recreates the deleted event instead of r
   assert.equal(msTxIds.length, 2);
   assert.notEqual(msTxIds[0], msTxIds[1], 'Microsoft recreate after PATCH 404 must use a fresh transactionId');
 });
+
+test('Slack distinguishes opportunity and legacy deal alerts with overlapping IDs', async (t) => {
+  const f = await fixture(t);
+  await f.admin('put', '/settings/slack', slack).expect(200);
+  f.db.prepare("UPDATE accounts SET email='manager@example.com' WHERE id=1").run();
+  await f.admin('put', '/account/slack', { enabled: true }).expect(200);
+  const other = await f.addLead('Other Company', 'https://other.example.org');
+  const stamp = new Date(start).toISOString();
+  f.db
+    .prepare(
+      `INSERT INTO opportunities(id,project_id,lead_id,name,stage,created_at,updated_at,closed_at)
+    VALUES (500,?,?,'Expansion','WON',?,?,?)`,
+    )
+    .run(f.project, other.id, stamp, stamp, stamp);
+  f.db
+    .prepare(
+      `INSERT INTO deals(id,project_id,lead_id,outcome,plan,monthly_value,currency,lost_reason,created_by_id,created_by,created_at,updated_by,updated_at)
+    VALUES (500,?,?,'WON','Growth',1000,'USD','',1,'Manager',?,'Manager',?)`,
+    )
+    .run(f.project, f.lead, stamp, stamp);
+  await f.reminders.tick();
+  await f.integrations.slack.tick();
+  const messages = f.requests
+    .filter((r) => r.url.endsWith('chat.postMessage'))
+    .map((r) => new URLSearchParams(r.body).get('text')!);
+  for (const id of [other.id, f.lead])
+    assert.equal(
+      messages.filter((text) => text.includes('/leads/' + id + '|')).length,
+      1,
+      JSON.stringify(messages),
+    );
+});

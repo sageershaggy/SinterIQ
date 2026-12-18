@@ -27,6 +27,7 @@ export interface RevenueTargetsResponse {
 }
 
 export interface RevenueDealRow {
+  deal_id: number;
   lead_id: number;
   name: string;
   plan: string;

@@ -1033,6 +1033,7 @@ test('15. UI render: showRevenue=true renders dark revenue cell, multi-currency 
         totals: [{ currency: 'USD', amount: 500 }],
         deals: [
           {
+            deal_id: 101,
             lead_id: 11,
             name: 'Valued Lost Co',
             plan: 'Starter',
@@ -1044,6 +1045,7 @@ test('15. UI render: showRevenue=true renders dark revenue cell, multi-currency 
             archived: false,
           },
           {
+            deal_id: 102,
             lead_id: 12,
             name: 'Unvalued Lost Co',
             plan: '',

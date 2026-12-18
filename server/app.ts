@@ -35,7 +35,7 @@ import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createReminders } from './reminders';
-import { createFunnels } from './funnels';
+import { createFunnels, serializeEnrollment } from './funnels';
 import { createMailbox } from './mailbox';
 import { countInboxWaiting, installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
@@ -2398,11 +2398,12 @@ export function createApp(options: {
         .all(project.id, lead.id),
       campaigns: db
         .prepare(
-          `SELECT e.*,f.name funnel_name,f.status funnel_status,json_array_length(f.steps_json) step_count
-        FROM funnel_enrollments e JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
+          `SELECT e.*,${stageSql} lead_stage,f.name funnel_name,f.status funnel_status,json_array_length(f.steps_json) step_count
+        FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
+        JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
         WHERE e.project_id=? AND e.lead_id=? ORDER BY e.id DESC LIMIT 100`,
         )
-        .all(project.id, lead.id),
+        .all(project.id, lead.id).map(serializeEnrollment),
       assigned_to_name: lead.assigned_to
         ? ((
             db.prepare('SELECT name FROM accounts WHERE id=?').get(lead.assigned_to) as

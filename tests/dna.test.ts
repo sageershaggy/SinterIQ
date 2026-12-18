@@ -2551,3 +2551,63 @@ test('DNA preserves a first page of every category when making room for discover
   assert.ok(ws.calls.includes('/contact'));
   assert.ok(ws.calls.includes('/p'));
 });
+
+test('upgrade invalidates edited note evidence and prevents previous answer replay', async (t) => {
+  let wire = '';
+  const ws = await setupWorkspace({
+    generate: makeEchoAi({
+      onCall: (_, input) => {
+        wire = JSON.stringify(input);
+      },
+    }),
+  });
+  t.after(() => ws.cleanup());
+  const p = (await ws.createProject('Upgrade notes')).id;
+  const l = (
+    await ws.createLead(p, {
+      name: 'Acme Foundry',
+      country: 'Germany',
+      contact_name: 'Alex Weber',
+      notes: 'OldPrivateText',
+    })
+  ).id;
+  const check = () =>
+    ws.admin
+      .post('/api/projects/' + p + '/leads/' + l + '/dna')
+      .set(ws.adminHeaders)
+      .send({})
+      .expect(200);
+  const first = await check();
+  const source = ws.db
+    .prepare(
+      "SELECT id FROM dna_sources WHERE project_id=? AND lead_id=? AND url='internal:lead-notes'",
+    )
+    .pluck()
+    .get(p, l);
+  ws.db
+    .prepare(
+      "UPDATE dna_answers SET answer='OldPrivateText',found=1,evidence_json=? WHERE run_id=?",
+    )
+    .run(JSON.stringify([{ source_id: source, quote: 'OldPrivateText' }]), first.body.run.id);
+  ws.db.exec(
+    "DROP TRIGGER dna_notes_changed; DELETE FROM meta WHERE key='dna_note_reconciliation_v1'",
+  );
+  ws.db
+    .prepare(
+      "UPDATE leads SET notes='Replacement text Alex Weber 030/123 456 hidden%40example.org' WHERE project_id=? AND id=?",
+    )
+    .run(p, l);
+  const { installDnaSchema } = await import('../server/dna-schema');
+  installDnaSchema(ws.db);
+  installDnaSchema(ws.db);
+  assert.equal(
+    ws.db
+      .prepare("SELECT count(*) FROM dna_answers WHERE run_id=? AND answer='OldPrivateText'")
+      .pluck()
+      .get(first.body.run.id),
+    0,
+  );
+  await check();
+  assert.match(wire, /Replacement text/);
+  assert.doesNotMatch(wire, /OldPrivateText|Alex|Weber|030|123 456|hidden/);
+});

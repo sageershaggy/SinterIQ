@@ -4,6 +4,7 @@ import { firstEmailProblems, isFirstEmail, placeholderProblems } from './first-e
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
+import { isMailboxUsable } from './mailbox-pick';
 import { assertStageOpen } from './gate';
 import { advanceStage } from './stages';
 import { assertBrandMailboxAndFix } from './brands';
@@ -405,6 +406,21 @@ export function assertCanContact(db: DB, recipient: string, excludeKey: string |
     throw new HttpError(409, 'The three-email limit for this recipient has been reached.');
 }
 
+// Workers skip the whole project before claiming a slot. Check again at transport.
+export const inboxHealthySql = (project: 's.project_id' | 'e.project_id' | '?') =>
+  `NOT EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=${project}
+    AND m.imap_enabled=1 AND m.imap_last_error<>'')`;
+
+// Only a proven pre-transport refusal can release an automatic delivery key.
+export class DeliveryHold extends HttpError {
+  constructor(
+    message: string,
+    readonly resumeAt?: number,
+  ) {
+    super(409, message);
+  }
+}
+
 export function createOutreach(
   db: DB,
   deliver: Send,
@@ -418,11 +434,11 @@ export function createOutreach(
       `UPDATE email_messages SET error='Delivery interrupted; check the mailbox before contacting again.'
       WHERE EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=email_messages.id
         AND d.project_id=email_messages.project_id AND d.lead_id=email_messages.lead_id
-        AND d.status='SENDING' AND d.started_at<?)`,
+        AND d.status='SENDING' AND d.started_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=d.project_id AND p.archived_at IS NULL))`,
     ).run(clock() - 10 * 60_000);
     db.prepare(
       `UPDATE email_deliveries SET status='UNKNOWN',error='Delivery interrupted; check the mailbox before contacting again.'
-      WHERE status='SENDING' AND started_at<?`,
+      WHERE status='SENDING' AND started_at<? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=email_deliveries.project_id AND p.archived_at IS NULL)`,
     ).run(clock() - 10 * 60_000);
   }
 
@@ -513,9 +529,61 @@ export function createOutreach(
         ).lastInsertRowid,
       );
     };
+    let reservedSlot: number | undefined;
+    function verifyDelivery(reservedKey: string | null = null) {
+      // Each caller reloads the actor and verifies access and its own message snapshot.
+      options.beforeSend?.();
+      const state = db
+        .prepare(
+          `SELECT p.archived_at project_archive,l.archived_at lead_archive
+        FROM projects p JOIN leads l ON l.project_id=p.id WHERE p.id=? AND l.id=?`,
+        )
+        .get(options.projectId, options.leadId) as
+        { project_archive: string | null; lead_archive: string | null } | undefined;
+      if (!state || state.project_archive)
+        throw new HttpError(409, 'This project is archived or unavailable.');
+      if (state.lead_archive)
+        throw new HttpError(409, 'This company is archived. Restore it before emailing it.');
+      if (!db.prepare('SELECT 1 WHERE ' + inboxHealthySql('?')).get(options.projectId))
+        throw new DeliveryHold(
+          'An inbox in this project is failing. Wait for inbox sync to recover.',
+        );
+      assertCanContact(db, recipient, reservedKey);
+      assertStageOpen(db, options.projectId, options.leadId);
+      const mailboxRow = db
+        .prepare(
+          `SELECT id, revision, brand_id, owner_id, active, daily_cap, warmup_started_on,
+        smtp_host, smtp_password, from_email, imap_enabled, imap_last_error, paused_at,
+        spf_status, dkim_status, dmarc_status FROM mailboxes WHERE id=? AND project_id=?`,
+        )
+        .get(mailboxId, options.projectId) as
+        | (Parameters<typeof isMailboxUsable>[0] &
+            Parameters<typeof effectiveCap>[0] & {
+              id: number;
+              revision: number;
+              brand_id: number;
+              owner_id: number | null;
+            })
+        | undefined;
+      if (!mailboxRow || !isMailboxUsable(mailboxRow))
+        throw new HttpError(409, 'Mailbox no longer available.');
+      if (mailKind === 'outreach') {
+        const policy = readSendingPolicy(db);
+        const cap = effectiveCap(mailboxRow, policy, sendNowMs);
+        // Reserve in order. A later reply cannot take an already reserved slot.
+        reservedSlot ??= sentToday(db, mailboxRow.id, sendNowMs, policy.timezone) + 1;
+        if (reservedSlot > cap) {
+          throw new DailyCapReachedError(mailboxDailyLimitMessage(cap));
+        }
+      }
+      return mailboxRow;
+    }
+
     let plainTextOnly = false;
     let workspaceLines: string[] = [];
     let deliveryId: number;
+    let mailboxRevision: number;
+    let mailboxOwner: number | null;
     let mailboxBrandId: number | undefined;
     try {
       const reservation = db.transaction(() => {
@@ -524,10 +592,9 @@ export function createOutreach(
             409,
             'This message already has a delivery attempt. Check its history.',
           );
-        assertCanContact(db, recipient);
+        const mailboxRow = verifyDelivery();
         // Determine the format before this reservation counts as a delivery.
-        plainTextOnly = mailKind === 'outreach' && isFirstEmail(db, options.projectId, options.leadId);
-        assertStageOpen(db, options.projectId, options.leadId);
+        plainTextOnly = isFirstEmail(db, options.projectId, options.leadId);
         workspaceLines = workspaceFooter(db, options.config.signature || '');
         if (workspaceLines.length) {
           const text = workspaceLines.join('\n');
@@ -561,47 +628,6 @@ export function createOutreach(
         // otherwise send one project's mail from another project's address.
         if (options.config.project_id !== options.projectId)
           throw new HttpError(500, 'The mailbox does not belong to this project.');
-        const mailboxRow =
-          mailboxId !== null
-            ? (db
-                .prepare(
-                  'SELECT id, brand_id, active, daily_cap, warmup_started_on, paused_at, spf_status, dkim_status, dmarc_status FROM mailboxes WHERE id=? AND project_id=?',
-                )
-                .get(mailboxId, options.projectId) as
-                | {
-                    id: number;
-                    brand_id: number;
-                    active: number;
-                    daily_cap: number;
-                    warmup_started_on: string;
-                    paused_at: string | null;
-                    spf_status: string;
-                    dkim_status: string;
-                    dmarc_status: string;
-                  }
-                | undefined)
-            : undefined;
-        if (!mailboxRow || !mailboxRow.active)
-          throw new HttpError(500, 'The mailbox does not belong to this project.');
-        if (
-          mailboxRow.paused_at !== null ||
-          mailboxRow.spf_status === 'fail' ||
-          mailboxRow.dkim_status === 'fail' ||
-          mailboxRow.dmarc_status === 'fail'
-        )
-          throw new HttpError(
-            409,
-            'This mailbox is paused or failing DNS checks and cannot send right now.',
-          );
-        // Re-check the mailbox's daily cap inside the reservation transaction so interleaved
-        // composer and worker sends can never exceed it. Replies are never refused by the cap.
-        if (mailKind === 'outreach') {
-          const policy = readSendingPolicy(db);
-          const cap = effectiveCap(mailboxRow, policy, sendNowMs);
-          if (sentToday(db, mailboxRow.id, sendNowMs, policy.timezone) >= cap) {
-            throw new DailyCapReachedError(mailboxDailyLimitMessage(cap));
-          }
-        }
         assertAddress(options.config.from_email, 'Sender');
         assertAddress(options.config.reply_to || options.config.from_email, 'Reply-to');
         if (options.config.copy_to) assertAddress(options.config.copy_to, 'Copy address');
@@ -611,8 +637,6 @@ export function createOutreach(
             .get(recipient)
         )
           throw new HttpError(409, 'A message is already being sent to this recipient.');
-        options.beforeSend?.();
-        assertStageOpen(db, options.projectId, options.leadId);
         assertBrandMailboxAndFix(
           db,
           options.projectId,
@@ -640,11 +664,19 @@ export function createOutreach(
         );
         for (const file of options.files || [])
           attach.run(messageId, file.fileId, file.cid ? 'inline' : 'attachment');
-        return { id, messageId, brandId: mailboxRow.brand_id };
+        return {
+          id,
+          messageId,
+          brandId: mailboxRow.brand_id,
+          revision: mailboxRow.revision,
+          owner: mailboxRow.owner_id,
+        };
       })();
       deliveryId = reservation.id;
       pendingMessageId = reservation.messageId;
       mailboxBrandId = reservation.brandId;
+      mailboxRevision = reservation.revision;
+      mailboxOwner = reservation.owner;
       db.prepare(
         'UPDATE email_messages SET internet_message_id=? WHERE project_id=? AND lead_id=? AND id=?',
       ).run(internetMessageId, options.projectId, options.leadId, pendingMessageId);
@@ -708,18 +740,28 @@ export function createOutreach(
           cid: file.cid,
         })),
         beforeSend: () => {
-          if (db.prepare('SELECT 1 FROM email_suppressions WHERE recipient=?').get(recipient))
-            throw new HttpError(409, 'The recipient opted out before delivery.');
-          options.beforeSend?.();
-          assertStageOpen(db, options.projectId, options.leadId);
+          const mailbox = verifyDelivery(key);
+          if (
+            mailbox.owner_id !== mailboxOwner ||
+            mailbox.revision !== mailboxRevision ||
+            mailbox.brand_id !== mailboxBrandId
+          )
+            throw new HttpError(409, 'Mailbox changed before delivery.');
         },
       });
     } catch (error) {
       if (error instanceof HttpError && error.status < 500) {
         const messageId = log('FAILED', error.message);
         db.prepare(
-          "UPDATE email_deliveries SET status='BLOCKED',message_id=?,error=? WHERE id=?",
-        ).run(messageId, error.message, deliveryId);
+          "UPDATE email_deliveries SET status='BLOCKED',message_id=?,error=?,delivery_key=? WHERE id=?",
+        ).run(
+          messageId,
+          error.message,
+          error instanceof DeliveryHold || error instanceof DailyCapReachedError
+            ? key + ':held:' + deliveryId
+            : key,
+          deliveryId,
+        );
         // A permanent refusal of the address is a bounce: stop its sequences and suppress it.
         if (error instanceof RecipientRejected && error.recipient.toLowerCase() === recipient)
           recordBounce(

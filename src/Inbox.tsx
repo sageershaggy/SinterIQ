@@ -65,7 +65,8 @@ export default function Inbox({
   notify: (message: string) => void;
   onChange: () => void;
 }) {
-  const { readOnly } = useViewAs();
+  const { readOnly, readOnlyTip } = useViewAs();
+  const writeTip = readOnly ? readOnlyTip : undefined;
   const isManager = user.role === 'admin';
   const [filter, setFilter] = useState<InboxFilter>('waiting');
   const [page, setPage] = useState(1);
@@ -483,7 +484,8 @@ export default function Inbox({
                                 'inbox-triage-btn is-interested' +
                                 (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
                               }
-                              disabled={triageBusy}
+                              title={writeTip}
+                              disabled={readOnly || triageBusy}
                               onClick={() => void classify(selected, 'INTERESTED')}
                             >
                               <span>Interested</span>
@@ -497,7 +499,8 @@ export default function Inbox({
                               'inbox-triage-btn' +
                               (selected.reply_category === 'QUESTION' ? ' is-active' : '')
                             }
-                            disabled={triageBusy}
+                            title={writeTip}
+                            disabled={readOnly || triageBusy}
                             onClick={() => void classify(selected, 'QUESTION')}
                           >
                             <span>Question</span>
@@ -510,7 +513,8 @@ export default function Inbox({
                               'inbox-triage-btn' +
                               (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
                             }
-                            disabled={triageBusy}
+                            title={writeTip}
+                            disabled={readOnly || triageBusy}
                             onClick={() => void classify(selected, 'NOT_NOW')}
                           >
                             <span>Not now</span>
@@ -523,7 +527,8 @@ export default function Inbox({
                               'inbox-triage-btn' +
                               (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
                             }
-                            disabled={triageBusy}
+                            title={writeTip}
+                            disabled={readOnly || triageBusy}
                             onClick={() => void classify(selected, 'NOT_INTERESTED')}
                           >
                             <span>Not interested</span>
@@ -536,18 +541,20 @@ export default function Inbox({
                               'inbox-triage-btn is-danger' +
                               (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
                             }
-                            disabled={triageBusy}
+                            title={writeTip}
+                            disabled={readOnly || triageBusy}
                             onClick={() => void classify(selected, 'UNSUBSCRIBE')}
                           >
                             <span>Unsubscribe</span>
                             {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
                           </button>
 
-                          {isManager && !readOnly && selected.auto_suppressed && (
+                          {isManager && selected.auto_suppressed && (
                             <button
                               type="button"
                               className="inbox-triage-btn"
-                              disabled={triageBusy}
+                              title={writeTip}
+                              disabled={readOnly || triageBusy}
                               onClick={() => void removeAutoBlock(selected)}
                             >
                               <span>Remove this block</span>
@@ -559,7 +566,8 @@ export default function Inbox({
                           <button
                             type="button"
                             className="inbox-triage-btn"
-                            disabled={triageBusy || selected.handled_at !== null}
+                            title={writeTip}
+                            disabled={readOnly || triageBusy || selected.handled_at !== null}
                             onClick={() => void markHandled(selected)}
                           >
                             <span>
@@ -577,7 +585,7 @@ export default function Inbox({
         }))}
       />
 
-      {handoffState && (
+      {!readOnly && handoffState && (
         <GiveToSalesDialog
           projectId={project.id}
           lead={handoffState.lead}
