@@ -1,15 +1,25 @@
+import { SavedViews, StageAge, viewFacets, viewFilters } from './SavedViews';
+import { viewColumns } from '../shared/saved-views';
+import { BoardDeal, boardMoves, PipelineSummary } from './Forecast';
+import { useViewAs } from './ViewAs';
+import { Modal } from './ui';
+import { isBackwardMove } from '../shared/stages';
 import type { BoardCard, BoardColumn } from '../server/pipeline-board';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { ArrowRight, Columns3 } from 'lucide-react';
 import {
   emptyFacets,
+  leadSorts,
+  inactiveDays,
+  type LeadFacets,
+  parseFacetParams,
   facetParams,
   UNASSIGNED,
   type LeadFacetOptions,
 } from '../shared/lead-filters';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
-import { api } from './api';
+import { api, json } from './api';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import {
@@ -25,7 +35,7 @@ import {
   Spinner,
   Tabs,
 } from './ui';
-import { Pager } from './LeadFilters';
+import { Pager, LeadFilterChips } from './LeadFilters';
 import { laneToneClass } from './theme';
 import './Pipeline.css';
 
@@ -55,7 +65,7 @@ export default function Pipeline({
   project,
   user,
   query = '',
-  refresh,
+  refresh: parentRefresh,
 }: {
   project: Project;
   user: User;
@@ -67,7 +77,61 @@ export default function Pipeline({
   const [pages, setPages] = useState(1);
   const [facets, setFacets] = useState<LeadFacetOptions | null>(null);
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
-  const [assignee, setAssignee] = useState<string>('');
+  const [version, reload] = useState(0);
+  const refresh = parentRefresh + version;
+  const { readOnly } = useViewAs();
+  const [shown, setShown] = useState(viewColumns.pipeline);
+  const [filters, setFilters] = useState<LeadFacets>(() => {
+    const { inactive, assignee, lead_status, sort } = parseFacetParams(query);
+    return { ...emptyFacets, inactive, assignee, lead_status, sort };
+  });
+  const assignee = filters.assignee[0] || '';
+  const stalled =
+    filters.inactive[0] === '7' &&
+    filters.lead_status.includes('CALL_BOOKED') &&
+    filters.lead_status.includes('PROPOSAL');
+  const update = (next: LeadFacets) => {
+    setFilters(next);
+    setSelectedStage(null);
+    setPage(1);
+  };
+  const [today, setToday] = useState('');
+  type Move = { card: BoardCard; from: Stage; allowed: Stage[] };
+  const [drag, setDrag] = useState<Move | null>(null),
+    [menu, setMenu] = useState<Move | null>(null);
+  const [moving, setMoving] = useState(false),
+    [moveError, setMoveError] = useState('');
+  const [pending, setPending] = useState<{ move: Move; to: Stage }>();
+  const [reason, setReason] = useState('');
+  const changed = async (move: Move, to: Stage, confirmed = false) => {
+    setDrag(null);
+    setMenu(null);
+    if (readOnly || project.archived_at || moving || !move.allowed.includes(to)) return;
+    if (!confirmed && (isBackwardMove(move.from, to) || to === 'NOT_A_FIT')) {
+      setReason('');
+      setPending({ move, to });
+      return;
+    }
+    if (to === 'NOT_A_FIT' && !reason.trim()) return;
+    setPending(undefined);
+    setMoving(true);
+    setMoveError('');
+    try {
+      await api('/projects/' + project.id + '/leads/' + move.card.id + '/pipeline-status', {
+        method: 'PUT',
+        body: json({
+          from: move.from,
+          status: to,
+          ...(confirmed && reason.trim() ? { reason: reason.trim() } : {}),
+        }),
+      });
+    } catch (e) {
+      setMoveError((e as Error).message);
+    } finally {
+      setMoving(false);
+      reload((n) => n + 1);
+    }
+  };
   const [leads, setLeads] = useState<Lead[]>([]);
   const [total, setTotal] = useState(0);
 
@@ -102,7 +166,7 @@ export default function Pipeline({
     '/projects/' +
     project.id +
     '/pipeline-board?' +
-    new URLSearchParams(assignee ? { assignee } : {});
+    new URLSearchParams([['details', '1'], ...facetParams(filters)]);
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
   const [boardError, setBoardError] = useState('');
   const controller = useRef<AbortController | null>(null);
@@ -111,9 +175,10 @@ export default function Pipeline({
     controller.current = request;
     setBoardError('');
     setColumns(null);
-    api<{ columns: BoardColumn[] }>(boardUrl, { signal: request.signal })
+    api<{ columns: BoardColumn[]; today: string }>(boardUrl, { signal: request.signal })
       .then((result) => {
         if (request.signal.aborted) return;
+        setToday(result.today);
         setColumns(result.columns);
         setSelectedStage((current) =>
           result.columns.some((c) => c.stage === current) ? current : null,
@@ -162,9 +227,12 @@ export default function Pipeline({
       ['page', String(page)],
       ['page_size', '50'],
       ...facetParams({
-        ...emptyFacets,
-        lead_status: selectedStage ? [selectedStage] : allStages,
-        assignee: assignee ? [assignee] : [],
+        ...filters,
+        lead_status: selectedStage
+          ? [selectedStage]
+          : filters.lead_status.length
+            ? filters.lead_status
+            : allStages,
       }),
     ]);
     api<LeadsListResponse>(`/projects/${project.id}/leads?${params.toString()}`)
@@ -188,15 +256,16 @@ export default function Pipeline({
     };
   }, [project.id, selectedStage, assignee, refresh, mode, page, columns]);
 
-  const activeTotal = columns?.reduce(
-    (sum, c) => (c.stage === 'LOST' || c.stage === 'NOT_A_FIT' ? sum : sum + c.count),
-    0,
-  );
+  const activeTotal = columns?.reduce((sum, c) => sum + c.count, 0);
 
   const drilldownHref = leadsFilterLink(project.id, {
-    ...emptyFacets,
-    lead_status: mode === 'table' && selectedStage ? [selectedStage] : allStages,
-    assignee: assignee ? [assignee] : [],
+    ...filters,
+    lead_status:
+      mode === 'table' && selectedStage
+        ? [selectedStage]
+        : filters.lead_status.length
+          ? filters.lead_status
+          : allStages,
   });
 
   const assigneeOptions = (facets?.assignee ?? []).filter(
@@ -214,10 +283,45 @@ export default function Pipeline({
           </>
         }
         meta={
-          <>
-            Companies across every stage in {project.name}. Pick a stage to inspect its companies or
-            drill down in Companies.
-          </>
+          <SavedViews
+            page="pipeline"
+            project={project}
+            user={user}
+            builtin={
+              stalled
+                ? 'stalled'
+                : assignee === 'me'
+                  ? 'mine'
+                  : assignee === 'none'
+                    ? 'unassigned'
+                    : assignee
+                      ? null
+                      : 'all'
+            }
+            current={{
+              filters: viewFilters(
+                selectedStage && mode === 'table'
+                  ? { ...filters, lead_status: [selectedStage] }
+                  : filters,
+              ),
+              sort: filters.sort,
+              columns: shown,
+            }}
+            onApply={(v) => {
+              setShown(v.columns);
+              update(viewFacets(v));
+            }}
+            onColumns={setShown}
+            onBuiltin={(key) =>
+              update({
+                ...emptyFacets,
+                assignee: key === 'mine' ? ['me'] : key === 'unassigned' ? ['none'] : [],
+                ...(key === 'stalled'
+                  ? { lead_status: ['CALL_BOOKED', 'PROPOSAL'], inactive: ['7'] }
+                  : {}),
+              })
+            }
+          />
         }
         actions={
           <div className="pipeline-controls">
@@ -228,10 +332,11 @@ export default function Pipeline({
                 value={assignee}
                 onChange={(e) => {
                   setPage(1);
-                  setAssignee(e.target.value);
+                  update({ ...filters, assignee: e.target.value ? [e.target.value] : [] });
                 }}
               >
                 <option value="">All owners</option>
+                <option value="me">Mine</option>
                 <option value={UNASSIGNED}>No person</option>
                 {assigneeOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -240,6 +345,34 @@ export default function Pipeline({
                 ))}
               </select>
             </label>
+            <select
+              aria-label="No activity for"
+              value={filters.inactive[0] ?? ''}
+              onChange={(e) =>
+                update({
+                  ...filters,
+                  inactive: e.target.value ? [e.target.value as '7' | '14' | '30'] : [],
+                })
+              }
+            >
+              <option value="">Any activity</option>
+              {inactiveDays.map((d) => (
+                <option key={d} value={d}>
+                  No activity for {d} days
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Sort companies"
+              value={filters.sort}
+              onChange={(e) => update({ ...filters, sort: e.target.value as LeadFacets['sort'] })}
+            >
+              {leadSorts.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
             <a className="button secondary" href={drilldownHref}>
               Open in Companies
               <ArrowRight size={15} aria-hidden="true" />
@@ -247,7 +380,27 @@ export default function Pipeline({
           </div>
         }
       />
+      {facets && (
+        <LeadFilterChips
+          facets={filters}
+          options={facets}
+          onChange={update}
+          extra={
+            mode === 'table' && selectedStage
+              ? [
+                  {
+                    key: 'selected',
+                    label: stageLabels[selectedStage],
+                    onRemove: () => setSelectedStage(null),
+                  },
+                ]
+              : []
+          }
+          onClearAll={() => update(emptyFacets)}
+        />
+      )}
       <ProjectScorecard
+        compact
         projectId={project.id}
         userRole={user.role}
         initialOpen={scorecardInitialOpen}
@@ -257,6 +410,50 @@ export default function Pipeline({
         }}
       />
 
+      <PipelineSummary projectId={project.id} refresh={refresh} />
+      {menu && (
+        <Modal title={'Move ' + menu.card.name + ' to…'} onClose={() => setMenu(null)}>
+          <div className="crm-form">
+            {menu.allowed.map((s) => (
+              <button key={s} className="button secondary" onClick={() => void changed(menu, s)}>
+                {stageLabels[s]}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {pending && (
+        <Modal title={'Move to ' + stageLabels[pending.to]} onClose={() => setPending(undefined)}>
+          <form
+            className="crm-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void changed(pending.move, pending.to, true);
+            }}
+          >
+            <p>
+              Move {pending.move.card.name} from {stageLabels[pending.move.from]} to{' '}
+              {stageLabels[pending.to]}?
+            </p>
+            <label>
+              Reason {pending.to === 'NOT_A_FIT' ? '(required)' : '(optional)'}
+              <input
+                value={reason}
+                maxLength={200}
+                required={pending.to === 'NOT_A_FIT'}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </label>
+            <button
+              className="button primary"
+              disabled={pending.to === 'NOT_A_FIT' && !reason.trim()}
+            >
+              Move company
+            </button>
+          </form>
+        </Modal>
+      )}
+      {moveError && <Alert>{moveError}</Alert>}
       {boardError && <Alert>{boardError}</Alert>}
       {facetError && <Alert>{facetError}</Alert>}
       {mode === 'table' && error && <Alert>{error}</Alert>}
@@ -279,9 +476,44 @@ export default function Pipeline({
                     id: stage,
                     label: stageLabels[stage],
                     count: column.count,
+                    canDrop: drag?.allowed.includes(stage),
+                    drop: () => {
+                      if (drag) void changed(drag, stage);
+                    },
+                    summary: column.totals.length ? (
+                      <small
+                        title={
+                          'Weighted · ' +
+                          column.totals
+                            .map((t) => t.currency + ' ' + t.weighted.toLocaleString())
+                            .join(' · ')
+                        }
+                      >
+                        {column.totals
+                          .map((t) => t.currency + ' ' + t.amount.toLocaleString())
+                          .join(' · ')}
+                      </small>
+                    ) : null,
                     children: (
                       <ColumnCards
                         column={column}
+                        today={today}
+                        actions={(card) => {
+                          const allowed =
+                            card.move && !readOnly && !project.archived_at && !moving
+                              ? boardMoves(card.move, stage, user.role).filter((s) =>
+                                  visibleStages.includes(s),
+                                )
+                              : [];
+                          const move = { card, from: stage, allowed };
+                          return allowed.length
+                            ? {
+                                start: () => setDrag(move),
+                                end: () => setDrag(null),
+                                menu: () => setMenu(move),
+                              }
+                            : undefined;
+                        }}
                         projectId={project.id}
                         loadMore={loadMore}
                         onStage={(stage) => {
@@ -384,9 +616,9 @@ export default function Pipeline({
                           <>
                             <th>Company</th>
                             <th>Stage</th>
-                            <th>Lane</th>
-                            <th>Fit score</th>
-                            <th>Owner</th>
+                            {shown.includes('lane') && <th>Lane</th>}
+                            {shown.includes('score') && <th>Fit score</th>}
+                            {shown.includes('owner') && <th>Owner</th>}
                             <th>Actions</th>
                           </>
                         }
@@ -400,6 +632,7 @@ export default function Pipeline({
                               >
                                 {lead.name}
                               </a>
+                              <StageAge entered={lead.entered_at} />
                               <small>
                                 {[lead.industry, lead.city || lead.country]
                                   .filter(Boolean)
@@ -411,19 +644,25 @@ export default function Pipeline({
                                 <Badge>{stageLabels[lead.stage ?? 'NEW']}</Badge>
                               </div>
                             </td>
-                            <td data-label="Lane">
-                              <div>
-                                {lead.lane ? (
-                                  <span className={'lane-tag ' + laneToneClass(lead.lane)}>
-                                    {lead.lane}
-                                  </span>
-                                ) : (
-                                  '—'
-                                )}
-                              </div>
-                            </td>
-                            <td data-label="Fit score">{lead.score ?? '—'}</td>
-                            <td data-label="Owner">{lead.assigned_to_name || 'Unassigned'}</td>
+                            {shown.includes('lane') && (
+                              <td data-label="Lane">
+                                <div>
+                                  {lead.lane ? (
+                                    <span className={'lane-tag ' + laneToneClass(lead.lane)}>
+                                      {lead.lane}
+                                    </span>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </div>
+                              </td>
+                            )}
+                            {shown.includes('score') && (
+                              <td data-label="Fit score">{lead.score ?? '—'}</td>
+                            )}
+                            {shown.includes('owner') && (
+                              <td data-label="Owner">{lead.assigned_to_name || 'Unassigned'}</td>
+                            )}
                             <td>
                               <a className="text-button" href={leadLink(project.id, lead.id)}>
                                 Open <ArrowRight size={13} />
@@ -445,7 +684,10 @@ export default function Pipeline({
   );
 }
 
+type MoveActions = { start: () => void; end: () => void; menu: () => void };
 function ColumnCards({
+  today,
+  actions,
   projectId,
   column,
   onStage,
@@ -453,6 +695,8 @@ function ColumnCards({
 }: {
   projectId: number;
   column: BoardColumn;
+  today: string;
+  actions: (card: BoardCard) => MoveActions | undefined;
   onStage: (stage: Stage) => void;
   loadMore: (column: BoardColumn) => Promise<void>;
 }) {
@@ -482,6 +726,8 @@ function ColumnCards({
           key={card.id}
           projectId={projectId}
           lead={card}
+          today={today}
+          actions={actions(card)}
           linkRef={index === focusIndex ? firstNew : undefined}
         />
       ))}
@@ -515,24 +761,43 @@ function ColumnCards({
 }
 
 function CompanyCard({
+  today,
+  actions,
   projectId,
   lead,
   linkRef,
 }: {
   projectId: number;
   lead: BoardCard;
+  today: string;
+  actions?: MoveActions;
   linkRef?: React.Ref<HTMLAnchorElement>;
 }) {
   const href = leadLink(projectId, lead.id);
   const age = daysInStage(lead.entered_at);
   return (
-    <article className="pipeline-card">
-      <a ref={linkRef} className="pipeline-company-name" href={href}>
+    <article
+      className="pipeline-card"
+      draggable={!!actions}
+      onDragStart={(e) => {
+        if (!actions) {
+          e.preventDefault();
+          return;
+        }
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(lead.id));
+        actions.start();
+      }}
+      onDragEnd={actions?.end}
+    >
+      <a draggable={false} ref={linkRef} className="pipeline-company-name" href={href}>
         {lead.name}
       </a>
       <Menu label={'Actions for ' + lead.name}>
         <a href={href}>Open</a>
+        {actions && <button onClick={actions.menu}>Move to…</button>}
       </Menu>
+      <BoardDeal {...lead} today={today} />
       <footer>
         <Avatar name={lead.assigned_to_name} />
         <span>

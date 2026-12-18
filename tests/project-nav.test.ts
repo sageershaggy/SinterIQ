@@ -59,6 +59,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
       ['campaigns', 'Campaigns', null],
       ['signals', 'Signals', null],
       ['pipeline', 'Pipeline', null],
+      ['tasks', 'My tasks', null],
       ['funnels', 'Sequences', null],
       ['inbox', 'Inbox', 'inbox-waiting'],
       ['calls', 'Calls', 'calls-due'],
@@ -76,6 +77,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
       ['campaigns', 'Campaigns', null],
       ['signals', 'Signals', null],
       ['pipeline', 'Pipeline', null],
+      ['tasks', 'My tasks', null],
       ['funnels', 'Sequences', null],
       ['inbox', 'Inbox', 'inbox-waiting'],
       ['calls', 'Calls', 'calls-due'],
@@ -92,6 +94,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
       ['calls', 'Calls', 'calls-due'],
       ['leads', 'Companies', null],
       ['pipeline', 'Pipeline', null],
+      ['tasks', 'My tasks', null],
     ],
   );
 

@@ -179,6 +179,7 @@ export interface LeadSales {
 }
 
 export interface SalesLeadRow {
+  entered_at?: string;
   lead_id: number;
   name: string;
   stage: Stage;

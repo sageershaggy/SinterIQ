@@ -243,6 +243,7 @@ export interface Review {
   created_at: string;
 }
 export interface Lead {
+  entered_at?: string;
   id: number;
   project_id: number;
   name: string;
@@ -336,6 +337,7 @@ export interface Lead {
   has_handoff?: boolean;
   /** Sales leads summary (task 1.9), optional until Sales leads merges. */
   sales?: import('./flow').FlowSales | null;
+  scheduled_call?: Pick<import('./sales').SalesCall, 'scheduled_at' | 'caller_name'>;
   emails?: EmailMessage[];
   is_first_email?: boolean;
   outreach_status?: string;

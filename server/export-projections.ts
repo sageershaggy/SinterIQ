@@ -115,6 +115,10 @@ export const exportedTables: Readonly<Record<string, string>> = {
   source_uploads:
     'id,project_id,source_id,filename,size,status,characters,words,reason,created_at,created_by,file_sha256,duplicate_of',
   sources: 'id,project_id,kind,title,url,content,filename,mime,sha256,created_at,file_sha256',
+  saved_views: 'id,project_id,page,name,filters_json,columns_json,sort,owner_id,shared,created_at,updated_at',
+  saved_view_pins: 'project_id,view_id,account_id',
+  monday_preferences: 'account_id,enabled',
+  monday_deliveries: 'account_id,week,status,attempted_at',
   tasks:
     'id,project_id,lead_id,owner_id,title,due_at,done_at,created_by_id,created_by,created_at,updated_at',
   training_analyses: 'id,project_id,revision,result_json,model,created_at,created_by',

@@ -1,3 +1,4 @@
+import { RelatedContacts } from './RelatedContacts';
 import { useEffect, useState, type RefObject } from 'react';
 import type { Brand } from '../shared/brands';
 import type { CompanyDnaSummary, LeadDnaResponse } from '../shared/dna';
@@ -23,7 +24,7 @@ import { ContactsCard } from './LeadInsight';
 import { lockMessageFor } from './GateLock';
 
 /**
- * Profile tab: two-column company dossier.
+ * Profile tab: company details, contact records and outreach tools.
  * Left: Company DNA with quoted answers, check panel, five structured DNA cards,
  * missing details / research report, and company details with provenance and conflicts.
  * Right: Sales hand-off panel (when handed off), Brand panel, Contact plan, Intake panel,
@@ -75,6 +76,7 @@ export function CompanyProfile({
   notify: (text: string) => void;
 }) {
   const isSales = user.role === 'sales';
+  const writable = !isSales && !readOnly && !lead.archived_at && !project.archived_at;
   const { profile, error, erasing, erase } = useResearchProfile(
     base,
     lead,
@@ -114,6 +116,33 @@ export function CompanyProfile({
       <div className="company-profile-main">
         {error && <Alert>{error}</Alert>}
 
+        <RelatedContacts
+          key={base}
+          contacts={profile?.contacts ?? []}
+          locked={!!lead.contact_locked}
+          base={writable ? base : undefined}
+          onSaved={(message) => {
+            notify(message);
+            onChanged();
+          }}
+        >
+          <ContactsCard
+            lead={lead}
+            profile={profile}
+            busy={erasing}
+            onErase={(contact) =>
+              void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
+            }
+            onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
+            base={writable ? base : undefined}
+            canErase={writable}
+            onOpenCheck={onJumpCheck}
+            onEnrolled={(message) => {
+              notify(message);
+              onChanged();
+            }}
+          />
+        </RelatedContacts>
         <CompanyDna
           key={base}
           onEditWebsite={onEditWebsite}
@@ -243,23 +272,6 @@ export function CompanyProfile({
         <ContactPlan base={base} lead={lead} refresh={refreshKey} />
 
         <IntakePanel base={base} lead={lead} user={user} onChanged={onChanged} notify={notify} />
-
-        <ContactsCard
-          lead={lead}
-          profile={profile}
-          busy={erasing}
-          onErase={(contact) =>
-            void erase('/contacts/' + contact.id, contact.name + ' was erased from this lead.')
-          }
-          onEraseAll={() => void erase('/contacts', 'Researched contacts erased from this lead.')}
-          base={isSales ? undefined : base}
-          canErase={!isSales && !readOnly}
-          onOpenCheck={onJumpCheck}
-          onEnrolled={(message) => {
-            notify(message);
-            onChanged();
-          }}
-        />
       </aside>
     </div>
   );

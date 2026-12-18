@@ -127,6 +127,8 @@ const fixed = {
     { value: 'present', label: 'Present' },
     { value: 'missing', label: 'None' },
   ],
+  inactive: ['7', '14', '30'].map((value) => ({ value, label: value + ' days' })),
+  pushed: [{ value: 'yes', label: 'Pushed' }],
   overdue: [{ value: 'calls', label: 'Overdue' }],
   email_status: emailStatuses.map((value) => ({ value, label: emailStatusLabels[value] })),
   research: researchStatuses.map((value) => ({
@@ -153,6 +155,8 @@ const facetTitles: Record<ListFacet, string> = {
   lead_status: 'Stage',
   contact_email: 'Email address',
   channel: 'Channel',
+  inactive: 'No activity for',
+  pushed: 'Close date',
   overdue: 'Calls',
   email_status: 'Email status',
   research: 'Research status',
@@ -387,6 +391,7 @@ export function LeadFilterBar({
           (options.channel ?? []).map(({ value }) => ({ value, label: value })),
         )}
         {select('contact_email', 'Any email address', fixed.contact_email)}
+        {select('inactive', 'Any time', fixed.inactive)}
         {select('overdue', 'All calls', fixed.overdue)}
         {select('email_status', 'All statuses', fixed.email_status)}
         {select('call', 'All call statuses', fixed.call)}
@@ -405,7 +410,12 @@ export function LeadFilterBar({
             })),
           )}
         {(['added', 'entered'] as const).map((kind) => {
-          const title = kind === 'added' ? 'Added' : 'Entered stage';
+          const title =
+            kind === 'added'
+              ? 'Added'
+              : draft.pushed.length
+                ? 'Close date changed'
+                : 'Entered stage';
           const from = `${kind}_from` as const;
           const to = `${kind}_to` as const;
           const patch = kind === 'added' ? { added: 'CUSTOM' as const } : {};
@@ -486,12 +496,19 @@ export function LeadFilterChips({
       chips.push({
         key: facet + ':' + value,
         label: facetTitles[facet] + ': ' + valueLabel(facet, value, options),
-        onRemove: () => onChange({ ...facets, [facet]: toggle(facets[facet] as string[], value) }),
+        onRemove: () =>
+          onChange({
+            ...facets,
+            ...(facet === 'pushed' ? { entered_from: '', entered_to: '' } : {}),
+            [facet]: toggle(facets[facet] as string[], value),
+          }),
       });
   if (facets.entered_from || facets.entered_to)
     chips.push({
       key: 'entered',
-      label: 'Entered stage: ' + rangeLabel(facets.entered_from, facets.entered_to),
+      label:
+        (facets.pushed.length ? 'Close date changed: ' : 'Entered stage: ') +
+        rangeLabel(facets.entered_from, facets.entered_to),
       onRemove: () => onChange({ ...facets, entered_from: '', entered_to: '' }),
     });
   if (facets.added)

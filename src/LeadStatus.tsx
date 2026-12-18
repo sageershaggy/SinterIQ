@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode, type FormEvent } from 'react';
+import { useState, type ReactNode, type FormEvent } from 'react';
 import { ArrowRight, History } from 'lucide-react';
 import type { LeadCrm } from '../shared/crm';
 import type { Role } from '../shared/roles';
@@ -19,52 +19,26 @@ import { Modal, Path } from './ui';
 import { stageProgressItems } from './theme';
 import './LeadStatus.css';
 
-/**
- * The two qualification decisions a person can make by hand, prefixed so their select values
- * never collide with the stage key `QUALIFIED`.
- */
-const handDecisions = [
-  { value: 'decide:QUALIFIED', decision: 'QUALIFIED' as const, label: 'Qualified' },
-  { value: 'decide:DISQUALIFIED', decision: 'DISQUALIFIED' as const, label: 'Disqualified' },
-] as const;
-type HandDecision = (typeof handDecisions)[number]['decision'];
-const handDecisionFor = (value: string): HandDecision | null =>
-  handDecisions.find((item) => item.value === value)?.decision ?? null;
-
-/**
- * The company Path and stage control. Both offer only the moves rules
- * 3-7 allow for this viewer (the server remains authoritative). Moving back asks for confirmation
- * with an optional reason.
- */
+/** The Path offers only moves allowed for this role. */
 export function LeadStatus({
   base,
-  projectBase,
   lead,
   onSaved,
-  onDecided,
-  canDecide: permitDecision = true,
   guidance,
   readOnly: disabled,
   userRole = 'researcher',
 }: {
   /** The lead's API path, /projects/:id/leads/:id. */
   base: string;
-  /** The project's API path, /projects/:id, where the decision endpoint lives. */
-  projectBase: string;
   lead: Lead;
   onSaved: (crm: LeadCrm) => void;
-  /** The qualification was set by hand; the lead needs re-reading. */
-  onDecided?: (decision: HandDecision) => void;
-  canDecide?: boolean;
   guidance?: ReactNode;
   readOnly?: boolean;
   /** Stored role of the signed-in account, used to list only permitted moves. */
   userRole?: Role;
 }) {
-  const id = useId();
-  const canDecide = permitDecision && userRole !== 'sales';
   const { readOnly: viewing, readOnlyTip } = useViewAs();
-  const readOnly = disabled || viewing;
+  const readOnly = disabled || viewing || (lead.stage === 'NOT_A_FIT' && userRole !== 'admin');
   const stage: Stage = lead.stage || lead.pipeline_status || defaultStage;
   const changes: StageChange[] = lead.stage_changes || lead.pipeline_changes || [];
   const allowed = allowedStageMoves(lead, stage, userRole);
@@ -86,22 +60,6 @@ export function LeadStatus({
             setSelected(target === item.stage ? null : item.stage);
           },
   }));
-
-  async function decide(decision: HandDecision) {
-    setBusy(true);
-    setError('');
-    try {
-      await api<{ moved: number }>(projectBase + '/leads/decision', {
-        method: 'POST',
-        body: json({ ids: [lead.id], decision }),
-      });
-      onDecided?.(decision);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function commitMove(next: Stage, reason = '') {
     if (readOnly || busy || next === stage || !allowed.includes(next)) return;
@@ -129,12 +87,6 @@ export function LeadStatus({
 
   function onSelect(value: string) {
     if (readOnly || busy) return;
-    const decision = handDecisionFor(value);
-    if (decision) {
-      setSelected(null);
-      if (canDecide) void decide(decision);
-      return;
-    }
     const next = value as Stage;
     if (next === stage || !allowed.includes(next)) return;
     if (isBackwardMove(stage, next)) {
@@ -160,52 +112,20 @@ export function LeadStatus({
       guidance={guidance}
       action={
         <div className="lead-status">
-          <div className={'lead-status-control lead-status-' + stage.toLowerCase()}>
-            <label htmlFor={id}>Stage</label>
-            <span className="lead-status-dot" aria-hidden="true" />
-            <select
-              id={id}
-              value={stage}
-              disabled={readOnly || busy || (allowed.length <= 1 && !canDecide)}
-              title={readOnly ? readOnlyTip : undefined}
-              onChange={(e) => onSelect(e.target.value)}
-            >
-              <optgroup label="Stage">
-                {allowed.map((value) => (
-                  <option key={value} value={value}>
-                    {stageLabels[value]}
-                  </option>
-                ))}
-              </optgroup>
-              {canDecide && (
-                <optgroup label="Set the qualification">
-                  {handDecisions.map((item) => (
-                    <option
-                      key={item.value}
-                      value={item.value}
-                      disabled={lead.status === item.decision && lead.reviewed}
-                    >
-                      {item.label}
-                      {lead.status === item.decision && lead.reviewed ? ' (already)' : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-            <button
-              type="button"
-              className="lead-status-history-button"
-              aria-expanded={open}
-              aria-label="Stage history"
-              title="Stage history"
-              onClick={() => {
-                setPendingBack(null);
-                setOpen((value) => !value);
-              }}
-            >
-              <History size={15} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="button secondary small"
+            data-readonly-allow="1"
+            aria-expanded={open}
+            aria-label="Stage history"
+            title="Stage history"
+            onClick={() => {
+              setPendingBack(null);
+              setOpen((value) => !value);
+            }}
+          >
+            <History size={15} /> Stage history
+          </button>
           {steps.some((item) => item.stage !== stage && allowed.includes(item.stage)) && (
             <button
               type="button"

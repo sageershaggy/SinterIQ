@@ -22,6 +22,7 @@ import {
   dayStartIsoInTimeZone,
   calendarDayInTimeZone,
   emailPresence,
+  inactiveDays,
   overdueFilters,
   emailStatuses,
   fitScoreBands,
@@ -96,6 +97,8 @@ export const leadFacetShape = {
   lead_status: many(stageFilterSchema),
   contact_email: many(z.enum(emailPresence)),
   channel: many(requiredText(120)),
+  inactive: many(z.enum(inactiveDays)),
+  pushed: many(z.literal('yes')),
   overdue: many(z.enum(overdueFilters)),
   entered_from: day.optional(),
   entered_to: day.optional(),
@@ -297,6 +300,34 @@ const acquisitionChannel = `coalesce(
       ORDER BY s.captured_at,s.id LIMIT 1) END,
   nullif(trim(l.channel),''),trim(l.intake_channel)) COLLATE NOCASE`;
 
+export const enteredSql =
+  'COALESCE((SELECT e.created_at FROM lead_status_events e WHERE e.project_id=l.project_id AND e.lead_id=l.id ORDER BY e.id DESC LIMIT 1),l.created_at)';
+const activitySources = [
+  ['email_messages', 'created_at', " AND a.status='SENT'"],
+  ['incoming_messages', 'received_at'],
+  ['call_logs', 'created_at'],
+  ['lead_comments', 'created_at'],
+  ['lead_status_events', 'created_at', " AND a.cause<>'migration'"],
+  ['tasks', 'done_at'],
+  ['sequence_tasks', 'done_at', " AND a.status='DONE'"],
+  ['sales_handoffs', 'given_at'],
+];
+export const lastActivitySql =
+  'max(julianday(l.created_at),' +
+  activitySources
+    .map(
+      ([table, stamp, condition]) =>
+        'coalesce((SELECT max(julianday(a.' +
+        stamp +
+        ')) FROM ' +
+        table +
+        ' a WHERE a.project_id=l.project_id AND a.lead_id=l.id' +
+        (condition || '') +
+        '),0)',
+    )
+    .join(',') +
+  ')';
+
 /**
  * The facet conditions, appended to leadFilter's WHERE. Pushes its parameters onto `params` in
  * placeholder order. Facets AND together; the values inside one facet OR. `viewerId` is the
@@ -350,6 +381,10 @@ export function facetWhere(
     if (input[column].length)
       where += oneOf('trim(l.' + column + ') COLLATE NOCASE', input[column]);
   const sales = context.role === 'sales';
+  if (input.inactive.length) {
+    where += ' AND ' + lastActivitySql + '<=julianday(?)';
+    params.push(new Date(nowMs - Math.min(...input.inactive.map(Number)) * 86400000).toISOString());
+  }
   if (input.overdue.length) {
     if (sales) {
       where += ` AND EXISTS (SELECT 1 FROM sales_calls sc
@@ -418,7 +453,32 @@ export function facetWhere(
     }
     where += anyOf(parts);
   }
-  if (input.entered_from || input.entered_to) {
+  if (input.pushed.length) {
+    const range =
+      input.entered_from || input.entered_to
+        ? addedRange(
+            {
+              ...input,
+              added: 'CUSTOM',
+              added_from: input.entered_from,
+              added_to: input.entered_to,
+            },
+            nowMs,
+          )
+        : {};
+    where +=
+      " AND EXISTS (SELECT 1 FROM deal_field_history h WHERE h.project_id=l.project_id AND h.lead_id=l.id AND h.field='expected_close_date' AND h.previous_value<>'' AND h.new_value>h.previous_value";
+    if (range.from) {
+      where += ' AND h.changed_at>=?';
+      params.push(range.from);
+    }
+    if (range.to) {
+      where += ' AND h.changed_at<?';
+      params.push(range.to);
+    }
+    where += ')';
+    if (input.lead_status.length) where += oneOf(leadStatusSql, input.lead_status);
+  } else if (input.entered_from || input.entered_to) {
     const range = addedRange(
       { ...input, added: 'CUSTOM', added_from: input.entered_from, added_to: input.entered_to },
       nowMs,
