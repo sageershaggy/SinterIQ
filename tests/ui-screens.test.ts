@@ -242,18 +242,19 @@ test('company page uses Back to companies, hides Training version labels for Sal
     ),
     /On training v1/,
   );
-  assert.doesNotMatch(
-    renderToStaticMarkup(
-      h(LeadCounts, {
-        summary: null,
-        active: 'total',
-        onPick: noop,
-        trainingVersion: null,
-        hideTraining: true,
-      }),
-    ),
-    /training/i,
+  const salesCounts = renderToStaticMarkup(
+    h(LeadCounts, {
+      summary: null,
+      active: 'total',
+      onPick: noop,
+      trainingVersion: null,
+      hideTraining: true,
+    }),
   );
+  assert.doesNotMatch(salesCounts, /training/i);
+  assert.match(salesCounts, /Total companies/);
+  assert.match(salesCounts, /Current qualification results/);
+  assert.match(salesCounts, /Previous check is out of date\./);
   const qualProps = {
     project,
     base: '/projects/12/leads/3',

@@ -415,7 +415,7 @@ export default function Leads({
       const said = decision === 'QUALIFIED' ? 'Qualified' : 'Not a fit';
       notify(
         moved
-          ? moved + ' lead' + (moved === 1 ? '' : 's') + ' moved to ' + said + (skipped ? '. Skipped '+skipped+' — review mismatches individually.' : '.')
+          ? moved + (moved === 1 ? ' company' : ' companies') + ' moved to ' + said + (skipped ? '. Skipped '+skipped+' — review mismatches individually.' : '.')
           : 'No changes. Open a company to explain an override or check eligibility.',
       );
     } catch (e) {
@@ -517,8 +517,7 @@ export default function Leads({
       notify(
         'Fast decision on ' +
           (ids.length - failures.length) +
-          ' lead' +
-          (ids.length - failures.length === 1 ? '' : 's') +
+          (ids.length - failures.length === 1 ? ' company' : ' companies') +
           ': ' +
           tally.LIKELY_QUALIFIED +
           ' likely qualified, ' +
@@ -593,8 +592,7 @@ export default function Leads({
           if (remaining > 0)
             failures.push(
               remaining +
-                ' more lead' +
-                (remaining === 1 ? '' : 's') +
+                (remaining === 1 ? ' more company' : ' more companies') +
                 ' skipped until the limit resets.',
             );
           break;
@@ -618,9 +616,9 @@ export default function Leads({
               selected.length +
               ' — ' +
               left +
-              (left === 1 ? ' lead was' : ' leads were') +
+              (left === 1 ? ' company was' : ' companies were') +
               ' not qualified.'
-          : completed + ' lead' + (completed === 1 ? '' : 's') + ' qualified.',
+          : completed + (completed === 1 ? ' company' : ' companies') + ' qualified.',
       );
     }
   }
@@ -814,7 +812,7 @@ export default function Leads({
                     href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
                   >
                     <strong>Qualified decision-makers (1 row per contact)</strong>
-                    <small>All qualified leads expanded by contact for outreach sheets</small>
+                    <small>All qualified companies expanded by contact for outreach sheets</small>
                   </a>
                   <div className="export-divider" />
                   {exportLists.map((item) => (
@@ -837,7 +835,7 @@ export default function Leads({
             <BookOpen size={20} />
             <span>
               <strong>Training comes first.</strong> Publish your current training to start
-              qualifying these leads.
+              qualifying these companies.
             </span>
             <button className="text-button" onClick={onTraining}>
               Open training
@@ -908,7 +906,7 @@ export default function Leads({
             <div className="search-input">
               <Search size={17} />
               <input
-                aria-label="Search leads"
+                aria-label="Search companies"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search company, industry or country…"
@@ -1014,7 +1012,7 @@ export default function Leads({
                   readOnly
                     ? readOnlyTip
                     : ready
-                      ? 'Jev judges each selected lead against every rule in about a second; it does not change the qualification'
+                      ? 'Jev judges each selected company against every rule in about a second; it does not change the qualification'
                       : 'Publish the project training first'
                 }
                 onClick={() => void bulkQuickDecide()}
@@ -1030,7 +1028,7 @@ export default function Leads({
                   onClick={() => batch.current?.stop()}
                 >
                   <CircleStop size={15} />
-                  {stopping ? 'Stopping after this lead…' : 'Stop analysis'}
+                  {stopping ? 'Stopping after this company…' : 'Stop analysis'}
                 </button>
               )}
               {isAdmin ? (
@@ -1060,7 +1058,7 @@ export default function Leads({
                 title={
                   readOnly
                     ? readOnlyTip
-                    : 'Cross-match selected leads against your workspace Local Apollo Contact Database ($0 API cost)'
+                    : 'Cross-match selected companies against your workspace Local Apollo Contact Database ($0 API cost)'
                 }
                 onClick={async () => {
                   setMatchingApollo(true);
@@ -1077,8 +1075,8 @@ export default function Leads({
                     reload();
                     notify(
                       res.contacts_added > 0
-                        ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} lead(s) from Local Apollo DB.`
-                        : `Checked ${res.leads_checked} lead(s) against Local Apollo DB — no new contacts found.`,
+                        ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} ${res.leads_enriched === 1 ? 'company' : 'companies'} from Local Apollo DB.`
+                        : `Checked ${res.leads_checked} ${res.leads_checked === 1 ? 'company' : 'companies'} against Local Apollo DB — no new contacts found.`,
                     );
                   } catch (err) {
                     setError((err as Error).message);
@@ -1095,7 +1093,7 @@ export default function Leads({
                 title={
                   readOnly
                     ? readOnlyTip
-                    : 'Generate AI-personalized email drafts for the selected leads and review/send them in one queue'
+                    : 'Generate AI-personalized email drafts for the selected companies and review/send them in one queue'
                 }
                 onClick={() => setBatchDrafting(true)}
               >
@@ -1142,7 +1140,7 @@ export default function Leads({
                 title={
                   readOnly
                     ? readOnlyTip
-                    : 'Mark the selected leads Qualified. Their scores and analyses stay as they are.'
+                    : 'Mark the selected companies Qualified. Their scores and analyses stay as they are.'
                 }
                 onClick={() => void move('QUALIFIED')}
               >
@@ -1178,12 +1176,12 @@ export default function Leads({
           )}
           {loading ? (
             <div className="table-loading">
-              <Spinner text="Loading leads…" />
+              <Spinner text="Loading companies…" />
             </div>
           ) : !leads.length ? (
             <EmptyState
               icon={<ScanLine size={30} />}
-              title={filtered ? 'No leads match this view' : 'Your next discovery starts here'}
+              title={filtered ? 'No companies match this view' : 'Your next discovery starts here'}
               action={
                 <button
                   className="button secondary"
@@ -1192,12 +1190,12 @@ export default function Leads({
                   onClick={() => setCreate(true)}
                 >
                   <Plus size={16} />
-                  Add a lead
+                  Add a company
                 </button>
               }
             >
               {filtered
-                ? 'Try another filter, or add a lead to this project.'
+                ? 'Try another filter, or add a company to this project.'
                 : 'Add a company and its website, or import a CSV to build your research list.'}
             </EmptyState>
           ) : (
@@ -1210,7 +1208,7 @@ export default function Leads({
                     <th className="checkbox-cell">
                       <input
                         type="checkbox"
-                        aria-label="Select up to 20 visible leads"
+                        aria-label="Select up to 20 visible companies"
                         disabled={!!busy}
                         checked={
                           selected.length > 0 && selected.length === Math.min(20, leads.length)
@@ -1400,9 +1398,9 @@ export default function Leads({
                               readOnly
                                 ? readOnlyTip
                                 : ready
-                                  ? 'Research this lead with AI against training v' +
+                                  ? 'Research this company with AI against training v' +
                                     project.active_version
-                                  : 'Publish your training before qualifying leads'
+                                  : 'Publish your training before qualifying companies'
                             }
                             onClick={() => (ready ? void qualifyOne(lead) : onTraining())}
                           >
@@ -1548,7 +1546,7 @@ export default function Leads({
               setCreate(false);
               reload();
               setDetail(lead.id);
-              notify('Lead added to ' + project.name + '.');
+              notify('Company added to ' + project.name + '.');
             }}
           />
         )}
@@ -1609,8 +1607,7 @@ export default function Leads({
               notify(
                 'Detailed qualification started for ' +
                   ids.length +
-                  ' lead' +
-                  (ids.length === 1 ? '' : 's') +
+                  (ids.length === 1 ? ' company' : ' companies') +
                   '.',
               );
             }}
@@ -1709,7 +1706,7 @@ function LeadForm({
     }
   }
   return (
-    <Modal title={lead ? 'Edit lead context' : 'Add a research lead'} onClose={onClose}>
+    <Modal title={lead ? 'Edit company details' : 'Add a company'} onClose={onClose}>
       <form className="form-stack" onSubmit={submit}>
         <label>
           Company name
@@ -1806,7 +1803,7 @@ function LeadForm({
             Cancel
           </button>
           <button className="button primary" disabled={busy}>
-            {busy ? <Spinner /> : lead ? 'Save changes' : 'Add lead'}
+            {busy ? <Spinner /> : lead ? 'Save changes' : 'Add company'}
           </button>
         </div>
       </form>
@@ -2488,7 +2485,7 @@ function LeadDetail({
 const queueViews = [
   { value: 'REVIEW_QUEUE', label: 'Review queue' },
   {value:'RESEARCH_QUEUE',label:'Needs research'},
-  { value: 'ALL', label: 'All leads' },
+  { value: 'ALL', label: 'All companies' },
 ];
 
 /**
@@ -2519,7 +2516,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
   return [
     {
       options: [
-        { value: 'ALL', label: 'All leads' },{value:'RESEARCH_QUEUE',label:'Needs research'},
+        { value: 'ALL', label: 'All companies' },{value:'RESEARCH_QUEUE',label:'Needs research'},
         ...(queue
           ? [{ value: 'REVIEW_QUEUE' as FilterValue, label: 'All awaiting research' }]
           : []),
@@ -2537,7 +2534,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
       ],
     },
     {
-      name: 'Lead Status & Outreach',
+      name: 'Company Status & Outreach',
       options: [
         { value: 'STALE', label: 'Updated / Requalification needed' },
         { value: 'CALL_READY', label: 'Call ready (' + nextStepBands.call + '–100)' },
