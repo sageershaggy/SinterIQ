@@ -19,7 +19,10 @@ import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
 export const contactedAgainSql =
   "(SELECT MAX(cs.created_at) FROM campaign_submissions cs WHERE cs.project_id=l.project_id AND cs.lead_id=l.id AND cs.outcome='DUPLICATE')";
 
-export const projectSelect = `SELECT p.*,
+export const projectSelect = `SELECT p.id,p.name,p.description,p.website,p.revision,p.trained_revision,
+  p.active_version,p.rubric_json,p.created_at,p.updated_at,p.weak_site_opportunity,
+  p.archived_at,p.archived_by,p.brand_colour,p.show_stripe,
+  p.logo IS NOT NULL AS has_logo,p.logo_updated_at AS logo_version,
   (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND legacy_id IS NOT NULL) preserved_lead_count,
   (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind='contacts') preserved_contact_count,
@@ -36,6 +39,8 @@ export const serializeProject = (row: Record<string, unknown>) => {
   const { rubric_json, ...rest } = row;
   return {
     ...rest,
+    has_logo: Boolean(rest.has_logo),
+    show_stripe: Boolean(rest.show_stripe),
     is_starter: Boolean(rest.is_starter),
     weak_site_opportunity: Boolean(rest.weak_site_opportunity),
     archived_at: (rest.archived_at as string | null) ?? null,

@@ -105,6 +105,9 @@ function requiresManager(method: Method, path: string) {
     'delete /',
     'get /deletion-summary',
     'post /archive',
+    'put /branding',
+    'put /logo',
+    'delete /logo',
     'post /restore',
     'get /not-a-fit',
     'get /decision-insights',
@@ -501,7 +504,11 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
   }
   if (rel === '/api/workspace/suppressions/import')
     return req.attach('file', Buffer.from('Email\nmatrix@example.org\n'), 'addresses.csv');
-  if (rel === '/api/workspace/logo' || rel === '/email/files') {
+  if (
+    rel === '/api/workspace/logo' ||
+    rel === '/email/files' ||
+    (rel === '/logo' && route.method === 'put')
+  ) {
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==',
       'base64',
@@ -569,6 +576,8 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'put /api/settings/research': { web_search: true },
     'post /api/users/:id/link': { deliver: false },
     'put /api/workspace': { company_name: company },
+    'put /api/workspace/theme': { theme: 'forest' },
+    'put /branding': { brand_colour: '#17211E', show_stripe: true },
     'put /api/workspace/settings/:key': { value: 60 },
     'post /api/workspace/onboarding/skip': { key: 'team' },
     'put /api/settings/calendar': {
@@ -757,6 +766,7 @@ function methods(entries: string[]) {
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
   'GET /',
+  'GET /logo',
   'GET /approved-answers',
   'GET /assignees',
   'GET /assistant/actions',
@@ -845,6 +855,8 @@ const salesAccess = methods([
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
   'DELETE /',
+  'PUT /branding',
+  'DELETE,PUT /logo',
   'GET /api/admin/request-history/:projectId/:traceId/operations',
   'POST /api/dna-questions',
   'DELETE,PUT /api/dna-questions/:id',
@@ -954,6 +966,7 @@ const missingRecord = methods([
   'GET /api/workspace/exports/:id/download',
   'GET /api/workspace/limits',
   'GET /api/workspace/logo',
+  'GET /logo',
   'DELETE,PUT /assignment-rules/:ruleId',
   'GET /assistant/actions/:id',
   'POST /assistant/actions/:id/cancel',
