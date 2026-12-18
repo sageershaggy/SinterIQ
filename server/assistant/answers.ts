@@ -18,10 +18,11 @@ export type LibraryAnswer = z.infer<typeof fields> & {
   id: number;
   owner: string;
   brand: string;
+  brand_archived_at: string | null;
   revision: number;
 };
 const columns =
-  'a.id,a.question,a.answer,a.tags,a.status,a.brand_id,a.revision,b.name brand,u.name owner';
+  'a.id,a.question,a.answer,a.tags,a.status,a.brand_id,a.revision,b.name brand,b.archived_at brand_archived_at,u.name owner';
 const join =
   ' FROM approved_answers a JOIN brands b ON b.id=a.brand_id JOIN accounts u ON u.id=a.owner_id ';
 export function installAnswers(app: Express, db: DB) {
@@ -46,7 +47,22 @@ export function installAnswers(app: Express, db: DB) {
     const { brand_id, question, answer, tags, status, revision } = parsed;
     return db
       .transaction(() => {
-        if (!db.prepare('SELECT 1 FROM brands WHERE id=? AND archived_at IS NULL').get(brand_id))
+        const existing = id
+          ? (db
+              .prepare('SELECT brand_id,revision FROM approved_answers WHERE project_id=? AND id=?')
+              .get(projectId, id) as { brand_id: number; revision: number } | undefined)
+          : undefined;
+        if (id && (!existing || existing.revision !== revision))
+          throw new HttpError(
+            409,
+            'This answer changed or is unavailable. Refresh and try again.',
+          );
+        const keepArchivedBrand =
+          Boolean(existing) && status === 'Retired' && existing!.brand_id === brand_id;
+        if (
+          !keepArchivedBrand &&
+          !db.prepare('SELECT 1 FROM brands WHERE id=? AND archived_at IS NULL').get(brand_id)
+        )
           throw new HttpError(400, 'Choose an active brand.');
         const values = [brand_id, question, answer, tags, status];
         if (id) {
@@ -88,6 +104,13 @@ export function installAnswers(app: Express, db: DB) {
 
 export function hasCitation(value: string) {
   return /\[\s*answer\s*#\s*\d+/i.test(value.normalize('NFKC').replace(/[\p{Cf}*]/gu, ''));
+}
+
+export function hasCitationInValue(value: unknown): boolean {
+  if (typeof value === 'string') return hasCitation(value);
+  if (Array.isArray(value)) return value.some(hasCitationInValue);
+  if (value && typeof value === 'object') return Object.values(value).some(hasCitationInValue);
+  return false;
 }
 
 // A model can select an ID, never supply the quotation or its citation.

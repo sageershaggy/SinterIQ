@@ -10,8 +10,8 @@ import { AiFailure } from './converse';
 import { emailRequest, prepareEmail } from './email-help';
 import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
-import { coachTurn, parseCoachReply } from './coach-turn';
-import { hasCitation } from './answers';
+import { activePracticeTurn, coachTurn, parseCoachReply } from './coach-turn';
+import { hasCitation, hasCitationInValue } from './answers';
 import { boundedConverse, meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
@@ -74,9 +74,11 @@ export function createTurns(deps: AssistantDeps) {
     try {
       const hint = context.company_id;
       const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
-      const coach = coachTurn({ db, ...access(), clock }, text, hint, thread_id, key);
-      const email = coach ? null : emailRequest(db, projectId, text, hint);
-      const brief = coach ? null : briefRequest(db, projectId, text, hint);
+      const coachCtx = { db, ...access(), clock };
+      const activePractice = activePracticeTurn(coachCtx, text, hint, thread_id, key);
+      const email = activePractice ? null : emailRequest(db, projectId, text, hint);
+      const brief = activePractice || email ? null : briefRequest(db, projectId, text, hint);
+      const coach = activePractice ?? (email || brief ? null : coachTurn(coachCtx, text, hint, key));
       const companyId =
         email?.id ??
         brief?.id ??
@@ -262,8 +264,14 @@ export function createTurns(deps: AssistantDeps) {
         }
       }
 
-      if (coach?.skill !== 'approved-answer' && hasCitation(answer))
+      if (
+        coach?.skill !== 'approved-answer' &&
+        (hasCitation(answer) || (plan && hasCitationInValue(plan)))
+      ) {
         answer = 'Ask for an approved answer to look up a verified quotation.';
+        plan = undefined;
+        links.clear();
+      }
       return db
         .transaction(() => {
           checkTime();

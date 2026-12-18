@@ -3,7 +3,7 @@ import { getInternalLead } from '../lead-query';
 import { HttpError, requiredText } from '../validation';
 import type { ChangeContext, ChangePlan } from './changes';
 import type { LinkTarget } from './types';
-import { answerLookup } from './answers';
+import { answerLookup, hasCitation } from './answers';
 import { coachRequest } from './coach';
 import { dnaFacts } from './company-sources';
 import { AiFailure } from './converse';
@@ -28,7 +28,9 @@ const objections = {
   decision: 'How would I explain this to the rest of my team?',
 };
 const prospect = z.enum(Object.keys(objections) as (keyof typeof objections)[]);
-const tips = z.array(requiredText(160).refine((t) => !/[\r\n]/.test(t))).length(3);
+const tips = z
+  .array(requiredText(160).refine((t) => !/[\r\n]/.test(t) && !hasCitation(t)))
+  .length(3);
 const reply = z.strictObject({
   objection: prospect.optional(),
   fact: z.int().positive().optional(),
@@ -59,14 +61,14 @@ function practice(
   if (!id) throw new HttpError(400, 'Open one company to practice a call.');
   const lead = getInternalLead(db, project, id);
   if (
-    lead.archived_at ||
-    (previous &&
-      (!prior ||
-        prior.company_created_at !== lead.created_at ||
-        previous.config_key !== key ||
-        (hint && hint !== id)))
+    previous &&
+    (!prior ||
+      prior.company_created_at !== lead.created_at ||
+      previous.config_key !== key ||
+      (hint && hint !== id))
   )
     throw new HttpError(409, 'This practice has changed. Start a new conversation on the company.');
+  if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
   const { clean, name } = privacy(db, lead);
   const facts = dnaFacts(db, lead, clean);
   const stop = /^(?:stop|end|finish)(?: (?:the )?(?:practice|call))?[.!]?$/i.test(request);
@@ -95,6 +97,15 @@ function practice(
       pitch: clean(request).slice(0, 1000),
     },
     finish(data) {
+      const current = db
+        .prepare('SELECT created_at,archived_at FROM leads WHERE project_id=? AND id=?')
+        .get(project.id, id) as { created_at: string; archived_at: string | null } | undefined;
+      if (!current || current.created_at !== lead.created_at)
+        throw new HttpError(
+          409,
+          'This practice has changed. Start a new conversation on the company.',
+        );
+      if (current.archived_at) throw new HttpError(409, 'This company is archived.');
       const result = reply.safeParse(data);
       if (!result.success) throw new AiFailure('reply');
       const { objection, fact, tips } = result.data;
@@ -120,33 +131,46 @@ function practice(
   };
 }
 
+const politePrefix = /^(?:(?:please|can you|could you)\s+)+/i;
+const answerLookupPattern =
+  /^(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote|give|use)(?:\s+me)?\s+(?:(?:an?|the|our|my)\s+)?|what(?:'s|’s|\s+is|\s+are)\s+(?:(?:an?|the|our|my)\s+)?|(?:do we have|is there|are there)\s+(?:(?:an?|the|our|any)\s+)?)?approved answers?\b/i;
+
 // The thread has already been checked against account, project and role.
 // A practice thread is bound to the first company, including its creation time.
-export function coachTurn(
+export function activePracticeTurn(
   ctx: ChangeContext,
   text: string,
   hint: number | null,
   thread: string | null,
   key: string,
 ): IsolatedTurn | null {
-  const request = text.trim().replace(/^(?:please |(?:can|could) you )/i, '');
-  const lines = thread
-    ? (ctx.db
-        .prepare(
-          `SELECT skill,author,content,links_json,config_key FROM assistant_messages
-           WHERE project_id=? AND thread_id=? AND skill IN ('practice-call','practice-complete')
-           ORDER BY id DESC LIMIT 12`,
-        )
-        .all(ctx.project.id, thread) as Line[])
-    : [];
-  if (
-    lines.length ||
-    /^(?:start )?practi[cs]e (?:a |the |this )?(?:sales )?call\b/i.test(request)
-  )
-    return practice(ctx, hint, request, lines, key);
-  if (/\bapproved answers?\b/i.test(request))
+  if (!thread) return null;
+  const lines = ctx.db
+    .prepare(
+      `SELECT skill,author,content,links_json,config_key FROM assistant_messages
+       WHERE project_id=? AND thread_id=? AND skill IN ('practice-call','practice-complete')
+       ORDER BY id DESC LIMIT 12`,
+    )
+    .all(ctx.project.id, thread) as Line[];
+  if (!lines.length) return null;
+  const request = text.trim().replace(politePrefix, '');
+  return practice(ctx, hint, request, lines, key);
+}
+
+export function coachTurn(
+  ctx: ChangeContext,
+  text: string,
+  hint: number | null,
+  key: string,
+): IsolatedTurn | null {
+  const request = text.trim().replace(politePrefix, '');
+  if (/^(?:start )?practi[cs]e (?:a |the |this )?(?:sales )?call\b/i.test(request))
+    return practice(ctx, hint, request, [], key);
+  const coached = coachRequest(ctx, request);
+  if (coached) return coached;
+  if (answerLookupPattern.test(request))
     return answerLookup(ctx.db, ctx.project.id, request, hint);
-  return coachRequest(ctx, request);
+  return null;
 }
 
 export function parseCoachReply(content: string) {

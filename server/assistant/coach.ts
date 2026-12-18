@@ -30,7 +30,7 @@ const response = z.strictObject({
       z.strictObject({
         kind: z.enum(['duplicate', 'split', 'vague', 'unverifiable']),
         rules: z.array(z.int().positive()).min(1).max(40),
-        detail: requiredText(300),
+        detail: requiredText(300).refine((s) => !hasCitation(s)),
       }),
     )
     .max(40),
@@ -131,24 +131,21 @@ export function saveTrainingDraft(ctx: ChangeContext, r: TrainingCommand, ops: O
   });
 }
 
+const companyRef = /\b(?:(?:this|the)\s+(?:company|lead)|company\s*#?\d+)\b/i;
+const reviewPattern =
+  /^(?:training coach\b|(?:review|check|audit|coach)\s+(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|exclusions?|rubric|draft))?|rubric|(?:saved|draft|qualification)\s+(?:rules?|criteria|exclusions?))\b|find\s+(?:(?:gaps|issues|duplicates|overlaps?)\s+in\s+(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|exclusions?|rubric|draft))?|rubric|(?:saved|draft|qualification)\s+(?:rules?|criteria|exclusions?)|(?:my|our)\s+(?:rules|criteria|exclusions))|(?:duplicate|split|vague|unverifiable)\s+(?:(?:training|qualification|draft|saved)\s+)?(?:rules|criteria|exclusions))\b)/i;
+const editPattern =
+  /^(?:(?:build|create|draft|propose|suggest)\s+(?:(?:my|our|the|a|an|new|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|qualification\s+(?:rules?|criteria|criterion|exclusions?|rubric))\b|(?:add|create|draft|propose|suggest)\s+(?:(?:a|an|new|another|one|some|more|training|qualification|draft)\s+)*(?:rules?|criteria|criterion|exclusions?)\b|(?:rewrite|reword)\s+(?:(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|(?:rules|criteria|exclusions))|(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion|exclusion)\s*#?\d+)\b|(?:change|update|fix|improve)\s+(?:(?:(?:my|our|the|this|current|saved|draft|project(?:'s)?)\s+)*(?:training(?:\s+(?:rules?|criteria|criterion|exclusions?|rubric|draft))?|rubric|(?:saved|draft|qualification)\s+(?:rules?|criteria|exclusions?)|(?:vague|duplicate|split|unverifiable)\s+(?:rules|criteria|exclusions))|(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion|exclusion)\s*#?\d+)\b|mark\s+(?:the\s+)?(?:(?:training|qualification)\s+)?(?:rule|criterion)\s*#?\d+\b.*\bmust[ -]?have\b)/i;
+const sourcePattern =
+  /^(?:build|draft|create)\s+(?:training(?:\s+rules?)?|rubric|rules)\s+from\s+(?:source|document|upload)\s*#\s*(\d+)[.!]?$/i;
+
 export function coachRequest(ctx: ChangeContext, request: string) {
   const { project: p, user, db } = ctx;
-  const review =
-    /^(?:review|check|audit|coach|find (?:gaps|issues|duplicates)|training coach)\b/i.test(request);
-  const edit =
-    /^(?:build|create|draft|add|change|rewrite|reword|improve|suggest|propose|mark|update|fix)\b/i.test(
-      request,
-    );
-  if (
-    !(review || edit) ||
-    !/\b(?:training|rules?|criteria|criterion|rubric|exclusions?)\b/i.test(request)
-  )
-    return null;
+  const source = sourcePattern.exec(request);
+  const review = !companyRef.test(request) && reviewPattern.test(request);
+  const edit = Boolean(source) || editPattern.test(request);
+  if (!(review || edit)) return null;
   if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can use the training coach.');
-  const source =
-    /^(?:build|draft|create) (?:training|rules) from (?:source|document|upload)\s*#\s*(\d+)[.!]?$/i.exec(
-      request,
-    );
   const clean = textMask(db).clean;
   let document: string | undefined;
   if (source) {

@@ -341,3 +341,464 @@ test('coach refuses access changes while the model works and never saves the pro
   assert.equal(f.db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
   assert.deepEqual(f.draft().criteria, []);
 });
+
+test('email help, company briefs, company Q&A and coach descriptions are never misrouted', async (t) => {
+  const f = fixture(t);
+  f.db.exec(`
+    UPDATE leads SET assigned_to=2, contact_email='buyer@acme.example', status='QUALIFIED',
+      training_version=1, qualified_revision=revision WHERE project_id=1 AND id=1;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,1,'NEW','QUALIFIED','Manager','${at}');
+    INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
+      from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
+      VALUES('k','v',1,'m1','[]','buyer@acme.example','Buyer','team@example.org','Question',
+      'What are your refund rules?','${at}',1,1,'${at}');
+    INSERT INTO leads(id,project_id,name,name_key,assigned_to,created_at,updated_at)
+      VALUES(3,1,'Approved Answers Ltd','approvedanswersltd',2,'${at}','${at}');
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,3,'NEW','ASSIGNED','Manager','${at}');
+  `);
+  const companyCtx = { view: 'leads', company_id: 1 };
+
+  // BDA & Manager email help mentioning rules / exclusions / approved answers must stay in email-help
+  f.reply({ subject: 'Refund policy', body: 'Happy to discuss terms on a short call.' });
+  const bdaReply = (
+    await f
+      .send(
+        { text: 'Draft a reply: they asked about our refund rules', context: companyCtx },
+        2,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(bdaReply.action?.kind, 'draft');
+  assert.match(f.inputs.at(-1)!.system, /Draft one short/);
+
+  const mgrReply = (
+    await f
+      .send(
+        { text: 'Draft a reply: they asked about our refund rules', context: companyCtx },
+        1,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(mgrReply.action?.kind, 'draft');
+  assert.match(f.inputs.at(-1)!.system, /Draft one short/);
+
+  f.reply({
+    category: 'QUESTION',
+    subject: 'Exclusions',
+    body: 'Happy to clarify how this applies.',
+  });
+  const triage = (
+    await f
+      .send(
+        { text: 'Review the latest reply: they asked about exclusions', context: companyCtx },
+        2,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(triage.action?.kind, 'draft');
+  assert.match(f.inputs.at(-1)!.system, /classify the latest reply/);
+
+  f.reply({ subject: 'Answers', body: 'Happy to share details on a brief call.' });
+  const emailApproved = (
+    await f
+      .send(
+        { text: 'Draft a reply: mention our approved answers', context: companyCtx },
+        2,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(emailApproved.action?.kind, 'draft');
+  assert.match(f.inputs.at(-1)!.system, /Draft one short/);
+
+  // Company brief naming a company with "Approved Answers" must stay in company-brief
+  f.reply({ questions: [{ text: 'What is their timeline?', source: 'Company flow' }] });
+  const briefRes = (
+    await f
+      .send(
+        {
+          text: 'Why contact Approved Answers Ltd now?',
+          context: { view: 'leads', company_id: 3 },
+        },
+        1,
+      )
+      .expect(200)
+  ).body.message;
+  assert.match(briefRes.content, /## Next step/);
+  assert.match(f.inputs.at(-1)!.system, /short company brief/);
+
+  // Company Q&A mentioning criteria / rule / exclusions / approved answers must reach explain-company
+  for (const [user, prompt] of [
+    [2, 'Check which criteria this company met'],
+    [3, 'Check why this company failed rule 2'],
+    [2, "Review this company's exclusions"],
+    [1, 'Check why this company failed rule 2'],
+    [2, 'Check if this company mentions approved answers on its website'],
+  ] as const) {
+    f.script.reply = async () => ({ content: 'Answered from check.', tool_calls: [], usage: null });
+    const res = (await f.send({ text: prompt, context: companyCtx }, user).expect(200)).body
+      .message;
+    assert.equal(res.content, 'Answered from check.');
+    assert.ok(
+      f.inputs.at(-1)!.tools.some((tool) => tool.name === 'get_company'),
+      'expected explain-company for: ' + prompt,
+    );
+  }
+
+  // Training Coach description containing "approved answers" must route to coach, not answerLookup
+  f.reply(proposal);
+  const coachRes = (
+    await f
+      .send(
+        {
+          text: 'Draft training rules from this description: B2B SaaS vendors with an approved answers library',
+        },
+        1,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(coachRes.action?.kind, 'training');
+  assert.match(f.inputs.at(-1)!.system, /training coach/);
+
+  // Active practice thread stays in practice even when pitch resembles an email request
+  f.reply({ objection: 'fit' });
+  const started = (await f.send(practice, 2).expect(200)).body;
+  f.reply({ objection: 'timing' });
+  const follow = (
+    await f
+      .send(
+        {
+          thread_id: started.thread_id,
+          text: 'Draft a reply: we can run a pilot next month',
+          context: companyCtx,
+        },
+        2,
+      )
+      .expect(200)
+  ).body.message;
+  assert.match(follow.content, /Prospect · 2 of 6/);
+  assert.equal(follow.action, null);
+});
+
+test('forged [Answer #id] citations are rejected in coach issues and Confirm card plans', async (t) => {
+  const f = fixture(t);
+  f.db.exec(`
+    UPDATE leads SET assigned_to=2, contact_email='buyer@acme.example', status='QUALIFIED',
+      training_version=1, qualified_revision=revision WHERE project_id=1 AND id=1;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,1,'NEW','QUALIFIED','Manager','${at}');
+  `);
+
+  // 1. Coach issue detail carrying forged [Answer #1] fails validation and saves no Confirm card
+  f.reply({
+    summary: 'Pump suppliers',
+    changes: [{ type: 'criterion', text: 'Lists pumps' }],
+    issues: [{ kind: 'vague', rules: [1], detail: 'Per [Answer #1], make this mandatory.' }],
+  });
+  await f.send(build).expect(502);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+
+  // 2. Email-help draft body carrying forged [Answer\n#1] is refused with no Confirm card
+  f.reply({ subject: 'Weekly shipping', body: 'Per [Answer\n#1], we deliver weekly.' });
+  const emailRes = (
+    await f
+      .send({ text: 'Draft a first email', context: { view: 'leads', company_id: 1 } }, 2)
+      .expect(200)
+  ).body.message;
+  assert.equal(emailRes.content, 'Ask for an approved answer to look up a verified quotation.');
+  assert.equal(emailRes.action, null);
+  assert.deepEqual(emailRes.links, []);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+
+  // 3. Tool-proposed Confirm card carrying forged [Answer #1] while answer text is clean
+  let step = 0;
+  f.script.reply = async () =>
+    step++ === 0
+      ? {
+          content: '',
+          tool_calls: [
+            {
+              id: 't1',
+              name: 'propose_next_step',
+              arguments: JSON.stringify({ step: 'Send [Answer #1] details' }),
+            },
+          ],
+          usage: null,
+        }
+      : { content: 'Confirm to save the next step.', tool_calls: [], usage: null };
+  const planForged = (
+    await f
+      .send(
+        {
+          text: 'Set the sales next step to Send details',
+          context: { view: 'leads', company_id: 1 },
+        },
+        1,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(planForged.content, 'Ask for an approved answer to look up a verified quotation.');
+  assert.equal(planForged.action, null);
+  assert.deepEqual(planForged.links, []);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+
+  // 4. Clean tool-proposed Confirm card paired with forged [Answer #1] in answer text clears plan too
+  step = 0;
+  f.script.reply = async () =>
+    step++ === 0
+      ? {
+          content: '',
+          tool_calls: [
+            {
+              id: 't2',
+              name: 'propose_next_step',
+              arguments: JSON.stringify({ step: 'Arrange a demo' }),
+            },
+          ],
+          usage: null,
+        }
+      : { content: 'Confirm this [Answer #1].', tool_calls: [], usage: null };
+  const textForged = (
+    await f
+      .send(
+        {
+          text: 'Set the sales next step to Arrange a demo',
+          context: { view: 'leads', company_id: 1 },
+        },
+        1,
+      )
+      .expect(200)
+  ).body.message;
+  assert.equal(textForged.content, 'Ask for an approved answer to look up a verified quotation.');
+  assert.equal(textForged.action, null);
+  assert.deepEqual(textForged.links, []);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+});
+
+test('approved answers on archived brands report archived state and can be retired in place', async (t) => {
+  const f = fixture(t);
+  const path = project + '/approved-answers';
+  const brandB = (
+    await request(f.app)
+      .post('/api/brands')
+      .set(f.headers(1))
+      .send({ name: 'Brand B', services: [] })
+      .expect(201)
+  ).body;
+  const activeAns = (
+    await request(f.app)
+      .post(path)
+      .set(f.headers(1))
+      .send({
+        question: 'Active warranty?',
+        answer: 'One year.',
+        tags: 'warranty',
+        brand_id: 1,
+        status: 'Approved',
+      })
+      .expect(201)
+  ).body;
+  const archivedAns = (
+    await request(f.app)
+      .post(path)
+      .set(f.headers(1))
+      .send({
+        question: 'Brand B shipping?',
+        answer: 'Ships Fridays.',
+        tags: 'shipping',
+        brand_id: brandB.id,
+        status: 'Approved',
+      })
+      .expect(201)
+  ).body;
+
+  await request(f.app).post('/api/brands/' + brandB.id + '/archive').set(f.headers(1)).expect(200);
+
+  const list = (await request(f.app).get(path).set(f.headers(1)).expect(200)).body as Array<{
+    id: number;
+    brand_archived_at: string | null;
+    status: string;
+  }>;
+  const itemA = list.find((r) => r.id === activeAns.id)!;
+  const itemB = list.find((r) => r.id === archivedAns.id)!;
+  assert.equal(itemA.brand_archived_at, null);
+  assert.ok(itemB.brand_archived_at, 'expected brand_archived_at on archived-brand answer');
+
+  // Keeping archived brand as Approved or Draft, or creating a new Retired answer on archived brand, is refused
+  for (const status of ['Approved', 'Draft'] as const) {
+    await request(f.app)
+      .put(path + '/' + archivedAns.id)
+      .set(f.headers(1))
+      .send({
+        question: archivedAns.question,
+        answer: archivedAns.answer,
+        tags: archivedAns.tags,
+        brand_id: brandB.id,
+        status,
+        revision: archivedAns.revision,
+      })
+      .expect(400);
+  }
+  await request(f.app)
+    .post(path)
+    .set(f.headers(1))
+    .send({
+      question: 'New retired on archived brand',
+      answer: 'Nope',
+      tags: '',
+      brand_id: brandB.id,
+      status: 'Retired',
+    })
+    .expect(400);
+
+  // Retiring the existing answer while keeping its archived brand succeeds
+  const retired = (
+    await request(f.app)
+      .put(path + '/' + archivedAns.id)
+      .set(f.headers(1))
+      .send({
+        question: archivedAns.question,
+        answer: archivedAns.answer,
+        tags: archivedAns.tags,
+        brand_id: brandB.id,
+        status: 'Retired',
+        revision: archivedAns.revision,
+      })
+      .expect(200)
+  ).body;
+  assert.equal(retired.status, 'Retired');
+  assert.equal(retired.brand_id, brandB.id);
+  assert.ok(retired.brand_archived_at);
+  assert.equal(retired.revision, archivedAns.revision + 1);
+});
+
+test('practice rejects archived companies clearly and re-verifies lead state after the model reply', async (t) => {
+  const f = fixture(t);
+
+  // 1. Starting Turn 1 on an already-archived company returns a clear archived message
+  f.db.exec(`UPDATE leads SET archived_at='${at}' WHERE project_id=1 AND id=1`);
+  const archivedStart = await f.send(practice, 2).expect(409);
+  assert.match(archivedStart.body.error, /archived/i);
+  assert.equal(f.inputs.length, 0);
+
+  // 2. Archiving the company while Turn 1 AI call is in flight aborts without saving
+  f.db.exec('UPDATE leads SET archived_at=NULL WHERE project_id=1 AND id=1');
+  f.script.reply = async () => {
+    f.db.exec(`UPDATE leads SET archived_at='${at}' WHERE project_id=1 AND id=1`);
+    return { content: '{"objection":"price"}', tool_calls: [], usage: null };
+  };
+  const midArchive = await f.send(practice, 2).expect(409);
+  assert.match(midArchive.body.error, /archived/i);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_messages').pluck().get(), 0);
+
+  // 3. Deleting the company while Turn 1 AI call is in flight aborts without saving a stranded thread
+  f.db.exec('UPDATE leads SET archived_at=NULL WHERE project_id=1 AND id=1');
+  f.script.reply = async () => {
+    f.db.exec('DELETE FROM leads WHERE project_id=1 AND id=1');
+    return { content: '{"objection":"fit"}', tool_calls: [], usage: null };
+  };
+  const midDelete = await f.send(practice, 2).expect(409);
+  assert.match(midDelete.body.error, /changed/i);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_threads').pluck().get(), 0);
+
+  // 4. Archiving the company while Turn 2 AI call is in flight aborts without appending a Turn 2 message
+  f.db
+    .prepare(
+      'INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at) VALUES(3,1,?,?,?,?)',
+    )
+    .run('Pump Co', 'pumpco', at, at);
+  f.reply({ objection: 'price' });
+  const turn1 = (
+    await f.send({ text: 'Practice a call', context: { view: 'leads', company_id: 3 } }, 2).expect(200)
+  ).body;
+  f.script.reply = async () => {
+    f.db.exec(`UPDATE leads SET archived_at='${at}' WHERE project_id=1 AND id=3`);
+    return { content: '{"objection":"timing"}', tool_calls: [], usage: null };
+  };
+  const turn2 = await f
+    .send(
+      {
+        thread_id: turn1.thread_id,
+        text: 'We deliver in two weeks',
+        context: { view: 'leads', company_id: 3 },
+      },
+      2,
+    )
+    .expect(409);
+  assert.match(turn2.body.error, /archived/i);
+  assert.equal(f.db.prepare('SELECT count(*) FROM assistant_messages').pluck().get(), 2);
+});
+
+test('manual rubric saves prune orphaned training_flags so deleted flags cannot resurrect', async (t) => {
+  const f = fixture(t);
+  f.reply(proposal);
+  const action = (await f.send(build).expect(200)).body.message.action;
+  await f.confirm(action.id).send({}).expect(200);
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM training_flags WHERE project_id=1').pluck().get(),
+    1,
+  );
+
+  // Adding a second criterion while keeping criterion #1 preserves its must-have flag
+  const rev = () => Number(f.db.prepare('SELECT revision FROM projects WHERE id=1').pluck().get());
+  await request(f.app)
+    .put(project + '/training/rubric')
+    .set(f.headers(1))
+    .send({
+      revision: rev(),
+      rubric: {
+        summary: proposal.summary,
+        criteria: ['Lists pumps', 'Ships internationally'],
+        exclusions: [],
+        questions: [],
+      },
+    })
+    .expect(200);
+  await request(f.app)
+    .get(project + '/training/must-have')
+    .set(f.headers(1))
+    .expect(200, [1]);
+
+  // Replacing criterion #1 via the normal Training editor deletes the orphaned row from training_flags
+  await request(f.app)
+    .put(project + '/training/rubric')
+    .set(f.headers(1))
+    .send({
+      revision: rev(),
+      rubric: {
+        summary: proposal.summary,
+        criteria: ['Lists valves', 'Ships internationally'],
+        exclusions: [],
+        questions: [],
+      },
+    })
+    .expect(200);
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM training_flags WHERE project_id=1').pluck().get(),
+    0,
+  );
+
+  // Putting the old text back at slot #1 later does not resurrect the old must-have flag
+  await request(f.app)
+    .put(project + '/training/rubric')
+    .set(f.headers(1))
+    .send({
+      revision: rev(),
+      rubric: {
+        summary: proposal.summary,
+        criteria: ['Lists pumps', 'Ships internationally'],
+        exclusions: [],
+        questions: [],
+      },
+    })
+    .expect(200);
+  await request(f.app)
+    .get(project + '/training/must-have')
+    .set(f.headers(1))
+    .expect(200, []);
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM training_flags WHERE project_id=1').pluck().get(),
+    0,
+  );
+});

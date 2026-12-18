@@ -1464,18 +1464,30 @@ export function createApp(options: {
   function saveTraining(project: Project, actor: string, body: { revision: unknown; rubric: unknown }) {
     assertRevision(project.revision, body.revision);
     const rubric = rubricSchema.parse(body.rubric);
-    db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
-      JSON.stringify(rubric),
-      now(),
-      project.id,
-    );
-    audit(
-      db,
-      project.id,
-      actor,
-      'training.rubric_saved',
-      'Draft qualification rules updated.',
-    );
+    db.transaction(() => {
+      db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
+        JSON.stringify(rubric),
+        now(),
+        project.id,
+      );
+      const flags = db
+        .prepare('SELECT rule_number, rule_hash FROM training_flags WHERE project_id=?')
+        .all(project.id) as { rule_number: number; rule_hash: string }[];
+      const drop = db.prepare('DELETE FROM training_flags WHERE project_id=? AND rule_number=?');
+      for (const flag of flags) {
+        const text = rubric.criteria[flag.rule_number - 1];
+        if (text === undefined || hash(text) !== flag.rule_hash) {
+          drop.run(project.id, flag.rule_number);
+        }
+      }
+      audit(
+        db,
+        project.id,
+        actor,
+        'training.rubric_saved',
+        'Draft qualification rules updated.',
+      );
+    })();
   }
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);

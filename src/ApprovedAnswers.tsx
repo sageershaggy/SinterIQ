@@ -42,6 +42,10 @@ export default function ApprovedAnswers({
     return () => c.abort();
   }, [path, canEdit]);
   const row = edit === 'new' ? null : edit;
+  const archivedBrand =
+    row?.brand_archived_at && !brands.some((b) => b.id === row.brand_id)
+      ? { id: row.brand_id, name: row.brand + ' (archived — retire only)' }
+      : null;
   const shown = rows.filter(
     (r) =>
       (!status || status === r.status) &&
@@ -154,21 +158,32 @@ export default function ApprovedAnswers({
                   <p>{r.answer}</p>
                 </details>
               </td>
-              <td data-label="Brand">{r.brand}</td>
+              <td data-label="Brand">
+                {r.brand}
+                {r.brand_archived_at && (
+                  <>
+                    {' '}
+                    <Badge tone="neutral">Archived</Badge>
+                  </>
+                )}
+              </td>
               <td data-label="Tags">{r.tags || '—'}</td>
               <td data-label="Owner">{r.owner}</td>
               <td data-label="Status">
                 <Badge
                   tone={
-                    r.status === 'Approved'
+                    r.status === 'Approved' && !r.brand_archived_at
                       ? 'positive'
-                      : r.status === 'Draft'
+                      : r.status === 'Draft' || (r.status === 'Approved' && r.brand_archived_at)
                         ? 'warning'
                         : 'neutral'
                   }
                 >
                   {r.status}
                 </Badge>
+                {r.brand_archived_at && r.status === 'Approved' && (
+                  <small> Brand archived · not quoted in chat</small>
+                )}
               </td>
               {canEdit && (
                 <td data-label="Actions">
@@ -208,6 +223,7 @@ export default function ApprovedAnswers({
               Brand
               <select name="brand_id" defaultValue={row?.brand_id ?? ''} required>
                 <option value="">Choose a brand</option>
+                {archivedBrand && <option value={archivedBrand.id}>{archivedBrand.name}</option>}
                 {brands.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -233,6 +249,8 @@ export default function ApprovedAnswers({
             <small>
               Owner · {row?.owner ?? 'You'}. Saving as Approved makes this answer available to the
               assistant.
+              {archivedBrand &&
+                ' This brand is archived: keep it only when retiring, or choose an active brand.'}
             </small>
             <button className="button primary" type="submit" disabled={busy}>
               Save answer
