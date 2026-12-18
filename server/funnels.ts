@@ -205,7 +205,7 @@ export const funnelSchema = z
     skip_weekends: z.boolean().default(true),
     /** "Count opens": each message's HTML carries a 1×1 image (server/funnel-opens.ts). */
     track_opens: z.boolean().default(true),
-    /** Which fit scores this campaign is for; the composer pre-selects by it. */
+    /** Which fit scores this sequence is for; the composer pre-selects by it. */
     fit_band: z.enum(['ANY', 'HIGH', 'EMAIL']).default('ANY'),
     steps: z
       .array(
@@ -516,7 +516,7 @@ export function createFunnels(options: {
   const getFunnel = (projectId: number, id: number) => {
     const row = db.prepare(selectFunnel + ' WHERE f.project_id=? AND f.id=?').get(projectId, id) as
       StoredFunnel | undefined;
-    if (!row) throw new HttpError(404, 'Funnel not found in this project.');
+    if (!row) throw new HttpError(404, 'Sequence not found in this project.');
     return serialize(row);
   };
   /** Where each funnel's leads are: waiting for which message, or how their sequence ended. */
@@ -1044,14 +1044,14 @@ export function createFunnels(options: {
       recipient: recipientKey(contact.email),
     };
   }
-  /** Throws the reason this contact cannot join this campaign now. */
+  /** Throws the reason this contact cannot join this sequence now. */
   function contactCanJoin(project: Project, leadId: number, funnel: Funnel, contactId: number) {
     const target = contactTarget(project, leadId, contactId);
     const { lead, contact, recipient } = target;
     if (funnel.status !== 'ACTIVE')
       throw new HttpError(
         409,
-        'This campaign is not running. An administrator starts it under Email funnels.',
+        'This sequence is not running. A Manager can start it under Sequences.',
       );
     assertCanContact(db, recipient);
     if (
@@ -1061,7 +1061,7 @@ export function createFunnels(options: {
         )
         .get(project.id, funnel.id, lead.id, contact.id, recipient)
     )
-      throw new HttpError(409, contact.name + ' has already been in this campaign.');
+      throw new HttpError(409, contact.name + ' has already been in this sequence.');
     if (
       db
         .prepare(
@@ -1072,7 +1072,7 @@ export function createFunnels(options: {
       throw new HttpError(409, contact.name + ' already has an active sequence.');
     return target;
   }
-  /** The reason this lead (or one of its contacts) cannot start this campaign, or '' when it can. */
+  /** The reason this lead (or one of its contacts) cannot start this sequence, or '' when it can. */
   function blockedReason(project: Project, leadId: number, funnel: Funnel, contactId?: number) {
     try {
       if (contactId !== undefined) {
@@ -1092,7 +1092,7 @@ export function createFunnels(options: {
           )
           .get(project.id, funnel.id, lead.id, recipient)
       )
-        return lead.name + ' has already been in this campaign.';
+        return lead.name + ' has already been in this sequence.';
       // Other people at the company may be in sequences of their own at the same time.
       if (
         db
@@ -1102,10 +1102,10 @@ export function createFunnels(options: {
           .get(lead.id, recipient)
       )
         return lead.name + ' already has an active sequence.';
-      if (funnel.steps.length > 4) return 'This campaign has too many steps.';
+      if (funnel.steps.length > 4) return 'This sequence has too many steps.';
       return '';
     } catch (error) {
-      return error instanceof HttpError ? error.message : 'This lead cannot join this campaign.';
+      return error instanceof HttpError ? error.message : 'This lead cannot join this sequence.';
     }
   }
   /** The project's campaigns as the composer offers them, and which one to pre-select. */
@@ -1161,7 +1161,7 @@ export function createFunnels(options: {
     if (recipientKey(to) !== recipient)
       throw new HttpError(
         400,
-        'A campaign continues to the lead’s contact email (' +
+        'A sequence continues to the lead’s contact email (' +
           lead.contact_email +
           '). Send to that address, or choose One-off email.',
       );
@@ -1327,7 +1327,7 @@ export function createFunnels(options: {
             409,
             'Message ' +
               (index + 1) +
-              ' of this campaign is addressed to someone else, so it cannot be used for one person at a company.',
+              ' of this sequence is addressed to someone else, so it cannot be used for one person at a company.',
           );
         if (stepHasVariantB(step)) {
           compose(stepForVariant(step, 'B'), person, config, config.from_name || user.name, 'check');
@@ -1392,7 +1392,7 @@ export function createFunnels(options: {
       keyGenerator: (req) => String(req.user.id),
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      message: { error: 'AI funnel generation limit reached. Please retry in 15 minutes.' },
+      message: { error: 'AI sequence generation limit reached. Please retry in 15 minutes.' },
     });
     // Resolve membership before role checks so inaccessible projects always return 404.
     app.use(base, (req, _res, next) => {
@@ -1401,7 +1401,7 @@ export function createFunnels(options: {
     });
     app.post(base + '/generate', adminOnly, aiLimit, async (req, res) => {
       if (!generate)
-        throw new HttpError(501, 'AI funnel generation is not enabled on this server.');
+        throw new HttpError(501, 'AI sequence generation is not enabled on this server.');
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const input = generateFunnelInputSchema.parse(req.body ?? {});
 
@@ -1484,7 +1484,7 @@ export function createFunnels(options: {
 
       const parsed = generatedFunnelResponseSchema.safeParse(raw);
       if (!parsed.success)
-        throw new HttpError(502, 'The AI returned an unusable funnel draft. Nothing was changed.');
+        throw new HttpError(502, 'The AI returned an unusable sequence draft. Nothing was changed.');
 
       const defaultDelays = [0, 3, 7, 14];
       const defaultTimes = ['09:30', '10:15', '11:00', '09:30'];
@@ -1654,11 +1654,11 @@ export function createFunnels(options: {
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
       const { revision, ...body } = req.body;
       if (positiveId(revision) !== f.revision)
-        throw new HttpError(409, 'The funnel changed. Refresh before saving.');
+        throw new HttpError(409, 'The sequence changed. Refresh before saving.');
       if (f.enrolled_count || f.status === 'ACTIVE')
         throw new HttpError(
           409,
-          'This sequence is already in use. Create a new funnel to change its messages.',
+          'This sequence is already in use. Create a new sequence to change its messages.',
         );
       assertDesignedSteps(body);
       const input = funnelSchema.parse(body);
@@ -1701,7 +1701,7 @@ export function createFunnels(options: {
         )
         .parse(req.body);
       if (input.revision !== f.revision)
-        throw new HttpError(409, 'The funnel changed. Refresh before saving.');
+        throw new HttpError(409, 'The sequence changed. Refresh before saving.');
       if (input.status === 'ACTIVE') {
         if (!publicOrigin.startsWith('https://') || !hasUsableCopyMailbox(db, p.id))
           throw new HttpError(

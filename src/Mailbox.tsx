@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Inbox,
@@ -51,6 +52,8 @@ export default function Mailbox({
   project: Project;
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
+  const writeProps = { disabled: readOnly, title: readOnly ? readOnlyTip : undefined };
   const base = '/projects/' + project.id + '/mailbox';
   const [folder, setFolder] = useState<MailFolder>('inbox');
   const [query, setQuery] = useState('');
@@ -131,7 +134,7 @@ export default function Mailbox({
   async function open(row: MailRow) {
     setSelected(row);
     setError('');
-    if (row.kind === 'incoming' && row.status === 'UNREAD') {
+    if (!readOnly && row.kind === 'incoming' && row.status === 'UNREAD') {
       try {
         await api(base + '/incoming/' + row.id + '/read', { method: 'POST' });
         setSelected((current) =>
@@ -273,12 +276,12 @@ export default function Mailbox({
                 <button
                   className="button secondary"
                   aria-pressed={showDefaults}
-                  onClick={() => setShowDefaults((current) => !current)}
+                  {...writeProps} onClick={() => setShowDefaults((current) => !current)}
                 >
                   <Settings size={15} />
                   Project defaults
                 </button>
-                <button className="button primary" onClick={() => setEditorMode('add')}>
+                <button className="button primary" {...writeProps} onClick={() => setEditorMode('add')}>
                   <Plus size={15} />
                   Add mailbox
                 </button>
@@ -286,7 +289,7 @@ export default function Mailbox({
             )}
             <button
               className="button secondary"
-              disabled={busy || syncTargets.length === 0}
+              title={writeProps.title} disabled={readOnly || busy || syncTargets.length === 0}
               onClick={async () => {
                 setBusy(true);
                 setError('');
@@ -402,7 +405,7 @@ export default function Mailbox({
               <button
                 type="button"
                 className="button secondary small"
-                onClick={() => setEditorMode('add')}
+                {...writeProps} onClick={() => setEditorMode('add')}
               >
                 <Plus size={14} />
                 Add mailbox
@@ -435,7 +438,7 @@ export default function Mailbox({
                 {mailboxes.map((mb) => {
                   const status = mailboxStatusBadge(mb);
                   return (
-                    <tr key={mb.id}>
+                    <tr key={mb.id} title={writeProps.title}>
                       <td data-label="Mailbox">
                         <div className="mailboxes-address-cell">
                           <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
@@ -455,7 +458,7 @@ export default function Mailbox({
                           </div>
                           <MailboxPausedNotice
                             mailbox={mb}
-                            busy={togglingId === mb.id}
+                            busy={readOnly || togglingId === mb.id}
                             onResume={() => void resumeMailbox(mb)}
                           />
                         </div>
@@ -477,7 +480,7 @@ export default function Mailbox({
                       <td data-label="Daily cap">
                         <MailboxCapStepper
                           mailbox={mb}
-                          disabled={togglingId === mb.id}
+                          disabled={readOnly || togglingId === mb.id}
                           onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
                         />
                       </td>
@@ -488,11 +491,11 @@ export default function Mailbox({
                         <MailboxBounceCell bounce={mb.bounce} />
                       </td>
                       <td data-label="Actions">
-                        <Menu label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}>
+                        <Menu {...writeProps} label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}>
                           <button
                             type="button"
                             className="text-button"
-                            onClick={() => setEditorMode(mb.id)}
+                            {...writeProps} onClick={() => setEditorMode(mb.id)}
                           >
                             <Pencil size={14} />
                             Edit
@@ -501,7 +504,7 @@ export default function Mailbox({
                             <button
                               type="button"
                               className="text-button"
-                              disabled={togglingId === mb.id}
+                              disabled={readOnly || togglingId === mb.id}
                               onClick={() => void pauseMailbox(mb)}
                             >
                               <Pause size={14} />
@@ -511,7 +514,7 @@ export default function Mailbox({
                           <button
                             type="button"
                             className="text-button"
-                            disabled={togglingId === mb.id}
+                            disabled={readOnly || togglingId === mb.id}
                             onClick={() => void toggleMailbox(mb)}
                           >
                             <Power size={14} />
@@ -645,7 +648,7 @@ export default function Mailbox({
                         !query && folder === 'inbox' && enabledMailboxes.length === 0 ? (
                           <button
                             className="button secondary"
-                            onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
+                            {...writeProps} onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
                           >
                             <Settings size={15} /> {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
                           </button>
@@ -723,7 +726,7 @@ export default function Mailbox({
                               : 'No text preview available.')}
                       </div>
                       {selected.notice && <Alert>{selected.notice}</Alert>}
-                      {selected.kind === 'incoming' &&
+                      {!readOnly && selected.kind === 'incoming' &&
                         (selected.project_id && selected.lead_id ? (
                           <ReplyForm
                             key={selected.id}

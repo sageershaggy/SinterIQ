@@ -1704,7 +1704,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
   function getProjectChanges(
     projectId: number,
-    user: User,
+    user: Pick<User, 'id'>,
     options: { days?: number; mine?: boolean; nowMs?: number } = {},
   ): ProjectChangeItem[] {
     const days = options.days ?? 7;
@@ -1886,7 +1886,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           days: req.query.days ?? 7,
           mine: typeof req.query.mine === 'string' ? req.query.mine : undefined,
         });
-      const changes = getProjectChanges(project.id, req.user, {
+      const changes = getProjectChanges(project.id, req.viewAs ?? req.user, {
         days: query.days,
         mine: query.mine,
       });

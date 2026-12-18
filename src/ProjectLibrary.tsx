@@ -113,7 +113,7 @@ export function ProjectLibrary({
                 key={p.id}
                 project={p}
                 onOpen={() => onOpen(p)}
-                onDelete={admin ? () => onDelete(p) : undefined}
+                onDelete={admin && !p.archived_at ? () => onDelete(p) : undefined}
               />
             ))}
           </DataTable>
@@ -148,6 +148,7 @@ function ProjectRow({
             <button type="button" className="text-button" onClick={onOpen} title={p.name}>
               {p.name}
             </button>
+            {p.archived_at && <Badge value="draft">Archived project</Badge>}
             {p.description ? (
               <p className="plib-desc" title={p.description}>
                 {p.description}

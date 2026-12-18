@@ -13,7 +13,7 @@ test('Switching capture mode remounts the form so Lead inputs cannot replace the
   const noop = () => {};
   const keys = new Set();
   for (const mode of ['lead', 'signal', 'dna', 'contact'] as const) {
-    const tree = Capture({
+    const props = {
       post,
       projects: [{ id: 1, name: 'Example' }],
       projectId: '1',
@@ -49,7 +49,14 @@ test('Switching capture mode remounts the form so Lead inputs cannot replace the
       onSaveDna: noop,
       onSaveLead: noop,
       onSaveContact: noop,
-    });
+    };
+    const tree = Capture(props);
+    if (mode === 'lead') {
+      const sales = renderToStaticMarkup(Capture({ ...props, sales: true }));
+      assert.match(sales, /Save as company/);
+      assert.doesNotMatch(sales, /qualify|Save as Signal|Save as Contact|Save to company DNA/);
+      assert.match(renderToStaticMarkup(tree), /Save &amp; qualify/);
+    }
     const form = Children.toArray(tree.props.children).find(
       (node) => isValidElement(node) && node.type === 'form',
     );

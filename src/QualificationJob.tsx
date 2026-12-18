@@ -63,13 +63,14 @@ export function QualificationJob({
   openScope?: QualificationJobScope | null;
   onOpenScopeHandled?: () => void;
 }) {
-  const { readOnly, readOnlyTip } = useViewAs();
+  const { readOnly, readOnlyTip, effectiveUser } = useViewAs();
   const base = '/projects/' + project.id + '/qualification-jobs';
   const [state, setState] = useState<QualificationJobState | null>(null),
     [starting, setStarting] = useState<QualificationJobScope | null>(null),
     [stopping, setStopping] = useState(false),
     [error, setError] = useState(''),
     [seen, setSeen] = useState(() => seenJob(project.id));
+  const canStart = effectiveUser.role === 'admin' && state?.can_start_project_wide && !readOnly;
   const job = state?.job || null;
   const running = job?.status === 'RUNNING';
   // Started or stopped elsewhere (the header's indicator): read it again at once.
@@ -89,12 +90,12 @@ export function QualificationJob({
     };
   }, [base, refresh, changed, project.active_version, project.revision]);
   useEffect(() => {
-    if (!openScope || !state) return;
+    if (!canStart || !openScope || !state) return;
     if (state.training_version !== project.active_version) return;
     setError('');
     setStarting(openScope);
     onOpenScopeHandled?.();
-  }, [openScope, state, project.active_version]);
+  }, [canStart, openScope, state, project.active_version]);
 
   useEffect(() => {
     if (!running) return;
@@ -298,7 +299,7 @@ export function QualificationJob({
             Results stay mixed until {counts.requalify === 1 ? 'it is' : 'they are'} requalified on
             training v{state.training_version}.
           </span>
-          {state.can_start_project_wide ? (
+          {canStart ? (
             startButton('stale', 'Requalify ' + leads(counts.requalify))
           ) : (
             <small>Ask an administrator to requalify them.</small>
@@ -315,7 +316,7 @@ export function QualificationJob({
           ) : (
             <span>Every analysed lead is on this version.</span>
           )}
-          {!state.can_start_project_wide ? (
+          {!canStart ? (
             requalify && <small>Ask an administrator to requalify them.</small>
           ) : requalify ? (
             startButton('stale', 'Requalify ' + leads(counts.requalify))
@@ -328,7 +329,7 @@ export function QualificationJob({
           )}
         </div>
       )}
-      {starting && (
+      {canStart && starting && (
         <StartJob
           base={base}
           state={state}

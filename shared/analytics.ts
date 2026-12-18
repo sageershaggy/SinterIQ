@@ -12,6 +12,7 @@ export interface ConversionFunnelCounts {
 }
 
 export interface UnansweredReplyItem {
+  contact_locked: boolean;
   lead_id: number;
   lead_name: string;
   from_email: string;

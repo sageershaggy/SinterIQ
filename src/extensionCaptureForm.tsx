@@ -51,6 +51,7 @@ export function Capture({
   projects,
   projectId,
   onProjectChange,
+  sales = false,
   mode,
   onModeChange,
   companyName,
@@ -81,6 +82,7 @@ export function Capture({
   projects: CaptureProject[];
   projectId: string;
   onProjectChange: (id: string) => void;
+  sales?: boolean;
   mode: CaptureMode;
   onModeChange: (mode: CaptureMode) => void;
   companyName: string;
@@ -205,7 +207,7 @@ export function Capture({
 
   return (
     <div className="extension-capture-form">
-      <div className="form-actions" role="tablist" aria-label="Capture mode">
+      {!sales && <div className="form-actions" role="tablist" aria-label="Capture mode">
         <button
           type="button"
           role="tab"
@@ -242,7 +244,7 @@ export function Capture({
         >
           Save as Contact
         </button>
-      </div>
+      </div>}
 
       <label>
         Project
@@ -533,16 +535,16 @@ export function Capture({
               className="button secondary"
               disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
             >
-              {busy ? 'Saving…' : 'Save lead'}
+              {busy ? 'Saving…' : sales ? 'Save as company' : 'Save lead'}
             </button>
-            <button
+            {!sales && <button
               type="button"
               className="button primary"
               disabled={busy || !projectId || !companyName.trim() || Boolean(duplicateLead)}
               onClick={() => onSaveLead(true)}
             >
               Save &amp; qualify
-            </button>
+            </button>}
             <a href="#projects" className="button">
               Cancel
             </a>

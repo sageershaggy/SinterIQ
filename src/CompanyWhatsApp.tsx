@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, MessageCircle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
@@ -47,6 +48,7 @@ export function CompanyWhatsApp({
   refresh: number;
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [state, setState] = useState<WhatsAppLeadState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -228,7 +230,7 @@ export function CompanyWhatsApp({
           <button
             type="button"
             className="button secondary"
-            disabled={!!busy}
+            title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy}
             onClick={() => openOptInForm(selected && !selected.opted_in ? selected : null)}
           >
             <Plus size={15} />
@@ -238,7 +240,7 @@ export function CompanyWhatsApp({
             <button
               type="button"
               className="text-button danger"
-              disabled={!!busy}
+              title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy}
               onClick={() => setConfirmErase(true)}
             >
               <Trash2 size={14} />
@@ -292,7 +294,7 @@ export function CompanyWhatsApp({
                   <button
                     type="button"
                     className="text-button danger"
-                    disabled={!!busy}
+                    title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setOptOutTarget(item);
@@ -411,7 +413,7 @@ export function CompanyWhatsApp({
                   maxLength={1000}
                   placeholder="Write a short message or generate a draft…"
                   value={message}
-                  disabled={!!busy}
+                  title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy}
                   onChange={(e) => setMessage(e.target.value)}
                 />
               </label>
@@ -420,7 +422,7 @@ export function CompanyWhatsApp({
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={!!busy}
+                    title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy}
                     onClick={() => void writeDraft()}
                   >
                     <Sparkles size={15} />
@@ -429,7 +431,7 @@ export function CompanyWhatsApp({
                   <button
                     type="button"
                     className="button primary"
-                    disabled={!!busy || !message.trim()}
+                    title={readOnly ? readOnlyTip : undefined} disabled={readOnly || !!busy || !message.trim()}
                     onClick={() => void openInWhatsApp()}
                   >
                     <ExternalLink size={15} />

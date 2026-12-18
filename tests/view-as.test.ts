@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { notifyProject, notifyProjectAccount } from '../server/notifications';
 import { createApp } from '../server/app';
 import type { Generate } from '../server/ai';
 import {
@@ -832,4 +833,85 @@ test('16. GET /api/integrations/upwork/callback is also refused with 403 while v
   } finally {
     f.dispose();
   }
+});
+
+test('View as uses the viewed member for changes, call tasks, notifications, preferences and jobs', async (t) => {
+  const f = await viewAsFixture();
+  t.after(f.dispose);
+  const { db, manager1, bda, project1Id: pid, project2Id: other, leadId } = f;
+  const stamp = new Date().toISOString();
+  const base = '/projects/' + pid;
+  db.prepare('UPDATE leads SET assigned_to=? WHERE project_id=? AND id=?').run(bda.id, pid, leadId);
+  db.prepare(
+    "INSERT INTO company_changes(project_id,lead_id,kind,text,detected_at) VALUES (?,?,'PAGE','New page',?)",
+  ).run(pid, leadId, stamp);
+  db.prepare('INSERT OR REPLACE INTO monday_preferences(account_id,enabled) VALUES (?,0)').run(
+    bda.id,
+  );
+  notifyProjectAccount(db, pid, bda.id, 'training_draft', 'Member only');
+  notifyProjectAccount(db, other, manager1.id, 'training_draft', 'Manager only');
+  for (const id of [pid, other]) {
+    db.prepare(
+      "INSERT INTO qualification_jobs (project_id,status,scope,training_version,training_revision,total,created_by_id,created_by,created_at,updated_at) VALUES (?,'RUNNING','all',1,1,1,?,?,?,?)",
+    ).run(id, manager1.id, manager1.name, stamp, stamp);
+  }
+  const seq = db
+    .prepare(
+      "INSERT INTO funnels (project_id,name,steps_json,status,created_at,created_by) VALUES (?,'Intro','[]','ACTIVE',?,'QA')",
+    )
+    .run(pid, stamp).lastInsertRowid;
+  const enrollment = db
+    .prepare(
+      "INSERT INTO funnel_enrollments (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_send_at,created_at,updated_at) VALUES (?,?,?,'qa@example.com',1,1,?,'QA','QUEUED',0,?,?)",
+    )
+    .run(pid, seq, leadId, bda.id, stamp, stamp).lastInsertRowid;
+  db.prepare(
+    "INSERT INTO sequence_tasks (project_id,lead_id,enrollment_id,funnel_id,step,kind,title,assignee_id,due_at,created_at) VALUES (?,?,?,?,1,'CALL','Call',?,0,?)",
+  ).run(pid, leadId, enrollment, seq, bda.id, stamp);
+
+  await manager1.call('post', '/admin/view-as', { account_id: bda.id }).expect(200);
+  const get = async (url: string) => (await manager1.call('get', url).expect(200)).body;
+  assert.equal((await get(base + '/changes?mine=1')).changes[0].lead_id, leadId);
+  for (const assignee of ['me', String(bda.id)])
+    assert.equal((await get(base + '/tasks?assignee=' + assignee)).items[0].assignee_id, bda.id);
+  const feed = await get('/notifications');
+  assert.deepEqual(feed, (await bda.call('get', '/notifications')).body);
+  assert.match(JSON.stringify(feed), /Member only/);
+  assert.doesNotMatch(JSON.stringify(feed), /Manager only/);
+  assert.equal((await get('/account/monday-summary')).enabled, false);
+  const current = await get(base + '/qualification-jobs/current');
+  assert.equal(current.can_start_project_wide, false);
+  assert.equal(current.job.can_stop, false);
+  const jobs = (await get('/analysis/running')).running;
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].project_id, pid);
+  assert.equal(jobs[0].mine, false);
+});
+
+test('Notifications exclude Sales from research updates and hide archived rows and unread counts', async (t) => {
+  const f = await viewAsFixture();
+  t.after(f.dispose);
+  const { db, sales, bda, project1Id: pid } = f;
+  for (const kind of [
+    'training_published',
+    'training_draft',
+    'qualification_job',
+    'leads_imported',
+  ] as const)
+    notifyProject(db, pid, kind, 'Research only ' + kind);
+  const salesFeed = await sales.call('get', '/notifications').expect(200);
+  assert.doesNotMatch(salesFeed.text, /Research only/);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT COUNT(*) FROM project_notifications WHERE account_id=? AND title LIKE 'Research only%'",
+      )
+      .pluck()
+      .get(sales.id),
+    0,
+  );
+  const before = await bda.call('get', '/notifications').expect(200);
+  assert.ok(before.body.unread >= 4);
+  await f.manager1.call('post', '/projects/' + pid + '/archive', {}).expect(200);
+  assert.deepEqual((await bda.call('get', '/notifications')).body, { items: [], unread: 0 });
 });

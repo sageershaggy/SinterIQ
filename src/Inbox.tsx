@@ -414,6 +414,7 @@ export default function Inbox({
                                 {msg.subject}
                               </div>
                               <p className="preserve-text">{msg.body}</p>
+                              {msg.reply_summary && <p className="reply-summary" role="status">{msg.reply_summary}</p>}
                               {msg.notice && <p className="muted">{msg.notice}</p>}
                             </article>
                           ))
@@ -463,6 +464,7 @@ export default function Inbox({
                         )}
                       </div>
 
+                      {selectedFullMessage?.reply_summary && <p className="reply-summary" role="status">{selectedFullMessage.reply_summary}</p>}
                       {selected.is_delivery_report ? (
                         <p className="muted">Delivery failure reports cannot be classified.</p>
                       ) : (

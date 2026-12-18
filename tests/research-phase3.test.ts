@@ -683,7 +683,7 @@ test('the search key is sent only to OpenRouter’s fixed address, by POST, neve
   })) as never);
   await assert.rejects(
     refused({ query: 'x', apiKey: searchKey }),
-    (error: Error) => error.message === 'Web search failed (HTTP 500).',
+    (error: Error) => error.message === 'Web search failed. Please try again later.',
   );
   await assert.rejects(search({ query: 'x', apiKey: '' }), /needs an OpenRouter key/);
 });

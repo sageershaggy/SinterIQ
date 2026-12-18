@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Play, Search, Sparkles } from 'lucide-react';
 import {
@@ -86,6 +87,7 @@ export function SignalSources({
   upworkConnected?: boolean;
   onSignalsChanged?: () => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [queries, setQueries] = useState<SourceQuery[] | null>(null);
   const [source, setSource] = useState<SourceQuery['source']>('upwork');
   const [queryText, setQueryText] = useState('');
@@ -257,7 +259,7 @@ export function SignalSources({
         : 1440;
 
   return (
-    <section className="panel">
+    <section className="panel" title={readOnly ? readOnlyTip : undefined}>
       <div className="section-title">
         <h2>
           Sources <NewBadge feature="signal-sources" />
@@ -266,9 +268,9 @@ export function SignalSources({
           <button
             type="button"
             className="button"
-            disabled={busy}
+            disabled={readOnly || busy}
             onClick={() => void discoverBoards()}
-            title="Scan your project leads' websites for public Greenhouse, Lever, and Ashby job boards"
+            title={readOnly ? readOnlyTip : "Scan your project leads' websites for public Greenhouse, Lever, and Ashby job boards"}
           >
             <Search size={15} />
             Discover ATS boards from leads
@@ -277,9 +279,9 @@ export function SignalSources({
             <button
               type="button"
               className="button"
-              disabled={busy}
+              disabled={readOnly || busy}
               onClick={() => void syncFromServices()}
-              title="Create an Upwork job search query for every published Service category in this project"
+              title={readOnly ? readOnlyTip : "Create an Upwork job search query for every published Service category in this project"}
             >
               <Sparkles size={15} />
               Sync Upwork queries from services ({categories.length})
@@ -311,7 +313,7 @@ export function SignalSources({
                 <button
                   type="button"
                   className="button"
-                  disabled={busy || board.already_configured}
+                  disabled={readOnly || busy || board.already_configured}
                   onClick={() => void addDiscoveredBoard(board)}
                 >
                   {board.already_configured ? 'Configured' : 'Add board'}
@@ -322,7 +324,7 @@ export function SignalSources({
         </div>
       )}
       {!queries && !error && <Spinner />}
-      <form key={`${editing?.id ?? 'new'}:${source}`} className="signals-form" onSubmit={submit}>
+      {!readOnly && <form key={`${editing?.id ?? 'new'}:${source}`} className="signals-form" onSubmit={submit}>
         <label>
           Source
           <select
@@ -525,14 +527,14 @@ export function SignalSources({
           </div>
         )}
         <div className="signals-actions">
-          <button className="button primary" disabled={busy}>
+          <button className="button primary" disabled={readOnly || busy}>
             {editing ? 'Save source' : 'Add source'}
           </button>
           {editing && (
             <button
               className="button"
               type="button"
-              disabled={busy}
+              disabled={readOnly || busy}
               onClick={() => {
                 setEditing(undefined);
                 setSource('upwork');
@@ -544,7 +546,7 @@ export function SignalSources({
             </button>
           )}
         </div>
-      </form>
+      </form>}
       {!!queries?.length && (
         <DataTable
           className="workspace-list signals-list"
@@ -592,9 +594,9 @@ export function SignalSources({
                 <div className="signals-actions">
                   <button
                     className="button"
-                    disabled={busy}
+                    disabled={readOnly || busy}
                     onClick={() => void runNow(query)}
-                    title="Pull matching posts right now"
+                    title={readOnly ? readOnlyTip : 'Pull matching posts right now'}
                   >
                     <Play size={14} />
                     Pull now
@@ -604,11 +606,11 @@ export function SignalSources({
                       'More actions for ' +
                       (query.query || query.board_token || query.feed_url || label(query.source))
                     }
-                    disabled={busy}
+                    disabled={readOnly || busy}
                   >
                     <button
                       className="button"
-                      disabled={busy}
+                      disabled={readOnly || busy}
                       onClick={() => {
                         setEditing(query);
                         setSource(query.source);
@@ -620,7 +622,7 @@ export function SignalSources({
                     </button>
                     <button
                       className="button"
-                      disabled={busy}
+                      disabled={readOnly || busy}
                       onClick={() =>
                         void write(`${base}/${query.id}`, {
                           method: 'PATCH',
@@ -632,7 +634,7 @@ export function SignalSources({
                     </button>
                     <button
                       className="button"
-                      disabled={busy}
+                      disabled={readOnly || busy}
                       onClick={() => {
                         if (
                           window.confirm(

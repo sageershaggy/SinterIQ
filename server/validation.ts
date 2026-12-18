@@ -9,6 +9,32 @@ export class HttpError extends Error {
     super(message);
   }
 }
+/** Provider bodies can echo credentials or customer text. Log the status only. */
+export function providerFailure(
+  service: 'AI analysis' | 'Web search' | 'Quick decision',
+  status: number,
+) {
+  console.error('[provider]', service, status);
+  const reason =
+    status === 401 || status === 403
+      ? 'The provider refused the API key. Check it in Settings.'
+      : status === 402
+        ? 'The provider account has insufficient credits.'
+        : status === 429
+          ? 'The provider rate limit was reached. Try again later.'
+          : status === 404
+            ? 'The selected model was not found. Check the model in Settings.'
+            : 'Please try again later.';
+  return new HttpError(502, service + ' failed. ' + reason);
+}
+
+export function providerConnectionError(error: unknown): never {
+  if (error instanceof HttpError) throw error;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  console.error('[provider] Connection failed', code || 'UnknownError');
+  throw new HttpError(502, 'Could not connect to the provider. Please try again.');
+}
+
 export const text = (max: number) => z.string().trim().max(max);
 export const requiredText = (max: number) => text(max).min(1);
 export const webUrl = text(2000).refine((value) => {
@@ -267,9 +293,7 @@ export class QualificationFormatError extends HttpError {
       502,
       'The AI returned an incomplete answer' +
         (retried ? ' after one retry' : '') +
-        '. No qualification was saved. ' +
-        [...issues].join('. ') +
-        '.',
+        '. No qualification was saved. Please try again.',
     );
     this.issues = [...issues];
   }

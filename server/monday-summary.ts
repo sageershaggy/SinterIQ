@@ -15,7 +15,7 @@ export function installMondayPreferences(app: Express, db: DB) {
         db
           .prepare('SELECT enabled FROM monday_preferences WHERE account_id=?')
           .pluck()
-          .get(req.user.id) !== 0,
+          .get((req.viewAs ?? req.user).id) !== 0,
     }),
   );
   app.put(path, (req, res) => {

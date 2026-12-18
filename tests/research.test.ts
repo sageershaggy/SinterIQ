@@ -842,7 +842,8 @@ test('invalid JSON and a bad rule entry share the retry budget and never replace
     const before = (await f.get(base)).body;
     const response = await f.post(base + '/qualify');
     assert.equal(response.status, 502);
-    assert.match(response.body.error, /criteria\[2\]\.outcome has an unsupported value/);
+    assert.match(response.body.error, /incomplete answer after one retry/);
+    assert.doesNotMatch(response.body.error, /criteria|outcome|unsupported value/);
     assert.doesNotMatch(response.body.error, /secret/);
     assert.equal(f.calls.qualify.length, 3);
     assert.deepEqual((f.calls.qualify[2] as { format_issues: string[] }).format_issues, [

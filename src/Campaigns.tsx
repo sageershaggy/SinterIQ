@@ -203,7 +203,7 @@ export default function Campaigns({
                     <button
                       type="button"
                       className="button primary"
-                      disabled={brands.length === 0 || !lists}
+                      title={readOnly ? readOnlyTip : undefined} disabled={readOnly || brands.length === 0 || !lists}
                       onClick={() => setDialogMode('new')}
                     >
                       <Plus size={16} />
@@ -327,7 +327,7 @@ export default function Campaigns({
                                     <button
                                       type="button"
                                       className="button ghost small"
-                                      disabled={busyId === campaign.id || readOnly}
+                                      title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
                                       onClick={() =>
                                         campaign.status === 'LIVE'
                                           ? void setStatus(campaign, 'PAUSED')
@@ -340,7 +340,7 @@ export default function Campaigns({
                                       type="button"
                                       className="icon-button"
                                       aria-label={'Edit ' + campaign.name}
-                                      disabled={busyId === campaign.id || readOnly}
+                                      title={readOnly ? readOnlyTip : undefined} disabled={busyId === campaign.id || readOnly}
                                       onClick={() => setDialogMode(campaign)}
                                     >
                                       <Pencil size={15} />
@@ -514,6 +514,7 @@ function CampaignSubmissionsModal({
     };
   }, [base, campaign.id]);
 
+  const { readOnly, readOnlyTip } = useViewAs();
   async function erasePersonalData(submission: CampaignSubmission) {
     setErasingId(submission.id);
     setError('');
@@ -573,7 +574,7 @@ function CampaignSubmissionsModal({
                     <button
                       type="button"
                       className="button secondary small"
-                      disabled={erasingId === sub.id}
+                      disabled={readOnly || erasingId === sub.id} title={readOnly ? readOnlyTip : undefined}
                       onClick={() => void erasePersonalData(sub)}
                     >
                       {erasingId === sub.id ? 'Erasing…' : "Erase this person's details"}

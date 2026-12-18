@@ -258,12 +258,12 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const query = queueQuery.parse(req.query);
     // Researchers start from their own calls; administrators from the whole team.
-    const assignee = query.assignee ?? (req.user.role === 'admin' ? 'all' : 'me');
+    const assignee = query.assignee ?? ((req.viewAs ?? req.user).role === 'admin' ? 'all' : 'me');
     const params: number[] = [project.id];
     let where = 'l.project_id=? AND l.assigned_to IS NOT NULL';
     if (assignee !== 'all') {
       where += ' AND l.assigned_to=?';
-      params.push(assignee === 'me' ? req.user.id : assignee);
+      params.push(assignee === 'me' ? (req.viewAs ?? req.user).id : assignee);
     }
     // Dated next actions first (soonest first), then leads nobody has called, then the rest by
     // how long ago they were last called; a lead that said no goes to the bottom.

@@ -701,7 +701,7 @@ export function createQualificationJobs(deps: {
     while (loops.size) await Promise.all([...loops.values()]);
   }
 
-  function view(job: JobRow, viewer: User): QualificationJob {
+  function view(job: JobRow, viewer: Pick<User, 'id' | 'role'>): QualificationJob {
     const pending = count(
       "SELECT COUNT(*) n FROM qualification_job_items WHERE job_id=? AND status='PENDING'",
       job.id,
@@ -743,7 +743,7 @@ export function createQualificationJobs(deps: {
         (viewer.role === 'admin' || viewer.id === job.created_by_id),
     };
   }
-  function state(project: Project, viewer: User): QualificationJobState {
+  function state(project: Project, viewer: Pick<User, 'id' | 'role'>): QualificationJobState {
     const job =
       runningJob(project.id) ||
       (db
@@ -765,7 +765,7 @@ export function createQualificationJobs(deps: {
       },
       ready,
       training_version: project.active_version,
-      can_start_project_wide: viewer.role === 'admin',
+      can_start_project_wide: !project.archived_at && viewer.role === 'admin',
     };
   }
 
@@ -774,12 +774,12 @@ export function createQualificationJobs(deps: {
    * for the header indicator on every page. Membership is the same test getProject makes: a
    * researcher's unassigned projects contribute nothing, so they cannot be probed this way.
    */
-  function running(viewer: User): RunningAnalyses {
+  function running(viewer: Pick<User, 'id' | 'role'>): RunningAnalyses {
     const since = new Date(Date.now() - recentAnalysisMinutes * 60_000).toISOString();
     const rows = db
       .prepare(
         `SELECT j.*,p.name project_name FROM qualification_jobs j JOIN projects p ON p.id=j.project_id
-        WHERE (j.status='RUNNING' OR j.finished_at>=?)
+        WHERE p.archived_at IS NULL AND (j.status='RUNNING' OR j.finished_at>=?)
           AND (?=1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=j.project_id AND m.account_id=?))
         ORDER BY j.id DESC LIMIT 50`,
       )
@@ -800,13 +800,13 @@ export function createQualificationJobs(deps: {
   function install(app: Express) {
     /** The header's "Analysis running" indicator polls this on every page. */
     app.get('/api/analysis/running', (req, res) => {
-      res.json(running(req.user));
+      res.json(running(req.viewAs ?? req.user));
     });
     const base = '/api/projects/:projectId/qualification-jobs';
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
-      res.json(state(project, req.user));
+      res.json(state(project, req.viewAs ?? req.user));
     });
     const limit: RequestHandler = deps.limit || ((_req, _res, next) => next());
     app.post(base, limit, (req, res) => {

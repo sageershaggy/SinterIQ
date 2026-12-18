@@ -274,8 +274,18 @@ test('1. Manager archives a project: hidden from GET /api/projects, returned wit
     const archivedItem = withArchived.find((p) => p.id === project.id);
     assert.ok(archivedItem?.archived_at);
 
+    const other = await f.createUser('Other BDA', 'other-bda', 'researcher', []);
+    assert.deepEqual((await other.call('get', '/projects?archived_only=1')).body, []);
+    const assigned = await f.admin('put', '/users/' + other.id + '/projects', { project_ids: [project.id] });
+    assert.equal(assigned.status, 200);
+    assert.ok((await other.call('get', '/projects/' + project.id)).body.project.archived_at);
+
     // Non-managers asking for include_archived=1 still only see active assigned projects.
     for (const member of [bda, sales]) {
+      const library = await member.call('get', '/projects?archived_only=1');
+      assert.deepEqual(library.body.map((p: Project) => p.id), [project.id]);
+      const detail = await member.call('get', '/projects/' + project.id);
+      assert.ok(detail.body.project.archived_at);
       const list = (await member.call('get', '/projects?include_archived=1')).body as Project[];
       assert.deepEqual(
         list.map((p) => p.id),
@@ -369,11 +379,26 @@ test('4. Archived project blocks all project writes with 409 while GET and expor
     });
     assert.equal(funnelRes.status, 201, funnelRes.text);
     const funnel = funnelRes.body as Funnel;
+    const missingSequence = await f.admin('get', '/projects/' + project.id + '/funnels/999999/enrollments');
+    assert.equal(missingSequence.status, 404);
+    assert.equal(missingSequence.body.error, 'Sequence not found in this project.');
 
     assert.equal((await f.admin('post', `/projects/${project.id}/archive`, {})).status, 200);
 
     const expected = 'This project is archived. Restore it first.';
+    const base = '/projects/' + project.id + '/leads/' + lead.id;
+    const video = await f.admin('get', base + '/video');
+    assert.equal(video.body.eligible, false);
+    assert.equal(video.body.reason, expected);
+    const whatsapp = await f.admin('get', base + '/whatsapp');
+    assert.equal(whatsapp.body.can_open, false);
+    const mailboxes = await f.admin('get', '/mailboxes');
+    const mailbox = mailboxes.body.items.find((m: { project_id: number }) => m.project_id === project.id);
+    assert.ok(mailbox.project_archived_at);
     const writes = [
+      await f.admin('post', base + '/video/script', {}),
+      await f.admin('post', base + '/whatsapp/opt-in', {}),
+      await f.admin('post', base + '/whatsapp/link', {}),
       await f.admin('post', `/projects/${project.id}/leads`, { name: 'Blocked Co' }),
       await f.admin('put', `/projects/${project.id}/leads/${lead.id}`, {
         revision: lead.revision,

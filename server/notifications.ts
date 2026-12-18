@@ -13,6 +13,9 @@ import type { User } from '../shared/types';
 /** How many recent notifications per account are gathered into rows, and how many rows show. */
 const WINDOW = 500;
 const ROWS = 50;
+type Viewer = Pick<User, 'id' | 'role'>;
+// Check old rows too, including after a change of role.
+const researchUpdates = "('training_published','training_draft','leads_imported','qualification_job')";
 
 /**
  * An update about a project as a whole. Like a lead notification, the recipient list is captured
@@ -29,8 +32,10 @@ export function notifyProject(
     `INSERT INTO project_notifications (account_id,project_id,kind,title,created_at)
     SELECT a.id,?,?,?,? FROM accounts a
     WHERE a.active=1 AND a.removed_at IS NULL
+    AND (a.role<>'sales' OR ? NOT IN ${researchUpdates})
+    AND EXISTS (SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL)
     AND (a.role='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=? AND m.account_id=a.id))`,
-  ).run(projectId, kind, title.slice(0, 300), now(), projectId);
+  ).run(projectId, kind, title.slice(0, 300), now(), kind, projectId, projectId);
 }
 
 /** Sends a project notification to one active, non-removed account that can reach the project. */
@@ -45,15 +50,17 @@ export function notifyProjectAccount(
     `INSERT INTO project_notifications (account_id,project_id,kind,title,created_at)
     SELECT a.id,?,?,?,? FROM accounts a
     WHERE a.id=? AND a.active=1 AND a.removed_at IS NULL
+    AND (a.role<>'sales' OR ? NOT IN ${researchUpdates})
+    AND EXISTS (SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL)
     AND (a.role='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=? AND m.account_id=a.id))`,
-  ).run(projectId, kind, title.slice(0, 300), now(), accountId, projectId);
+  ).run(projectId, kind, title.slice(0, 300), now(), accountId, kind, projectId, projectId);
 }
 
 /**
  * The two stores behind one feed. A lead notification also needs its lead to still be in the
  * project, so a deleted or moved lead never leaves a link behind.
  */
-const member = `(?='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.account_id=?))`;
+const member = `EXISTS (SELECT 1 FROM projects WHERE id=n.project_id AND archived_at IS NULL) AND (?='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.account_id=?))`;
 const stores = {
   lead: {
     table: 'notifications',
@@ -65,15 +72,17 @@ const stores = {
   },
   project: {
     table: 'project_notifications',
-    access: `n.account_id=? AND ${member}`,
+    access: `n.account_id=? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=n.account_id
+      AND (a.role<>'sales' OR n.kind NOT IN ${researchUpdates})
+      AND (a.role='admin' OR n.kind<>'mailbox_paused')) AND ${member}`,
     lead: 'NULL',
     identity: ['project_id', 'kind', 'title'],
   },
 } as const;
 const scopes = Object.keys(stores) as NotificationScope[];
-const accessParams = (user: User) => [user.id, user.role, user.id];
+const accessParams = (user: Viewer) => [user.id, user.role, user.id];
 
-function groupedRows(db: DB, scope: NotificationScope, user: User) {
+function groupedRows(db: DB, scope: NotificationScope, user: Viewer) {
   const { table, access, lead, identity } = stores[scope];
   const columns = identity.map((column) => 'n.' + column).join(',');
   return db
@@ -90,7 +99,7 @@ function groupedRows(db: DB, scope: NotificationScope, user: User) {
     .all(user.id, ...accessParams(user)) as NotificationItem[];
 }
 /** Unread as the panel shows it: a group with anything unread counts once. */
-function unreadRows(db: DB, scope: NotificationScope, user: User) {
+function unreadRows(db: DB, scope: NotificationScope, user: Viewer) {
   const { table, access, identity } = stores[scope];
   const columns = identity.map((column) => 'n.' + column).join(',');
   return (
@@ -106,7 +115,7 @@ function unreadRows(db: DB, scope: NotificationScope, user: User) {
  * Reading one row reads its whole group: the row stands for every identical notification up to
  * the one that was clicked, and nothing newer that arrived since.
  */
-function readGroup(db: DB, scope: NotificationScope, user: User, id: number) {
+function readGroup(db: DB, scope: NotificationScope, user: Viewer, id: number) {
   const { table, access, identity } = stores[scope];
   const target = db
     .prepare(`SELECT n.* FROM ${table} n WHERE ${access} AND n.id=?`)
@@ -120,11 +129,12 @@ function readGroup(db: DB, scope: NotificationScope, user: User, id: number) {
 
 export function installNotifications(app: Express, db: DB) {
   app.get('/api/notifications', (req, res) => {
+    const viewer = req.viewAs ?? req.user;
     const items = scopes
-      .flatMap((scope) => groupedRows(db, scope, req.user))
+      .flatMap((scope) => groupedRows(db, scope, viewer))
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
       .slice(0, ROWS);
-    const unread = scopes.reduce((total, scope) => total + unreadRows(db, scope, req.user), 0);
+    const unread = scopes.reduce((total, scope) => total + unreadRows(db, scope, viewer), 0);
     res.json({ items, unread } satisfies NotificationFeed);
   });
   /**

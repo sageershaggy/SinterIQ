@@ -1,6 +1,6 @@
 import { traceProviderUsage } from './operations';
 import { z } from 'zod';
-import { HttpError } from './validation';
+import { HttpError, providerConnectionError, providerFailure } from './validation';
 import { publicRequest } from './network';
 
 const OPENROUTER_DECISIONS = 'https://openrouter.ai/api/alpha/decisions';
@@ -82,30 +82,21 @@ export async function createDecision(options: {
       state: options.state,
       questions: options.questions,
     }),
-  });
-  if (response.status < 200 || response.status >= 300) {
-    let detail = '';
-    try {
-      const err = JSON.parse(response.text) as { error?: { message?: string } };
-      if (err?.error?.message) detail = ': ' + err.error.message.slice(0, 200);
-    } catch {
-      // ignore
-    }
-    throw new HttpError(
-      502,
-      'OpenRouter decisions request failed (HTTP ' + response.status + detail + ').',
-    );
-  }
+  }).catch(providerConnectionError);
+  if (response.status < 200 || response.status >= 300)
+    throw providerFailure('Quick decision', response.status);
   let parsed: unknown;
   try {
     parsed = JSON.parse(response.text);
   } catch {
-    throw new HttpError(502, 'OpenRouter did not return valid JSON for the decision.');
+    throw new HttpError(502, 'The quick decision could not be read. Please try again.');
   }
-    traceProviderUsage(parsed,model);
+  traceProviderUsage(parsed, model);
   const data = decisionsResponse.safeParse(parsed);
-  if (!data.success)
-    throw new HttpError(502, 'OpenRouter returned an unexpected decisions response.');
+  if (!data.success) {
+    console.error('[provider] Decision response failed validation', data.error.issues.map((i) => i.code));
+    throw new HttpError(502, 'The quick decision was incomplete. Please try again.');
+  }
   return { answers: data.data.answers, model, latency_ms: Date.now() - start };
 }
 

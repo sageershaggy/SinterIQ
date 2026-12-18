@@ -118,6 +118,7 @@ interface JoinedMailboxRow {
   id: number;
   project_id: number;
   project_name: string;
+  project_archived_at: string | null;
   brand_id: number;
   brand_name: string;
   brand_colour: string;
@@ -158,7 +159,7 @@ interface JoinedMailboxRow {
 
 const selectMailboxJoined = `
   SELECT
-    m.id, m.project_id, p.name AS project_name,
+    m.id, m.project_id, p.name AS project_name, p.archived_at AS project_archived_at,
     m.brand_id, b.name AS brand_name, b.colour AS brand_colour,
     m.owner_id, a.name AS owner_name,
     m.active, m.from_name, m.from_email, m.reply_to, m.copy_to, m.signature,
@@ -218,7 +219,7 @@ export function installMailboxes(
     const base: MailboxPublic = {
       id: row.id,
       project_id: row.project_id,
-      ...(includeProjectName ? { project_name: row.project_name } : {}),
+      ...(includeProjectName ? { project_name: row.project_name, project_archived_at: row.project_archived_at } : {}),
       brand_id: row.brand_id,
       brand_name: row.brand_name,
       brand_colour: row.brand_colour,

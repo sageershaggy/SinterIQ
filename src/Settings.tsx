@@ -147,6 +147,7 @@ export default function Settings({
       cancelled = true;
     };
   }, [user.role, projects]);
+  const teamProjects = [...projects, ...archivedProjects];
 
   useEffect(() => {
     const query = window.location.hash.split('?')[1] || '';
@@ -268,9 +269,7 @@ export default function Settings({
                     account.status === 'active' &&
                     activeAdminCount <= 1;
                   const badge = statusBadge[account.status];
-                  const projectNames = projects
-                    .filter((p) => account.project_ids.includes(p.id))
-                    .map((p) => p.name);
+                  const assignedProjects = teamProjects.filter((p) => account.project_ids.includes(p.id));
                   const activityRow = activity30d?.find((row) => row.account_id === account.id);
                   const created30d = activityRow ? totalCreated(activityRow.created) : null;
                   const createdTitle = activityRow
@@ -316,8 +315,12 @@ export default function Settings({
                       <td>
                         {account.role === 'admin' ? (
                           <span className="muted">Every project</span>
-                        ) : projectNames.length ? (
-                          projectNames.join(', ')
+                        ) : assignedProjects.length ? (
+                          assignedProjects.map((p, index) => (
+                            <span key={p.id}>
+                              {index > 0 && ', '}{p.name}{p.archived_at && <Badge value="draft">Archived</Badge>}
+                            </span>
+                          ))
                         ) : (
                           <span className="muted">None</span>
                         )}
@@ -604,6 +607,9 @@ export default function Settings({
                             {archived.archived_by ? ` · by ${archived.archived_by}` : ''}
                           </small>
                         </div>
+                        <a className="button secondary" href={'#projects/' + archived.id + '/today'}>
+                          Open (read-only)
+                        </a>
                         <button
                           type="button"
                           className="button secondary"
@@ -792,7 +798,7 @@ export default function Settings({
       {inviting && (
         <Modal title="Invite a team member" onClose={() => setInviting(false)}>
           <InviteUser
-            projects={projects}
+            projects={teamProjects}
             onClose={() => setInviting(false)}
             onInvited={(email, emailed) => {
               setInviting(false);
@@ -810,7 +816,7 @@ export default function Settings({
         <Modal title={'Projects for ' + assigning.name} onClose={() => setAssigning(null)}>
           <AssignProjects
             account={assigning}
-            projects={projects}
+            projects={teamProjects}
             onClose={() => setAssigning(null)}
             onSaved={(count) => {
               setAssigning(null);
@@ -967,7 +973,7 @@ function AssignProjects({
                 onChange={() => toggle(project.id)}
               />
               <span>
-                <strong>{project.name}</strong>
+                <strong>{project.name}</strong> {project.archived_at && <Badge value="draft">Archived</Badge>}
                 <small>
                   {project.lead_count} leads · {project.source_count} sources
                 </small>
@@ -1078,7 +1084,7 @@ export function InviteUser({
                   onChange={() => toggle(project.id)}
                 />
                 <span>
-                  <strong>{project.name}</strong>
+                  <strong>{project.name}</strong> {project.archived_at && <Badge value="draft">Archived</Badge>}
                   <small>
                     {project.lead_count} leads · {project.source_count} sources
                   </small>

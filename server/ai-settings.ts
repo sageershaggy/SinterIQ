@@ -29,23 +29,6 @@ export type ListModels = (target: {
   api_key: string;
 }) => Promise<ModelListing>;
 
-function providerReason(text: string) {
-  try {
-    const data = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown };
-    const message =
-      typeof data.error === 'string'
-        ? data.error
-        : typeof data.error?.message === 'string'
-          ? data.error.message
-          : typeof data.message === 'string'
-            ? data.message
-            : '';
-    return message.slice(0, 200);
-  } catch {
-    return '';
-  }
-}
-
 /** A public HTTPS base URL with no query, the only kind a key may be sent to. */
 export function assertProviderBase(base_url: string) {
   const url = checkedUrl(base_url);
@@ -71,7 +54,7 @@ export const listModels: ListModels = async ({ provider, base_url, api_key }) =>
     followRedirects: false,
   });
   if (response.status < 200 || response.status >= 300)
-    return { ok: false, status: response.status, reason: providerReason(response.text) };
+    return { ok: false, status: response.status, reason: '' };
   let data: unknown;
   try {
     data = JSON.parse(response.text);
@@ -156,12 +139,12 @@ export async function detectProvider(
     }
     if (listing.ok) return detection(preset, base_url, listing.models);
     if (listing.status === 404 || listing.status === 405) return detection(preset, base_url, null);
+    console.error('[ai] Model listing refused', preset, listing.status);
     refusals.push(
       info.label +
         (listing.status === 401 || listing.status === 403 || listing.status === 400
           ? ' refused this key'
-          : ' answered HTTP ' + listing.status) +
-        (listing.reason ? ' (' + listing.reason + ')' : ''),
+          : ' could not list models'),
     );
   }
   throw new HttpError(

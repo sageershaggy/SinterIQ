@@ -119,6 +119,7 @@ function FeedbackSection({
         className="form-stack"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (readOnly) return;
           setBusy(true);
           setError('');
           try {
@@ -142,7 +143,7 @@ function FeedbackSection({
       >
         <label>
           This qualification was
-          <select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)}>
+          <select disabled={readOnly} title={readOnly ? readOnlyTip : undefined} value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)}>
             <option value="INCORRECT">Wrong — the training needs to change</option>
             <option value="CORRECT">Right — reinforce this reasoning</option>
           </select>
@@ -150,7 +151,7 @@ function FeedbackSection({
         {verdict === 'INCORRECT' && (
           <label>
             It should have been
-            <select value={expected} onChange={(e) => setExpected(e.target.value as Decision)}>
+            <select disabled={readOnly} title={readOnly ? readOnlyTip : undefined} value={expected} onChange={(e) => setExpected(e.target.value as Decision)}>
               <option value="NOT_A_TARGET">Not a fit</option>
               <option value="QUALIFIED">Qualified</option>
               <option value="NEEDS_REVIEW">Needs review</option>
@@ -160,6 +161,8 @@ function FeedbackSection({
         <label>
           What the training should learn
           <textarea
+            disabled={readOnly}
+            title={readOnly ? readOnlyTip : undefined}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={4}

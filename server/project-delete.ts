@@ -152,7 +152,8 @@ export function installProjectDeletion(
         emails: inProject('email_messages'),
         calls: inProject('call_logs'),
         comments: inProject('lead_comments'),
-        campaigns: inProject('funnels'),
+        campaigns: inProject('campaigns'),
+        sequences: inProject('funnels'),
         queued_sequences: inProject('funnel_enrollments', " AND status IN ('QUEUED','BLOCKED')"),
         contacts: inProject('lead_contacts'),
         members: inProject('project_members'),
@@ -372,7 +373,8 @@ export function installProjectDeletion(
             counted('email_messages') + ' emails',
             counted('call_logs') + ' calls',
             counted('lead_comments') + ' comments',
-            counted('funnels') + ' campaigns',
+            counted('campaigns') + ' campaigns',
+            counted('funnels') + ' sequences',
           ].join(', ') +
           '. Snapshot kept at ' +
           snapshotPath +

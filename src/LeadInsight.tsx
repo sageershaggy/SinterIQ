@@ -324,6 +324,7 @@ export function LeadHeader({
   brief?: ReactNode;
   children?: ReactNode;
 }) {
+  const writeTip = project.archived_at ? 'Archived project' : FLOW_READ_ONLY_TIP;
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
   const canResearch = !!lead && (missing > 0 || !!lead.website);
   const emailLocked = isLeadLocked(lead);
@@ -439,7 +440,7 @@ export function LeadHeader({
                   disabled
                   title={
                     readOnly
-                      ? FLOW_READ_ONLY_TIP
+                      ? writeTip
                       : emailLocked
                         ? lockMessageFor(lead)
                         : 'Available at the scheduling step in Sales.'
@@ -455,7 +456,7 @@ export function LeadHeader({
                 onClick={onEmail}
                 disabled={!lead || emailLocked || readOnly}
                 title={
-                  emailLocked ? lockMessageFor(lead) : readOnly ? FLOW_READ_ONLY_TIP : undefined
+                  emailLocked ? lockMessageFor(lead) : readOnly ? writeTip : undefined
                 }
                 aria-label={'Create email for ' + (lead?.name || 'company')}
               >
@@ -471,7 +472,7 @@ export function LeadHeader({
                 onClick={onQualify}
                 title={
                   readOnly
-                    ? FLOW_READ_ONLY_TIP
+                    ? writeTip
                     : ready
                       ? 'Researches any blank details first, then checks every approved rule.'
                       : 'Publish the project training before qualifying.'
@@ -508,7 +509,7 @@ export function LeadHeader({
                       onClick={onResearch}
                       title={
                         readOnly
-                          ? FLOW_READ_ONLY_TIP
+                          ? writeTip
                           : 'Reads the company’s own website and fills only what a page proves.'
                       }
                     >
@@ -528,7 +529,7 @@ export function LeadHeader({
                       type="button"
                       className="button secondary"
                       disabled={!lead || readOnly || busy || researching}
-                      title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                      title={readOnly ? writeTip : undefined}
                       onClick={onEdit}
                     >
                       <Pencil size={15} />
@@ -571,7 +572,7 @@ export function LeadHeader({
                       type="button"
                       className="button primary"
                       disabled={!lead || readOnly || nextBusy || busy || researching}
-                      title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                      title={readOnly ? writeTip : undefined}
                       onClick={() => onNext?.(next.action!.id)}
                     >
                       {nextBusy ? <Spinner text="Working…" /> : next.action.label}
@@ -588,7 +589,7 @@ export function LeadHeader({
                     className="button secondary"
                     onClick={onGiveToSales}
                     disabled={!lead || readOnly || busy || researching}
-                    title={readOnly ? FLOW_READ_ONLY_TIP : undefined}
+                    title={readOnly ? writeTip : undefined}
                   >
                     <ArrowRight size={16} />
                     Give to Sales

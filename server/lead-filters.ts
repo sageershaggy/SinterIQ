@@ -211,6 +211,13 @@ export const emailStatusSql = 'l.outreach_status';
 /** Analysed by AI, or has at least one value filled in from its own website. */
 export const researchedSql =
   "(l.latest_run_id IS NOT NULL OR EXISTS (SELECT 1 FROM lead_research_citations r WHERE r.project_id=l.project_id AND r.lead_id=l.id AND r.source_kind='website'))";
+const countryAliases = [
+  ['UAE', 'United Arab Emirates'],
+  ['US', 'USA', 'United States', 'United States of America'],
+  ['UK', 'United Kingdom'],
+  ['KSA', 'Saudi Arabia'],
+];
+
 /** The facts a qualification leans on — the same test as the NEEDS_RESEARCH view. */
 export const missingDetailsSql = "(l.website='' OR l.industry='' OR (l.city='' AND l.country=''))";
 /** The same test as the NO_WEBSITE view. */
@@ -378,8 +385,13 @@ export function facetWhere(
   if (input.call.length) where += oneOf(callStatusSql(), input.call);
   // Case-insensitive, as the options are grouped; an empty value selects the blank ones.
   for (const column of ['industry', 'country', 'city'] as const)
-    if (input[column].length)
-      where += oneOf('trim(l.' + column + ') COLLATE NOCASE', input[column]);
+    if (input[column].length) {
+      const values = column === 'country'
+        ? input.country.flatMap((value) => countryAliases.find((group) =>
+            group.some((name) => name.toLowerCase() === value.toLowerCase())) ?? [value])
+        : input[column];
+      where += oneOf('trim(l.' + column + ') COLLATE NOCASE', [...new Set(values)]);
+    }
   const sales = context.role === 'sales';
   if (input.inactive.length) {
     where += ' AND ' + lastActivitySql + '<=julianday(?)';

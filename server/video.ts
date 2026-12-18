@@ -76,6 +76,8 @@ function view(db: DB, lead: Lead): CompanyVideoRecord | null {
   };
 }
 function restriction(db: DB, lead: Lead, user: User) {
+  if (db.prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NOT NULL').get(lead.project_id))
+    return new HttpError(409, 'This project is archived. Restore it first.');
   const stage = currentStage(db, lead.project_id, lead.id);
   const replied = (stageRank[stage] ?? 0) >= stageRank.REPLIED!;
   if (

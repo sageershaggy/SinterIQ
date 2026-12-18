@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState } from 'react';
@@ -61,6 +62,7 @@ export function BulkEmailDrafts({
   onClose: () => void;
   onSent: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState('');
@@ -278,7 +280,7 @@ export function BulkEmailDrafts({
               <button
                 type="button"
                 className="button primary"
-                disabled={generating}
+                disabled={readOnly || generating} title={readOnly ? readOnlyTip : undefined}
                 onClick={() => void generateBatch()}
               >
                 {generating ? (
@@ -458,8 +460,9 @@ export function BulkEmailDrafts({
                             <button
                               type="button"
                               className="button primary"
+                              title={readOnly ? readOnlyTip : undefined}
                               disabled={
-                                sending ||
+                                readOnly || sending ||
                                 Boolean(active.sent) ||
                                 !mailbox?.configured ||
                                 !active.to.trim() ||
@@ -479,7 +482,7 @@ export function BulkEmailDrafts({
                             <button
                               type="button"
                               className="button secondary"
-                              disabled={saving || Boolean(active.sent)}
+                              disabled={readOnly || saving || Boolean(active.sent)} title={readOnly ? readOnlyTip : undefined}
                               onClick={() => void saveDraft(active)}
                             >
                               <Mail size={15} />

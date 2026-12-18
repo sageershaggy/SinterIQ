@@ -719,8 +719,10 @@ export function MailboxesSettings({
               <tbody>
                 {items.map((mb) => {
                   const status = mailboxStatusBadge(mb);
+                  const locked = Boolean(mb.project_archived_at);
+                  const tip = locked ? 'Archived project' : undefined;
                   return (
-                    <tr key={mb.id}>
+                    <tr key={mb.id} title={tip}>
                       <td>
                         <div className="mailboxes-address-cell">
                           <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
@@ -735,10 +737,11 @@ export function MailboxesSettings({
                               {mb.brand_name}
                             </span>
                             {mb.project_name && <span>{mb.project_name}</span>}
+                            {locked && <Badge value="draft">Archived project</Badge>}
                           </div>
                           <MailboxPausedNotice
                             mailbox={mb}
-                            busy={busyId === mb.id}
+                            busy={locked || busyId === mb.id}
                             onResume={() => void resumeMailbox(mb)}
                           />
                           {mb.incoming.enabled && mb.incoming.last_error && (
@@ -761,7 +764,7 @@ export function MailboxesSettings({
                       <td>
                         <MailboxCapStepper
                           mailbox={mb}
-                          disabled={busyId === mb.id}
+                          disabled={locked || busyId === mb.id}
                           onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
                         />
                       </td>
@@ -776,6 +779,7 @@ export function MailboxesSettings({
                           <button
                             type="button"
                             className="text-button"
+                            disabled={locked}
                             onClick={() => setEditing(mb)}
                           >
                             <Pencil size={14} />
@@ -785,7 +789,7 @@ export function MailboxesSettings({
                             <button
                               type="button"
                               className="text-button"
-                              disabled={busyId === mb.id}
+                              disabled={locked || busyId === mb.id}
                               onClick={() => void pauseMailbox(mb)}
                             >
                               <Pause size={14} />
@@ -795,7 +799,7 @@ export function MailboxesSettings({
                           <button
                             type="button"
                             className="text-button"
-                            disabled={busyId === mb.id}
+                            disabled={locked || busyId === mb.id}
                             onClick={() => void toggleMailbox(mb)}
                           >
                             <Power size={14} />

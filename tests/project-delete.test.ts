@@ -401,6 +401,11 @@ test('an administrator deletes a project and every row it owned, and nothing els
     const apiLead = await f.admin('post', '/projects/' + starter + '/leads', { name: 'API lead' });
     assert.equal(apiLead.status, 201, apiLead.text);
     const doomed = seed(f.db, starter, researcher.body.id, 'doomed');
+    for (const name of ['Trade show', 'Website']) {
+      f.db.prepare(
+        "INSERT INTO campaigns(project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at) VALUES (?,?,'Web',(SELECT MIN(id) FROM brands),'Service','Inbound','Consent',?,'fixture',?,'QA',datetime('now'),datetime('now'))",
+      ).run(starter, name, name, researcher.body.id);
+    }
     const survivor = seed(f.db, kept.id, researcher.body.id, 'kept');
     // Mail the deleted project's inbox received, but that was linked (before mailboxes were per
     // project) to the kept project's lead, stays with that lead: only its pointer to the deleted
@@ -427,6 +432,8 @@ test('an administrator deletes a project and every row it owned, and nothing els
     assert.equal(counts.archived_leads, 1);
     assert.equal(counts.runs, 1);
     assert.equal(counts.emails, 2);
+    assert.equal(counts.campaigns, 2);
+    assert.equal(counts.sequences, 1);
     assert.equal(counts.queued_sequences, 1);
     assert.equal(counts.members, 1);
     assert.equal(counts.incoming_messages, 2);

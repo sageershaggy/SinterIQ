@@ -76,6 +76,7 @@ export function LeadComments({
     [error, setError] = useState('');
   async function add(event: FormEvent) {
     event.preventDefault();
+    if (readOnly) return;
     setBusy(true);
     setError('');
     try {
@@ -94,6 +95,8 @@ export function LeadComments({
           <label>
             Add a comment
             <textarea
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
               value={body}
               onChange={(e) => setBody(e.target.value)}
               rows={3}

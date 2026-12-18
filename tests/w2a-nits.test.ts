@@ -68,7 +68,7 @@ async function setup(t: TestContext) {
   return { db, now, admin, bda, sales };
 }
 
-test('saved views: Manager cannot share or read another person’s private view, but can unshare or delete', async (t) => {
+test('saved views: Manager cannot share or read another person’s private view, but can unshare or delete shared views', async (t) => {
   const { admin, bda, sales } = await setup(t);
   const project = (
     await admin('post', '/projects', { name: 'Alpha', description: 'One' }).expect(201)
@@ -124,9 +124,10 @@ test('saved views: Manager cannot share or read another person’s private view,
     assert.doesNotMatch(res.text, /Updated Secret Name|inactive|industry/);
   }
 
-  // Manager may still delete another person's private view, and DELETE leaks no view fields.
-  const delPrivate = await admin('delete', viewUrl).expect(204);
-  assert.equal(delPrivate.text, '');
+  // Private views stay hidden even on DELETE. Only the owner can delete one.
+  const delPrivate = await admin('delete', viewUrl).expect(404);
+  assert.doesNotMatch(delPrivate.text, /Updated Secret Name|inactive|industry/);
+  await bda.call('delete', viewUrl).expect(204);
   assert.deepEqual((await bda.call('get', list).expect(200)).body, []);
 
   // Manager can still delete another person's shared view and share their own private view.
