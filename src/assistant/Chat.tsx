@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { FeedbackButtons } from '../AssistantQuality';
 import { api, json } from '../api';
 import { Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
@@ -9,6 +10,7 @@ import { requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 interface Message {
+  id?: number;
   skill?: string;
   author: 'person' | 'assistant';
   content: string;
@@ -370,6 +372,9 @@ function Conversation({
               ) : (
                 <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
                   <Answer {...message} />
+                  {message.author === 'assistant' && typeof message.id === 'number' && (
+                    <FeedbackButtons projectId={context.project_id} messageId={message.id} />
+                  )}
                   {message.action && (canAssign || message.action.change) && (
                     <ActionCard action={message.action} base={base} onChanged={onChanged} />
                   )}

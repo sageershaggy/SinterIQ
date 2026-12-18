@@ -10,7 +10,7 @@ import type { AiConfig } from './ai';
 import { costByFeature } from './ai-cost';
 import { usedThisMonth } from './assistant/budget';
 import type { Converse } from './assistant/converse';
-import { configKey, readAssistantSettings } from './assistant/settings';
+import { testVersion as assistantTestVersion, configKey, readAssistantSettings } from './assistant/settings';
 import { installAssistantFeedbackSchema } from './assistant-feedback-schema';
 import { adminOnly } from './auth';
 import type { DB } from './database';
@@ -178,29 +178,11 @@ function guessSkillFromRequest(body: unknown): string {
   return 'start-my-day';
 }
 
-/**
- * Resolves the live `testVersion` baked into `server/assistant/settings.ts`'s `configKey`
- * without editing `server/assistant/**`.
- */
+/** The live assistant test version, read from the setting that locks chat. */
 export function currentAssistantTestVersion(
-  config?: Pick<AiConfig, 'provider' | 'base_url' | 'model'>,
+  _config?: Pick<AiConfig, 'provider' | 'base_url' | 'model'>,
 ): number {
-  const sample: AiConfig = {
-    provider: config?.provider ?? 'openai_compatible',
-    preset: 'custom',
-    base_url: config?.base_url ?? 'https://example.com/v1',
-    model: config?.model ?? 'probe',
-    api_key: '',
-    source: 'environment',
-  };
-  const target = configKey(sample);
-  for (let version = 1; version <= 1000; version++) {
-    const candidate = createHash('sha256')
-      .update(JSON.stringify([sample.provider, sample.base_url, sample.model, version]))
-      .digest('hex');
-    if (candidate === target) return version;
-  }
-  return 5;
+  return assistantTestVersion;
 }
 
 /**
