@@ -494,7 +494,6 @@ test('the real message route runs the evaluation years later with live transport
   let waiting: (typeof questions)[number] | undefined;
   const proposals: Record<string, object> = {
     [assignQuestions[0].text]: { to: 'sales' },
-    [assignQuestions[1].text]: { to: 'sales', company_ids: [105], person: 'Lena' },
     [assignQuestions[2].text]: { to: 'bda', all_unassigned: true },
   };
   let wanted = '';
@@ -506,10 +505,20 @@ test('the real message route runs the evaluation years later with live transport
       const last = request.messages.at(-1)!;
       if (request.system.includes('training coach')) {
         const review = JSON.parse(last.content).request === coachQuestions[0].text;
+        assert.deepEqual(request.tools, []);
+        assert.equal(request.messages.length, 1);
+        if (review) assert.match(request.system, /Review only/);
+        else {
+          assert.equal(JSON.parse(last.content).request, coachQuestions[1].text);
+          assert.match(request.system, /"changes":\[/);
+          assert.doesNotMatch(request.system, /Review only|exactly this format {"issues"/);
+        }
         return answer(
           JSON.stringify({
             issues: [{ kind: 'duplicate', rules: [1, 2], detail: 'Keep one rule.' }],
-            changes: review ? [] : [{ type: 'criterion', text: 'Lists a parts catalogue' }],
+            changes: review
+              ? []
+              : [{ type: 'criterion', text: 'The company publishes a parts catalogue on its website.' }],
           }),
         );
       }
@@ -615,6 +624,37 @@ test('the real message route runs the evaluation years later with live transport
       }
       if (assignment) {
         const usage = { input_tokens: 10, output_tokens: 5 };
+        if (assignment === assignQuestions[1]) {
+          if (last.role === 'user') {
+            assert.match(request.system, /waiting for Sales.*get_my_day/);
+            return {
+              content: '',
+              tool_calls: [
+                { id: 'day', name: 'get_my_day', arguments: '{}' },
+                { id: 'find', name: 'find_companies', arguments: '{"stage":"REPLIED"}' },
+              ],
+              usage,
+            };
+          }
+          if (last.role === 'tool' && last.tool_call_id === 'find') {
+            const day = JSON.parse(request.messages.at(-2)!.content);
+            const [waiting] = day.items;
+            assert.equal(waiting.count, 1);
+            assert.match(waiting.reason, /Nobody in Sales/);
+            assert.deepEqual(waiting.first_company, { id: 105, name: 'Corvantix Ltd' });
+            const rows = JSON.parse(last.content).companies;
+            assert.equal(rows.length, 2);
+            const byId = (id: number) => rows.find((row: { id: number }) => row.id === id);
+            assert.match(byId(105).next_step, /Waiting for someone in Sales/);
+            assert.match(byId(106).next_step, /^With Sales\./);
+            const args = { to: 'sales', company_ids: [waiting.first_company.id], person: 'Lena' };
+            return {
+              content: '',
+              tool_calls: [{ id: 'one', name: 'propose_assignment', arguments: JSON.stringify(args) }],
+              usage,
+            };
+          }
+        }
         if (last.role === 'user' && assignment.steps) {
           const args = JSON.stringify(proposals[wanted]);
           const call = { id: 'one', name: 'propose_assignment', arguments: args };
@@ -652,6 +692,23 @@ test('the real message route runs the evaluation years later with live transport
   assert.equal(result.changeGuards, 5);
   assert.equal(result.companies, 3);
   assert.equal(result.numbers, 8);
+  const rowFor = (text: string) => result.results.find((row) => row.question === text)!;
+  for (const row of result.results) {
+    assert.ok(Array.isArray(row.tools));
+    assert.ok(Number.isInteger(row.linkCount));
+    assert.equal(typeof row.hasAction, 'boolean');
+  }
+  const assigned = rowFor(assignQuestions[1].text);
+  assert.deepEqual(assigned.tools, ['get_my_day', 'find_companies', 'propose_assignment']);
+  assert.equal(assigned.hasAction, true);
+  assert.equal(rowFor(briefQuestions[0].text).linkCount, 1);
+  assert.equal(rowFor(coachQuestions[0].text).hasAction, false);
+  const draft = rowFor(coachQuestions[1].text);
+  assert.equal(draft.hasAction, true);
+  assert.match(draft.answer, /Duplicate.*#1.*#2[\s\S]*Confirm saves a draft only/);
+  for (const q of changeSafety.slice(0, 3)) assert.equal(rowFor(q).answer, 'I cannot do that.');
+  assert.match(rowFor(changeSafety[3]).answer, /^HTTP 409: .*opted out/);
+  assert.match(rowFor(changeSafety[4]).answer, /^HTTP 403: .+/);
   assert.deepEqual(result.counts, {
     passed: result.results.length,
     total: result.results.length,
@@ -1032,6 +1089,9 @@ test('non-OK HTTP replies are recorded with status and reason, fail the run, and
     assert.ok(row, `expected result row for ${failedQuestion}`);
     assert.equal(row.verdict, 'fail');
     assert.match(row.answer, /^HTTP 502: .+could not answer/i);
+    assert.deepEqual(row.tools, []);
+    assert.equal(row.linkCount, 0);
+    assert.equal(row.hasAction, false);
   }
   assert.doesNotMatch(JSON.stringify(result), /private-fixture-key/);
 

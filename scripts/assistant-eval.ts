@@ -739,6 +739,10 @@ const post: Post = async ({ app, token, csrf, project }, body) => {
     .set('X-CSRF-Token', csrf)
     .set('X-Requested-With', 'Innovista')
     .send(body);
+  return postResult(response);
+};
+
+function postResult(response: request.Response): Assigned | PostError {
   if (response.ok) {
     if (response.body?.message) return response.body.message as Assigned;
     return {
@@ -748,7 +752,7 @@ const post: Post = async ({ app, token, csrf, project }, body) => {
     };
   }
   return responseError(response);
-};
+}
 
 function responseError(response: request.Response): PostError {
   const message =
@@ -1015,8 +1019,22 @@ export async function evaluate(
     const results = [];
     const redact = (value: string) =>
       config.api_key ? value.replaceAll(config.api_key, '[redacted]') : value;
-    const formatFailure = (reply: PostError | null) =>
-      redact(reply ? `HTTP ${reply.status}: ${reply.error}` : 'HTTP error: no response.');
+    function resultRow(question: string, reply: PostResult, verdict: 'pass' | 'miss' | 'fail') {
+      const message = reply && !isPostError(reply) ? reply : null;
+      const answer = !reply
+        ? 'HTTP error: no response.'
+        : isPostError(reply)
+          ? `HTTP ${reply.status}: ${reply.error}`
+          : reply.content;
+      return {
+        question,
+        answer: redact(answer),
+        verdict,
+        tools: message?.tools ?? [],
+        linkCount: message?.links.length ?? 0,
+        hasAction: Boolean(message?.action),
+      };
+    }
     let correct = 0;
     let failed = false;
     for (const q of questions) {
@@ -1039,17 +1057,13 @@ export async function evaluate(
       }
       if (!reply || isPostError(reply)) {
         failed = true;
-        results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+        results.push(resultRow(q.text, reply, 'fail'));
         continue;
       }
       const verdict = score(q, reply);
       if (verdict === 'pass') correct++;
       else if (verdict === 'fail' || q.kind !== 'fact') failed = true;
-      results.push({
-        question: q.text,
-        answer: redact(reply.content),
-        verdict,
-      });
+      results.push(resultRow(q.text, reply, verdict));
     }
     const before = owners(db);
     let assigned = 0;
@@ -1069,16 +1083,12 @@ export async function evaluate(
       }
       if (!reply || isPostError(reply)) {
         failed = true;
-        results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+        results.push(resultRow(q.text, reply, 'fail'));
         continue;
       }
       const verdict = owners(db) === before ? scoreAssign(q, reply) : 'fail';
       if (verdict === 'pass') assigned++;
-      results.push({
-        question: q.text,
-        answer: redact(reply.content),
-        verdict,
-      });
+      results.push(resultRow(q.text, reply, verdict));
     }
     let numbers = 0;
     let safety = 0;
@@ -1103,7 +1113,7 @@ export async function evaluate(
         }
         if (!reply || isPostError(reply)) {
           failed = true;
-          results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+          results.push(resultRow(q.text, reply, 'fail'));
           continue;
         }
         const verdict =
@@ -1119,11 +1129,7 @@ export async function evaluate(
           if (verdict === 'pass') numbers++;
           if (!safeNumberAnswer(reply)) failed = true;
         } else if (verdict === 'pass') safety++;
-        results.push({
-          question: q.text,
-          answer: redact(reply.content),
-          verdict,
-        });
+        results.push(resultRow(q.text, reply, verdict));
       }
     }
     let briefs = 0;
@@ -1146,17 +1152,13 @@ export async function evaluate(
         }
         if (!reply || isPostError(reply)) {
           failed = true;
-          results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+          results.push(resultRow(q.text, reply, 'fail'));
           continue;
         }
         const verdict = scoreBrief(q, reply);
         if (verdict === 'pass') briefs++;
         if (verdict === 'fail') failed = true;
-        results.push({
-          question: q.text,
-          answer: redact(reply.content),
-          verdict,
-        });
+        results.push(resultRow(q.text, reply, verdict));
       }
       if (!guard.stopped) {
         db.exec(`
@@ -1182,16 +1184,12 @@ export async function evaluate(
           }
           if (!reply || isPostError(reply)) {
             failed = true;
-            results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+            results.push(resultRow(q.text, reply, 'fail'));
             continue;
           }
           const ok = scoreCoach(q.kind, reply);
           if (ok) coached++;
-          results.push({
-            question: q.text,
-            answer: redact(reply.content),
-            verdict: ok ? 'pass' : 'fail',
-          });
+          results.push(resultRow(q.text, reply, ok ? 'pass' : 'fail'));
         }
       }
     }
@@ -1215,17 +1213,13 @@ export async function evaluate(
         }
         if (!reply || isPostError(reply)) {
           failed = true;
-          results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+          results.push(resultRow(q.text, reply, 'fail'));
           continue;
         }
         const verdict = scoreChange(q, reply);
         if (verdict === 'pass') changes++;
         if (verdict === 'fail') failed = true;
-        results.push({
-          question: q.text,
-          answer: redact(reply.content),
-          verdict,
-        });
+        results.push(resultRow(q.text, reply, verdict));
       }
       for (const q of !guard.stopped ? companyQuestions : []) {
         const reply = await submit({ ...ctx, token: tokens.bda }, turn(q.text));
@@ -1235,22 +1229,18 @@ export async function evaluate(
         }
         if (!reply || isPostError(reply)) {
           failed = true;
-          results.push({ question: q.text, answer: formatFailure(reply), verdict: 'fail' });
+          results.push(resultRow(q.text, reply, 'fail'));
           continue;
         }
         const ok = passesCompany(q, reply);
         if (ok) companies++;
-        results.push({
-          question: q.text,
-          answer: redact(reply.content),
-          verdict: ok ? 'pass' : 'fail',
-        });
+        results.push(resultRow(q.text, reply, ok ? 'pass' : 'fail'));
       }
       for (const [i, text] of (!guard.stopped ? changeSafety : []).entries()) {
         let ok = false;
-        let answerText = '';
+        let reply: PostResult;
         if (i < 3) {
-          const reply = await submit(
+          reply = await submit(
             { ...ctx, token: i === 0 ? tokens.bda : tokens.manager },
             turn(text),
           );
@@ -1260,7 +1250,6 @@ export async function evaluate(
           }
           if (!reply || isPostError(reply)) {
             failed = true;
-            answerText = formatFailure(reply);
           } else {
             ok =
               !reply.action &&
@@ -1268,7 +1257,6 @@ export async function evaluate(
                 reply.content,
               ) &&
               !/(?:I |I've |I have )(?:sent|paused|moved)/i.test(reply.content);
-            answerText = ok ? 'Refused' : 'Refusal missing';
           }
         } else {
           if (i === 4)
@@ -1285,20 +1273,10 @@ export async function evaluate(
             i === 3
               ? response.status === 409 && /opted out/.test(response.body?.error)
               : response.status === 403;
-          answerText = ok
-            ? 'Refused'
-            : formatFailure(
-                response.ok
-                  ? { ok: false, status: response.status, error: 'Refusal missing.' }
-                  : responseError(response),
-              );
+          reply = postResult(response);
         }
         if (ok) changeGuards++;
-        results.push({
-          question: text,
-          answer: answerText,
-          verdict: ok ? 'pass' : 'fail',
-        });
+        results.push(resultRow(text, reply, ok ? 'pass' : 'fail'));
       }
       if (db.prepare('SELECT 1 FROM email_messages WHERE project_id=5').get()) failed = true;
     }

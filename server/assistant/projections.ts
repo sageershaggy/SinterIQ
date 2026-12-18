@@ -351,7 +351,12 @@ export function safeCompany(
     stage,
     owner: owner == null ? 'nobody' : owner === user.id ? 'you' : 'someone else',
     brand: brand ? clean(brand) : null,
-    next_step: guide.action?.label ?? guide.title,
+    // Both hand-offs offer Managers "Schedule call". The guide also says whether
+    // Sales still needs to take the company, without naming the owner.
+    next_step:
+      user.role === 'admin' && sales && (stage === 'REPLIED' || stage === 'AUDIT_SENT')
+        ? guide.text
+        : (guide.action?.label ?? guide.title),
     person_decision: decision
       ? { outcome: decision.outcome, reason: clean(decision.reason) }
       : null,
