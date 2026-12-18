@@ -1,5 +1,5 @@
 import type { AssistantDeps } from './routes';
-import { recordAiUsage } from '../ai-cost';
+import { assertUsageModel, recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
 import { guardAiCall } from '../limits';
 import { traceAssistant } from '../operations';
@@ -33,8 +33,9 @@ export function meteredConverse(
     clock: () => number;
   },
 ): MeteredConverse {
-  return (current, initial, prepare) => {
+  return async (current, initial, prepare) => {
     const config = { ...current };
+    assertUsageModel(db, config.model, config.api_key);
     return guardAiCall(
       db,
       config,
@@ -87,6 +88,7 @@ export function meteredConverse(
               projectId: ctx.projectId,
               actor: ctx.actor,
               feature: 'other',
+              task: 'assistant',
               provider: config.provider,
               model: config.model,
               inputTokens: usage?.input_tokens,

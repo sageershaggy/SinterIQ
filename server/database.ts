@@ -263,7 +263,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installResearchSearchSchema(db);
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
-  installAiCostSchema(db);
+  installAiCostSchema(db, secrets);
   installWorkspaceProfileSchema(db);
   installExportSchema(db);
   installSignalsSchema(db);

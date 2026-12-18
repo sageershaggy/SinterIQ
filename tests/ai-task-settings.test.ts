@@ -21,7 +21,16 @@ const tasks = {
 };
 async function fixture(t: TestContext) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-task-settings-'));
-  const instance = createApp({ dataDir, runJobs: false });
+  const calls: string[] = [];
+  const instance = createApp({
+    dataDir,
+    runJobs: false,
+    generate: async ({ model }) => {
+      calls.push(model);
+      return { ok: true };
+    },
+    createDecision: async () => assert.fail('unexpected decision call'),
+  });
   t.after(() => {
     if (instance.db.open) instance.db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -38,8 +47,41 @@ async function fixture(t: TestContext) {
       .set('X-Requested-With', 'Innovista')
       .set('X-CSRF-Token', body.csrf_token)
       .send(payload);
-  return { ...instance, admin, put, dataDir };
+  const post = (route: string, payload: object) =>
+    admin
+      .post(route)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', body.csrf_token)
+      .send(payload);
+  return { ...instance, admin, put, post, calls, dataDir };
 }
+
+test('testing and saving reject credentials and malformed models before any call or charge', async (t) => {
+  const { db, put, post, calls } = await fixture(t);
+  const llm = '/api/settings/llm';
+  const setup = { provider: 'gemini', model: 'safe-model', api_key: 'opaque-saved-key' };
+  await put(setup, llm).expect(200);
+  for (const model of [
+    setup.api_key,
+    'sk-or-private',
+    'gsk_private',
+    'bad name',
+    '',
+    'x'.repeat(121),
+    'typesafe/jev',
+  ]) {
+    await post(llm + '/test', { model }).expect(400);
+    await post(llm + '/test', { mode: 'chat', model, api_key: 'different-key' }).expect(400);
+    await put({ ...setup, model }, llm).expect(400);
+  }
+  await post(llm + '/test', { model: 'typed-key', api_key: 'typed-key' }).expect(400);
+  await post(llm + '/test', { mode: 'decisions', model: 'sk-or-jev' }).expect(400);
+  await put({ revision: 1, tasks: { ...tasks, assistant: setup.api_key } }).expect(400);
+  assert.deepEqual(calls, []);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM ai_usage_events').pluck().get(), 0);
+  await post(llm + '/test', { mode: 'chat', model: 'writer/v2' }).expect(200);
+  assert.deepEqual(calls, ['writer/v2']);
+});
 
 test('defaults, strict model map, credentials, CSRF, revision conflicts and audit', async (t) => {
   const { admin, put, db, secrets } = await fixture(t);
@@ -182,7 +224,8 @@ test('estimates use actual monthly charges across models, legacy features and ex
 test('environment endpoint changes ignore incompatible models and measured samples use the selected price', async (t) => {
   const { admin, put, db, secrets } = await fixture(t);
   db.prepare("INSERT INTO settings(key,value) VALUES('provider','openai_compatible')").run();
-  await put({ revision: 1, tasks }).expect(200);
+  const revision = (await admin.get(url).expect(200)).body.revision;
+  const saved = (await put({ revision, tasks }).expect(200)).body;
   saveAiPriceTable(db, { [tasks.writing]: { in_per_m: 1, out_per_m: 2 } });
   for (let i = 0; i < 5; i++)
     recordAiUsage(db, {
@@ -200,11 +243,75 @@ test('environment endpoint changes ignore incompatible models and measured sampl
   assert.equal(writing.month_micros, 495);
   assert.equal(writing.unit_micros, 23000);
   assert.match(writing.unit_label, /monthly average/);
+  assert.match(writing.unit_label, /drafting requests including funnels/);
   process.env.LLM_BASE_URL = 'https://other.example.org/v1';
   try {
     assert.deepEqual(aiConfigForTask(db, secrets, 'writing'), getAiConfig(db, secrets));
-    assert.deepEqual((await admin.get(url)).body.tasks, empty);
+    const reset = (await admin.get(url).expect(200)).body;
+    assert.deepEqual(reset.tasks, empty);
+    await put({ revision: saved.revision, tasks }).expect(409);
+    process.env.LLM_BASE_URL = 'https://third.example.org/v1';
+    await put({ revision: reset.revision, tasks }).expect(409);
+    const fresh = (await admin.get(url).expect(200)).body;
+    await put({ revision: fresh.revision, tasks }).expect(200);
+    assert.equal(aiConfigForTask(db, secrets, 'writing').model, tasks.writing);
   } finally {
     delete process.env.LLM_BASE_URL;
   }
+});
+
+test('an endpoint change before the first task save invalidates even the initial form', async (t) => {
+  const { admin, put } = await fixture(t);
+  const { revision } = (await admin.get(url).expect(200)).body;
+  process.env.LLM_BASE_URL = 'https://other.example.org/v1';
+  try {
+    await put({ revision, tasks }).expect(409);
+  } finally {
+    delete process.env.LLM_BASE_URL;
+  }
+});
+
+test('DNA monthly samples describe mixed operations including short refreshes', async (t) => {
+  const { admin, put, db } = await fixture(t);
+  await put({ revision: 1, tasks }).expect(200);
+  saveAiPriceTable(db, { [tasks.dna]: { in_per_m: 1, out_per_m: 2 } });
+  for (let i = 0; i < 5; i++)
+    recordAiUsage(db, {
+      feature: 'dna',
+      task: 'dna',
+      projectId: null,
+      model: tasks.dna,
+      inputTokens: 15,
+      outputTokens: 5,
+    });
+  const { estimates } = (await admin.get(url + '/estimates').expect(200))
+    .body as AiTaskEstimatesResponse;
+  const dna = estimates.find((e) => e.task === 'dna')!;
+  assert.equal(dna.unit_micros, 2500);
+  assert.match(dna.unit_label, /DNA requests including website refreshes.*monthly average/);
+});
+
+test('both reports honor Assistant tags without telemetry and use traces only for historical rows', async (t) => {
+  const { admin, post, db } = await fixture(t);
+  const projectId = (await post('/api/projects', { name: 'Assistant usage' }).expect(201)).body.id;
+  const event = { projectId, feature: 'other' as const, model: 'example', costMicros: 2000 };
+  recordAiUsage(db, { ...event, task: 'assistant' });
+  const legacy = recordAiUsage(db, event);
+  const other = recordAiUsage(db, { ...event, task: 'screening' });
+  db.prepare("UPDATE ai_usage_events SET trace_id='legacy' WHERE id IN (?,?)").run(legacy, other);
+  db.prepare(
+    `INSERT INTO assistant_turn_metrics(project_id,skill,duration_ms,ok,trace_id,created_at)
+    VALUES (?,'start-my-day',10,1,'legacy',?)`,
+  ).run(projectId, new Date().toISOString());
+  const check = async (count: number) => {
+    const { estimates } = (await admin.get(url + '/estimates').expect(200))
+      .body as AiTaskEstimatesResponse;
+    assert.equal(estimates.find((e) => e.task === 'assistant')!.month_micros, count * 2000);
+    const { cost } = (await admin.get('/api/settings/assistant/quality').expect(200)).body;
+    assert.equal(cost.assistant_calls, count);
+    assert.equal(cost.assistant_cost_usd, count * 0.002);
+  };
+  await check(2);
+  db.exec('DELETE FROM assistant_turn_metrics');
+  await check(1);
 });

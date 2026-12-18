@@ -8,7 +8,7 @@ import { safeWebsiteUrl } from './enrich';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { type AiConfig, type Generate } from './ai';
-import { recordAiUsage } from './ai-cost';
+import { meteredGenerate } from './ai-cost';
 import { fetchWebsite } from './network';
 import { recordExtensionCapture } from './extension-usage';
 import {
@@ -650,46 +650,23 @@ export async function runDna(
       sources: selectedSources.map(wrapSourceXml).join('\n\n'),
     };
 
-    let rawResult: unknown;
-    try {
-      rawResult = await options.generate(options.config, dnaSystemPrompt, promptInput, {
-        onUsage: (usage) => {
-          inputTokens = (inputTokens ?? 0) + usage.input_tokens;
-          outputTokens = (outputTokens ?? 0) + usage.output_tokens;
-        },
-      });
-    } catch (error) {
-      if (inputTokens !== null || outputTokens !== null) {
-        recordAiUsage(db, {
-          feature: 'dna',
-          task: 'dna',
-          projectId,
-          leadId,
-          provider: options.config.provider,
-          model: options.config.model,
-          inputTokens,
-          outputTokens,
-          actor: user.name,
-        });
-      }
-      throw error;
-    }
+    // Settle only the provider call, independently of parsing or committing the answers.
+    const generate = meteredGenerate(db, options.generate, {
+      feature: 'dna',
+      task: 'dna',
+      projectId,
+      leadId,
+      actor: user.name,
+    });
+    const rawResult = await generate(options.config, dnaSystemPrompt, promptInput, {
+      onUsage: (usage) => {
+        inputTokens = (inputTokens ?? 0) + usage.input_tokens;
+        outputTokens = (outputTokens ?? 0) + usage.output_tokens;
+      },
+    });
 
     const parsed = aiAnswerSchema.safeParse(rawResult);
     if (!parsed.success) {
-      if (inputTokens !== null || outputTokens !== null) {
-        recordAiUsage(db, {
-          feature: 'dna',
-          task: 'dna',
-          projectId,
-          leadId,
-          provider: options.config.provider,
-          model: options.config.model,
-          inputTokens,
-          outputTokens,
-          actor: user.name,
-        });
-      }
       throw new HttpError(
         502,
         'The AI returned an incomplete DNA analysis. No result was saved.',
@@ -813,17 +790,6 @@ export async function runDna(
         JSON.stringify(ans.evidence),
       );
     }
-    recordAiUsage(db, {
-      feature: 'dna',
-      task: 'dna',
-      projectId,
-      leadId,
-      provider: options.config.provider,
-      model: options.config.model,
-      inputTokens,
-      outputTokens,
-      actor: user.name,
-    });
     audit(
       db,
       projectId,

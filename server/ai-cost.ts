@@ -1,4 +1,6 @@
 import type { AiTaskId } from '../shared/ai-tasks';
+import { assertSafeModel } from './ai-model';
+import { HttpError } from './validation';
 import { withFeature } from './operations';
 import { guardGeneration } from './limits';
 import { currentTraceId } from './request-telemetry';
@@ -14,9 +16,18 @@ import type {
 } from '../shared/ai-cost';
 import type { AiConfig, Generate } from './ai';
 import { currentUsageMonth } from './api-usage';
-import { now, type DB } from './database';
+import { now, type DB, type Secrets } from './database';
 
 export const AI_PRICE_TABLE_KEY = 'ai_price_table';
+
+// Only untagged historical calls need request telemetry to identify the Assistant.
+export const assistantUsageSql = `(u.task='assistant' OR (
+  u.task IS NULL AND u.feature='other' AND u.trace_id IS NOT NULL AND (
+    EXISTS (SELECT 1 FROM assistant_turn_metrics m WHERE m.trace_id=u.trace_id)
+    OR EXISTS (SELECT 1 FROM request_operations o WHERE o.trace_id=u.trace_id AND o.operation='Assistant')
+    OR EXISTS (SELECT 1 FROM request_history h WHERE h.trace_id=u.trace_id AND h.route='/api/projects/:projectId/assistant/messages')
+  )
+))`;
 
 export interface RecordAiUsageInput {
   feature: AiFeature;
@@ -45,7 +56,23 @@ export interface MeteredGenerateContext {
   units?: number;
 }
 
-export function installAiCostSchema(db: DB) {
+// Direct entries (including manual costs) have no provider config. Check the live
+// saved key too, without keeping a decrypted credential between calls.
+const matchesSavedKey = new WeakMap<DB, (model: string) => boolean>();
+
+export function assertUsageModel(db: DB, model: string, apiKey = '') {
+  assertSafeModel(model, apiKey);
+  if (matchesSavedKey.get(db)?.(model)) throw new HttpError(400, 'Enter a valid model name.');
+}
+
+export function installAiCostSchema(db: DB, secrets?: Secrets) {
+  if (secrets) {
+    const key = db.prepare("SELECT value FROM settings WHERE key='api_key'").pluck();
+    matchesSavedKey.set(db, (model) => {
+      const saved = key.get();
+      return typeof saved === 'string' && !!saved && model === secrets.decrypt(saved);
+    });
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS ai_usage_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -167,7 +194,8 @@ export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
     event.month ||
     (/^\d{4}-\d{2}/.test(createdAt) ? createdAt.slice(0, 7) : currentUsageMonth());
   const provider = (event.provider || '').slice(0, 80);
-  const model = (event.model || '').slice(0, 120);
+  const model = event.model ?? '';
+  if (model) assertUsageModel(db, model);
   const inputTokens = normalizeTokenCount(event.inputTokens);
   const outputTokens = normalizeTokenCount(event.outputTokens);
   const units = Math.max(1, Math.round(event.units ?? 1));
@@ -220,6 +248,7 @@ export function meteredGenerate(
   ctx: MeteredGenerateContext,
 ): Generate {
   return async (config, system, input, options) => {
+    assertUsageModel(db, config.model, config.api_key);
     const generate = guardGeneration(db, base);
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
@@ -261,6 +290,7 @@ export function qualificationUsage(
   leadId: number,
   actor: string,
 ) {
+  assertUsageModel(db, config.model, config.api_key);
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
   let settled = false;
 

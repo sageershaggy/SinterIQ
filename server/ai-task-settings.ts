@@ -7,8 +7,9 @@ import {
   type AiTaskId,
 } from '../shared/ai-tasks';
 import { plannerDefaults } from '../shared/cost-planner';
-import { getAiConfig, type AiConfig } from './ai';
-import { computeCostMicros, getAiPriceTable } from './ai-cost';
+import { aiProviderIdentity, getAiConfig, type AiConfig } from './ai';
+import { assertTaskModel } from './ai-model';
+import { assistantUsageSql, computeCostMicros, getAiPriceTable } from './ai-cost';
 import {
   defaultTasks,
   providerBinding,
@@ -65,6 +66,12 @@ const examples: Record<AiTaskId, [string, string]> = {
   assistant: ['', 'chat turns'],
 };
 
+const measuredUnits: Partial<Record<AiTaskId, string>> = {
+  screening: 'replies sorted',
+  writing: 'drafting requests including funnels',
+  dna: 'DNA requests including website refreshes',
+};
+
 function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimatesResponse {
   const prices = getAiPriceTable(db);
   const month = currentUsageMonth();
@@ -86,11 +93,7 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
         WHEN feature IN ('drafts','video_script') THEN 'writing'
         WHEN feature IN ('dna','training_analysis') THEN 'dna'
         WHEN feature='reply_classification' THEN 'screening'
-        WHEN feature='other' AND trace_id IS NOT NULL AND (
-          EXISTS (SELECT 1 FROM assistant_turn_metrics m WHERE m.trace_id=u.trace_id)
-          OR EXISTS (SELECT 1 FROM request_operations o WHERE o.trace_id=u.trace_id AND o.operation='Assistant')
-          OR EXISTS (SELECT 1 FROM request_history h WHERE h.trace_id=u.trace_id AND h.route='/api/projects/:projectId/assistant/messages')
-        ) THEN 'assistant' END) AS category
+        WHEN ${assistantUsageSql} THEN 'assistant' END) AS category
       FROM ai_usage_events u WHERE month=?
     )
     SELECT category, SUM(cost_micros) AS cost, COUNT(*)-COUNT(cost_micros) AS missing,
@@ -160,8 +163,8 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
       };
       const measured = samples.get(task);
       const recent = measured && measured.count >= 5 ? measured : null;
-      // Candidate batches vary in size. Each reply classification is one known unit.
-      const unit = recent && task === 'screening' ? 'replies sorted' : label;
+      // A drafting call may generate a whole funnel. DNA also includes website refreshes.
+      const unit = recent ? (measuredUnits[task] ?? label) : label;
       const input = recent ? recent.input / recent.count : Math.round(workload.input);
       const output = recent ? recent.output / recent.count : Math.round(workload.output);
       const unit_micros = computeCostMicros(100 * input, 100 * output, model, prices);
@@ -182,6 +185,15 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
 }
 
 export function installAiTaskSettings(app: Express, db: DB, secrets: Secrets) {
+  // Bind revision 1 before the first form loads, even if nobody has saved an override.
+  db.prepare('INSERT OR IGNORE INTO settings (key,value) VALUES (?,?)').run(
+    taskSettingsKey,
+    JSON.stringify({
+      revision: 1,
+      tasks: defaultTasks,
+      binding: providerBinding(aiProviderIdentity(db)),
+    }),
+  );
   const read = () => settings(db, getAiConfig(db, secrets));
   app.get('/api/settings/ai-tasks', adminOnly, (_req, res) => {
     res.json(read());
@@ -200,8 +212,8 @@ export function installAiTaskSettings(app: Express, db: DB, secrets: Secrets) {
         const before = settings(db, config);
         if (revision !== before.revision)
           throw new HttpError(409, 'AI task settings changed. Reload before saving.');
-        if (config.api_key && aiTaskIds.some((task) => tasks[task] === config.api_key))
-          throw new HttpError(400, 'Enter a model name.');
+        for (const model of Object.values(tasks))
+          if (model !== null) assertTaskModel(model, config.api_key);
         save(db, config, req.user.name, before, tasks);
         return settings(db, config);
       })

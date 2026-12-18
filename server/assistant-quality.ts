@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Role } from '../shared/roles';
 import type { Project, User } from '../shared/types';
 import type { AiConfig } from './ai';
-import { costByFeature } from './ai-cost';
+import { assistantUsageSql, costByFeature } from './ai-cost';
 import { usedThisMonth } from './assistant/budget';
 import type { Converse } from './assistant/converse';
 import { testVersion as assistantTestVersion, configKey, readAssistantSettings } from './assistant/settings';
@@ -537,13 +537,7 @@ export function readAssistantQuality(
               COALESCE(SUM(u.output_tokens), 0) AS output_tokens
        FROM ai_usage_events u
        WHERE u.month = ?
-         AND u.feature = 'other'
-         AND u.trace_id IS NOT NULL
-         AND (
-           EXISTS (SELECT 1 FROM assistant_turn_metrics m WHERE m.trace_id = u.trace_id)
-           OR EXISTS (SELECT 1 FROM request_operations o WHERE o.trace_id = u.trace_id AND o.operation = 'Assistant')
-           OR EXISTS (SELECT 1 FROM request_history h WHERE h.trace_id = u.trace_id AND h.route = '/api/projects/:projectId/assistant/messages')
-         )`,
+         AND ${assistantUsageSql}`,
     )
     .get(month) as {
     calls: number;

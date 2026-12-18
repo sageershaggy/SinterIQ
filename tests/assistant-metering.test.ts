@@ -89,7 +89,7 @@ for (const [name, failure, reported, used] of [
     assert.deepEqual(
       db
         .prepare(
-          'SELECT project_id,actor,feature,model,input_tokens,output_tokens FROM ai_usage_events',
+          'SELECT project_id,actor,feature,task,model,input_tokens,output_tokens FROM ai_usage_events',
         )
         .all(),
       [
@@ -97,6 +97,7 @@ for (const [name, failure, reported, used] of [
           project_id: 1,
           actor: ctx.actor,
           feature: 'other',
+          task: 'assistant',
           model: config.model,
           input_tokens: reported?.input_tokens ?? null,
           output_tokens: reported?.output_tokens ?? null,
@@ -105,6 +106,16 @@ for (const [name, failure, reported, used] of [
     );
   });
 }
+
+test('invalid Assistant models never reserve, dispatch or record usage', async (t) => {
+  const { db } = fixture(t);
+  const send = meteredConverse(db, async () => assert.fail('unexpected dispatch'), ctx);
+  for (const model of [config.api_key, 'sk-or-private', 'bad model']) {
+    await assert.rejects(send({ ...config, model }, request()), { status: 400 });
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) FROM assistant_budget').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM ai_usage_events').pluck().get(), 0);
+});
 
 test('the platform limit blocks the next queued call but does not apply to a saved key', async (t) => {
   const { db } = fixture(t);

@@ -163,6 +163,20 @@ async function createLead(
   return id as number;
 }
 
+test('invalid models fail before dispatch and before any usage insert', async (t) => {
+  const fx = makeFixture();
+  t.after(() => fx.cleanup());
+  const ctx = { feature: 'other' as const, projectId: null };
+  const send = meteredGenerate(fx.db, async () => assert.fail('unexpected dispatch'), ctx);
+  fx.db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(fx.secrets.encrypt('opaque-key'));
+  await assert.rejects(send({ ...sampleConfig, model: sampleConfig.api_key }, 'sys', {}), { status: 400 });
+  for (const model of ['opaque-key', 'sk-or-private', 'hf_private', 'typesafe/jev', 'bad name', 'x'.repeat(121)]) {
+    await assert.rejects(send({ ...sampleConfig, model }, 'sys', {}), { status: 400 });
+    assert.throws(() => recordAiUsage(fx.db, { ...ctx, model }), { status: 400 });
+  }
+  assert.equal(fx.db.prepare('SELECT COUNT(*) FROM ai_usage_events').pluck().get(), 0);
+});
+
 test('1-4. meteredGenerate sums repeated onUsage, handles missing usage, records on throw, and computes cost_micros', async (t) => {
   const fx = makeFixture();
   t.after(() => fx.cleanup());
