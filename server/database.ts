@@ -74,6 +74,9 @@ import { installInboundEscalationSchema } from './inbound-escalation-schema';
 import { installCalendarSchema } from './calendar-sync-schema';
 import { installSlackSchema } from './slack-schema';
 import { installExtensionStatusSchema } from './extension-status';
+import { installTemplateLibrarySchema } from './template-library-schema';
+import { installSendLaterSchema } from './send-later-schema';
+import { installSequencePauseSchema } from './sequence-pause-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -286,6 +289,9 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installCalendarSchema(db);
     installSlackSchema(db);
     installExtensionStatusSchema(db);
+    installTemplateLibrarySchema(db);
+    installSendLaterSchema(db);
+    installSequencePauseSchema(db);
     runStageMigration(db, dataDir);
     applyCameToUsBackfill(db);
     installOpportunitiesSchema(db);

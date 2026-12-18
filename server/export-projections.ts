@@ -8,14 +8,17 @@ export const exportedTables: Readonly<Record<string, string>> = {
   assignment_rules:
     'id,project_id,name,position,enabled,conditions_json,target_type,target_account_id,target_account_ids_json,created_by,created_at,updated_at',
   audit_events: 'id,project_id,actor,action,detail,created_at,account_id',
-  brands: 'id,name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at',
+  brands:
+    'id,name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at,voice_kit_json',
   call_logs:
     'id,project_id,lead_id,outcome,notes,created_by,created_at,next_action_at,created_by_id',
   campaign_form_stats: 'campaign_id,project_id,day,created,duplicate,spam,invalid,refused,capped',
+  campaign_members:
+    'id,project_id,campaign_id,lead_id,member_status,status_override,added_by_id,added_by,added_at,updated_at',
   campaign_submissions:
     'id,project_id,campaign_id,campaign_revision,lead_id,outcome,company,website,contact_name,contact_email,contact_phone,ask,consent_text,consent_at,erased_at,created_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term,form_kind,website_form_id',
   campaigns:
-    'id,project_id,name,channel,brand_id,service,lane,headline,intro,consent_text,privacy_url,assign_to,status,daily_cap,revision,created_by_id,created_by,created_at,updated_at',
+    'id,project_id,name,channel,brand_id,service,lane,headline,intro,consent_text,privacy_url,assign_to,status,daily_cap,revision,created_by_id,created_by,created_at,updated_at,campaign_type,start_date,end_date,actual_cost,cost_currency',
   company_changes:
     'id,project_id,lead_id,refresh_id,kind,text,quote,source_url,category,detected_at',
   company_images:
@@ -41,16 +44,20 @@ export const exportedTables: Readonly<Record<string, string>> = {
   duplicate_decisions: 'project_id,lead_a_id,lead_b_id,decision,decided_by_id,decided_by,decided_at',
   email_bounces: 'id,recipient,project_id,lead_id,source,status_code,created_at,mailbox_id',
   email_deliveries: 'id,project_id,lead_id,recipient,status,message_id,started_at,error,mailbox_id',
-  email_drafts: 'project_id,lead_id,account_id,revision,document_json,updated_at',
+  email_drafts: 'project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at',
   email_files:
     'id,project_id,kind,filename,content_type,size,sha256,width,height,account_id,created_by,created_at,generated',
   email_message_files: 'message_id,file_id,disposition',
   email_messages:
-    'id,project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,internet_message_id,from_email,created_by_id,mailbox_id,sent_by_account_id,kind',
+    'id,project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,internet_message_id,from_email,created_by_id,mailbox_id,sent_by_account_id,kind,template_id,template_revision,recipient_zone',
+  email_snippets:
+    'id,project_id,shortcut,title,body,owner_id,availability,created_by,created_at,updated_at',
   email_suppressions: 'recipient,reason,created_at,source,incoming_message_id',
+  email_template_revisions:
+    'id,project_id,template_id,revision,name,brand_id,purpose,service,subject,preview_text,html,blocks_json,status,availability,saved_by_id,saved_by,saved_at',
   extension_capture_events: 'id,account_id,project_id,signal_id,lead_id,outcome,created_at',
   funnel_enrollments:
-    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id',
+    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason',
   funnels:
     'id,project_id,name,audience,steps_json,status,revision,created_at,created_by,stop_on_reply,skip_weekends,fit_band,updated_at,track_opens',
   import_screen_verdicts: 'project_id,training_version,row_hash,verdict,reason,rule,created_at',
@@ -85,7 +92,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   notifications: 'id,account_id,project_id,lead_id,kind,title,created_at,read_at',
   outreach_events: 'id,project_id,lead_id,outcome,notes,created_by,created_at',
   project_email_templates:
-    'id,project_id,name,category,description,subject,preview_text,blocks_json,created_by,created_at,html',
+    'id,project_id,name,category,description,subject,preview_text,blocks_json,created_by,created_at,html,brand_id,purpose,service,owner_id,status,revision,availability,updated_at,approved_by,approved_at,retired_by,retired_at',
   project_members: 'project_id,account_id,assigned_by,assigned_at',
   project_notifications: 'id,account_id,project_id,kind,title,created_at,read_at',
   project_revenue_targets: 'project_id,month,currency,monthly_target,updated_by,updated_at',
@@ -105,6 +112,9 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,scheduled_at,channel,caller_id,status,result,call_log_id,created_by_id,created_by,created_at,closed_at,replaces_call_id',
   sales_handoffs:
     'id,project_id,lead_id,note,source,incoming_message_id,call_log_id,requested_owner_id,owner_id,given_by_id,given_by,given_at,taken_at,later_on,updated_at,expected_value,expected_currency,expected_close_date,confidence,close_date_pushes',
+  scheduled_emails:
+    'id,project_id,lead_id,account_id,created_by,to_email,subject,preview_text,html,body,attachment_ids_json,funnel_id,followups_json,template_id,template_revision,reply_to_message_id,lead_revision,brand_id,scheduled_for,recipient_tz_label,recipient_zone,revision,status,blocked_reason,sent_message_id,ai_origin,ai_approved_at,ai_approved_by_id,created_at,updated_at',
+  sequence_step_tasks: 'id,project_id,lead_id,enrollment_id,funnel_id,step,task_id,created_at',
   sequence_tasks:
     'id,project_id,lead_id,enrollment_id,funnel_id,step,kind,title,note,assignee_id,due_at,status,call_log_id,created_at,done_at',
   settings: 'key,value',
@@ -159,6 +169,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   assistant_turn_metrics: 'Internal assistant latency and failure counters',
   assistant_eval_runs: 'Internal assistant evaluation runs',
   funnel_message_opens: 'Tracking tokens and open counters',
+  email_ai_origins: 'Internal AI output fingerprints',
   request_history: 'Diagnostic request metadata',
   request_operations: 'Diagnostic operation metadata',
   workspace_operations: 'Background task diagnostics',

@@ -1,0 +1,703 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { createApp } from '../server/app';
+import { defaultSendLaterSlot, validateSendLaterTime } from '../shared/send-later';
+import type { Generate } from '../server/ai';
+import type { Send } from '../server/email';
+
+const ORIGIN = 'https://c4-later.example.com';
+const HOST = 'c4-later.example.com';
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
+type Caller = (method: Method, url: string, body?: object) => request.Test;
+
+function makeCaller(agent: ReturnType<typeof request.agent>, csrf: string): Caller {
+  return (method, url, body) => {
+    const req = agent[method]('/api' + url)
+      .set('Host', HOST)
+      .set('Origin', ORIGIN)
+      .set('X-Requested-With', 'Innovista')
+      .set('X-CSRF-Token', csrf);
+    return body === undefined ? req : req.send(body);
+  };
+}
+
+test('defaultSendLaterSlot picks next working day 09:00 in recipient timezone and skips weekends', () => {
+  // Friday 2026-12-18 11:00 UTC; Germany is UTC+1 -> next working day is Monday 2026-12-21 09:00 UTC+1 = 08:00 UTC.
+  const friUtc = Date.parse('2026-12-18T11:00:00.000Z');
+  const slot = defaultSendLaterSlot(friUtc, 'Germany');
+  assert.equal(slot.local_date, '2026-12-21');
+  assert.equal(slot.local_time, '09:00');
+  assert.equal(slot.iso, '2026-12-21T08:00:00.000Z');
+
+  // Outside working hours (Sunday or 22:00 local) rejected by validateSendLaterTime.
+  const sun = validateSendLaterTime(Date.parse('2026-12-20T09:00:00.000Z'), friUtc, 'Germany');
+  assert.equal(sun.ok, false);
+  const lateNight = validateSendLaterTime(Date.parse('2026-12-21T21:00:00.000Z'), friUtc, 'Germany');
+  assert.equal(lateNight.ok, false);
+  const valid = validateSendLaterTime(slot.scheduled_for, friUtc, 'Germany');
+  assert.equal(valid.ok, true);
+});
+
+async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:00.000Z')) {
+  let nowMs = initialNowMs;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-later-'));
+  const hooks: { before?: () => Promise<void> } = {};
+  const sent: Parameters<Send>[1][] = [];
+  const fakeAi: Generate = async () => ({
+    subject: 'Quick note for {{company}}',
+    html: '<p>Hello {{contact_first_name|there}}, quick question for {{company}}.</p>',
+    notes: 'Short draft',
+  });
+  const instance = createApp({
+    dataDir: dir,
+    origin: ORIGIN,
+    runJobs: false,
+    clock: () => nowMs,
+    generate: fakeAi,
+    sendMail: async (_cfg, msg) => {
+      await hooks.before?.();
+      msg.beforeSend?.();
+      sent.push(msg);
+    },
+  });
+
+  const adminAgent = request.agent(instance.app);
+  const setup = await adminAgent
+    .post('/api/auth/setup')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Manager', username: 'mgr', password: 'StrongPassword!1234' });
+  assert.equal(setup.status, 201);
+  const admin = makeCaller(adminAgent, setup.body.csrf_token);
+  const adminId = setup.body.user.id as number;
+
+  instance.db
+    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('provider','openai_compatible'),('model','fake'),('api_key',?)")
+    .run(instance.secrets.encrypt('sk-fake-key'));
+
+  const proj = (await admin('post', '/projects', { name: 'Outbox Project' })).body;
+  const bdaRes = await admin('post', '/users', {
+    name: 'BDA Sender',
+    username: 'bdasend',
+    password: 'StrongPassword!1234',
+    role: 'researcher',
+  });
+  const bdaId = bdaRes.body.id as number;
+  await admin('put', `/users/${bdaId}/projects`, { project_ids: [proj.id] });
+  const bdaAgent = request.agent(instance.app);
+  const bdaLogin = await bdaAgent
+    .post('/api/auth/login')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'bdasend', password: 'StrongPassword!1234' });
+  const bda = makeCaller(bdaAgent, bdaLogin.body.csrf_token);
+
+  const salesRes = await admin('post', '/users', {
+    name: 'Sales User',
+    username: 'salesu',
+    password: 'StrongPassword!1234',
+    role: 'sales',
+  });
+  await admin('put', `/users/${salesRes.body.id}/projects`, { project_ids: [proj.id] });
+  const salesAgent = request.agent(instance.app);
+  const salesLogin = await salesAgent
+    .post('/api/auth/login')
+    .set('Host', HOST)
+    .set('Origin', ORIGIN)
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'salesu', password: 'StrongPassword!1234' });
+  const sales = makeCaller(salesAgent, salesLogin.body.csrf_token);
+
+  const brands = (await admin('get', '/brands')).body as Array<{ id: number; name: string }>;
+  const brand1 = brands[0];
+  const brand2 = brands[1];
+
+  // Configure mailbox for brand1.
+  const mb = await admin('put', `/projects/${proj.id}/mailbox/email`, {
+    host: '8.8.8.8',
+    port: 587,
+    username: 'outreach@example.com',
+    password: 'fake-password',
+    from_email: 'outreach@example.com',
+    from_name: 'Outreach Team',
+    signature: 'Best',
+    copy_to: 'copy@example.com',
+  });
+  assert.equal(mb.status, 200, mb.text);
+  const mailboxId = (
+    instance.db.prepare('SELECT id FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1').get(proj.id) as {
+      id: number;
+    }
+  ).id;
+
+  let seq = 0;
+  async function createQualifiedLead(name: string, country = 'Germany') {
+    seq++;
+    const email = `alex-${seq}@company.example`;
+    const lead = (
+      await admin('post', `/projects/${proj.id}/leads`, {
+        name,
+        country,
+        contact_name: 'Alex Weber',
+        contact_email: email,
+      })
+    ).body;
+    instance.db.prepare('UPDATE leads SET brand_id=? WHERE id=?').run(brand1.id, lead.id);
+    instance.db
+      .prepare(
+        `INSERT INTO lead_status_events
+          (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+         VALUES (?,?,'NEW','QUALIFIED',NULL,'Test',?,'person','')`,
+      )
+      .run(proj.id, lead.id, new Date(nowMs).toISOString());
+    return { ...lead, contact_email: email };
+  }
+
+  return {
+    ...instance,
+    hooks,
+    dir,
+    admin,
+    adminId,
+    bda,
+    bdaId,
+    sales,
+    proj,
+    brand1,
+    brand2,
+    mailboxId,
+    sent,
+    getNow: () => nowMs,
+    setNow: (ms: number) => {
+      nowMs = ms;
+    },
+    createQualifiedLead,
+    dispose() {
+      if (instance.db.open) instance.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('send later: schedule, edit, reschedule, cancel, send on tick, AI draft approval gate, roles & View as', async () => {
+  const fx = await createFixture();
+  try {
+    const lead = await fx.createQualifiedLead('Alpine Motors');
+    const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+
+    // Sales gets 403 on schedule & outbox.
+    assert.equal(
+      (
+        await fx.sales('post', `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`, {
+          to: lead.contact_email,
+          subject: 'Hello',
+          html: '<p>Short note for Alpine Motors.</p>',
+          scheduled_for: slot.iso,
+        })
+      ).status,
+      403,
+    );
+    assert.equal((await fx.sales('get', `/projects/${fx.proj.id}/outbox`)).status, 403);
+
+    // Batch AI draft creates an unapproved AI draft -> cannot be scheduled until opened & approved!
+    const batch = await fx.bda('post', `/projects/${fx.proj.id}/email/draft-ai/batch`, {
+      lead_ids: [lead.id],
+      angle: 'intro',
+    });
+    assert.equal(batch.status, 200, batch.text);
+
+    const draftCheck = await fx.bda('get', `/projects/${fx.proj.id}/leads/${lead.id}/email/draft`);
+    assert.equal(draftCheck.status, 200);
+    assert.equal(draftCheck.body.ai_unapproved, true);
+
+    const blockedSchedule = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
+      {
+        to: lead.contact_email,
+        subject: 'Quick note for {{company}}',
+        html: '<p>Hello {{contact_first_name|there}}, quick question for {{company}}.</p>',
+        scheduled_for: slot.iso,
+      },
+    );
+    assert.equal(blockedSchedule.status, 409, blockedSchedule.text);
+    assert.match(blockedSchedule.body.error, /approve/i);
+
+    // Person opens & approves the AI draft.
+    const approved = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/leads/${lead.id}/email/draft/approve`,
+      { revision: draftCheck.body.saved.revision },
+    );
+    assert.equal(approved.status, 200, approved.text);
+    assert.equal(approved.body.ai_unapproved, false);
+
+    // Scheduling outside working hours (Sunday) is rejected -> 400.
+    const badTime = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
+      {
+        to: lead.contact_email,
+        subject: 'Quick note for {{company}}',
+        html: '<p>Hello {{contact_first_name|there}}, quick question for {{company}}.</p>',
+        scheduled_for: '2026-12-20T09:00:00.000Z',
+        ai_origin: true,
+        ai_approved: true,
+      },
+    );
+    assert.equal(badTime.status, 400, badTime.text);
+
+    // Schedule succeeds once approved!
+    const scheduled = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
+      {
+        to: lead.contact_email,
+        subject: 'Quick note for {{company}}',
+        html: '<p>Hello {{contact_first_name|there}}, quick question for {{company}}.</p>',
+        scheduled_for: slot.iso,
+        ai_origin: true,
+        ai_approved: true,
+        clear_draft: true,
+      },
+    );
+    assert.equal(scheduled.status, 201, scheduled.text);
+    const schedId = scheduled.body.id as number;
+
+    // Shows in Outbox.
+    const outbox = await fx.bda('get', `/projects/${fx.proj.id}/outbox`);
+    assert.equal(outbox.status, 200);
+    assert.equal(outbox.body.items.length, 1);
+    assert.equal(outbox.body.items[0].id, schedId);
+
+    // Approved AI copy is immutable. Only the send time may change.
+    const newTimeIso = '2026-12-17T10:00:00.000Z'; // Thu 11:00 Germany
+    const edited = await fx.bda('put', `/projects/${fx.proj.id}/outbox/${schedId}`, {
+      revision: scheduled.body.revision,
+      scheduled_for: newTimeIso,
+    });
+    assert.equal(edited.status, 200, edited.text);
+    assert.equal(edited.body.subject, 'Quick note for {{company}}');
+    assert.equal(edited.body.scheduled_iso, newTimeIso);
+
+    // View as cannot cancel or edit -> 403.
+    await fx.admin('post', '/admin/view-as', { account_id: fx.bdaId });
+    assert.equal(
+      (await fx.admin('post', `/projects/${fx.proj.id}/outbox/${schedId}/cancel`)).status,
+      403,
+    );
+    await fx.admin('delete', '/admin/view-as');
+
+    // Before due time, tick sends nothing.
+    await fx.sendLater.tick(Date.parse('2026-12-17T09:59:00.000Z'));
+    assert.equal(fx.sent.length, 0);
+
+    // At due time, tick sends the email!
+    fx.setNow(Date.parse(newTimeIso));
+    await fx.sendLater.tick(Date.parse(newTimeIso));
+    assert.equal(fx.sent.length, 1);
+    assert.equal(fx.sent[0].subject, 'Quick note for Alpine Motors');
+
+    // Outbox shows status SENT when queried with status=SENT.
+    const sentOutbox = await fx.bda('get', `/projects/${fx.proj.id}/outbox?status=SENT`);
+    assert.equal(sentOutbox.body.items.length, 1);
+    assert.ok(sentOutbox.body.items[0].sent_message_id);
+
+    // Test Cancel flow on a second lead.
+    const lead2 = await fx.createQualifiedLead('Bavaria Gears');
+    const slot2 = defaultSendLaterSlot(fx.getNow(), 'Germany');
+    const s2 = await fx.bda('post', `/projects/${fx.proj.id}/leads/${lead2.id}/email/schedule`, {
+      to: lead2.contact_email,
+      subject: 'Question for {{company}}',
+      html: '<p>Hello {{company}}, short question.</p>',
+      scheduled_for: slot2.iso,
+    });
+    assert.equal(s2.status, 201, s2.text);
+    const cancelled = await fx.bda(
+      'post',
+      `/projects/${fx.proj.id}/outbox/${s2.body.id}/cancel`,
+      { restore_draft: true },
+    );
+    assert.equal(cancelled.status, 200, cancelled.text);
+    assert.equal(cancelled.body.status, 'CANCELLED');
+
+    fx.setNow(slot2.scheduled_for + 60_000);
+    await fx.sendLater.tick(fx.getNow());
+    assert.equal(fx.sent.length, 1); // Cancelled email never sends.
+  } finally {
+    fx.dispose();
+  }
+});
+
+test('send later re-checks every gate at send time and turns blocked sends into drafts with bell notices', async () => {
+  const cases: Array<{
+    name: string;
+    sabotage: (fx: Awaited<ReturnType<typeof createFixture>>, lead: { id: number; contact_email: string }) => void;
+    reasonPattern: RegExp;
+  }> = [
+    {
+      name: 'company reverted to NOT_A_FIT',
+      sabotage: (fx, lead) => {
+        fx.db
+          .prepare(
+            `INSERT INTO lead_status_events
+              (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+             VALUES (?,?,'QUALIFIED','NOT_A_FIT',NULL,'Manager',?,'person','Not relevant')`,
+          )
+          .run(fx.proj.id, lead.id, new Date(fx.getNow()).toISOString());
+      },
+      reasonPattern: /not a fit/i,
+    },
+    {
+      name: 'company brand changed to one without a mailbox',
+      sabotage: (fx, lead) => {
+        fx.db.prepare('UPDATE leads SET brand_id=? WHERE id=?').run(fx.brand2.id, lead.id);
+      },
+      reasonPattern: /brand/i,
+    },
+    {
+      name: 'mailbox paused before send time',
+      sabotage: (fx) => {
+        fx.db
+          .prepare("UPDATE mailboxes SET paused_at=?, pause_reason='Bounce limit' WHERE id=?")
+          .run(new Date(fx.getNow()).toISOString(), fx.mailboxId);
+      },
+      reasonPattern: /mailbox|paused|ready/i,
+    },
+    {
+      name: 'recipient opted out / suppressed before send time',
+      sabotage: (fx, lead) => {
+        fx.db
+          .prepare("INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES (?,'Opted out',?,'link')")
+          .run(lead.contact_email.toLowerCase(), new Date(fx.getNow()).toISOString());
+      },
+      reasonPattern: /opted out/i,
+    },
+    {
+      name: 'daily mailbox limit reached before send time',
+      sabotage: (fx) => {
+        fx.db.prepare('UPDATE mailboxes SET daily_cap=1 WHERE id=?').run(fx.mailboxId);
+        const other = fx.db
+          .prepare(
+            "INSERT INTO leads (project_id,name,name_key,created_at,updated_at) VALUES (?,'Cap Fill','capfill',?,?)",
+          )
+          .run(fx.proj.id, new Date(fx.getNow()).toISOString(), new Date(fx.getNow()).toISOString()).lastInsertRowid;
+        fx.db
+          .prepare(
+            "INSERT INTO email_deliveries (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id) VALUES ('cap-fill-1',?,?,'other@x.example','SENT',?,?)",
+          )
+          .run(fx.proj.id, other, fx.getNow() + 86_400_000, fx.mailboxId);
+      },
+      reasonPattern: /limit|cap|ready/i,
+    },
+    {
+      name: 'recipient email removed from company before send time',
+      sabotage: (fx, lead) => {
+        fx.db.prepare("UPDATE leads SET contact_email='' WHERE id=?").run(lead.id);
+      },
+      reasonPattern: /recipient|contact/i,
+    },
+    {
+      name: 'company archived before send time',
+      sabotage: (fx, lead) => {
+        fx.db
+          .prepare("UPDATE leads SET archived_at=?, archived_reason='Closed' WHERE id=?")
+          .run(new Date(fx.getNow()).toISOString(), lead.id);
+      },
+      reasonPattern: /archived/i,
+    },
+  ];
+
+  for (const tc of cases) {
+    const fx = await createFixture();
+    try {
+      const lead = await fx.createQualifiedLead(`Gate Co ${tc.name}`);
+      const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+      const sched = await fx.bda(
+        'post',
+        `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
+        {
+          to: lead.contact_email,
+          subject: 'Check gates for {{company}}',
+          html: '<p>Hello {{company}}, brief question.</p>',
+          scheduled_for: slot.iso,
+          clear_draft: true,
+        },
+      );
+      assert.equal(sched.status, 201, `${tc.name}: ${sched.text}`);
+
+      tc.sabotage(fx, lead);
+
+      fx.setNow(slot.scheduled_for);
+      await fx.sendLater.tick(slot.scheduled_for);
+
+      // Nothing was sent!
+      assert.equal(fx.sent.length, 0, `${tc.name}: must not send`);
+
+      // Scheduled email marked BLOCKED with reason.
+      const row = fx.db
+        .prepare('SELECT status, blocked_reason FROM scheduled_emails WHERE id=?')
+        .get(sched.body.id) as { status: string; blocked_reason: string };
+      assert.equal(row.status, 'BLOCKED', tc.name);
+      assert.match(row.blocked_reason, tc.reasonPattern, `${tc.name}: got "${row.blocked_reason}"`);
+
+      // Converted back into a draft for the sender with the reason.
+      const draftRow = fx.db
+        .prepare('SELECT document_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?')
+        .get(fx.proj.id, lead.id, fx.bdaId) as { document_json: string } | undefined;
+      assert.ok(draftRow, `${tc.name}: expected draft to be created`);
+      const doc = JSON.parse(draftRow.document_json) as { subject: string; blocked_reason?: string };
+      assert.equal(doc.subject, 'Check gates for {{company}}');
+      assert.match(doc.blocked_reason || '', tc.reasonPattern);
+
+      // Sender received a bell notification.
+      const notif = fx.db
+        .prepare('SELECT title FROM notifications WHERE account_id=? AND project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1')
+        .get(fx.bdaId, fx.proj.id, lead.id) as { title: string } | undefined;
+      assert.ok(notif, `${tc.name}: expected bell notification`);
+      assert.match(notif.title, /could not be sent|scheduled email/i);
+    } finally {
+      fx.dispose();
+    }
+  }
+});
+
+type Fixture = Awaited<ReturnType<typeof createFixture>>;
+async function queued(fx: Fixture, name: string) {
+  const lead = await fx.createQualifiedLead(name);
+  const base = `/projects/${fx.proj.id}`;
+  const email = `${base}/leads/${lead.id}/email`;
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const doc = {
+    subject: 'Short question',
+    html: '<p>Would you like the details?</p>',
+    to: lead.contact_email,
+    preview_text: '',
+  };
+  const result = await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due });
+  assert.equal(result.status, 201, result.text);
+  return {
+    lead,
+    base,
+    email,
+    doc,
+    due,
+    id: result.body.id,
+    url: base + '/outbox/' + result.body.id,
+  };
+}
+
+test('a scheduled reply keeps its incoming message when restored from Outbox', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const lead = await fx.createQualifiedLead('Reply Works');
+  const base = `/projects/${fx.proj.id}`;
+  const email = `${base}/leads/${lead.id}/email`;
+  const stamp = new Date(fx.getNow()).toISOString();
+  const incoming = fx.db.prepare(
+    `INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
+       from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,mailbox_id,created_at)
+     VALUES ('test','a',1,'<reply@example.org>','[]',?,'Alex','outreach@example.com','Details',
+       'Please send details.',?,?,?,?,?)`,
+  ).run(lead.contact_email, stamp, fx.proj.id, lead.id, fx.mailboxId, stamp);
+  const id = Number(incoming.lastInsertRowid);
+  const { composerMessage } = await import('../shared/email');
+  const doc = {
+    to: lead.contact_email,
+    subject: 'Re: Details',
+    preview_text: '',
+    html: '<p>We can discuss the details.</p>',
+    reply_to_message_id: id,
+  };
+  await fx.bda('put', email + '/draft', { ...doc, revision: 0 }).expect(200);
+  const queued = await fx.bda('post', email + '/schedule', {
+    ...composerMessage(doc, [], true),
+    scheduled_for: defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for,
+  }).expect(201);
+  await fx.bda('post', `${base}/outbox/${queued.body.id}/cancel`, { restore_draft: true }).expect(200);
+  const offer = await fx.bda('get', email + '/draft').expect(200);
+  assert.equal(offer.body.saved.document.reply_to_message_id, id);
+  assert.equal(offer.body.mailbox.mailbox_id, fx.mailboxId);
+  const batch = await fx.bda('post', base + '/email/draft-ai/batch', { lead_ids: [lead.id] }).expect(200);
+  assert.equal(batch.body.drafts[0].reply_to_message_id, id);
+  assert.equal(fx.sent.length, 0);
+});
+
+test('1 · rescheduling a due sibling wins during transport', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'First Works');
+  const b = await queued(fx, 'Second Works');
+  const c = await queued(fx, 'Third Works');
+  fx.setNow(a.due);
+  let edited, cancelled;
+  fx.hooks.before = async () => {
+    fx.hooks.before = undefined;
+    edited = (
+      await fx.bda('put', b.url, { subject: 'Later version', scheduled_for: b.due + 3600000 })
+    ).status;
+    cancelled = (await fx.bda('post', c.url + '/cancel')).status;
+  };
+  await fx.sendLater.tick();
+  assert.deepEqual([edited, cancelled], [200, 200]);
+  assert.equal(fx.sent.length, 1);
+  await fx.sendLater.tick(b.due + 3600000);
+  assert.deepEqual(
+    fx.sent.map((m) => m.subject),
+    ['Short question', 'Later version'],
+  );
+});
+
+test('2 · stale lead and membership loss at transport both block', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Stale Works');
+  await queued(fx, 'Removed Works');
+  fx.db
+    .prepare('UPDATE leads SET revision=revision+1 WHERE project_id=? AND id=?')
+    .run(fx.proj.id, a.lead.id);
+  fx.hooks.before = async () => {
+    fx.db
+      .prepare('DELETE FROM project_members WHERE project_id=? AND account_id=?')
+      .run(fx.proj.id, fx.bdaId);
+  };
+  await fx.sendLater.tick(a.due);
+  assert.equal(fx.sent.length, 0);
+  assert.equal(
+    fx.db.prepare("SELECT count(*) FROM scheduled_emails WHERE status='BLOCKED'").pluck().get(),
+    2,
+  );
+});
+
+test('4 · forged flags and changed AI snapshots cannot schedule', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { doc, email, due } = await queued(fx, 'Reviewed Works');
+  const generated = await fx.bda('post', email + '/draft-ai', { angle: 'intro' });
+  assert.equal(generated.status, 200, generated.text);
+  const message = { ...doc, subject: generated.body.subject, html: generated.body.html };
+  const payload = { ...message, scheduled_for: due, ai_approved: true, ai_origin: true };
+  await fx.bda('post', email + '/schedule', payload).expect(409);
+  await fx.bda('put', email + '/draft', { revision: 0, ...message }).expect(200);
+  await fx.bda('post', email + '/draft/approve', { revision: 2 }).expect(409);
+  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  await fx
+    .bda('post', email + '/schedule', { ...payload, to: 'different@example.org' })
+    .expect(409);
+  const scheduled = await fx
+    .bda('post', email + '/schedule', { ...payload, ai_approved: false, ai_origin: false })
+    .expect(201);
+  assert.equal(scheduled.body.ai_origin, true);
+  await fx
+    .bda('put', `/projects/${fx.proj.id}/outbox/${scheduled.body.id}`, {
+      subject: 'Changed subject',
+    })
+    .expect(409);
+  await fx
+    .bda('put', email + '/draft', { revision: 1, ...message, subject: 'New version' })
+    .expect(200);
+  await fx.bda('post', email + '/schedule', payload).expect(409);
+});
+
+test('6 · locked Outbox hides addresses and message content in every status', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { lead, base, url } = await queued(fx, 'Locked Works');
+  fx.db
+    .prepare(
+      `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason)
+ VALUES (?,?,'QUALIFIED','NOT_A_FIT','Manager',?,'person','No fit')`,
+    )
+    .run(fx.proj.id, lead.id, new Date(fx.getNow()).toISOString());
+  const cancelled = await fx.bda('post', url + '/cancel').expect(200);
+  const all = await fx.bda('get', base + '/outbox?status=ALL').expect(200);
+  for (const row of [cancelled.body, all.body.items[0]]) {
+    assert.equal(row.contact_locked, true);
+    assert.equal(row.to_email + row.html + row.subject + row.preview_text, '');
+  }
+  await fx.admin('delete', base + '/leads/' + lead.id + '/contact').expect(200);
+  assert.equal(
+    fx.db
+      .prepare('SELECT to_email FROM scheduled_emails WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(fx.proj.id, lead.id),
+    '',
+  );
+});
+
+test('8 · recovery reconciles confirmed and ambiguous deliveries without drafts', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Confirmed Works');
+  const b = await queued(fx, 'Uncertain Works');
+  fx.setNow(a.due);
+  await fx.sendLater.tick();
+  fx.db.prepare("UPDATE scheduled_emails SET status='SENDING',sent_message_id=NULL").run();
+  fx.db
+    .prepare("UPDATE email_deliveries SET status='UNKNOWN' WHERE delivery_key=?")
+    .run('scheduled:' + b.id);
+  await fx.sendLater.tick(a.due + 700000);
+  assert.deepEqual(fx.db.prepare('SELECT status FROM scheduled_emails ORDER BY id').pluck().all(), [
+    'SENT',
+    'SENDING',
+  ]);
+  assert.equal(fx.db.prepare('SELECT count(*) FROM email_drafts').pluck().get(), 0);
+  assert.equal(fx.sent.length, 2);
+});
+
+test('9 · blocking and cancelling preserve newer drafts', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Blocked Works');
+  const b = await queued(fx, 'Cancelled Works');
+  for (const item of [a, b])
+    await fx
+      .bda('put', item.email + '/draft', { ...item.doc, revision: 0, subject: 'Keep my changes' })
+      .expect(200);
+  await fx.bda('post', b.url + '/cancel', { restore_draft: true }).expect(200);
+  fx.db.prepare("UPDATE mailboxes SET paused_at='paused' WHERE project_id=?").run(fx.proj.id);
+  await fx.sendLater.tick(a.due);
+  for (const item of [a, b]) {
+    const res = await fx.bda('get', item.email + '/draft');
+    assert.equal(res.body.saved.document.subject, 'Keep my changes');
+  }
+  await fx.bda('post', a.url + '/restore', { revision: 0 }).expect(409);
+  await fx.bda('post', a.url + '/restore', { revision: 1 }).expect(200);
+  assert.equal(
+    (await fx.bda('get', a.email + '/draft')).body.saved.document.subject,
+    a.doc.subject,
+  );
+});
+
+test('12 · template revision survives draft restore and scheduled delivery', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { base, email, doc, due, url } = await queued(fx, 'Template Works');
+  await fx.bda('post', url + '/cancel');
+  const tpl = await fx
+    .admin('post', base + '/templates', { name: 'First', subject: doc.subject, html: doc.html })
+    .expect(201);
+  await fx.admin('post', base + '/templates/' + tpl.body.id + '/approve').expect(200);
+  const draft = { ...doc, template_id: tpl.body.id, template_revision: 1 };
+  await fx.bda('put', email + '/draft', { ...draft, revision: 0 }).expect(200);
+  const saved = (await fx.bda('get', email + '/draft')).body.saved.document;
+  assert.equal(saved.template_id, tpl.body.id);
+  await fx
+    .bda('post', email + '/schedule', { ...saved, template_revision: 999, scheduled_for: due })
+    .expect(404);
+  await fx.bda('post', email + '/schedule', { ...saved, scheduled_for: due }).expect(201);
+  await fx.sendLater.tick(due);
+  assert.deepEqual(
+    fx.db
+      .prepare("SELECT template_id,template_revision FROM email_messages WHERE status='SENT'")
+      .get(),
+    { template_id: tpl.body.id, template_revision: 1 },
+  );
+});

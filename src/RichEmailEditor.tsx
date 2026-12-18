@@ -10,10 +10,12 @@ import {
   List,
   ListOrdered,
   Quote,
+  Sparkles,
   Underline,
   Unlink,
 } from 'lucide-react';
 import type { EmailFile } from '../shared/email';
+import type { EmailSnippet } from '../shared/template-library';
 import { maxImageWidth, safeLink, sanitizeEmailHtml } from '../shared/email-html';
 import { fileUrl, uploadEmailFile } from './emailFiles';
 import './RichEmailEditor.css';
@@ -32,6 +34,7 @@ export function RichEmailEditor({
   onChange,
   projectId,
   mergeFields,
+  snippets,
   label = 'Message',
   placeholder = 'Write your message…',
   onError,
@@ -40,6 +43,7 @@ export function RichEmailEditor({
   onChange: (html: string) => void;
   projectId: number;
   mergeFields: string[];
+  snippets?: EmailSnippet[];
   label?: string;
   placeholder?: string;
   onError?: (message: string) => void;
@@ -53,6 +57,9 @@ export function RichEmailEditor({
     [link, setLink] = useState('https://'),
     [linkError, setLinkError] = useState('');
   const [fields, setFields] = useState(false);
+  const [snippetOpen, setSnippetOpen] = useState(false);
+  const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -87,11 +94,75 @@ export function RichEmailEditor({
     return () => document.removeEventListener('selectionchange', track);
   }, []);
 
+  const availableSnippets = snippets ?? [];
+  const filteredSnippets =
+    slashQuery === null
+      ? availableSnippets
+      : availableSnippets.filter((s) => {
+          const q = slashQuery.toLowerCase();
+          return (
+            !q ||
+            s.shortcut.toLowerCase().includes(q) ||
+            s.title.toLowerCase().includes(q) ||
+            s.body.toLowerCase().includes(q)
+          );
+        });
+
+  function detectSlashTrigger() {
+    if (!availableSnippets.length) {
+      if (slashQuery !== null) setSlashQuery(null);
+      return;
+    }
+    const sel = document.getSelection();
+    if (!sel?.rangeCount || !sel.isCollapsed) {
+      if (slashQuery !== null) setSlashQuery(null);
+      return;
+    }
+    const node = sel.anchorNode;
+    if (!node || node.nodeType !== Node.TEXT_NODE || !editor.current?.contains(node)) {
+      if (slashQuery !== null) setSlashQuery(null);
+      return;
+    }
+    const textBefore = (node.textContent || '').slice(0, sel.anchorOffset);
+    const match = /(?:^|\s)\/([a-zA-Z0-9_-]{0,30})$/.exec(textBefore);
+    if (match) {
+      remember();
+      setSlashQuery(match[1]);
+      setSlashIndex(0);
+    } else if (slashQuery !== null) {
+      setSlashQuery(null);
+    }
+  }
+
+  function insertSnippet(snippet: EmailSnippet, replaceSlash: boolean) {
+    restore();
+    if (replaceSlash) {
+      const sel = document.getSelection();
+      const node = sel?.anchorNode;
+      if (sel && node && node.nodeType === Node.TEXT_NODE) {
+        const textBefore = (node.textContent || '').slice(0, sel.anchorOffset);
+        const match = /(?:^|\s)(\/[a-zA-Z0-9_-]{0,30})$/.exec(textBefore);
+        if (match) {
+          const range = document.createRange();
+          range.setStart(node, sel.anchorOffset - match[1].length);
+          range.setEnd(node, sel.anchorOffset);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    }
+    document.execCommand('insertText', false, snippet.body);
+    emit();
+    setSlashQuery(null);
+    setSnippetOpen(false);
+  }
+
   function emit() {
     if (!editor.current) return;
     const html = sanitizeEmailHtml(editor.current.innerHTML, { projectId });
     current.current = html;
     onChange(html);
+    detectSlashTrigger();
   }
   function remember() {
     const selection = document.getSelection();
@@ -167,6 +238,29 @@ export function RichEmailEditor({
     setLinking(false);
   }
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (slashQuery !== null && filteredSnippets.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setSlashIndex((i) => (i + 1) % filteredSnippets.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setSlashIndex((i) => (i - 1 + filteredSnippets.length) % filteredSnippets.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const picked = filteredSnippets[slashIndex] ?? filteredSnippets[0];
+        if (picked) insertSnippet(picked, true);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSlashQuery(null);
+        return;
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       remember();
@@ -232,6 +326,41 @@ export function RichEmailEditor({
           remember();
           fileInput.current?.click();
         })}
+        {availableSnippets.length > 0 && (
+          <div className="rte-snippets-wrap">
+            <button
+              type="button"
+              className="rte-tool rte-tool-wide"
+              title="Insert snippet (or type / in the message)"
+              aria-haspopup="menu"
+              aria-expanded={snippetOpen}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                remember();
+                setFields(false);
+                setSnippetOpen((open) => !open);
+              }}
+            >
+              <Sparkles size={14} />
+              Snippet (/)
+            </button>
+            {snippetOpen && (
+              <div className="rte-menu rte-snippet-menu" role="menu">
+                {availableSnippets.map((snippet) => (
+                  <button
+                    key={snippet.id}
+                    type="button"
+                    role="menuitem"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertSnippet(snippet, false)}
+                  >
+                    <strong>/{snippet.shortcut}</strong> — {snippet.title}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="rte-fields">
           <button
             type="button"
@@ -305,6 +434,31 @@ export function RichEmailEditor({
             Cancel
           </button>
           {linkError && <small className="rte-error">{linkError}</small>}
+        </div>
+      )}
+      {slashQuery !== null && (
+        <div className="rte-slash-bar" role="listbox" aria-label="Insert snippet">
+          <span className="rte-slash-hint">Snippets matching “/{slashQuery}”</span>
+          {filteredSnippets.length === 0 ? (
+            <span className="muted">No matching snippets</span>
+          ) : (
+            <div className="rte-slash-list">
+              {filteredSnippets.slice(0, 6).map((snippet, idx) => (
+                <button
+                  key={snippet.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === slashIndex}
+                  className={idx === slashIndex ? 'is-active' : ''}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insertSnippet(snippet, true)}
+                >
+                  <code>/{snippet.shortcut}</code>
+                  <span>{snippet.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <div

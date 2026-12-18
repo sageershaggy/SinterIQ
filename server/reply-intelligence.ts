@@ -1,9 +1,17 @@
+import { providerKit, screenDraftInput } from './email-projection';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
 import { stripPersonal } from './signals';
 import { HttpError, requiredText, text } from './validation';
 import { replyCategories, type ReplyCategory } from '../shared/mailbox';
-import { countryTimezoneOffsetHours, scheduleNextSend } from '../shared/schedule';
+import { recipientZone, offsetAt } from '../shared/send-later';
+import { scheduleNextSend } from '../shared/schedule';
+import {
+  emptyVoiceKit,
+  enforceVoiceKitOnEmail,
+  type BrandVoiceKit,
+  type VoiceKitFlags,
+} from '../shared/brand-voice';
 
 const dayMs = 86_400_000;
 const hourMs = 3_600_000;
@@ -492,7 +500,8 @@ export function snoozeTargetForDate(
   const year = Number(parts[1]);
   const month = Number(parts[2]) - 1;
   const dayNum = Number(parts[3]);
-  const offsetHours = country ? countryTimezoneOffsetHours(country) : null;
+  const zone = recipientZone(country);
+  const offsetHours = zone === 'UTC' ? null : offsetAt(Date.UTC(year, month, dayNum), zone);
   const dayStartMs =
     offsetHours !== null
       ? Date.UTC(year, month, dayNum, 0, 0, 0) - offsetHours * hourMs
@@ -566,6 +575,7 @@ const suggestPrompt = [
   'You draft concise, natural plain-text replies to inbound B2B email responses for a human salesperson to review before sending.',
   'Return strict JSON: {"reply": string, "notes": string}.',
   'Rules: answer the sender directly, stay grounded in the supplied project, qualification, and booking_link fields.',
+  'If brand_voice_kit is supplied, follow its tone_rules, only cite proof from its proof_points, never use any phrase in banned_phrases, and only use numbers present in the kit or verified company facts.',
   'If the sender is interested or asking to meet and booking_link is non-empty, include booking_link cleanly.',
   'Never invent prices, timelines, case studies, or commitments not in the context.',
   'Do not include a signature or unsubscribe footer; those are added automatically when sent.',
@@ -584,24 +594,49 @@ export async function suggestReplyWithAi(
     why_qualified: string;
     best_service: string;
     booking_link: string;
+    privateNames?: string[];
+    brand_voice_kit?: BrandVoiceKit;
+    verified_facts?: readonly string[];
   },
-): Promise<{ reply: string; notes: string }> {
-  const raw = await deps.generate(deps.aiConfig, suggestPrompt, {
-    inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
-    inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
-    reply_category: input.reply_category,
-    project: input.project,
-    company: input.company,
-    contact_role: input.contact_role,
-    why_qualified: input.why_qualified,
-    best_service: input.best_service,
-    booking_link: input.booking_link,
-  });
+): Promise<{ reply: string; notes: string; voice_flags: VoiceKitFlags }> {
+  const kit = input.brand_voice_kit ?? emptyVoiceKit();
+  const raw = await deps.generate(
+    deps.aiConfig,
+    suggestPrompt,
+    screenDraftInput(
+      {
+        inbound_subject: stripPersonal(input.inbound_subject).slice(0, 300),
+        inbound_body: stripPersonal(input.inbound_body).slice(0, 4000),
+        reply_category: input.reply_category,
+        project: { name: input.project.name, summary: input.project.summary },
+        company: input.company,
+
+        why_qualified: input.why_qualified,
+        best_service: input.best_service,
+        booking_link: input.booking_link,
+        brand_voice_kit: providerKit(kit),
+      },
+      input.privateNames,
+    ),
+  );
   const parsed = suggestSchema.safeParse(raw);
   if (!parsed.success)
     throw new HttpError(502, 'The AI returned an unusable reply draft.');
+  const enforced = enforceVoiceKitOnEmail({
+    text: parsed.data.reply,
+    kit,
+    verifiedFacts: input.verified_facts ?? [
+      input.company.name,
+      input.company.industry,
+      input.company.country,
+      input.company.city,
+      input.why_qualified,
+      input.best_service,
+    ],
+  });
   return {
-    reply: parsed.data.reply,
+    reply: enforced.text,
     notes: parsed.data.notes,
+    voice_flags: enforced.flags,
   };
 }

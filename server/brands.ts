@@ -7,6 +7,7 @@ import {
   listActiveBrands,
   serializeBrandRow,
 } from './brand-schema';
+import { brandVoiceKitSchema } from './brand-voice';
 import { HttpError, positiveId } from './validation';
 import {
   brandScores,
@@ -108,12 +109,13 @@ type RawBrandRow = {
   colour: string;
   sort_order: number;
   archived_at: string | null;
+  voice_kit_json: string;
 };
 
 function readBrandById(db: DB, id: number): Brand | null {
   const row = db
     .prepare(
-      'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands WHERE id=?',
+      'SELECT id,name,services_json,colour,sort_order,archived_at,voice_kit_json FROM brands WHERE id=?',
     )
     .get(id) as RawBrandRow | undefined;
   return row ? serializeBrandRow(row) : null;
@@ -227,8 +229,8 @@ export function installBrands(
     const rows = db
       .prepare(
         includeArchived
-          ? 'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands ORDER BY (archived_at IS NOT NULL) ASC, sort_order ASC, id ASC'
-          : 'SELECT id,name,services_json,colour,sort_order,archived_at FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC',
+          ? 'SELECT id,name,services_json,colour,sort_order,archived_at,voice_kit_json FROM brands ORDER BY (archived_at IS NOT NULL) ASC, sort_order ASC, id ASC'
+          : 'SELECT id,name,services_json,colour,sort_order,archived_at,voice_kit_json FROM brands WHERE archived_at IS NULL ORDER BY sort_order ASC, id ASC',
       )
       .all() as RawBrandRow[];
     res.json(rows.map(serializeBrandRow));
@@ -366,6 +368,38 @@ export function installBrands(
       return readBrandById(db, brandId)!;
     })();
     res.json(archived);
+  });
+
+  app.get('/api/brands/:brandId/voice-kit', (req, res) => {
+    const brandId = positiveId(req.params.brandId);
+    const brand = readBrandById(db, brandId);
+    if (!brand || (brand.archived_at && req.user.role !== 'admin')) {
+      throw new HttpError(404, 'Brand not found.');
+    }
+    res.json(brand.voice_kit ?? { tone_rules: [], proof_points: [], banned_phrases: [] });
+  });
+
+  app.put('/api/brands/:brandId/voice-kit', adminOnly, (req, res) => {
+    const brandId = positiveId(req.params.brandId);
+    const existing = readBrandById(db, brandId);
+    if (!existing) throw new HttpError(404, 'Brand not found.');
+    const input = brandVoiceKitSchema.parse(req.body ?? {});
+    const stamp = now();
+    db.transaction(() => {
+      db.prepare('UPDATE brands SET voice_kit_json=?, updated_at=? WHERE id=?').run(
+        JSON.stringify(input),
+        stamp,
+        brandId,
+      );
+      audit(
+        db,
+        null,
+        req.user.name,
+        'brand.voice_kit_updated',
+        `Brand voice kit updated: ${existing.name} (${input.tone_rules.length} tone rules, ${input.proof_points.length} proof points, ${input.banned_phrases.length} banned phrases)`,
+      );
+    })();
+    res.json(input);
   });
 
   installBrandSuggestion(app, deps);

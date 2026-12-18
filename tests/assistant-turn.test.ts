@@ -1018,13 +1018,14 @@ test('quality records timeout and provider failure under the selected company sk
 });
 
 test('confirmed assistant replies keep their incoming ID through preview, autosave and send', async (t) => {
-  const { send, db, script, app, headers } = briefFixture(t);
-  db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2 WHERE project_id=1 AND id=1;
+  const { send, db, script, app, headers, inputs } = briefFixture(t);
+  db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2,brand_id=1 WHERE project_id=1 AND id=1;
+    UPDATE brands SET voice_kit_json='{"banned_phrases":["world class"],"proof_points":[{"claim":"12 pumps","source_note":"private proof"}]}' WHERE id=1;
     INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
     VALUES(1,1,'NEW','REPLIED','manager','${at}');`);
   script.reply = async () => ({
     ...answer,
-    content: JSON.stringify({ subject: 'Pumps', body: 'We can discuss pumps.' }),
+    content: JSON.stringify({ subject: 'Pumps', body: 'We can discuss 12 world class pumps in 19 days.' }),
   });
   const { message } = (await send({ text: 'Draft a reply', context: prep.context }, 2).expect(200)).body;
   const { composerDraft } = await import('../src/assistant/ChangeCard');
@@ -1035,6 +1036,8 @@ test('confirmed assistant replies keep their incoming ID through preview, autosa
     .send({})
     .expect(200);
   const draft = composerDraft(confirmed.body.action.change.request);
+  assert.doesNotMatch(JSON.stringify(inputs), /private proof|world class/);
+  assert.doesNotMatch(draft.html, /world class/);
   const expected = db
     .prepare('SELECT id FROM incoming_messages WHERE project_id=1 AND lead_id=1 AND uid=1')
     .pluck()
@@ -1051,6 +1054,9 @@ test('confirmed assistant replies keep their incoming ID through preview, autosa
       revision: 0,
     })
     .expect(200);
+  assert.equal(saved.body.ai_unapproved, true);
+  assert.deepEqual(saved.body.voice_flags.removed_banned_phrases, ['world class']);
+  assert.deepEqual(saved.body.voice_flags.flagged_numbers, ['19']);
   // A different recipient must be refused by the reply path before any transport is used.
   await request(app)
     .post(email + '/preview')
@@ -1126,7 +1132,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
   db.exec(`
  INSERT INTO campaigns(id,project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at,status)
  VALUES(1,1,'Spring','Database',1,'Service','Lane','','fixture','private',1,'Manager','${at}','${at}','LIVE');
- INSERT INTO funnels(id,project_id,name,steps_json,created_at,created_by) VALUES(1,1,'Spring mail','[{"delay_days":0,"subject":"Hello","body":"Would a discussion about samples be useful?"}]','${at}','Manager');
+ INSERT INTO funnels(id,project_id,name,steps_json,created_at,created_by) VALUES(1,1,'Spring mail','[{"delay_days":0,"subject":"Hello","body":"Would a discussion about samples be useful?"},{"channel":"task","condition":"if_no_reply","title":"Check response","delay_days":1},{"channel":"stop","delay_days":1}]','${at}','Manager');
  UPDATE projects SET active_version=1,trained_revision=revision WHERE id=1;
  INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(1,1,1,'{}','${at}','Manager');
  INSERT INTO qualification_runs(id,project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES(1,1,1,1,1,'{"decision":"QUALIFIED","score":80}','[]','test','test','${at}','Manager');

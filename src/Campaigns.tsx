@@ -1,23 +1,46 @@
 import { Fragment, useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
-import { ExternalLink, Megaphone, Pencil, Plus, RefreshCw } from 'lucide-react';
+import {
+  ArrowLeft,
+  BarChart3,
+  ExternalLink,
+  Megaphone,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import type { Brand } from '../shared/brands';
 import {
   adChannels,
+  campaignMemberStatuses,
+  campaignMemberStatusLabels,
   campaignStatusLabels,
+  campaignTypeLabels,
+  campaignTypes,
   type Campaign,
   type CampaignFormStats,
+  type CampaignMember,
+  type CampaignMemberStatus,
+  type CampaignPayback,
   type CampaignRecentLead,
   type CampaignsResponse,
   type CampaignSubmission,
+  type CampaignType,
   type ImtLists,
 } from '../shared/campaigns';
 import { stageLabel } from '../shared/stages';
-import type { Assignee, Project, User } from '../shared/types';
+import type { Assignee, Lead, Project, User } from '../shared/types';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { Alert, Empty, Modal, Spinner } from './ui';
+import { Alert, Badge, DataTable, Empty, Modal, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 import './Campaigns.css';
+
+function formatMoneyAmount(currency: string, amount: number): string {
+  return `${currency} ${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}
 
 function fillConsentTemplate(template: string, brandName: string, service: string): string {
   return template
@@ -36,10 +59,13 @@ export default function Campaigns({
   user: User;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const isAdmin = user.role === 'admin';
+  const canEditMembers = user.role !== 'sales' && !readOnly;
   const base = '/projects/' + project.id;
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [recentLeads, setRecentLeads] = useState<CampaignRecentLead[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [lists, setLists] = useState<ImtLists | null>(null);
@@ -124,6 +150,8 @@ export default function Campaigns({
     }
   }
 
+  const selectedCampaign = campaigns.find((c) => c.id === selectedId) ?? null;
+
   return (
     <div className="campaigns-page">
       <div className="campaigns-header">
@@ -131,11 +159,12 @@ export default function Campaigns({
           <h1>Campaigns</h1>
           <span className="campaigns-count">{campaigns.length}</span>
         </div>
-        {isAdmin && (
+        {isAdmin && !selectedCampaign && (
           <button
             type="button"
             className="button primary"
-            disabled={loading || brands.length === 0 || !lists}
+            disabled={loading || readOnly || brands.length === 0 || !lists}
+            title={readOnly ? readOnlyTip : undefined}
             onClick={() => setDialogMode('new')}
           >
             <Plus size={16} />
@@ -148,6 +177,20 @@ export default function Campaigns({
 
       {loading ? (
         <Spinner text="Loading campaigns…" />
+      ) : selectedCampaign ? (
+        <CampaignDetail
+          base={base}
+          projectId={project.id}
+          campaign={selectedCampaign}
+          isAdmin={isAdmin}
+          canEditMembers={canEditMembers}
+          readOnly={readOnly}
+          readOnlyTip={readOnlyTip}
+          onBack={() => setSelectedId(null)}
+          onEdit={() => setDialogMode(selectedCampaign)}
+          onChanged={() => void load()}
+          notify={notify}
+        />
       ) : (
         <>
           <section className="panel">
@@ -179,12 +222,14 @@ export default function Campaigns({
                   <thead>
                     <tr>
                       <th>Campaign</th>
+                      <th>Type &amp; dates</th>
                       <th>Brand and service</th>
-                      <th>Leads</th>
+                      <th>Cost</th>
+                      <th>Companies</th>
                       <th>Qualified</th>
                       <th>Interested</th>
                       <th>Status</th>
-                      {isAdmin && <th aria-label="Actions" />}
+                      <th aria-label="Actions" />
                     </tr>
                   </thead>
                   <tbody>
@@ -192,14 +237,28 @@ export default function Campaigns({
                       const stats = statsByCampaign[campaign.id];
                       const totals = stats?.totals;
                       const refusedTotal = (totals?.refused ?? 0) + (totals?.invalid ?? 0);
+                      const dateRange =
+                        campaign.start_date || campaign.end_date
+                          ? `${campaign.start_date || '…'} → ${campaign.end_date || '…'}`
+                          : '';
                       return (
                         <Fragment key={campaign.id}>
                           <tr>
                             <td>
-                              <strong>{campaign.name}</strong>
+                              <button
+                                type="button"
+                                className="text-button campaign-name-link"
+                                onClick={() => setSelectedId(campaign.id)}
+                              >
+                                <strong>{campaign.name}</strong>
+                              </button>
                               <span className="campaigns-cell-sub">
                                 {campaign.channel} · {campaign.lane}
                               </span>
+                            </td>
+                            <td>
+                              <Badge>{campaignTypeLabels[campaign.campaign_type ?? 'AD']}</Badge>
+                              {dateRange && <span className="campaigns-cell-sub">{dateRange}</span>}
                             </td>
                             <td>
                               <span
@@ -210,6 +269,14 @@ export default function Campaigns({
                                 {campaign.brand_name}
                               </span>
                               <span className="campaigns-cell-sub">{campaign.service}</span>
+                            </td>
+                            <td className="campaigns-num">
+                              {campaign.actual_cost !== null && campaign.actual_cost !== undefined
+                                ? formatMoneyAmount(
+                                    campaign.cost_currency || 'USD',
+                                    campaign.actual_cost,
+                                  )
+                                : '—'}
                             </td>
                             <td className="campaigns-num">{campaign.leads}</td>
                             <td className="campaigns-num">{campaign.qualified}</td>
@@ -228,54 +295,64 @@ export default function Campaigns({
                                 {campaignStatusLabels[campaign.status]}
                               </span>
                             </td>
-                            {isAdmin && (
-                              <td className="campaigns-actions-cell">
-                                <div className="campaigns-actions">
-                                  <button
-                                    type="button"
-                                    className="button secondary small"
-                                    disabled={busyId === campaign.id}
-                                    onClick={() => void openForm(campaign)}
-                                  >
-                                    <ExternalLink size={14} />
-                                    Open the form
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="button ghost small"
-                                    disabled={busyId === campaign.id}
-                                    onClick={() => setSubmissionsCampaign(campaign)}
-                                  >
-                                    Submissions
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="button ghost small"
-                                    disabled={busyId === campaign.id}
-                                    onClick={() =>
-                                      campaign.status === 'LIVE'
-                                        ? void setStatus(campaign, 'PAUSED')
-                                        : setConfirmStart(campaign)
-                                    }
-                                  >
-                                    {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-button"
-                                    aria-label={'Edit ' + campaign.name}
-                                    disabled={busyId === campaign.id}
-                                    onClick={() => setDialogMode(campaign)}
-                                  >
-                                    <Pencil size={15} />
-                                  </button>
-                                </div>
-                              </td>
-                            )}
+                            <td className="campaigns-actions-cell">
+                              <div className="campaigns-actions">
+                                <button
+                                  type="button"
+                                  className="button secondary small"
+                                  onClick={() => setSelectedId(campaign.id)}
+                                >
+                                  <BarChart3 size={13} />
+                                  Payback &amp; members
+                                </button>
+                                {isAdmin && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="button secondary small"
+                                      disabled={busyId === campaign.id}
+                                      onClick={() => void openForm(campaign)}
+                                    >
+                                      <ExternalLink size={14} />
+                                      Form
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button ghost small"
+                                      disabled={busyId === campaign.id}
+                                      onClick={() => setSubmissionsCampaign(campaign)}
+                                    >
+                                      Submissions
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button ghost small"
+                                      disabled={busyId === campaign.id || readOnly}
+                                      onClick={() =>
+                                        campaign.status === 'LIVE'
+                                          ? void setStatus(campaign, 'PAUSED')
+                                          : setConfirmStart(campaign)
+                                      }
+                                    >
+                                      {campaign.status === 'LIVE' ? 'Pause' : 'Start'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-button"
+                                      aria-label={'Edit ' + campaign.name}
+                                      disabled={busyId === campaign.id || readOnly}
+                                      onClick={() => setDialogMode(campaign)}
+                                    >
+                                      <Pencil size={15} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
                           </tr>
                           {totals && (
                             <tr className="campaign-activity-row">
-                              <td colSpan={isAdmin ? 7 : 6}>
+                              <td colSpan={9}>
                                 <div className="campaign-activity-strip">
                                   <span className="campaign-activity-label">
                                     Form activity (14 days)
@@ -518,6 +595,420 @@ function CampaignSubmissionsModal({
   );
 }
 
+function CampaignDetail({
+  base,
+  projectId,
+  campaign,
+  isAdmin,
+  canEditMembers,
+  readOnly,
+  readOnlyTip,
+  onBack,
+  onEdit,
+  onChanged,
+  notify,
+}: {
+  base: string;
+  projectId: number;
+  campaign: Campaign;
+  isAdmin: boolean;
+  canEditMembers: boolean;
+  readOnly: boolean;
+  readOnlyTip: string;
+  onBack: () => void;
+  onEdit: () => void;
+  onChanged: () => void;
+  notify: (text: string) => void;
+}) {
+  const [payback, setPayback] = useState<CampaignPayback | null>(null);
+  const [members, setMembers] = useState<CampaignMember[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+
+  // Add members modal
+  const [addingOpen, setAddingOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [candidates, setCandidates] = useState<Lead[]>([]);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [pb, mem] = await Promise.all([
+        api<CampaignPayback>(`${base}/campaigns/${campaign.id}/payback`),
+        api<{ members: CampaignMember[] }>(`${base}/campaigns/${campaign.id}/members`),
+      ]);
+      setPayback(pb);
+      setMembers(mem.members || []);
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [base, campaign.id]);
+
+  useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  useEffect(() => {
+    if (!addingOpen) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setLoadingCandidates(true);
+      api<{ leads: Lead[] }>(
+        `${base}/leads?page=1&page_size=50&search=${encodeURIComponent(search)}`,
+      )
+        .then((res) => {
+          if (active) setCandidates(res.leads || []);
+        })
+        .catch(() => {
+          if (active) setCandidates([]);
+        })
+        .finally(() => {
+          if (active) setLoadingCandidates(false);
+        });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [addingOpen, search, base]);
+
+  async function addSelectedMembers() {
+    if (!picked.length || !canEditMembers) return;
+    setBusy('add');
+    setError('');
+    try {
+      const res = await api<{ added: number; skipped: number }>(
+        `${base}/campaigns/${campaign.id}/members`,
+        { method: 'POST', body: json({ lead_ids: picked }) },
+      );
+      setAddingOpen(false);
+      setPicked([]);
+      notify(`Added ${res.added} ${res.added === 1 ? 'company' : 'companies'} to ${campaign.name}`);
+      await loadDetail();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function updateMemberStatus(leadId: number, nextStatus: CampaignMemberStatus) {
+    if (!canEditMembers) return;
+    setBusy('status-' + leadId);
+    setError('');
+    try {
+      const updated = await api<CampaignMember>(
+        `${base}/campaigns/${campaign.id}/members/${leadId}`,
+        { method: 'PATCH', body: json({ member_status: nextStatus }) },
+      );
+      setMembers((list) => list.map((m) => (m.lead_id === leadId ? updated : m)));
+      notify(`Member status set to ${campaignMemberStatusLabels[nextStatus]}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function removeMember(member: CampaignMember) {
+    if (!canEditMembers || !window.confirm(`Remove ${member.lead_name} from ${campaign.name}?`))
+      return;
+    setBusy('rm-' + member.lead_id);
+    setError('');
+    try {
+      await api(`${base}/campaigns/${campaign.id}/members/${member.lead_id}`, {
+        method: 'DELETE',
+      });
+      notify(`Removed ${member.lead_name} from ${campaign.name}`);
+      await loadDetail();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const memberIds = new Set(members.map((m) => m.lead_id));
+
+  return (
+    <div className="campaign-detail">
+      <div className="campaign-detail-top">
+        <button type="button" className="text-button" onClick={onBack}>
+          <ArrowLeft size={15} /> All campaigns
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={readOnly}
+            title={readOnly ? readOnlyTip : undefined}
+            onClick={onEdit}
+          >
+            <Pencil size={14} /> Edit campaign
+          </button>
+        )}
+      </div>
+
+      <section className="panel">
+        <div className="campaign-detail-head">
+          <div>
+            <h2 style={{ margin: 0 }}>{campaign.name}</h2>
+            <span className="campaigns-cell-sub">
+              {campaignTypeLabels[campaign.campaign_type ?? 'AD']} · {campaign.channel} ·{' '}
+              {campaign.brand_name} ({campaign.service}) · {campaign.lane}
+              {campaign.start_date || campaign.end_date
+                ? ` · ${campaign.start_date || '…'} to ${campaign.end_date || '…'}`
+                : ''}
+            </span>
+          </div>
+          <Badge>{campaignStatusLabels[campaign.status]}</Badge>
+        </div>
+
+        {error && <Alert>{error}</Alert>}
+
+        {loading || !payback ? (
+          <Spinner text="Loading payback and members…" />
+        ) : (
+          <div className="campaign-payback-card" aria-label="Campaign payback">
+            <h3 style={{ marginTop: 0, marginBottom: 10 }}>Payback</h3>
+            <div className="campaign-payback-grid">
+              <div className="campaign-payback-stat">
+                <span>Cost</span>
+                <strong>
+                  {payback.cost.amount !== null
+                    ? formatMoneyAmount(payback.cost.currency, payback.cost.amount)
+                    : 'Not set'}
+                </strong>
+              </div>
+              <div className="campaign-payback-stat">
+                <span>Companies</span>
+                <strong>{payback.companies}</strong>
+              </div>
+              <div className="campaign-payback-stat">
+                <span>Qualified</span>
+                <strong>{payback.qualified}</strong>
+              </div>
+              <div className="campaign-payback-stat">
+                <span>Replies</span>
+                <strong>{payback.replies}</strong>
+              </div>
+              <div className="campaign-payback-stat">
+                <span>Wins</span>
+                <strong>
+                  {payback.wins}
+                  {payback.wins > 0 && (
+                    <small className="muted"> ({payback.first_touch_wins} first-touch)</small>
+                  )}
+                </strong>
+              </div>
+            </div>
+
+            <div className="campaign-attribution-row">
+              <div className="campaign-attribution-box">
+                <span className="campaign-attribution-title">Revenue won — First-touch</span>
+                <small className="muted">
+                  100% credited to each won company’s first campaign
+                </small>
+                <div className="campaign-attribution-vals">
+                  {payback.revenue_won.first_touch.length === 0 ? (
+                    <strong>—</strong>
+                  ) : (
+                    payback.revenue_won.first_touch.map((m) => (
+                      <strong key={m.currency}>{formatMoneyAmount(m.currency, m.amount)}</strong>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="campaign-attribution-box">
+                <span className="campaign-attribution-title">Revenue won — Even-split</span>
+                <small className="muted">
+                  Divided equally across every campaign a won company belongs to
+                </small>
+                <div className="campaign-attribution-vals">
+                  {payback.revenue_won.even_split.length === 0 ? (
+                    <strong>—</strong>
+                  ) : (
+                    payback.revenue_won.even_split.map((m) => (
+                      <strong key={m.currency}>{formatMoneyAmount(m.currency, m.amount)}</strong>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="panel" aria-label="Campaign members">
+        <div className="campaigns-recent-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ margin: 0 }}>
+              <Users size={16} style={{ marginRight: 6 }} />
+              Members
+            </h2>
+            <span className="campaigns-count">{members.length}</span>
+          </div>
+          {canEditMembers && (
+            <button
+              type="button"
+              className="button primary small"
+              onClick={() => {
+                setPicked([]);
+                setSearch('');
+                setAddingOpen(true);
+              }}
+            >
+              <Plus size={14} /> Add companies
+            </button>
+          )}
+        </div>
+
+        {loading ? (
+          <Spinner text="Loading members…" />
+        ) : members.length === 0 ? (
+          <p className="muted">No companies in this campaign yet.</p>
+        ) : (
+          <DataTable
+            label="Campaign members"
+            head={
+              <>
+                <th>Company</th>
+                <th>Stage</th>
+                <th>Member status</th>
+                <th>Added</th>
+                {canEditMembers && <th aria-label="Actions" />}
+              </>
+            }
+          >
+            {members.map((m) => (
+              <tr key={m.id}>
+                <td data-label="Company">
+                  <a href={leadLink(projectId, m.lead_id, 'profile')}>
+                    <strong>{m.lead_name}</strong>
+                  </a>
+                  <span className="campaigns-cell-sub">
+                    {m.is_first_campaign ? 'First campaign' : 'Additional campaign'}
+                    {m.campaign_count > 1 ? ` · In ${m.campaign_count} campaigns` : ''}
+                  </span>
+                </td>
+                <td data-label="Stage">
+                  <Badge>{stageLabel(m.stage)}</Badge>
+                </td>
+                <td data-label="Member status">
+                  {canEditMembers ? (
+                    <select
+                      aria-label={`Member status for ${m.lead_name}`}
+                      value={m.member_status}
+                      disabled={busy === 'status-' + m.lead_id}
+                      onChange={(e) =>
+                        void updateMemberStatus(m.lead_id, e.target.value as CampaignMemberStatus)
+                      }
+                    >
+                      {campaignMemberStatuses.map((st) => (
+                        <option key={st} value={st}>
+                          {campaignMemberStatusLabels[st]}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Badge>{campaignMemberStatusLabels[m.member_status]}</Badge>
+                  )}
+                </td>
+                <td data-label="Added">{date(m.added_at)}</td>
+                {canEditMembers && (
+                  <td data-label="Actions">
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label={`Remove ${m.lead_name}`}
+                      disabled={Boolean(busy)}
+                      onClick={() => void removeMember(m)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </DataTable>
+        )}
+      </section>
+
+      {addingOpen && (
+        <Modal title={`Add companies to ${campaign.name}`} onClose={() => setAddingOpen(false)} wide>
+          <div className="form-stack">
+            <p className="muted" style={{ margin: 0 }}>
+              A company can belong to more than one campaign. Its first campaign stays recorded as
+              its first-touch source.
+            </p>
+            <input
+              placeholder="Search companies in this project…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {loadingCandidates ? (
+              <Spinner text="Loading companies…" />
+            ) : (
+              <div className="campaign-member-picker">
+                {candidates.map((l) => {
+                  const already = memberIds.has(l.id);
+                  return (
+                    <label key={l.id} className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        disabled={already}
+                        checked={already || picked.includes(l.id)}
+                        onChange={(e) =>
+                          setPicked((cur) =>
+                            e.target.checked ? [...cur, l.id] : cur.filter((id) => id !== l.id),
+                          )
+                        }
+                      />
+                      <span>
+                        <strong>{l.name}</strong>
+                        {already && <small className="muted"> (already a member)</small>}
+                      </span>
+                    </label>
+                  );
+                })}
+                {candidates.length === 0 && <p className="muted">No matching companies found.</p>}
+              </div>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy === 'add'}
+                onClick={() => setAddingOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy === 'add' || picked.length === 0}
+                onClick={() => void addSelectedMembers()}
+              >
+                {busy === 'add'
+                  ? 'Adding…'
+                  : `Add ${picked.length} ${picked.length === 1 ? 'company' : 'companies'}`}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 function CampaignDialog({
   base,
   editing,
@@ -537,7 +1028,10 @@ function CampaignDialog({
   onSaved: (campaign: Campaign, created: boolean) => void;
   notify: (text: string) => void;
 }) {
-  const channelOptions = adChannels(lists.channels);
+  const initialType: CampaignType = editing?.campaign_type ?? 'AD';
+  const [campaignType, setCampaignType] = useState<CampaignType>(initialType);
+  const channelOptions =
+    campaignType === 'AD' ? adChannels(lists.channels) : lists.channels;
   const initialBrand =
     (editing ? brands.find((b) => b.id === editing.brand_id) : brands[0]) ?? brands[0];
   const initialService = editing?.service || initialBrand?.services[0] || '';
@@ -547,6 +1041,14 @@ function CampaignDialog({
   const [service, setService] = useState(initialService);
   const [channel, setChannel] = useState(editing?.channel || channelOptions[0] || '');
   const [lane, setLane] = useState(editing?.lane || lists.lanes[0] || '');
+  const [startDate, setStartDate] = useState(editing?.start_date ?? '');
+  const [endDate, setEndDate] = useState(editing?.end_date ?? '');
+  const [actualCost, setActualCost] = useState(
+    editing?.actual_cost !== null && editing?.actual_cost !== undefined
+      ? String(editing.actual_cost)
+      : '',
+  );
+  const [costCurrency, setCostCurrency] = useState(editing?.cost_currency || 'USD');
   const [assignTo, setAssignTo] = useState<string>(
     editing?.assign_to ? String(editing.assign_to) : '',
   );
@@ -566,6 +1068,20 @@ function CampaignDialog({
 
   const selectedBrand = brands.find((b) => b.id === brandId);
   const services = selectedBrand?.services ?? [];
+
+  function handleTypeChange(nextType: CampaignType) {
+    setCampaignType(nextType);
+    const nextChannels = nextType === 'AD' ? adChannels(lists.channels) : lists.channels;
+    if (!nextChannels.includes(channel)) {
+      const preferred =
+        nextType === 'EVENT'
+          ? nextChannels.find((c) => /event/i.test(c))
+          : nextType === 'OUTBOUND_LIST'
+            ? nextChannels.find((c) => /database/i.test(c))
+            : nextChannels[0];
+      setChannel(preferred || nextChannels[0] || '');
+    }
+  }
 
   function handleBrandChange(nextId: number) {
     setBrandId(nextId);
@@ -593,12 +1109,19 @@ function CampaignDialog({
     setBusy(true);
     setError('');
     try {
+      const parsedCost =
+        actualCost.trim() === '' ? null : Number(actualCost.trim());
       const payload = {
         name: name.trim(),
+        campaign_type: campaignType,
         brand_id: brandId,
         service,
         channel,
         lane,
+        start_date: startDate.trim() || null,
+        end_date: endDate.trim() || null,
+        actual_cost: parsedCost !== null && Number.isFinite(parsedCost) ? parsedCost : null,
+        cost_currency: (costCurrency.trim().toUpperCase() || 'USD').slice(0, 3),
         assign_to: assignTo ? Number(assignTo) : null,
         headline: headline.trim(),
         intro: intro.trim(),
@@ -645,16 +1168,74 @@ function CampaignDialog({
       <form className="form-stack" onSubmit={(e) => void submit(e)}>
         {error && <Alert>{error}</Alert>}
 
-        <label>
-          Name
-          <input
-            type="text"
-            value={name}
-            maxLength={120}
-            required
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
+        <div className="campaigns-form-grid">
+          <label>
+            Name
+            <input
+              type="text"
+              value={name}
+              maxLength={120}
+              required
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label>
+            Campaign type
+            <select
+              value={campaignType}
+              onChange={(e) => handleTypeChange(e.target.value as CampaignType)}
+            >
+              {campaignTypes.map((t) => (
+                <option key={t} value={t}>
+                  {campaignTypeLabels[t]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="campaigns-form-grid">
+          <label>
+            Start date (optional)
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+          </label>
+          <label>
+            End date (optional)
+            <input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <div className="campaigns-form-grid">
+          <label>
+            Actual cost (optional)
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              placeholder="e.g. 4000"
+              value={actualCost}
+              onChange={(e) => setActualCost(e.target.value)}
+            />
+          </label>
+          <label>
+            Currency
+            <select value={costCurrency} onChange={(e) => setCostCurrency(e.target.value)}>
+              <option value="USD">USD</option>
+              <option value="AED">AED</option>
+              <option value="EUR">EUR</option>
+              <option value="GBP">GBP</option>
+            </select>
+          </label>
+        </div>
 
         <div className="campaigns-form-grid">
           <label>
@@ -751,19 +1332,22 @@ function CampaignDialog({
         </label>
 
         <label>
-          Consent wording
+          Consent wording {campaignType === 'AD' ? '' : '(optional for non-ad campaigns)'}
           <textarea
             rows={3}
             value={consentText}
-            minLength={20}
+            minLength={campaignType === 'AD' ? 20 : undefined}
             maxLength={600}
-            required
+            required={campaignType === 'AD'}
             onChange={(e) => {
               setConsentTouched(true);
               setConsentText(e.target.value);
             }}
           />
-          <small>Shown beside the consent tick box (20–600 characters, plain text only).</small>
+          <small>
+            Shown beside the consent tick box if you publish a public form (20–600 characters, plain
+            text only).
+          </small>
         </label>
 
         <div className="campaigns-form-grid">

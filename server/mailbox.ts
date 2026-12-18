@@ -1,3 +1,5 @@
+import { contactNames } from './email-projection';
+import { recordGeneration } from './draft-review';
 import { traceInbox } from './operations';
 import { tracedJob } from './request-telemetry';
 import type { Express, Request } from 'express';
@@ -26,6 +28,8 @@ import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
 import { applyReplyUnsubscribe, isHistoricalUnsubscribe } from './outreach';
+import { leadEffectiveBrandId } from './brands';
+import { readBrandVoiceKit, verifiedFactsForLead } from './brand-voice';
 import { stripPersonal } from './signals';
 import {
   classifyReplyWithAi,
@@ -928,9 +932,13 @@ export function createMailbox(options: {
             }
           }
         }
+        const brandId = leadEffectiveBrandId(db, lead);
+        const voiceKit = readBrandVoiceKit(db, brandId);
+        const verifiedFacts = verifiedFactsForLead(db, project, lead);
         const draft = await suggestReplyWithAi(
           { generate: callAi, aiConfig: getAiConfig(db, secrets) },
           {
+            privateNames: [...contactNames(db, lead), message.from_name],
             inbound_subject: message.subject,
             inbound_body: message.body,
             reply_category: message.reply_category || '',
@@ -950,7 +958,18 @@ export function createMailbox(options: {
             why_qualified: qual.why_qualified,
             best_service: qual.best_service,
             booking_link: projectMail.booking_link || '',
+            brand_voice_kit: voiceKit,
+            verified_facts: verifiedFacts,
           },
+        );
+        recordGeneration(
+          db,
+          project.id,
+          lead.id,
+          req.user.id,
+          'suggest-reply',
+          { body: draft.reply },
+          draft.voice_flags,
         );
         res.json(draft);
       },

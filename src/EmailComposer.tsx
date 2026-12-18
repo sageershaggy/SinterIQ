@@ -1,8 +1,11 @@
+import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
+  CheckCircle2,
   ChevronDown,
   CircleCheck,
+  Clock,
   GitBranch,
   LayoutTemplate,
   Mail,
@@ -10,6 +13,7 @@ import {
   Paperclip,
   Phone,
   RotateCcw,
+  Save,
   Smartphone,
   Sparkles,
   TriangleAlert,
@@ -20,6 +24,16 @@ import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import { composerMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
+import type { VoiceKitFlags } from '../shared/brand-voice';
+import {
+  recipientLocalToUtcMs,
+  type ScheduledEmailItem,
+} from '../shared/send-later';
+import {
+  templatePurposeLabels,
+  type EmailSnippet,
+  type LibraryTemplate,
+} from '../shared/template-library';
 import { BrandChip } from './BrandPanel';
 import type {
   BounceNotice,
@@ -134,7 +148,24 @@ interface Offer {
   subject: string;
   body: string;
   to: string;
-  saved: { revision: number; document: EmailDraftDocument | null; updated_at: string | null };
+  saved: {
+    voice_flags?: VoiceKitFlags;
+    revision: number;
+    document: EmailDraftDocument | null;
+    updated_at: string | null;
+  };
+  ai_unapproved?: boolean;
+  ai_approved_at?: string | null;
+  blocked_reason?: string;
+  default_send_later?: {
+    zone: string;
+    scheduled_for: number;
+    iso: string;
+    local_date: string;
+    local_time: string;
+    offset_hours: number;
+    timezone_label: string;
+  };
   mailbox: {
     mailbox_id: number;
     from_email: string;
@@ -237,7 +268,25 @@ export function EmailComposer({
   const [stage, setStage] = useState<Stage>('loading');
   const [offer, setOffer] = useState<Offer | null>(null);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
+  const [libraryTemplates, setLibraryTemplates] = useState<LibraryTemplate[]>([]);
+  const [snippets, setSnippets] = useState<EmailSnippet[]>([]);
+  const [selectedTemplate, setSelectedTemplate] = useState<{
+    id: number;
+    revision: number;
+    name: string;
+  } | null>(null);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [aiUnapproved, setAiUnapproved] = useState(false);
+  const [voiceFlags, setVoiceFlags] = useState<VoiceKitFlags>();
+  const [approvingAi, setApprovingAi] = useState(false);
+  const [leadScheduled, setLeadScheduled] = useState<ScheduledEmailItem[]>([]);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleTime, setScheduleTime] = useState('09:00');
+  const [scheduling, setScheduling] = useState(false);
+  const [scheduledItem, setScheduledItem] = useState<ScheduledEmailItem | null>(null);
+  const [templatePurpose, setTemplatePurpose] = useState<'first_email' | 'follow_up' | 'reply' | 'meeting'>('first_email');
+  const [templateAvailability, setTemplateAvailability] = useState<'project' | 'me'>('project');
   const [campaignId, setCampaignId] = useState<number | null>(null);
   const [doc, setDoc] = useState<Doc>({
     to: lead.contact_email,
@@ -246,6 +295,7 @@ export function EmailComposer({
     html: '',
   });
   const [attachments, setAttachments] = useState<EmailFile[]>([]);
+  const [customDates, setCustomDates] = useState(false);
   const [followups, setFollowups] = useState<Followup[]>([]);
   const [error, setError] = useState(''),
     [sendError, setSendError] = useState('');
@@ -274,6 +324,7 @@ export function EmailComposer({
       html: string;
       notes: string;
       warning?: string;
+      voice_flags?: VoiceKitFlags;
     } | null>(null);
   const [templateMenu, setTemplateMenu] = useState(false),
     [templateDialog, setTemplateDialog] = useState(false),
@@ -332,20 +383,40 @@ export function EmailComposer({
     let cancelled = false;
     setStage('loading');
     Promise.all([
-      api<{ templates: EmailTemplate[]; merge_fields: string[] }>(projectBase + '/email/templates'),
-      api<Offer>(base + '/email/draft' + (assistantDraft && !reload
-        ? '?reply_to_message_id=' + (assistantDraft.reply_to_message_id ?? '') : '')),
+      api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[] }>(
+        projectBase + '/templates?composer=1',
+      ),
+      api<{ snippets: EmailSnippet[] }>(projectBase + '/snippets').catch(() => ({ snippets: [] })),
+      api<{ items: ScheduledEmailItem[] }>(
+        projectBase + '/outbox?status=SCHEDULED&lead_id=' + lead.id,
+      ).catch(() => ({ items: [] })),
+      api<Offer>(
+        base + '/email/draft' +
+          (assistantDraft && !reload
+            ? '?reply_to_message_id=' + (assistantDraft.reply_to_message_id ?? '')
+            : ''),
+      ),
     ])
-      .then(async ([library, loaded]) => {
+      .then(async ([library, snippetRes, outboxRes, loaded]) => {
         if (cancelled) return;
-        setTemplates(library.templates);
-        setMergeFields(library.merge_fields);
+        setLibraryTemplates(library.templates || []);
+        setTemplates(library.starters || []);
+        setSnippets(snippetRes.snippets || []);
+        setLeadScheduled(outboxRes.items || []);
+        setMergeFields(library.merge_fields || []);
         setOffer(loaded);
+        if (loaded.default_send_later) {
+          setScheduleDate(loaded.default_send_later.local_date);
+          setScheduleTime(loaded.default_send_later.local_time);
+        }
         revision.current = loaded.saved.revision;
         const saved = loaded.saved.document;
         if (assistantDraft && !reload) {
           const initial = { ...assistantDraft, to: lead.contact_email, preview_text: '' };
           setDoc(initial);
+          setAiUnapproved(true);
+          setVoiceFlags(undefined);
+          setSelectedTemplate(null);
           // Preserve an existing private draft unless the person deliberately replaces it.
           if (saved) {
             setPreserveDraft(true);
@@ -354,6 +425,19 @@ export function EmailComposer({
           setStage('edit');
           return;
         }
+        setAiUnapproved(Boolean(loaded.ai_unapproved));
+        setVoiceFlags(loaded.saved.voice_flags);
+        setSelectedTemplate(
+          saved?.template_id && saved.template_revision
+            ? {
+                id: saved.template_id,
+                revision: saved.template_revision,
+                name:
+                  library.templates.find((t) => t.id === saved.template_id)?.name ||
+                  'Saved template',
+              }
+            : null,
+        );
         if (saved) {
           const restored: Doc = {
             reply_to_message_id: saved.reply_to_message_id,
@@ -367,6 +451,7 @@ export function EmailComposer({
           setCampaignId(id);
           setAttachments(loaded.files);
           const chosen = loaded.campaigns.find((item) => item.id === id);
+          setCustomDates(!!saved.followups?.length);
           const times = (saved.followups || []).map((value) => Date.parse(value));
           setFollowups(
             chosen && times.length === chosen.steps.length - 1 && times.every(Number.isFinite)
@@ -378,7 +463,7 @@ export function EmailComposer({
           setStage('edit');
         } else {
           // Opening the email creates its draft at once, pre-filled for the suggested campaign.
-          await seed(loaded.suggested.funnel_id, loaded, library.templates);
+          await seed(loaded.suggested.funnel_id, loaded, library.starters || []);
           if (!cancelled) setStage('pick');
         }
       })
@@ -396,13 +481,20 @@ export function EmailComposer({
         return Number.isFinite(time) ? new Date(time).toISOString() : '';
       })
     : [];
-  const draftDocument: EmailDraftDocument = {
+  const draftDocument = {
     ...doc,
+    template_id: selectedTemplate?.id,
+    template_revision: selectedTemplate?.revision,
     funnel_id: campaignId,
     attachment_ids: attachments.map((file) => file.id),
-    followups: followupIso,
-  };
+    followups: customDates ? followupIso : [],
+  } satisfies EmailDraftDocument;
   const documentJson = JSON.stringify(draftDocument);
+  const outgoingMessage = {
+    ...composerMessage(doc, draftDocument.attachment_ids, !preserveDraft),
+    template_id: draftDocument.template_id,
+    template_revision: draftDocument.template_revision,
+  };
   /** Saves run one after another, so each one carries the revision the last one returned. */
   const saving = useRef<Promise<void>>(Promise.resolve());
   function save(body: string) {
@@ -410,11 +502,18 @@ export function EmailComposer({
       if (body === savedJson.current) return;
       setSaveState('Saving…');
       try {
-        const result = await api<{ revision: number; updated_at: string }>(base + '/email/draft', {
+        const result = await api<{
+          revision: number;
+          updated_at: string;
+          ai_unapproved: boolean;
+          voice_flags?: VoiceKitFlags;
+        }>(base + '/email/draft', {
           method: 'PUT',
           body: json({ ...JSON.parse(body), revision: revision.current }),
         });
         revision.current = result.revision;
+        setAiUnapproved(result.ai_unapproved);
+        setVoiceFlags(result.voice_flags);
         savedJson.current = body;
         setSaveState(
           'Draft saved ' +
@@ -489,6 +588,7 @@ export function EmailComposer({
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
     if (!offer) return;
+    setCustomDates(false);
     // Until someone writes anything, the campaign's own first message follows the choice.
     if (!touched) await seed(id, offer, templates);
     else {
@@ -505,12 +605,81 @@ export function EmailComposer({
     setTemplateMenu(false);
     if (touched && !window.confirm('Replace the current message with “' + template.name + '”?'))
       return;
+    setSelectedTemplate(null);
     setDoc((current) => ({
       ...current,
       subject: template.subject,
       preview_text: template.preview_text,
       html: template.html || '',
     }));
+  }
+  function applyLibraryTemplate(template: LibraryTemplate) {
+    setTemplateMenu(false);
+    if (touched && !window.confirm('Replace the current message with “' + template.name + '”?'))
+      return;
+    setSelectedTemplate({ id: template.id, revision: template.revision, name: template.name });
+    setDoc((current) => ({
+      ...current,
+      subject: template.subject,
+      preview_text: template.preview_text,
+      html: template.html || '',
+    }));
+  }
+  async function approveAiDraft() {
+    if (approvingAi || readOnly || preserveDraft) return;
+    setApprovingAi(true);
+    setError('');
+    try {
+      save(documentJson);
+      await saving.current;
+      if (savedJson.current !== documentJson) return;
+      await api(base + '/email/draft/approve', {
+        method: 'POST',
+        body: json({ revision: revision.current }),
+      });
+      setAiUnapproved(false);
+      setSaveState('AI draft approved');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setApprovingAi(false);
+    }
+  }
+  async function scheduleSend() {
+    if (scheduling || readOnly || preserveDraft || !offer) return;
+    setScheduling(true);
+    setSendError('');
+    try {
+      const zone = offer.default_send_later?.zone ?? 'UTC';
+      const utcMs = recipientLocalToUtcMs(scheduleDate, scheduleTime, zone);
+      if (utcMs === null) {
+        setSendError('Choose a valid date and time.');
+        return;
+      }
+      save(documentJson);
+      await saving.current;
+      if (savedJson.current !== documentJson) return;
+      const created = await api<ScheduledEmailItem>(base + '/email/schedule', {
+        method: 'POST',
+        body: json({
+          ...outgoingMessage,
+          scheduled_for: new Date(utcMs).toISOString(),
+          ...(campaign
+            ? { funnel_id: campaign.id, followups: customDates ? followupIso : [] }
+            : {}),
+        }),
+      });
+      revision.current = 0;
+      savedJson.current = documentJson;
+      setScheduleOpen(false);
+      setScheduledItem(created);
+      setLeadScheduled((items) => [created, ...items]);
+      onSent();
+    } catch (e) {
+      setSendError((e as Error).message);
+    } finally {
+      setScheduling(false);
+    }
   }
   async function attach(files: File[]) {
     setError('');
@@ -597,7 +766,7 @@ export function EmailComposer({
       const result = await api<SentResult>(base + '/email', {
         method: 'POST',
         body: json({
-          ...composerMessage(doc, attachments.map((file) => file.id), !preserveDraft),
+          ...outgoingMessage,
           ...(campaign ? { funnel_id: campaign.id, followups: followupIso } : {}),
         }),
       });
@@ -662,6 +831,38 @@ export function EmailComposer({
       offer.mailbox.brand_name +
       ')'
     : mailboxError;
+
+  if (scheduledItem)
+    return (
+      <div className="composer composer-sent" role="status">
+        <Clock size={22} />
+        <div>
+          <strong>Email scheduled for {scheduledItem.to_email}.</strong>
+          <p>
+            Scheduled for{' '}
+            <strong>
+              {new Date(scheduledItem.scheduled_iso).toLocaleString([], {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })}
+            </strong>{' '}
+            ({scheduledItem.recipient_tz_label}). Every sending rule will be checked again before it
+            leaves the mailbox. You can edit, reschedule, or cancel it in Outbox.
+          </p>
+        </div>
+        <button
+          className="button secondary"
+          onClick={() => {
+            setScheduledItem(null);
+            savedJson.current = '';
+            setConflict(false);
+            setReload((n) => n + 1);
+          }}
+        >
+          Write another email
+        </button>
+      </div>
+    );
 
   if (stage === 'sent' && sent)
     return (
@@ -788,6 +989,40 @@ export function EmailComposer({
             </button>
             {templateMenu && (
               <div className="compose-template-menu" role="menu">
+                {libraryTemplates.length > 0 && (
+                  <div role="group" aria-label="Approved library templates">
+                    <span className="compose-template-group">Approved templates</span>
+                    {libraryTemplates.map((template) => {
+                      const blocking =
+                        firstEmail === true && template.first_email_blocked
+                          ? (template.first_email_problems ?? [])
+                              .filter((p) => p.severity === 'error')
+                              .map((p) => p.message)
+                          : [];
+                      return (
+                        <button
+                          key={'lib-' + template.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => applyLibraryTemplate(template)}
+                        >
+                          <div className="compose-tpl-title-row">
+                            <strong>{template.name}</strong>
+                            <span className="compose-tpl-meta">
+                              {templatePurposeLabels[template.purpose]} · v{template.revision}
+                            </span>
+                          </div>
+                          {template.description && <small>{template.description}</small>}
+                          {blocking.length > 0 && (
+                            <small className="compose-tpl-block-note">
+                              Blocked for first email: {blocking.join(' ')}
+                            </small>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {grouped.map((group) => (
                   <div key={group.name} role="group" aria-label={group.name}>
                     <span className="compose-template-group">{group.name}</span>
@@ -821,6 +1056,60 @@ export function EmailComposer({
         </div>
       </div>
       {!offer.mailbox && <Alert>{mailboxError}</Alert>}
+      {offer.blocked_reason && (
+        <Alert>Your scheduled email was returned to drafts: {offer.blocked_reason}</Alert>
+      )}
+      <VoiceWarnings flags={voiceFlags} />
+      {aiUnapproved && (
+        <div className="compose-ai-approval-bar" role="status">
+          <span>
+            <Sparkles size={14} /> This draft was generated by AI. Review it and approve before
+            scheduling it to send later.
+          </span>
+          <button
+            type="button"
+            className="button primary small"
+            disabled={readOnly || preserveDraft || approvingAi}
+            onClick={() => void approveAiDraft()}
+          >
+            <CheckCircle2 size={14} />
+            {approvingAi ? 'Approving…' : 'Approve AI draft'}
+          </button>
+        </div>
+      )}
+      {leadScheduled.length > 0 && (
+        <div className="compose-scheduled-bar" role="status">
+          <span>
+            <Clock size={14} /> {leadScheduled.length} scheduled{' '}
+            {leadScheduled.length === 1 ? 'email' : 'emails'} in Outbox — next at{' '}
+            <strong>
+              {new Date(leadScheduled[0].scheduled_iso).toLocaleString([], {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })}
+            </strong>{' '}
+            ({leadScheduled[0].recipient_tz_label})
+          </span>
+          <button
+            type="button"
+            className="text-button"
+            disabled={readOnly}
+            onClick={async () => {
+              try {
+                await api(projectBase + '/outbox/' + leadScheduled[0].id + '/cancel', {
+                  method: 'POST',
+                  body: json({ restore_draft: false }),
+                });
+                setLeadScheduled((items) => items.slice(1));
+              } catch (e) {
+                setError((e as Error).message);
+              }
+            }}
+          >
+            Cancel scheduled
+          </button>
+        </div>
+      )}
       {bouncedHere && (
         <Alert>
           Email to {bouncedHere.recipient} bounced on {date(bouncedHere.created_at)}, so it cannot
@@ -905,6 +1194,7 @@ export function EmailComposer({
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
             mergeFields={mergeFields}
+            snippets={snippets}
             onError={setError}
           />
           {firstEmail !== null && (
@@ -989,6 +1279,25 @@ export function EmailComposer({
               </p>
               <iframe title="Suggested rewrite" sandbox="" srcDoc={framed(suggestion.html)} />
               {suggestion.warning && <Alert>{suggestion.warning}</Alert>}
+              {suggestion.voice_flags &&
+                (suggestion.voice_flags.removed_banned_phrases.length > 0 ||
+                  suggestion.voice_flags.flagged_numbers.length > 0) && (
+                  <div className="compose-voice-flags" role="status">
+                    {suggestion.voice_flags.removed_banned_phrases.length > 0 && (
+                      <p>
+                        <strong>Removed banned phrases:</strong>{' '}
+                        {suggestion.voice_flags.removed_banned_phrases.join(', ')}
+                      </p>
+                    )}
+                    {suggestion.voice_flags.flagged_numbers.length > 0 && (
+                      <p>
+                        <strong>Check unverified numbers:</strong>{' '}
+                        {suggestion.voice_flags.flagged_numbers.join(', ')} (not found in the brand
+                        proof kit or company facts)
+                      </p>
+                    )}
+                  </div>
+                )}
               {suggestion.notes && <p className="muted">{suggestion.notes}</p>}
               <div className="form-actions">
                 <button
@@ -1007,6 +1316,8 @@ export function EmailComposer({
                       subject: suggestion.subject,
                       html: suggestion.html,
                     }));
+                    setVoiceFlags(suggestion.voice_flags);
+                    setAiUnapproved(true);
                     setSuggestion(null);
                   }}
                 >
@@ -1111,13 +1422,14 @@ export function EmailComposer({
                       <input
                         type="date"
                         value={followups[index]?.date || ''}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setCustomDates(true);
                           setFollowups((list) =>
                             list.map((item, n) =>
                               n === index ? { ...item, date: e.target.value } : item,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </label>
                     <label>
@@ -1125,13 +1437,14 @@ export function EmailComposer({
                       <input
                         type="time"
                         value={followups[index]?.time || ''}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setCustomDates(true);
                           setFollowups((list) =>
                             list.map((item, n) =>
                               n === index ? { ...item, time: e.target.value } : item,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                     </label>
                   </li>
@@ -1212,7 +1525,7 @@ export function EmailComposer({
         <button
           type="button"
           className="text-button"
-          disabled={readOnly}
+          disabled={readOnly || preserveDraft}
           title={readOnly ? readOnlyTip : undefined}
           onClick={async () => {
             if (!window.confirm('Discard this draft and start again?')) return;
@@ -1230,6 +1543,56 @@ export function EmailComposer({
           Start over
         </button>
         <span className="compose-actions-gap" />
+        <button
+          type="button"
+          className="button secondary"
+          disabled={readOnly || preserveDraft || conflict}
+          title={readOnly ? readOnlyTip : 'Save this draft now'}
+          onClick={() => {
+            savedJson.current = '';
+            save(documentJson);
+          }}
+        >
+          <Save size={14} />
+          Save draft
+        </button>
+        <button
+          type="button"
+          className="button secondary"
+          title={
+            readOnly
+              ? readOnlyTip
+              : aiUnapproved
+                ? 'Approve this AI draft before scheduling it.'
+                : !offer.mailbox
+                  ? mailboxError
+                  : 'Schedule this email in the recipient’s working hours'
+          }
+          disabled={
+            readOnly ||
+            preserveDraft ||
+            aiUnapproved ||
+            sending ||
+            scheduling ||
+            previewPending ||
+            !preview ||
+            missing.length > 0 ||
+            guardProblems.some((problem) => problem.severity === 'error') ||
+            !offer.mailbox ||
+            !doc.subject.trim() ||
+            !doc.to.trim() ||
+            Boolean(bouncedHere) ||
+            Boolean(blocked) ||
+            Boolean(followupProblem)
+          }
+          onClick={() => {
+            setSendError('');
+            setScheduleOpen(true);
+          }}
+        >
+          <Clock size={15} />
+          Send later
+        </button>
         <button
           type="button"
           className="button primary"
@@ -1261,27 +1624,89 @@ export function EmailComposer({
           )}
         </button>
       </div>
+      {scheduleOpen && (
+        <Modal title="Schedule email" onClose={() => !scheduling && setScheduleOpen(false)}>
+          <form
+            className="form-stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void scheduleSend();
+            }}
+          >
+            <p className="muted">
+              Choose a working day and hour in the recipient’s time zone (
+              <strong>{offer.default_send_later?.timezone_label || 'UTC'}</strong>). Default is next
+              working day at 09:00. Every sending gate is checked again at send time.
+            </p>
+            {campaign && !customDates && (
+              <p>
+                Follow-up dates will be calculated from this opening email using the sequence
+                delays.
+              </p>
+            )}
+            <div className="compose-schedule-fields">
+              <label>
+                Date (recipient time)
+                <input
+                  type="date"
+                  required
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                />
+              </label>
+              <label>
+                Time (recipient time)
+                <input
+                  type="time"
+                  required
+                  value={scheduleTime}
+                  onChange={(e) => setScheduleTime(e.target.value)}
+                />
+              </label>
+            </div>
+            {sendError && <Alert>{sendError}</Alert>}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={scheduling}
+                onClick={() => setScheduleOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="button primary"
+                disabled={scheduling || !scheduleDate || !scheduleTime}
+              >
+                {scheduling ? 'Scheduling…' : 'Schedule email'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {templateDialog && (
-        <Modal title="Save a project template" onClose={() => setTemplateDialog(false)}>
+        <Modal title="Save as draft template" onClose={() => setTemplateDialog(false)}>
           <form
             className="form-stack"
             onSubmit={async (e) => {
               e.preventDefault();
               setError('');
               try {
-                const template = await api<EmailTemplate>(projectBase + '/email/templates', {
+                await api<LibraryTemplate>(projectBase + '/templates', {
                   method: 'POST',
                   body: json({
                     name: templateName,
-                    category: 'outreach',
-                    description: 'Saved by your project team',
+                    purpose: templatePurpose,
+                    availability: templateAvailability,
+                    brand_id: lead.brand_id ?? null,
+                    description: 'Saved from composer',
                     subject: doc.subject,
                     preview_text: doc.preview_text,
                     html: doc.html,
                   }),
                 });
-                setTemplates((items) => [template, ...items]);
-                setSaveState('Template saved');
+                setSaveState('Template saved as draft');
               } catch (e) {
                 setError((e as Error).message);
               } finally {
@@ -1290,8 +1715,8 @@ export function EmailComposer({
             }}
           >
             <p className="muted">
-              Everyone assigned to this project can use it, here and in campaigns. Images in the
-              message are kept with the template. Use merge fields to keep it reusable.
+              Templates start as Drafts. A Manager approves project templates before they appear in
+              the composer picker for the whole team.
             </p>
             <label>
               Template name
@@ -1303,6 +1728,34 @@ export function EmailComposer({
                 onChange={(e) => setTemplateName(e.target.value)}
               />
             </label>
+            <div className="compose-schedule-fields">
+              <label>
+                Purpose
+                <select
+                  value={templatePurpose}
+                  onChange={(e) =>
+                    setTemplatePurpose(
+                      e.target.value as 'first_email' | 'follow_up' | 'reply' | 'meeting',
+                    )
+                  }
+                >
+                  <option value="first_email">First email</option>
+                  <option value="follow_up">Follow-up</option>
+                  <option value="reply">Reply</option>
+                  <option value="meeting">Meeting</option>
+                </select>
+              </label>
+              <label>
+                Availability
+                <select
+                  value={templateAvailability}
+                  onChange={(e) => setTemplateAvailability(e.target.value as 'project' | 'me')}
+                >
+                  <option value="project">Whole project</option>
+                  <option value="me">Only me</option>
+                </select>
+              </label>
+            </div>
             <div className="form-actions">
               <button
                 type="button"
@@ -1312,7 +1765,7 @@ export function EmailComposer({
                 Cancel
               </button>
               <button className="button primary" disabled={!templateName.trim()}>
-                Save template
+                Save draft template
               </button>
             </div>
           </form>

@@ -20,9 +20,13 @@ import {
   Eye,
   EyeOff,
   CalendarDays,
+  CheckSquare,
+  OctagonX,
   Split,
   Sparkles,
 } from 'lucide-react';
+import type { Brand } from '../shared/brands';
+import type { VoiceKitFlags } from '../shared/brand-voice';
 import type { Lead, Project, User, EmailTemplate } from '../shared/types';
 import type { EmailFile } from '../shared/email';
 import type {
@@ -34,6 +38,7 @@ import type {
   FunnelGreetingStyle,
   FunnelProgress,
   FunnelStep,
+  FunnelStepChannel,
   GeneratedFunnelDraft,
   OutreachOutcome,
 } from '../shared/funnels';
@@ -45,6 +50,9 @@ import {
   funnelGenerateAngles,
   funnelHasAbTest,
   isCallStep,
+  isNonEmailStep,
+  isStopStep,
+  isTaskStep,
   stepHasVariantB,
 } from '../shared/funnels';
 import { stepDayNumber, type ContactRhythm } from '../shared/contact-rhythm';
@@ -85,8 +93,11 @@ import { api, json, label, date } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
-import { Alert, Badge, Empty, Modal, Spinner } from './ui';
+import { Alert, Badge, Empty, Modal, Spinner, Tabs } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
+import { TemplateLibrary } from './TemplateLibrary';
+import { OutboxPanel } from './OutboxPanel';
+import { EmailReports } from './EmailReports';
 import { useViewAs } from './ViewAs';
 import './Funnels.css';
 
@@ -146,18 +157,18 @@ function funnelTemplateOrder(a: EmailTemplate, b: EmailTemplate): number {
 }
 /** A step's body as the rich-text editor shows it, however it was first written. */
 const stepHtml = (step: FunnelStep) =>
-  isCallStep(step)
+  isNonEmailStep(step)
     ? ''
     : step.html || (step.blocks?.length ? blocksToHtml(step.blocks) : textToHtml(step.body || ''));
 const imageToken = '{{company_image}}';
 const imageParagraph = '<p>' + imageToken + '</p>';
 const stepHtmlB = (step: FunnelStep) =>
-  isCallStep(step) ? '' : step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
+  isNonEmailStep(step) ? '' : step.html_b || (step.body_b ? textToHtml(step.body_b) : '');
 /** The lead data a funnel relies on: every merge field its messages and recipients use. */
 const funnelFields = (funnel: Pick<Funnel, 'steps'>) =>
   mergeFieldsIn(
     ...funnel.steps
-      .filter((step) => !isCallStep(step))
+      .filter((step) => !isNonEmailStep(step))
       .flatMap((step) => [
         step.to || '{{contact_email}}',
         step.subject || '',
@@ -180,7 +191,10 @@ const opensNote =
 const percent = (rate: number | null) => (rate === null ? '—' : Math.round(rate * 100) + '%');
 
 interface StepDraft {
-  channel: 'email' | 'call';
+  template_id?: number;
+  template_revision?: number;
+  channel: FunnelStepChannel;
+  condition?: 'if_no_reply';
   delay_days: number;
   send_time: string;
   to: string;
@@ -207,6 +221,8 @@ export default function Funnels({
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const base = '/projects/' + project.id + '/funnels';
+  const [tab, setTab] = useState<'sequences' | 'templates' | 'outbox' | 'reports'>('sequences');
+  const [brands, setBrands] = useState<Brand[]>([]);
   const [items, setItems] = useState<Funnel[]>([]),
     [selected, setSelected] = useState<number | null>(null);
   const [loading, setLoading] = useState(true),
@@ -221,6 +237,19 @@ export default function Funnels({
   const shown = useMemo(() => filterFunnels(items, filters), [items, filters]);
   const active = items.find((item) => item.id === selected);
   const reload = () => setRefresh((n) => n + 1);
+  useEffect(() => {
+    let cancelled = false;
+    api<Brand[]>('/brands')
+      .then((list) => {
+        if (!cancelled) setBrands(list || []);
+      })
+      .catch(() => {
+        /* Brands are optional for sequence editing. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   useEffect(() => {
     let cancelled = false;
     api<{ funnels: Funnel[]; delivery_ready: boolean }>(base)
@@ -293,13 +322,23 @@ export default function Funnels({
             Each funnel shows the messages it sends, the lead data it uses and where every lead is.
           </p>
         </div>
-        {user.role === 'admin' && (
+        {tab === 'sequences' && user.role === 'admin' && (
           <button className="button primary" onClick={() => setEditing('new')}>
             <Plus size={16} />
             New funnel
           </button>
         )}
       </div>
+      <Tabs
+        label="Email tools"
+        value={tab}
+        onChange={(next) => setTab(next as typeof tab)}
+        tabs={[
+          {
+            id: 'sequences',
+            label: 'Sequences',
+            content: (
+              <>
       {!ready && (
         <div className="funnel-setup">
           <Mail size={20} />
@@ -447,24 +486,44 @@ export default function Funnels({
           <div className="funnel-sequence">
             {active.steps.map((step, i) => {
               const call = isCallStep(step);
+              const task = isTaskStep(step);
+              const stop = isStopStep(step);
+              const nonEmail = isNonEmailStep(step);
               return (
-                <details key={i} className={'funnel-step' + (call ? ' is-call' : '')}>
+                <details key={i} className={'funnel-step' + (nonEmail ? ' is-call' : '')}>
                   <summary>
                     <span className="funnel-number">{i + 1}</span>
                     <span>
                       <strong className="funnel-step-heading">
                         {call && <Phone size={13} aria-hidden="true" />}
-                        {call ? step.title || 'Call task' : step.subject}
+                        {task && <CheckSquare size={13} aria-hidden="true" />}
+                        {stop && <OctagonX size={13} aria-hidden="true" />}
+                        {call
+                          ? step.title || 'Call task'
+                          : task
+                            ? step.title || 'Follow-up task'
+                            : stop
+                              ? 'Stop sequence (no reply)'
+                              : step.subject}
                       </strong>
                       <small>
-                        {call ? 'Call task · ' : step.to ? 'To: ' + step.to + ' · ' : ''}
+                        {i > 0 && step.condition === 'if_no_reply' ? 'If no reply · ' : ''}
+                        {call
+                          ? 'Call task · '
+                          : task
+                            ? 'Task · '
+                            : stop
+                              ? 'Stop · '
+                              : step.to
+                                ? 'To: ' + step.to + ' · '
+                                : ''}
                         {i === 0
                           ? step.delay_days
                             ? step.delay_days + ' days after enrollment'
                             : 'When started'
                           : step.delay_days + ' days after the previous step'}
-                        {step.send_time ? ' at ' + step.send_time : ''}
-                        {!call && step.attachment_ids?.length
+                        {step.send_time && !stop ? ' at ' + step.send_time : ''}
+                        {!nonEmail && step.attachment_ids?.length
                           ? ' · ' +
                             step.attachment_ids.length +
                             ' attachment' +
@@ -473,16 +532,22 @@ export default function Funnels({
                       </small>
                     </span>
                   </summary>
-                  {call ? (
+                  {nonEmail ? (
                     <div className="funnel-call-details">
                       {step.note ? (
                         <p className="preserve-text">{step.note}</p>
                       ) : (
-                        <p className="muted">No script hint set.</p>
+                        <p className="muted">
+                          {stop
+                            ? 'Stops the sequence cleanly when there is no reply.'
+                            : 'No note set.'}
+                        </p>
                       )}
-                      <small className="muted">
-                        The company’s call opener from its check also shows on the task.
-                      </small>
+                      {call && (
+                        <small className="muted">
+                          The company’s call opener from its check also shows on the task.
+                        </small>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -517,6 +582,7 @@ export default function Funnels({
         <FunnelEditor
           base={base}
           project={project}
+          brands={brands}
           initial={editing === 'new' ? undefined : editing}
           onClose={() => setEditing(null)}
           onSaved={(f) => {
@@ -582,6 +648,33 @@ export default function Funnels({
           </div>
         </Modal>
       )}
+              </>
+            ),
+          },
+          {
+            id: 'templates',
+            label: 'Templates & snippets',
+            content: (
+              <TemplateLibrary
+                projectId={project.id}
+                isAdmin={user.role === 'admin'}
+                brands={brands}
+                notify={notify}
+              />
+            ),
+          },
+          {
+            id: 'outbox',
+            label: 'Outbox',
+            content: <OutboxPanel projectId={project.id} notify={notify} />,
+          },
+          {
+            id: 'reports',
+            label: 'Email reports',
+            content: <EmailReports projectId={project.id} />,
+          },
+        ]}
+      />
     </>
   );
 }
@@ -1052,12 +1145,14 @@ function FunnelToolbar({
 function FunnelEditor({
   base,
   project,
+  brands = [],
   initial,
   onClose,
   onSaved,
 }: {
   base: string;
   project: Project;
+  brands?: Brand[];
   initial?: Funnel;
   onClose: () => void;
   onSaved: (f: Funnel) => void;
@@ -1074,8 +1169,11 @@ function FunnelEditor({
     [skipWeekends, setSkipWeekends] = useState(initial?.skip_weekends ?? true),
     [trackOpens, setTrackOpens] = useState(initial?.track_opens ?? true);
   const [steps, setSteps] = useState<StepDraft[]>(() =>
-    (initial?.steps || starterSteps).map((step) => ({
-      channel: isCallStep(step) ? 'call' : 'email',
+    (initial?.steps || starterSteps).map((step, idx) => ({
+      template_id: step.template_id,
+      template_revision: step.template_revision,
+      channel: step.channel ?? 'email',
+      condition: idx > 0 ? step.condition ?? 'if_no_reply' : undefined,
       delay_days: step.delay_days,
       send_time: step.send_time || '09:00',
       to: step.to || '{{contact_email}}',
@@ -1097,6 +1195,7 @@ function FunnelEditor({
   const errorStepIndex = stepErrorMatch ? Number(stepErrorMatch[1]) - 1 : -1;
   const [aiOpen, setAiOpen] = useState(!initial);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiBrandId, setAiBrandId] = useState<string>(brands[0] ? String(brands[0].id) : '');
   const [aiService, setAiService] = useState('');
   const [aiAngle, setAiAngle] = useState<FunnelGenerateAngle>('general');
   const [aiAudience, setAiAudience] = useState(initial?.audience || '');
@@ -1104,6 +1203,7 @@ function FunnelEditor({
   const [aiGreeting, setAiGreeting] = useState<FunnelGreetingStyle>('named');
   const [aiIncludeAb, setAiIncludeAb] = useState(true);
   const [aiNotes, setAiNotes] = useState('');
+  const [aiVoiceFlags, setAiVoiceFlags] = useState<VoiceKitFlags | null>(null);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [templateMenu, setTemplateMenu] = useState<number | null>(null);
@@ -1115,7 +1215,7 @@ function FunnelEditor({
     const ids = [...new Set((initial?.steps || []).flatMap((step) => step.attachment_ids || []))];
     Promise.all([
       api<{ templates: EmailTemplate[]; merge_fields: string[] }>(
-        base.replace(/\/funnels$/, '') + '/email/templates',
+        base.replace(/\/funnels$/, '') + '/email/templates?composer=1',
       ),
       ids.length
         ? api<EmailFile[]>(base.replace(/\/funnels$/, '') + '/email/files?ids=' + ids.join(','))
@@ -1245,10 +1345,12 @@ function FunnelEditor({
     setAiBusy(true);
     setError('');
     setAiNotes('');
+    setAiVoiceFlags(null);
     try {
       const draft = await api<GeneratedFunnelDraft>(base + '/generate', {
         method: 'POST',
         body: json({
+          ...(aiBrandId ? { brand_id: Number(aiBrandId) } : {}),
           service_focus: aiService,
           audience: (aiAudience || audience).trim(),
           angle: aiAngle,
@@ -1262,8 +1364,9 @@ function FunnelEditor({
       if (draft.audience) setAudience(draft.audience);
       setFitBand(draft.fit_band);
       setSteps(
-        draft.steps.map((step) => ({
+        draft.steps.map((step, idx) => ({
           channel: 'email',
+          condition: idx > 0 ? 'if_no_reply' : undefined,
           delay_days: step.delay_days,
           send_time: step.send_time || '09:30',
           to: step.to || '{{contact_email}}',
@@ -1281,6 +1384,7 @@ function FunnelEditor({
         draft.notes ||
           'Sequence drafted from your project training. Review every message before saving.',
       );
+      setAiVoiceFlags(draft.voice_flags ?? null);
       setAiOpen(false);
     } catch (e) {
       setError((e as Error).message);
@@ -1317,6 +1421,23 @@ function FunnelEditor({
         {aiOpen && (
           <div className="funnel-ai-body">
             <div className="form-grid">
+              {brands.length > 0 && (
+                <label>
+                  Brand voice kit
+                  <select
+                    value={aiBrandId}
+                    disabled={aiBusy}
+                    onChange={(e) => setAiBrandId(e.target.value)}
+                  >
+                    <option value="">Default brand</option>
+                    {brands.map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Service focus
                 <select
@@ -1411,11 +1532,33 @@ function FunnelEditor({
           <div className="funnel-ai-notes" role="status">
             <span>
               <strong>AI draft ready:</strong> {aiNotes}
+              {aiVoiceFlags &&
+                (aiVoiceFlags.removed_banned_phrases.length > 0 ||
+                  aiVoiceFlags.flagged_numbers.length > 0) && (
+                  <>
+                    {' '}
+                    {aiVoiceFlags.removed_banned_phrases.length > 0 && (
+                      <span>
+                        Removed banned phrases:{' '}
+                        <strong>{aiVoiceFlags.removed_banned_phrases.join(', ')}</strong>.{' '}
+                      </span>
+                    )}
+                    {aiVoiceFlags.flagged_numbers.length > 0 && (
+                      <span>
+                        Check unverified numbers:{' '}
+                        <strong>{aiVoiceFlags.flagged_numbers.join(', ')}</strong>.
+                      </span>
+                    )}
+                  </>
+                )}
             </span>
             <button
               type="button"
               className="text-button"
-              onClick={() => setAiNotes('')}
+              onClick={() => {
+                setAiNotes('');
+                setAiVoiceFlags(null);
+              }}
               aria-label="Dismiss AI note"
             >
               <X size={14} />
@@ -1441,12 +1584,23 @@ function FunnelEditor({
                   skip_weekends: skipWeekends,
                   track_opens: trackOpens,
                   steps: steps.map((step, index) => {
-                    if (step.channel === 'call') {
+                    const cond = index > 0 ? { condition: 'if_no_reply' as const } : {};
+                    if (step.channel === 'call' || step.channel === 'task') {
                       return {
-                        channel: 'call' as const,
+                        channel: step.channel,
+                        ...cond,
                         delay_days: step.delay_days,
                         send_time: step.send_time?.trim() || '09:00',
                         title: step.title.trim(),
+                        note: step.note.trim(),
+                      };
+                    }
+                    if (step.channel === 'stop') {
+                      return {
+                        channel: 'stop' as const,
+                        ...cond,
+                        delay_days: step.delay_days,
+                        send_time: '',
                         note: step.note.trim(),
                       };
                     }
@@ -1474,6 +1628,7 @@ function FunnelEditor({
                     const subjectB = step.subject_b.trim();
                     return {
                       channel: 'email' as const,
+                      ...cond,
                       delay_days: step.delay_days,
                       send_time: step.send_time?.trim() || '',
                       to: step.to?.trim() || '{{contact_email}}',
@@ -1482,6 +1637,8 @@ function FunnelEditor({
                       body: htmlToText(step.html.replace(imageToken, '')).slice(0, 10000),
                       ...(companyImage ? { attach_company_image: true } : {}),
                       html: step.html,
+                      template_id: step.template_id,
+                      template_revision: step.template_revision,
                       attachment_ids: step.attachments.map((file) => file.id),
                       ...(step.ab_enabled && subjectB ? { subject_b: subjectB } : {}),
                       ...(step.ab_enabled && textB
@@ -1598,7 +1755,114 @@ function FunnelEditor({
         {steps.map((step, i) => {
           const canRemove =
             steps.length > 1 &&
-            (i > 0 || (steps[1]?.channel !== 'call' && !steps[1]?.html.includes(imageToken)));
+            (i > 0 ||
+              ((steps[1]?.channel ?? 'email') === 'email' && !steps[1]?.html.includes(imageToken)));
+          if (step.channel === 'stop') {
+            return (
+              <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
+                <legend className="funnel-step-legend">
+                  <OctagonX size={13} aria-hidden="true" />
+                  {'Step ' + (i + 1) + ' · If no reply → Stop sequence'}
+                </legend>
+                <div className="funnel-schedule">
+                  <label>
+                    If no reply after (days)
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      required
+                      value={step.delay_days}
+                      onChange={(e) => update(i, { delay_days: Number(e.target.value) })}
+                    />
+                  </label>
+                  {canRemove && (
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label={'Remove step ' + (i + 1)}
+                      onClick={() => setSteps((list) => list.filter((_, n) => n !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+                <label>
+                  Stop note (optional)
+                  <input
+                    maxLength={500}
+                    value={step.note}
+                    placeholder="e.g. No reply after final touch — closing sequence"
+                    onChange={(e) => update(i, { note: e.target.value })}
+                  />
+                </label>
+                {errorStepIndex === i && <Alert>{error}</Alert>}
+              </fieldset>
+            );
+          }
+          if (step.channel === 'task') {
+            return (
+              <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
+                <legend className="funnel-step-legend">
+                  <CheckSquare size={13} aria-hidden="true" />
+                  {'Step ' + (i + 1) + ' · If no reply → Create a task'}
+                </legend>
+                <div className="funnel-schedule">
+                  <label>
+                    If no reply after (days)
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      required
+                      value={step.delay_days}
+                      onChange={(e) => update(i, { delay_days: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    Due time
+                    <input
+                      type="time"
+                      value={step.send_time || '09:00'}
+                      onChange={(e) => update(i, { send_time: e.target.value })}
+                    />
+                  </label>
+                  {canRemove && (
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label={'Remove step ' + (i + 1)}
+                      onClick={() => setSteps((list) => list.filter((_, n) => n !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+                <label>
+                  Task title
+                  <input
+                    value={step.title}
+                    required
+                    minLength={3}
+                    maxLength={120}
+                    placeholder="e.g. Check company LinkedIn update before next touch"
+                    onChange={(e) => update(i, { title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Note (optional)
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={step.note}
+                    placeholder="Short reminder for the owner of this company"
+                    onChange={(e) => update(i, { note: e.target.value })}
+                  />
+                </label>
+                {errorStepIndex === i && <Alert>{error}</Alert>}
+              </fieldset>
+            );
+          }
           if (step.channel === 'call') {
             return (
               <fieldset className="form-fieldset funnel-call-fieldset" key={i}>
@@ -1765,6 +2029,10 @@ function FunnelEditor({
                             role="option"
                             onClick={() => {
                               update(i, {
+                                template_id: template.custom
+                                  ? Number(String(template.id).replace('project-', ''))
+                                  : undefined,
+                                template_revision: template.revision,
                                 subject: template.subject,
                                 html: template.html || blocksToHtml(template.blocks),
                               });
@@ -1970,7 +2238,7 @@ function FunnelEditor({
             </fieldset>
           );
         })}
-        {steps.length < 4 && (
+        {steps.length < 4 && steps[steps.length - 1]?.channel !== 'stop' && (
           <div className="funnel-add-step" ref={addMenuRef}>
             <button
               type="button"
@@ -1980,7 +2248,7 @@ function FunnelEditor({
               onClick={() => setAddMenuOpen((open) => !open)}
             >
               <Plus size={15} />
-              Add step
+              Add step (if no reply)
               <ChevronDown size={14} />
             </button>
             {addMenuOpen && (
@@ -1996,6 +2264,7 @@ function FunnelEditor({
                         ...list,
                         {
                           channel: 'email',
+                          condition: list.length > 0 ? 'if_no_reply' : undefined,
                           delay_days: list.length === 0 ? 0 : 2,
                           send_time: starter.send_time || '09:00',
                           to: starter.to || '{{contact_email}}',
@@ -2014,7 +2283,7 @@ function FunnelEditor({
                   }}
                 >
                   <Mail size={14} aria-hidden="true" />
-                  Email
+                  Send email
                 </button>
                 <button
                   type="button"
@@ -2027,6 +2296,7 @@ function FunnelEditor({
                         ...list,
                         {
                           channel: 'call',
+                          condition: 'if_no_reply',
                           delay_days: nextDelay,
                           send_time: '09:00',
                           to: '{{contact_email}}',
@@ -2045,7 +2315,63 @@ function FunnelEditor({
                   }}
                 >
                   <Phone size={14} aria-hidden="true" />
-                  Call task
+                  Create a call task
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSteps((list) => [
+                      ...list,
+                      {
+                        channel: 'task',
+                        condition: 'if_no_reply',
+                        delay_days: 2,
+                        send_time: '09:00',
+                        to: '{{contact_email}}',
+                        subject: '',
+                        html: '',
+                        attachments: [],
+                        ab_enabled: false,
+                        subject_b: '',
+                        html_b: '',
+                        title: 'Follow-up research task',
+                        note: '',
+                      },
+                    ]);
+                    setAddMenuOpen(false);
+                  }}
+                >
+                  <CheckSquare size={14} aria-hidden="true" />
+                  Create a task
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSteps((list) => [
+                      ...list,
+                      {
+                        channel: 'stop',
+                        condition: 'if_no_reply',
+                        delay_days: 3,
+                        send_time: '',
+                        to: '{{contact_email}}',
+                        subject: '',
+                        html: '',
+                        attachments: [],
+                        ab_enabled: false,
+                        subject_b: '',
+                        html_b: '',
+                        title: '',
+                        note: 'Stopped automatically after no reply.',
+                      },
+                    ]);
+                    setAddMenuOpen(false);
+                  }}
+                >
+                  <OctagonX size={14} aria-hidden="true" />
+                  Stop sequence
                 </button>
               </div>
             )}
@@ -2301,7 +2627,55 @@ function FunnelQueue({
     [total, setTotal] = useState(0),
     [error, setError] = useState('');
   const [outcomeFor, setOutcomeFor] = useState<Enrollment | null>(null),
+    [pauseFor, setPauseFor] = useState<Enrollment | null>(null),
+    [pauseDate, setPauseDate] = useState(''),
+    [pauseReason, setPauseReason] = useState(''),
+    [pauseBusy, setPauseBusy] = useState(false),
     [tick, setTick] = useState(0);
+
+  async function pauseEnrollment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pauseFor || readOnly) return;
+    setPauseBusy(true);
+    setError('');
+    try {
+      await api(
+        `/projects/${projectId}/funnels/${funnel.id}/enrollments/${pauseFor.id}/pause`,
+        {
+          method: 'POST',
+          body: json({
+            until: pauseDate.trim() ? pauseDate.trim() : null,
+            reason: pauseReason.trim(),
+          }),
+        },
+      );
+      setPauseFor(null);
+      setPauseDate('');
+      setPauseReason('');
+      onChange();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
+  async function resumeEnrollment(row: Enrollment) {
+    if (readOnly) return;
+    setPauseBusy(true);
+    setError('');
+    try {
+      await api(
+        `/projects/${projectId}/funnels/${funnel.id}/enrollments/${row.id}/resume`,
+        { method: 'POST' },
+      );
+      onChange();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPauseBusy(false);
+    }
+  }
   useEffect(() => {
     const timer = setInterval(() => setTick((n) => n + 1), 30000);
     return () => clearInterval(timer);
@@ -2364,6 +2738,8 @@ function FunnelQueue({
                   <td>
                     {row.stop_cause === 'BOUNCED' ? (
                       <Badge value="blocked">Bounced</Badge>
+                    ) : row.paused ? (
+                      <Badge tone="warning">Paused</Badge>
                     ) : (
                       <Badge value={row.status} />
                     )}
@@ -2373,24 +2749,63 @@ function FunnelQueue({
                   </td>
                   <td>
                     {row.status === 'QUEUED' ? (
-                      <>
-                        {funnel.status === 'ACTIVE'
-                          ? new Date(row.next_send_at).toLocaleString()
-                          : 'Waiting for funnel to start'}
-                      </>
+                      row.paused ? (
+                        <>
+                          {row.paused_until
+                            ? 'Paused until ' + new Date(row.paused_until).toLocaleDateString()
+                            : 'Paused indefinitely'}
+                          {row.pause_reason && (
+                            <small className="table-subtext">{row.pause_reason}</small>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {funnel.status === 'ACTIVE'
+                            ? new Date(row.next_send_at).toLocaleString()
+                            : 'Waiting for funnel to start'}
+                        </>
+                      )
                     ) : (
                       row.reason || '—'
                     )}
                   </td>
                   <td>
-                    <button
-                      className="button secondary small"
-                      disabled={readOnly}
-                      title={readOnly ? readOnlyTip : undefined}
-                      onClick={() => setOutcomeFor(row)}
-                    >
-                      Record response / stop
-                    </button>
+                    <div className="c4-row-actions">
+                      {row.status === 'QUEUED' &&
+                        (row.paused ? (
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            disabled={readOnly || pauseBusy}
+                            title={readOnly ? readOnlyTip : 'Resume this company now'}
+                            onClick={() => void resumeEnrollment(row)}
+                          >
+                            <Play size={12} /> Resume early
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            disabled={readOnly || pauseBusy}
+                            title={readOnly ? readOnlyTip : 'Pause only this company'}
+                            onClick={() => {
+                              setPauseFor(row);
+                              setPauseDate('');
+                              setPauseReason('');
+                            }}
+                          >
+                            <Pause size={12} /> Pause
+                          </button>
+                        ))}
+                      <button
+                        className="button secondary small"
+                        disabled={readOnly}
+                        title={readOnly ? readOnlyTip : undefined}
+                        onClick={() => setOutcomeFor(row)}
+                      >
+                        Record response / stop
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -2418,6 +2833,50 @@ function FunnelQueue({
           Next
         </button>
       </div>
+      {pauseFor && (
+        <Modal
+          title={'Pause sequence for ' + pauseFor.lead_name}
+          onClose={() => !pauseBusy && setPauseFor(null)}
+        >
+          <form className="form-stack" onSubmit={(e) => void pauseEnrollment(e)}>
+            <p className="muted">
+              Only {pauseFor.lead_name} is paused — every other company in this sequence keeps
+              running. An unsubscribe or hard bounce still stops it.
+            </p>
+            <label>
+              Resume on date (leave blank to pause indefinitely)
+              <input
+                type="date"
+                value={pauseDate}
+                min={localDateOffset(1)}
+                onChange={(e) => setPauseDate(e.target.value)}
+              />
+            </label>
+            <label>
+              Reason (optional)
+              <input
+                maxLength={300}
+                placeholder="e.g. Prospect asked to reconnect after trade show"
+                value={pauseReason}
+                onChange={(e) => setPauseReason(e.target.value)}
+              />
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={pauseBusy}
+                onClick={() => setPauseFor(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button primary" disabled={pauseBusy}>
+                {pauseBusy ? 'Pausing…' : 'Pause company'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {outcomeFor && (
         <Modal title={'Response from ' + outcomeFor.lead_name} onClose={() => setOutcomeFor(null)}>
           <OutreachOutcomeForm

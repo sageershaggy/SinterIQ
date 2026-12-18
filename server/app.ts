@@ -1,3 +1,4 @@
+import { eraseScheduledContact } from './send-later-schema';
 import express, { type ErrorRequestHandler } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -52,6 +53,9 @@ import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace'
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
+import { installTemplateLibrary } from './template-library';
+import { createSendLater } from './send-later';
+import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
@@ -861,6 +865,10 @@ export function createApp(options: {
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
   installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
+  installTemplateLibrary(app, { db, getProject, getLead });
+  const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
+  sendLater.install(app);
+  installEmailReports(app, { db, getProject });
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
@@ -3510,6 +3518,12 @@ export function createApp(options: {
     ]);
     const stamp = now();
     db.transaction(() => {
+      // The displayed lead may already have a locked contact.
+      const erasedEmail = db
+        .prepare('SELECT contact_email FROM leads WHERE project_id=? AND id=?')
+        .pluck()
+        .get(project.id, lead.id) as string;
+      eraseScheduledContact(db, project.id, lead.id, erasedEmail);
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           updated_at=? WHERE id=? AND project_id=?`,
@@ -3889,6 +3903,16 @@ export function createApp(options: {
       }
     }, 5 * 60_000);
     escalationTimer.unref?.();
+    const sendLaterTimer = setInterval(() => {
+      if (db.open) {
+        void sendLater.tick().catch(() => {
+          // Retry on next cycle.
+        });
+      } else {
+        clearInterval(sendLaterTimer);
+      }
+    }, 30_000);
+    sendLaterTimer.unref?.();
   }
   return {
     app,
@@ -3897,6 +3921,7 @@ export function createApp(options: {
     errorHandler,
     outreach,
     funnels,
+    sendLater,
     mailbox,
     qualificationJobs,
     signalPulls,

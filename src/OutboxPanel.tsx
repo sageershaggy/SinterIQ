@@ -1,0 +1,349 @@
+import { useEffect, useState } from 'react';
+import { CalendarClock, Pencil, RefreshCw, XCircle } from 'lucide-react';
+import {
+  recipientLocalParts,
+  recipientLocalToUtcMs,
+  recipientZone,
+  type ScheduledEmailItem,
+  type ScheduledEmailStatus,
+} from '../shared/send-later';
+import { api, json } from './api';
+import { Alert, Badge, DataTable, EmptyState, Modal, Spinner } from './ui';
+import { RichEmailEditor } from './RichEmailEditor';
+import { useViewAs } from './ViewAs';
+import './C4EmailTools.css';
+
+const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string }> = [
+  { id: 'SCHEDULED', label: 'Scheduled' },
+  { id: 'SENDING', label: 'Sending / unconfirmed' },
+  { id: 'BLOCKED', label: 'Blocked' },
+  { id: 'SENT', label: 'Sent' },
+  { id: 'CANCELLED', label: 'Cancelled' },
+];
+
+export function OutboxPanel({
+  projectId,
+  notify,
+}: {
+  projectId: number;
+  notify?: (msg: string) => void;
+}) {
+  const { readOnly, readOnlyTip } = useViewAs();
+  const base = `/projects/${projectId}`;
+  const [status, setStatus] = useState<ScheduledEmailStatus>('SCHEDULED');
+  const [items, setItems] = useState<ScheduledEmailItem[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+
+  // Edit/reschedule modal
+  const [editing, setEditing] = useState<ScheduledEmailItem | null>(null);
+  const [editSubject, setEditSubject] = useState('');
+  const [editHtml, setEditHtml] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('09:00');
+  const [editOffset, setEditOffset] = useState('UTC');
+
+  async function load(targetStatus = status) {
+    setLoading(true);
+    try {
+      const res = await api<{ items: ScheduledEmailItem[]; counts: Record<string, number> }>(
+        `${base}/outbox?status=${targetStatus}`,
+      );
+      setItems(res.items || []);
+      setCounts(res.counts || {});
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load(status);
+  }, [projectId, status]);
+
+  function openEdit(item: ScheduledEmailItem) {
+    const offsetHours = item.recipient_zone || recipientZone(item.lead_country);
+    const local = recipientLocalParts(item.scheduled_for, offsetHours);
+    setEditing(item);
+    setEditSubject(item.subject);
+    setEditHtml(item.html);
+    setEditDate(local.date);
+    setEditTime(local.time);
+    setEditOffset(offsetHours);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing || readOnly) return;
+    const utcMs = recipientLocalToUtcMs(editDate, editTime, editOffset);
+    if (utcMs === null) {
+      setError('Choose a valid date and time.');
+      return;
+    }
+    setBusy('edit-' + editing.id);
+    setError('');
+    try {
+      const updated = await api<ScheduledEmailItem>(`${base}/outbox/${editing.id}`, {
+        method: 'PUT',
+        body: json({
+          revision: editing.revision,
+          ...(editing.ai_origin ? {} : { subject: editSubject, html: editHtml }),
+          scheduled_for: new Date(utcMs).toISOString(),
+        }),
+      });
+      setItems((list) => list.map((it) => (it.id === updated.id ? updated : it)));
+      setEditing(null);
+      notify?.('Scheduled email updated');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function restoreItem(item: ScheduledEmailItem) {
+    setBusy('restore-' + item.id);
+    try {
+      const { saved } = await api<{ saved: { revision: number } }>(
+        `${base}/leads/${item.lead_id}/email/draft`,
+      );
+      if (saved.revision && !window.confirm('Replace your current draft with this Outbox message?'))
+        return;
+      await api(`${base}/outbox/${item.id}/restore`, {
+        method: 'POST',
+        body: json({ revision: saved.revision }),
+      });
+      notify?.('Message restored to drafts');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function cancelItem(item: ScheduledEmailItem, restoreDraft: boolean) {
+    if (readOnly) return;
+    setBusy('cancel-' + item.id);
+    setError('');
+    try {
+      const result = await api<{ restored: boolean }>(`${base}/outbox/${item.id}/cancel`, {
+        method: 'POST',
+        body: json({ revision: item.revision, restore_draft: restoreDraft }),
+      });
+      notify?.(
+        result.restored
+          ? 'Cancelled and restored to draft'
+          : 'Cancelled. Your existing draft is unchanged.',
+      );
+      await load(status);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <div className="c4-section">
+      {error && <Alert>{error}</Alert>}
+
+      <div className="c4-toolbar">
+        <div className="c4-subtabs" role="group" aria-label="Outbox status">
+          {STATUS_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={status === t.id ? 'is-active' : ''}
+              onClick={() => setStatus(t.id)}
+            >
+              {t.label} ({counts[t.id] ?? 0})
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={loading}
+          onClick={() => void load(status)}
+        >
+          <RefreshCw size={13} /> Refresh
+        </button>
+      </div>
+
+      {loading ? (
+        <Spinner text="Loading outbox…" />
+      ) : items.length === 0 ? (
+        <EmptyState title={`No ${status.toLowerCase()} emails`}>
+          Use Send later in any company’s email composer to queue emails in the recipient’s working
+          hours.
+        </EmptyState>
+      ) : (
+        <DataTable
+          label="Scheduled emails"
+          head={
+            <>
+              <th>Company</th>
+              <th>Recipient</th>
+              <th>Subject</th>
+              <th>Send time</th>
+              <th>Status</th>
+              <th>Sender</th>
+              <th>Actions</th>
+            </>
+          }
+        >
+          {items.map((item) => {
+            const tone =
+              item.status === 'SENT'
+                ? 'positive'
+                : item.status === 'BLOCKED'
+                  ? 'negative'
+                  : item.status === 'SCHEDULED'
+                    ? 'warning'
+                    : 'neutral';
+            return (
+              <tr key={item.id}>
+                <td data-label="Company">
+                  <strong>{item.lead_name}</strong>
+                  {item.brand_name && (
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {item.brand_name}
+                    </div>
+                  )}
+                </td>
+                <td data-label="Recipient">{item.to_email}</td>
+                <td data-label="Subject">
+                  {item.contact_locked ? 'Contact locked' : item.subject}
+                  {item.blocked_reason && (
+                    <span className="c4-blocked-reason">{item.blocked_reason}</span>
+                  )}
+                </td>
+                <td data-label="Send time">
+                  <div>
+                    <CalendarClock size={12} style={{ marginRight: 4 }} />
+                    {new Date(item.scheduled_iso).toLocaleString([], {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}
+                  </div>
+                  <small className="muted">{item.recipient_tz_label}</small>
+                </td>
+                <td data-label="Status">
+                  <Badge tone={tone}>{item.status}</Badge>
+                </td>
+                <td data-label="Sender">{item.created_by}</td>
+                <td data-label="Actions">
+                  {item.status === 'SCHEDULED' ? (
+                    <div className="c4-row-actions">
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={item.contact_locked || readOnly || Boolean(busy)}
+                        title={readOnly ? readOnlyTip : 'Edit or reschedule'}
+                        onClick={() => openEdit(item)}
+                      >
+                        <Pencil size={13} /> Edit / Reschedule
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button danger"
+                        disabled={readOnly || Boolean(busy)}
+                        title={readOnly ? readOnlyTip : 'Cancel and return to drafts'}
+                        onClick={() => void cancelItem(item, true)}
+                      >
+                        <XCircle size={13} /> Cancel to draft
+                      </button>
+                    </div>
+                  ) : item.can_restore &&
+                    !item.contact_locked &&
+                    ['BLOCKED', 'CANCELLED'].includes(item.status) ? (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={readOnly || !!busy}
+                      onClick={() => void restoreItem(item)}
+                    >
+                      Restore draft
+                    </button>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </DataTable>
+      )}
+
+      {editing && (
+        <Modal
+          title={`Edit & reschedule: ${editing.lead_name}`}
+          onClose={() => !busy && setEditing(null)}
+          wide
+        >
+          <form className="form-stack" onSubmit={(e) => void saveEdit(e)}>
+            <div className="c4-grid-2">
+              <label>
+                Date ({editing.recipient_tz_label})
+                <input
+                  type="date"
+                  required
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                />
+              </label>
+              <label>
+                Time ({editing.recipient_tz_label})
+                <input
+                  type="time"
+                  required
+                  value={editTime}
+                  onChange={(e) => setEditTime(e.target.value)}
+                />
+              </label>
+            </div>
+            {editing.ai_origin ? (
+              <p>To edit approved AI copy, cancel to draft and approve the revised message.</p>
+            ) : (
+              <>
+                <label>
+                  Subject
+                  <input
+                    required
+                    maxLength={200}
+                    value={editSubject}
+                    onChange={(e) => setEditSubject(e.target.value)}
+                  />
+                </label>
+                <RichEmailEditor
+                  value={editHtml}
+                  onChange={setEditHtml}
+                  projectId={projectId}
+                  mergeFields={[]}
+                  onError={setError}
+                />
+              </>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={Boolean(busy)}
+                onClick={() => setEditing(null)}
+              >
+                Close
+              </button>
+              <button type="submit" className="button primary" disabled={Boolean(busy)}>
+                {busy ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}

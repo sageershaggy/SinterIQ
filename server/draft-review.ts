@@ -1,0 +1,105 @@
+import { createHash } from 'node:crypto';
+import { emailText, parseEmailHtml } from '../shared/email-html';
+import type { VoiceKitFlags } from '../shared/brand-voice';
+import type { DB } from './database';
+import { HttpError } from './validation';
+
+type Message = {
+  to: string;
+  subject: string;
+  preview_text?: string;
+  html?: string;
+  body?: string;
+  attachment_ids?: number[];
+  funnel_id?: number | null;
+  followups?: string[];
+  template_id?: number | null;
+  template_revision?: number | null;
+  reply_to_message_id?: number | null;
+};
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+// Visible-text fingerprints survive copying a suggestion into the plain or rich editor.
+function fingerprint(projectId: number, doc: Pick<Message, 'html' | 'body'>) {
+  const text = doc.html ? emailText(parseEmailHtml(doc.html, { projectId })) : doc.body || '';
+  return hash(text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+}
+export function snapshot(doc: Message) {
+  return hash(
+    JSON.stringify([
+      doc.to.trim().toLowerCase(),
+      doc.subject.trim(),
+      doc.preview_text?.trim() || '',
+      doc.html || '',
+      doc.html ? '' : doc.body?.trim() || '',
+      doc.attachment_ids ?? [],
+      doc.funnel_id ?? null,
+      doc.followups ?? [],
+      doc.template_id ?? null,
+      doc.template_revision ?? null,
+      doc.reply_to_message_id ?? null,
+    ]),
+  );
+}
+export function recordGeneration(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  userId: number,
+  source: 'draft-ai' | 'improve' | 'batch' | 'suggest-reply' | 'assistant',
+  doc: Pick<Message, 'html' | 'body'>,
+  flags: VoiceKitFlags,
+) {
+  db.prepare(
+    `INSERT OR REPLACE INTO email_ai_origins(project_id,lead_id,account_id,body_hash,source,flags_json)
+ VALUES(?,?,?,?,?,?)`,
+  ).run(projectId, leadId, userId, fingerprint(projectId, doc), source, JSON.stringify(flags));
+}
+export function generatedFlags(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  userId: number,
+  doc: Pick<Message, 'html' | 'body'>,
+) {
+  // Until review or discard, even edits made before the first autosave need review.
+  const bodyHash = fingerprint(projectId, doc);
+  const raw = db
+    .prepare(
+      `SELECT flags_json FROM email_ai_origins WHERE project_id=? AND lead_id=? AND account_id=? AND (body_hash=? OR pending=1)
+ ORDER BY (body_hash=?) DESC,rowid DESC LIMIT 1`,
+    )
+    .pluck()
+    .get(projectId, leadId, userId, bodyHash, bodyHash) as string | undefined;
+  return raw ? (JSON.parse(raw) as VoiceKitFlags) : null;
+}
+export function checkApproval(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  userId: number,
+  doc: Message,
+) {
+  const row = db
+    .prepare(
+      'SELECT ai_unapproved,ai_approved_at,approval_hash FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
+    )
+    .get(projectId, leadId, userId) as
+    | { ai_unapproved: number; ai_approved_at: string | null; approval_hash: string | null }
+    | undefined;
+  if (
+    !row?.ai_unapproved &&
+    !row?.ai_approved_at &&
+    !generatedFlags(db, projectId, leadId, userId, doc)
+  )
+    return null;
+  if (!row?.ai_approved_at || row.ai_unapproved || row.approval_hash !== snapshot(doc))
+    throw new HttpError(409, 'Save and approve this exact AI draft before scheduling it.');
+  return row.ai_approved_at;
+}
+
+export function endGeneration(db: DB, projectId: number, leadId: number, userId: number) {
+  db.prepare(
+    'UPDATE email_ai_origins SET pending=0 WHERE project_id=? AND lead_id=? AND account_id=?',
+  ).run(projectId, leadId, userId);
+}

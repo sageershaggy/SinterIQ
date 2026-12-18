@@ -141,6 +141,7 @@ export function createTurns(deps: AssistantDeps) {
       const ownerLabels = new Map<number, string>();
       const links = new Map<number, LinkTarget>();
       let plan: Plan | undefined;
+      let saveEmailOrigin: (() => void) | undefined;
       let remaining = 60_000;
       let answer = '';
       if (email) {
@@ -159,6 +160,7 @@ export function createTurns(deps: AssistantDeps) {
         }
         access();
         plan = input.finish(raw);
+        saveEmailOrigin = input.saveOrigin;
         answer =
           (plan.request.category
             ? 'Suggested category is ' +
@@ -288,6 +290,7 @@ export function createTurns(deps: AssistantDeps) {
           if (plan) {
             const messageId = Number(lastInsertRowid);
             saveAction(db, { projectId, threadId: id, messageId, accountId }, plan, clock);
+            saveEmailOrigin?.();
           }
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();

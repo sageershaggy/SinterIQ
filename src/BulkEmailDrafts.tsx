@@ -1,3 +1,5 @@
+import type { VoiceKitFlags } from '../shared/brand-voice';
+import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useState } from 'react';
 import { Check, Mail, Send, SkipForward, Sparkles } from 'lucide-react';
 import type { EmailDraftDocument } from '../shared/email';
@@ -17,12 +19,16 @@ interface TemplateOption {
 
 interface BatchDraftItem {
   lead_id: number;
+  reply_to_message_id?: number;
   lead_name: string;
   to: string;
   contacts: Array<{ id: number; name: string; role: string; email: string }>;
   subject: string;
   html: string;
   notes: string;
+  template_id?: number;
+  template_revision?: number;
+  voice_flags?: VoiceKitFlags;
   draft_revision: number;
   status: 'generated' | 'existing' | 'skipped' | 'failed';
   reason?: string;
@@ -79,12 +85,12 @@ export function BulkEmailDrafts({
     api<{
       templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>;
       merge_fields: string[];
-    }>(`/projects/${projectId}/email/templates`)
+    }>(`/projects/${projectId}/email/templates?composer=1`)
       .then((res) => {
         if (!alive) return;
         setTemplates(
           (res.templates || []).map((t) => ({
-            id: t.custom ? `project:${t.id}` : String(t.id),
+            id: t.custom ? `project:${String(t.id).replace('project-', '')}` : String(t.id),
             name: t.name,
             category: t.category,
             custom: t.custom,
@@ -157,6 +163,9 @@ export function BulkEmailDrafts({
           body: json({
             revision: item.draft_revision,
             ...({
+              reply_to_message_id: item.reply_to_message_id,
+              template_id: item.template_id,
+              template_revision: item.template_revision,
               to: item.to,
               subject: item.subject,
               preview_text: '',
@@ -185,6 +194,9 @@ export function BulkEmailDrafts({
       await api(`/projects/${projectId}/leads/${item.lead_id}/email`, {
         method: 'POST',
         body: json({
+          reply_to_message_id: item.reply_to_message_id,
+          template_id: item.template_id,
+          template_revision: item.template_revision,
           to: item.to.trim(),
           subject: item.subject.trim(),
           html: item.html,
@@ -344,142 +356,149 @@ export function BulkEmailDrafts({
                 })}
               </ul>
 
-              {active && (() => {
-                const activeMessage = active.send_error || active.reason || active.error;
-                const activeLocked = isGateMessage(activeMessage);
-                return (
-                <div className="bulk-drafts-editor">
-                  <div className="bulk-drafts-editor-head">
-                    <h3>{active.lead_name}</h3>
-                    {active.notes && <small className="muted">{active.notes}</small>}
-                  </div>
-                  {active.warning && !active.sent && <Alert>{active.warning}</Alert>}
-                  {activeMessage &&
-                    (activeLocked ? (
-                      <GateLock
-                        message={activeMessage}
-                        onOpenCheck={() => {
-                          onClose();
-                          window.location.hash = leadLink(
-                            projectId,
-                            active.lead_id,
-                            'qualification',
-                            false,
-                            'reasoning',
-                          );
-                        }}
-                      />
-                    ) : (
-                      <Alert>{activeMessage}</Alert>
-                    ))}
-                  {active.sent && (
-                    <div className="bulk-drafts-sent-banner">
-                      <Check size={16} /> Email sent through project mailbox.
-                    </div>
-                  )}
-
-                  {active.status !== 'skipped' && !activeLocked && (
-                    <>
-                      <div className="bulk-drafts-recipient">
-                        <label>
-                          Recipient email
-                          <input
-                            type="email"
-                            value={active.to}
-                            disabled={Boolean(active.sent)}
-                            placeholder="name@company.com"
-                            onChange={(e) =>
-                              updateItem(active.lead_id, { to: e.target.value, send_error: '' })
-                            }
+              {active &&
+                (() => {
+                  const activeMessage = active.send_error || active.reason || active.error;
+                  const activeLocked = isGateMessage(activeMessage);
+                  return (
+                    <div className="bulk-drafts-editor">
+                      <div className="bulk-drafts-editor-head">
+                        <h3>{active.lead_name}</h3>
+                        <VoiceWarnings flags={active.voice_flags} />
+                        {active.notes && <small className="muted">{active.notes}</small>}
+                      </div>
+                      {active.warning && !active.sent && <Alert>{active.warning}</Alert>}
+                      {activeMessage &&
+                        (activeLocked ? (
+                          <GateLock
+                            message={activeMessage}
+                            onOpenCheck={() => {
+                              onClose();
+                              window.location.hash = leadLink(
+                                projectId,
+                                active.lead_id,
+                                'qualification',
+                                false,
+                                'reasoning',
+                              );
+                            }}
                           />
-                        </label>
-                        {active.contacts.length > 0 && (
+                        ) : (
+                          <Alert>{activeMessage}</Alert>
+                        ))}
+                      {active.sent && (
+                        <div className="bulk-drafts-sent-banner">
+                          <Check size={16} /> Email sent through project mailbox.
+                        </div>
+                      )}
+
+                      {active.status !== 'skipped' && !activeLocked && (
+                        <>
+                          <div className="bulk-drafts-recipient">
+                            <label>
+                              Recipient email
+                              <input
+                                type="email"
+                                value={active.to}
+                                disabled={Boolean(active.sent)}
+                                placeholder="name@company.com"
+                                onChange={(e) =>
+                                  updateItem(active.lead_id, { to: e.target.value, send_error: '' })
+                                }
+                              />
+                            </label>
+                            {active.contacts.length > 0 && (
+                              <label>
+                                Pick decision-maker
+                                <select
+                                  value={active.to}
+                                  disabled={Boolean(active.sent)}
+                                  onChange={(e) =>
+                                    updateItem(active.lead_id, {
+                                      to: e.target.value,
+                                      send_error: '',
+                                    })
+                                  }
+                                >
+                                  <option value="">Choose contact…</option>
+                                  {active.contacts.map((c) => (
+                                    <option key={c.id} value={c.email}>
+                                      {c.name}
+                                      {c.role ? ` (${c.role})` : ''} — {c.email}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+                          </div>
+
                           <label>
-                            Pick decision-maker
-                            <select
-                              value={active.to}
+                            Subject
+                            <input
+                              type="text"
+                              value={active.subject}
                               disabled={Boolean(active.sent)}
                               onChange={(e) =>
-                                updateItem(active.lead_id, { to: e.target.value, send_error: '' })
+                                updateItem(active.lead_id, { subject: e.target.value })
                               }
-                            >
-                              <option value="">Choose contact…</option>
-                              {active.contacts.map((c) => (
-                                <option key={c.id} value={c.email}>
-                                  {c.name}
-                                  {c.role ? ` (${c.role})` : ''} — {c.email}
-                                </option>
-                              ))}
-                            </select>
+                            />
                           </label>
-                        )}
-                      </div>
 
-                      <label>
-                        Subject
-                        <input
-                          type="text"
-                          value={active.subject}
-                          disabled={Boolean(active.sent)}
-                          onChange={(e) => updateItem(active.lead_id, { subject: e.target.value })}
-                        />
-                      </label>
+                          <RichEmailEditor
+                            key={active.lead_id}
+                            projectId={projectId}
+                            value={active.html}
+                            mergeFields={mergeFields}
+                            label="Email body (supports fallbacks like {{contact_first_name|there}})"
+                            onChange={(html) => updateItem(active.lead_id, { html })}
+                            onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
+                          />
 
-                      <RichEmailEditor
-                        key={active.lead_id}
-                        projectId={projectId}
-                        value={active.html}
-                        mergeFields={mergeFields}
-                        label="Email body (supports fallbacks like {{contact_first_name|there}})"
-                        onChange={(html) => updateItem(active.lead_id, { html })}
-                        onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
-                      />
-
-                      <div className="form-actions">
-                        <button
-                          type="button"
-                          className="button primary"
-                          disabled={
-                            sending ||
-                            Boolean(active.sent) ||
-                            !mailbox?.configured ||
-                            !active.to.trim() ||
-                            !active.subject.trim()
-                          }
-                          onClick={() => void sendDraft(active)}
-                        >
-                          {sending ? (
-                            <Spinner text="Sending…" />
-                          ) : (
-                            <>
-                              <Send size={15} />
-                              Send &amp; next
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          className="button secondary"
-                          disabled={saving || Boolean(active.sent)}
-                          onClick={() => void saveDraft(active)}
-                        >
-                          <Mail size={15} />
-                          {saving ? 'Saving…' : 'Save draft'}
-                        </button>
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={() => advanceFrom(active.lead_id)}
-                        >
-                          <SkipForward size={15} />
-                          Next lead
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-                );
-              })()}
+                          <div className="form-actions">
+                            <button
+                              type="button"
+                              className="button primary"
+                              disabled={
+                                sending ||
+                                Boolean(active.sent) ||
+                                !mailbox?.configured ||
+                                !active.to.trim() ||
+                                !active.subject.trim()
+                              }
+                              onClick={() => void sendDraft(active)}
+                            >
+                              {sending ? (
+                                <Spinner text="Sending…" />
+                              ) : (
+                                <>
+                                  <Send size={15} />
+                                  Send &amp; next
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="button secondary"
+                              disabled={saving || Boolean(active.sent)}
+                              onClick={() => void saveDraft(active)}
+                            >
+                              <Mail size={15} />
+                              {saving ? 'Saving…' : 'Save draft'}
+                            </button>
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => advanceFrom(active.lead_id)}
+                            >
+                              <SkipForward size={15} />
+                              Next lead
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
             </div>
           </>
         )}

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Pause, Play, Plus } from 'lucide-react';
 import type { Brand } from '../shared/brands';
 import type { Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
 import type { LeadSection, LeadTab } from './navigation';
 import type { HandoffOrigin } from './GiveToSales';
-import { label } from './api';
-import { Alert, Badge } from './ui';
+import { api, json, label } from './api';
+import { Alert, Badge, Modal } from './ui';
 import { CompanyOutreachView, type OutreachSectionId } from './CompanyTabsView';
 import { LeadAiCostLine } from './LeadAiCostLine';
 import { ContactLockedCard } from './CheckCompany';
@@ -81,6 +81,15 @@ export function CompanyOutreach({
   const [activeSection, setActiveSection] = useState<OutreachSectionId>(() =>
     toOutreachSection(section, isSales),
   );
+  const [pauseTarget, setPauseTarget] = useState<{
+    id: number;
+    funnel_id: number;
+    funnel_name: string;
+  } | null>(null);
+  const [pauseUntil, setPauseUntil] = useState('');
+  const [pauseReason, setPauseReason] = useState('');
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [pauseError, setPauseError] = useState('');
   const emailRef = useRef<HTMLElement | null>(null);
   const sequencesRef = useRef<HTMLElement | null>(null);
   const callsRef = useRef<HTMLElement | null>(null);
@@ -111,6 +120,51 @@ export function CompanyOutreach({
     onTab('outreach', next);
   }
 
+  async function pauseOne(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pauseTarget || readOnly) return;
+    setPauseBusy(true);
+    setPauseError('');
+    try {
+      await api(
+        `/projects/${project.id}/funnels/${pauseTarget.funnel_id}/enrollments/${pauseTarget.id}/pause`,
+        {
+          method: 'POST',
+          body: json({
+            until: pauseUntil.trim() ? pauseUntil.trim() : null,
+            reason: pauseReason.trim(),
+          }),
+        },
+      );
+      setPauseTarget(null);
+      setPauseUntil('');
+      setPauseReason('');
+      onChanged();
+      notify(`Paused ${lead.name} in ${pauseTarget.funnel_name}.`);
+    } catch (err) {
+      setPauseError((err as Error).message);
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
+  async function resumeOne(enrollmentId: number, funnelId: number, funnelName: string) {
+    if (readOnly) return;
+    setPauseBusy(true);
+    setPauseError('');
+    try {
+      await api(`/projects/${project.id}/funnels/${funnelId}/enrollments/${enrollmentId}/resume`, {
+        method: 'POST',
+      });
+      onChanged();
+      notify(`Resumed ${lead.name} in ${funnelName}.`);
+    } catch (err) {
+      setPauseError((err as Error).message);
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
   const sequencesBody = (
     <div className="company-campaigns">
       <div className="section-title">
@@ -131,6 +185,7 @@ export function CompanyOutreach({
           Add to sequence
         </button>
       </div>
+      {pauseError && <Alert>{pauseError}</Alert>}
       {locked ? (
         <GateLock
           message={lockMessageFor(lead)}
@@ -145,29 +200,120 @@ export function CompanyOutreach({
         )
       )}
       {!lead.campaigns?.length && <p className="muted">This company has no sequences yet.</p>}
-      {lead.campaigns?.map((campaign) => (
-        <article key={campaign.id} className="company-campaign-card">
-          <div>
-            <a href={`#projects/${project.id}/funnels`}>
-              <strong>{campaign.funnel_name}</strong>
-            </a>
-            <small>
-              {campaign.recipient} · {label(campaign.funnel_status)} sequence
-            </small>
-          </div>
-          <Badge value={campaign.status.toLowerCase()}>{label(campaign.status)}</Badge>
-          <p>
-            {campaign.next_step} of {campaign.step_count} messages sent
-          </p>
-          <p>
-            {campaign.status === 'QUEUED'
-              ? campaign.funnel_status === 'ACTIVE'
-                ? 'Next: ' + new Date(campaign.next_send_at).toLocaleString()
-                : 'Waiting for sequence activation'
-              : campaign.reason}
-          </p>
-        </article>
-      ))}
+      {lead.campaigns?.map((campaign) => {
+        const isPaused = Boolean(
+          campaign.paused_at && (!campaign.paused_until || campaign.paused_until > Date.now()),
+        );
+        return (
+          <article key={campaign.id} className="company-campaign-card">
+            <div>
+              <a href={`#projects/${project.id}/funnels`}>
+                <strong>{campaign.funnel_name}</strong>
+              </a>
+              <small>
+                {campaign.recipient} · {label(campaign.funnel_status)} sequence
+              </small>
+            </div>
+            {isPaused ? (
+              <Badge tone="warning">Paused</Badge>
+            ) : (
+              <Badge value={campaign.status.toLowerCase()}>{label(campaign.status)}</Badge>
+            )}
+            <p>
+              {campaign.next_step} of {campaign.step_count} messages sent
+            </p>
+            <p>
+              {campaign.status === 'QUEUED'
+                ? isPaused
+                  ? campaign.paused_until
+                    ? 'Paused until ' + new Date(campaign.paused_until).toLocaleDateString()
+                    : 'Paused indefinitely'
+                  : campaign.funnel_status === 'ACTIVE'
+                    ? 'Next: ' + new Date(campaign.next_send_at).toLocaleString()
+                    : 'Waiting for sequence activation'
+                : campaign.reason}
+            </p>
+            {!isSales && campaign.status === 'QUEUED' && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {isPaused ? (
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    disabled={readOnly || pauseBusy}
+                    title={readOnly ? readOnlyTip : 'Resume this company now'}
+                    onClick={() =>
+                      void resumeOne(campaign.id, campaign.funnel_id, campaign.funnel_name)
+                    }
+                  >
+                    <Play size={12} /> Resume early
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    disabled={readOnly || pauseBusy}
+                    title={readOnly ? readOnlyTip : 'Pause only this company'}
+                    onClick={() => {
+                      setPauseError('');
+                      setPauseUntil('');
+                      setPauseReason('');
+                      setPauseTarget({
+                        id: campaign.id,
+                        funnel_id: campaign.funnel_id,
+                        funnel_name: campaign.funnel_name,
+                      });
+                    }}
+                  >
+                    <Pause size={12} /> Pause
+                  </button>
+                )}
+              </div>
+            )}
+          </article>
+        );
+      })}
+      {pauseTarget && (
+        <Modal
+          title={`Pause ${lead.name} in ${pauseTarget.funnel_name}`}
+          onClose={() => !pauseBusy && setPauseTarget(null)}
+        >
+          <form className="form-stack" onSubmit={(e) => void pauseOne(e)}>
+            <p className="muted">
+              Pauses only {lead.name}. Other companies in this sequence keep running.
+            </p>
+            <label>
+              Resume on date (leave blank to pause indefinitely)
+              <input
+                type="date"
+                value={pauseUntil}
+                onChange={(e) => setPauseUntil(e.target.value)}
+              />
+            </label>
+            <label>
+              Reason (optional)
+              <input
+                maxLength={300}
+                value={pauseReason}
+                placeholder="e.g. Waiting for Q1 budget"
+                onChange={(e) => setPauseReason(e.target.value)}
+              />
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={pauseBusy}
+                onClick={() => setPauseTarget(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button primary" disabled={pauseBusy}>
+                {pauseBusy ? 'Pausing…' : 'Pause company'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 

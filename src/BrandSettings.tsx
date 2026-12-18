@@ -1,6 +1,13 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
-import { Archive, ArrowDown, ArrowUp, Plus, Tag } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Plus, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import { defaultBrandColour, type Brand } from '../shared/brands';
+import {
+  emptyVoiceKit,
+  MAX_BANNED_PHRASES,
+  MAX_PROOF_POINTS,
+  MAX_TONE_RULES,
+  type BrandVoiceKit,
+} from '../shared/brand-voice';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
 import { Alert, Spinner } from './ui';
@@ -20,6 +27,8 @@ export function BrandSettings({
   const [busy, setBusy] = useState<string>('');
   const [nameDrafts, setNameDrafts] = useState<Record<number, string>>({});
   const [serviceDrafts, setServiceDrafts] = useState<Record<number, string>>({});
+  const [voiceDrafts, setVoiceDrafts] = useState<Record<number, BrandVoiceKit>>({});
+  const [bannedInput, setBannedInput] = useState<Record<number, string>>({});
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [newColour, setNewColour] = useState(defaultBrandColour);
@@ -47,6 +56,9 @@ export function BrandSettings({
       const data = await api<Brand[]>('/brands?archived=1');
       setBrands(data);
       setNameDrafts(Object.fromEntries(data.map((b) => [b.id, b.name])));
+      setVoiceDrafts(
+        Object.fromEntries(data.map((b) => [b.id, b.voice_kit ?? emptyVoiceKit()])),
+      );
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -119,6 +131,42 @@ export function BrandSettings({
     await updateBrand(brand, {
       services: brand.services.filter((s) => s !== service),
     });
+  }
+
+  function getVoiceDraft(brand: Brand): BrandVoiceKit {
+    return voiceDrafts[brand.id] ?? brand.voice_kit ?? emptyVoiceKit();
+  }
+
+  function updateVoiceDraft(brand: Brand, next: BrandVoiceKit) {
+    setVoiceDrafts((current) => ({ ...current, [brand.id]: next }));
+  }
+
+  async function saveVoiceKit(brand: Brand) {
+    const draft = getVoiceDraft(brand);
+    const cleaned: BrandVoiceKit = {
+      tone_rules: draft.tone_rules.map((r) => r.trim()).filter(Boolean),
+      proof_points: draft.proof_points
+        .map((p) => ({ claim: p.claim.trim(), source_note: p.source_note.trim() }))
+        .filter((p) => p.claim || p.source_note),
+      banned_phrases: draft.banned_phrases.map((p) => p.trim()).filter(Boolean),
+    };
+    setBusy('voice-' + brand.id);
+    setError('');
+    try {
+      const saved = await api<BrandVoiceKit>('/brands/' + brand.id + '/voice-kit', {
+        method: 'PUT',
+        body: json(cleaned),
+      });
+      setBrands((current) =>
+        current.map((item) => (item.id === brand.id ? { ...item, voice_kit: saved } : item)),
+      );
+      setVoiceDrafts((current) => ({ ...current, [brand.id]: saved }));
+      notify('Voice and proof kit saved for ' + brand.name);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
   }
 
   async function moveBrand(index: number, delta: -1 | 1) {
@@ -321,6 +369,244 @@ export function BrandSettings({
                       </form>
                     )}
                   </div>
+
+                  {(() => {
+                    const kit = getVoiceDraft(brand);
+                    const bannedDraft = bannedInput[brand.id] ?? '';
+                    const kitSummary =
+                      kit.tone_rules.length + kit.proof_points.length + kit.banned_phrases.length;
+                    return (
+                      <details className="brand-voice-details">
+                        <summary>
+                          <ShieldCheck size={14} />
+                          Voice and proof kit
+                          <span className="muted">
+                            {kitSummary > 0
+                              ? `(${kit.tone_rules.length} tone, ${kit.proof_points.length} proof, ${kit.banned_phrases.length} banned)`
+                              : '(not set yet)'}
+                          </span>
+                        </summary>
+                        <div className="brand-voice-body">
+                          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                            Used by every AI email, sequence, and reply draft. Banned phrases are
+                            stripped automatically and unverified numbers are flagged for review.
+                          </p>
+
+                          <div className="brand-field-group">
+                            <span className="brand-field-label">
+                              Tone rules ({kit.tone_rules.length}/{MAX_TONE_RULES})
+                            </span>
+                            {kit.tone_rules.map((rule, rIdx) => (
+                              <div className="brand-voice-row" key={rIdx}>
+                                <input
+                                  value={rule}
+                                  maxLength={200}
+                                  placeholder="e.g. Plain, direct English; max 3 short paragraphs"
+                                  disabled={!!busy}
+                                  onChange={(e) => {
+                                    const nextRules = kit.tone_rules.slice();
+                                    nextRules[rIdx] = e.target.value;
+                                    updateVoiceDraft(brand, { ...kit, tone_rules: nextRules });
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  disabled={!!busy}
+                                  aria-label="Remove tone rule"
+                                  onClick={() =>
+                                    updateVoiceDraft(brand, {
+                                      ...kit,
+                                      tone_rules: kit.tone_rules.filter((_, i) => i !== rIdx),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))}
+                            {kit.tone_rules.length < MAX_TONE_RULES && (
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  updateVoiceDraft(brand, {
+                                    ...kit,
+                                    tone_rules: [...kit.tone_rules, ''],
+                                  })
+                                }
+                              >
+                                <Plus size={13} /> Add tone rule
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="brand-field-group">
+                            <span className="brand-field-label">
+                              Approved proof points ({kit.proof_points.length}/{MAX_PROOF_POINTS})
+                            </span>
+                            {kit.proof_points.map((pt, pIdx) => (
+                              <div className="brand-proof-row" key={pIdx}>
+                                <input
+                                  value={pt.claim}
+                                  maxLength={300}
+                                  placeholder="Approved claim (e.g. Cut quote turnaround by 30%)"
+                                  disabled={!!busy}
+                                  onChange={(e) => {
+                                    const nextPoints = kit.proof_points.slice();
+                                    nextPoints[pIdx] = { ...pt, claim: e.target.value };
+                                    updateVoiceDraft(brand, { ...kit, proof_points: nextPoints });
+                                  }}
+                                />
+                                <input
+                                  value={pt.source_note}
+                                  maxLength={200}
+                                  placeholder="Source note (required, e.g. 2026 client log)"
+                                  disabled={!!busy}
+                                  onChange={(e) => {
+                                    const nextPoints = kit.proof_points.slice();
+                                    nextPoints[pIdx] = { ...pt, source_note: e.target.value };
+                                    updateVoiceDraft(brand, { ...kit, proof_points: nextPoints });
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  disabled={!!busy}
+                                  aria-label="Remove proof point"
+                                  onClick={() =>
+                                    updateVoiceDraft(brand, {
+                                      ...kit,
+                                      proof_points: kit.proof_points.filter((_, i) => i !== pIdx),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))}
+                            {kit.proof_points.length < MAX_PROOF_POINTS && (
+                              <button
+                                type="button"
+                                className="text-button"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  updateVoiceDraft(brand, {
+                                    ...kit,
+                                    proof_points: [
+                                      ...kit.proof_points,
+                                      { claim: '', source_note: '' },
+                                    ],
+                                  })
+                                }
+                              >
+                                <Plus size={13} /> Add proof point
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="brand-field-group">
+                            <span className="brand-field-label">
+                              Banned phrases ({kit.banned_phrases.length}/{MAX_BANNED_PHRASES})
+                            </span>
+                            <div className="brand-service-chips">
+                              {kit.banned_phrases.length === 0 && (
+                                <span className="muted">No banned phrases yet.</span>
+                              )}
+                              {kit.banned_phrases.map((phrase) => (
+                                <span className="brand-service-chip" key={phrase}>
+                                  {phrase}
+                                  <button
+                                    type="button"
+                                    disabled={!!busy}
+                                    aria-label={'Remove ' + phrase}
+                                    onClick={() =>
+                                      updateVoiceDraft(brand, {
+                                        ...kit,
+                                        banned_phrases: kit.banned_phrases.filter(
+                                          (p) => p !== phrase,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                            {kit.banned_phrases.length < MAX_BANNED_PHRASES && (
+                              <div className="brand-add-service">
+                                <input
+                                  value={bannedDraft}
+                                  maxLength={100}
+                                  placeholder="Add phrase to ban (e.g. synergy, game-changing)"
+                                  disabled={!!busy}
+                                  onChange={(e) =>
+                                    setBannedInput((cur) => ({
+                                      ...cur,
+                                      [brand.id]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      const clean = bannedDraft.trim();
+                                      if (!clean) return;
+                                      if (
+                                        !kit.banned_phrases.some(
+                                          (p) => p.toLowerCase() === clean.toLowerCase(),
+                                        )
+                                      ) {
+                                        updateVoiceDraft(brand, {
+                                          ...kit,
+                                          banned_phrases: [...kit.banned_phrases, clean],
+                                        });
+                                      }
+                                      setBannedInput((cur) => ({ ...cur, [brand.id]: '' }));
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="button secondary small"
+                                  disabled={!!busy || !bannedDraft.trim()}
+                                  onClick={() => {
+                                    const clean = bannedDraft.trim();
+                                    if (!clean) return;
+                                    if (
+                                      !kit.banned_phrases.some(
+                                        (p) => p.toLowerCase() === clean.toLowerCase(),
+                                      )
+                                    ) {
+                                      updateVoiceDraft(brand, {
+                                        ...kit,
+                                        banned_phrases: [...kit.banned_phrases, clean],
+                                      });
+                                    }
+                                    setBannedInput((cur) => ({ ...cur, [brand.id]: '' }));
+                                  }}
+                                >
+                                  Add phrase
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="form-actions">
+                            <button
+                              type="button"
+                              className="button primary small"
+                              disabled={!!busy}
+                              onClick={() => void saveVoiceKit(brand)}
+                            >
+                              {busy === 'voice-' + brand.id ? 'Saving…' : 'Save voice kit'}
+                            </button>
+                          </div>
+                        </div>
+                      </details>
+                    );
+                  })()}
 
                   <div className="brand-card-footer">
                     <label className="brand-colour-picker">

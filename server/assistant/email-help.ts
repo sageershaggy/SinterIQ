@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { replyCategories } from '../../shared/mailbox';
+import { enforceVoiceKitOnEmail, readBrandVoiceKit } from '../brand-voice';
+import { leadEffectiveBrandId } from '../brands';
 import type { DB } from '../database';
+import { recordGeneration } from '../draft-review';
 import { getInternalLead } from '../lead-query';
 import { extractNewReplyText, detectReplyHeuristic } from '../reply-intelligence';
 import { stripPersonal } from '../signals';
@@ -118,6 +121,7 @@ export function prepareEmail(ctx: ChangeContext, request: Request) {
     instructions: clean(request.instructions).slice(0, 1000),
     reply: msg ? clean(newText(msg.body)).slice(0, 2000) : undefined,
   };
+  let generated: ReturnType<typeof enforceVoiceKitOnEmail> | undefined;
   function finish(raw: string) {
     const output = video && !triage ? {} : parse(raw);
     const category = triage ? output.category : undefined;
@@ -151,18 +155,32 @@ export function prepareEmail(ctx: ChangeContext, request: Request) {
         if (!(e instanceof HttpError)) throw e;
       }
     }
-    if (!video && (!output.body || !output.subject)) throw new AiFailure('reply');
-    const plan = planChange(
+    if (video) return planChange(ctx, { ...draft, category }, [id]);
+    if (!output.body || !output.subject) throw new AiFailure('reply');
+    // Keep the assistant's restricted prompt intact. Apply the brand rules locally.
+    generated = enforceVoiceKitOnEmail({
+      subject: clean(output.subject),
+      text: clean(output.body),
+      kit: readBrandVoiceKit(db, leadEffectiveBrandId(db, lead)),
+      verifiedFacts: [input.company, ...input.facts.map((fact) => fact.text)],
+    });
+    if (!generated.subject.trim() || !generated.text.trim()) throw new AiFailure('reply');
+    return planChange(
       ctx,
-      { ...draft, category, subject: clean(output.subject ?? ''), body: clean(output.body ?? '') },
+      { ...draft, category, subject: generated.subject, body: generated.text },
       [id],
     );
-    return plan;
   }
   return {
     system,
     input,
     finish,
+    saveOrigin() {
+      if (!generated) return;
+      recordGeneration(
+        db, project.id, id, user.id, 'assistant', { body: generated.text }, generated.flags,
+      );
+    },
     skipModel: video && !triage,
     link: { view: 'leads', company_id: id, company_created_at: lead.created_at } as const,
   };
