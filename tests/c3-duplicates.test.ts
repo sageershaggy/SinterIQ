@@ -524,21 +524,6 @@ test('merge: moves every related table row exactly once (including runtime tasks
   const bda = await fx.createUser('bda_fullmerge', 'BDA Merge', 'researcher', [fx.proj1]);
   const stamp = now();
 
-  // Simulate sibling W1-D deal-data stream tables/columns existing at runtime!
-  fx.db.exec(`
-    CREATE TABLE tasks (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      project_id INTEGER NOT NULL REFERENCES projects(id),
-      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      due_at TEXT
-    );
-    ALTER TABLE deals ADD COLUMN expected_close_date TEXT;
-    ALTER TABLE deals ADD COLUMN competitor TEXT;
-    ALTER TABLE leads ADD COLUMN deal_next_step TEXT;
-    ALTER TABLE lead_contacts ADD COLUMN buying_role TEXT;
-  `);
-
   const brand1 = Number(
     fx.db
       .prepare(
@@ -554,7 +539,7 @@ test('merge: moves every related table row exactly once (including runtime tasks
       .run(stamp, stamp).lastInsertRowid,
   );
 
-  // Create keep (with fixed brand1) and drop (with richer city, industry, contact, deal_next_step).
+  // Create keep (with fixed brand1) and drop (with richer city, industry, contact, sales_next_step).
   const keepId = fx.insertRawLead(fx.proj1, {
     name: 'CeramTech GmbH',
     website: 'https://ceramtech.example',
@@ -581,7 +566,7 @@ test('merge: moves every related table row exactly once (including runtime tasks
     brand_id: brand2,
     created_at: '2026-02-01T10:00:00.000Z',
   });
-  fx.db.prepare('UPDATE leads SET deal_next_step=? WHERE id=?').run('Send CAD sample', dropId);
+  fx.db.prepare('UPDATE leads SET sales_next_step=? WHERE id=?').run('Send CAD sample', dropId);
 
   // Seed a training version and current qualification run on keepId before qualifying keep.
   fx.db
@@ -618,7 +603,7 @@ test('merge: moves every related table row exactly once (including runtime tasks
   fx.db
     .prepare(
       `INSERT INTO lead_contacts (project_id, lead_id, name, name_key, role, role_category, email, phone, source_url, evidence, buying_role, created_at, created_by)
-       VALUES (?, ?, 'Max Shared', 'maxshared', 'Engineer', 'engineering', 'max@ceramtech.example', '', 'https://ceramtech.example', 'About', '', ?, 'Admin')`,
+       VALUES (?, ?, 'Max Shared', 'maxshared', 'Engineer', 'engineering', 'max@ceramtech.example', '', 'https://ceramtech.example', 'About', NULL, ?, 'Admin')`,
     )
     .run(fx.proj1, keepId, stamp);
   fx.db
@@ -696,21 +681,22 @@ test('merge: moves every related table row exactly once (including runtime tasks
     .run(fx.proj1, dropId, fx.admin.id, stamp);
   fx.db
     .prepare(
-      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, given_by_id, given_by, given_at, updated_at)
-       VALUES (?, ?, 'Ready for Sales', 'CALL', ?, 'Dup Manager', ?, ?)`,
+      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, expected_value, expected_currency, expected_close_date, confidence, close_date_pushes, given_by_id, given_by, given_at, updated_at)
+       VALUES (?, ?, 'Ready for Sales', 'CALL', 5000, 'USD', '2026-09-30', 'likely', 1, ?, 'Dup Manager', ?, ?)`,
     )
     .run(fx.proj1, dropId, fx.admin.id, stamp, stamp);
   fx.db
     .prepare(
-      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, expected_close_date, competitor, created_by_id, created_by, created_at, updated_by, updated_at)
-       VALUES (?, ?, 'OPEN', 'Enterprise', 1000, 5000, 12, 'USD', '2026-09-30', 'RivalCorp', ?, 'Dup Manager', ?, 'Dup Manager', ?)`,
+      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, competitor_name, created_by_id, created_by, created_at, updated_by, updated_at)
+       VALUES (?, ?, 'OPEN', 'Enterprise', 1000, 5000, 12, 'USD', 'RivalCorp', ?, 'Dup Manager', ?, 'Dup Manager', ?)`,
     )
     .run(fx.proj1, dropId, fx.admin.id, stamp, stamp);
   fx.db
     .prepare(
-      `INSERT INTO tasks (project_id, lead_id, title, due_at) VALUES (?, ?, 'Send quote PDF', '2026-07-01')`,
+      `INSERT INTO tasks (project_id, lead_id, owner_id, title, due_at, created_by_id, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, 'Send quote PDF', '2026-07-01', ?, 'Dup Manager', ?, ?)`,
     )
-    .run(fx.proj1, dropId);
+    .run(fx.proj1, dropId, bda.id, fx.admin.id, stamp, stamp);
   fx.db
     .prepare(
       `INSERT INTO lead_intake (project_id, lead_id, how, detail, created_at) VALUES (?, ?, 'PHONE', 'Called reception', ?)`,
@@ -767,13 +753,12 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(fx.db.prepare('SELECT 1 FROM leads WHERE id=?').get(dropId), undefined);
   assert.deepEqual(fx.db.pragma('foreign_key_check'), []);
 
-  // Survivor has field choices applied, fixed brand preserved, and runtime deal_next_step copied!
+  // Survivor has field choices applied and fixed brand preserved.
   const kept = fx.db.prepare('SELECT * FROM leads WHERE id=?').get(keepId) as Record<string, unknown>;
   assert.equal(kept.city, 'Berlin');
   assert.equal(kept.industry, 'Precision Ceramics');
   assert.equal(kept.notes, 'Drop notes');
   assert.equal(kept.brand_id, brand1, 'fixed brand on survivor must never be overwritten');
-  assert.equal(kept.deal_next_step, 'Send CAD sample');
 
   // Every related table moved onto keepId exactly once!
   const countFor = (tbl: string) =>
@@ -807,14 +792,31 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(countFor('inbound_escalations'), 1);
   assert.equal(countFor('notifications'), 1);
 
-  // Deal runtime fields preserved on moved deal.
+  // Deal and hand-off forecast fields preserved on moved rows.
   const movedDeal = fx.db
-    .prepare('SELECT plan, expected_close_date, competitor FROM deals WHERE project_id=? AND lead_id=?')
-    .get(fx.proj1, keepId) as { plan: string; expected_close_date: string; competitor: string };
+    .prepare('SELECT plan, competitor_name FROM deals WHERE project_id=? AND lead_id=?')
+    .get(fx.proj1, keepId) as { plan: string; competitor_name: string };
   assert.deepEqual(movedDeal, {
     plan: 'Enterprise',
+    competitor_name: 'RivalCorp',
+  });
+  const movedHandoff = fx.db
+    .prepare(
+      'SELECT expected_value, expected_currency, expected_close_date, confidence, close_date_pushes FROM sales_handoffs WHERE project_id=? AND lead_id=?',
+    )
+    .get(fx.proj1, keepId) as {
+    expected_value: number | null;
+    expected_currency: string | null;
+    expected_close_date: string | null;
+    confidence: string | null;
+    close_date_pushes: number;
+  };
+  assert.deepEqual(movedHandoff, {
+    expected_value: 5000,
+    expected_currency: 'USD',
     expected_close_date: '2026-09-30',
-    competitor: 'RivalCorp',
+    confidence: 'likely',
+    close_date_pushes: 1,
   });
 
   // Survivor stage did not regress from QUALIFIED.
@@ -832,6 +834,9 @@ test('merge: moves every related table row exactly once (including runtime tasks
   );
   assert.ok(historyFields.some((h) => h.field === 'city' && h.previous_value === 'Munich' && h.new_value === 'Berlin'));
   assert.ok(historyFields.some((h) => h.field === 'industry' && h.new_value === 'Precision Ceramics'));
+
+  // Blank sales_next_step on survivor should copy from drop.
+  assert.equal(kept.sales_next_step, 'Send CAD sample');
 });
 
 test('merge: merges blank deal fields (including runtime W1-D columns) when both companies have deals, and preserves conflicting handoff note', async (t) => {
@@ -839,37 +844,33 @@ test('merge: merges blank deal fields (including runtime W1-D columns) when both
   t.after(() => fx.cleanup());
 
   const stamp = now();
-  fx.db.exec(`
-    ALTER TABLE deals ADD COLUMN expected_close_date TEXT;
-    ALTER TABLE deals ADD COLUMN competitor TEXT;
-  `);
 
   const keepId = fx.insertRawLead(fx.proj1, { name: 'Dual Deal Keep', website: 'https://dualdeal.example' });
   const dropId = fx.insertRawLead(fx.proj1, { name: 'Dual Deal Drop', website: 'https://dualdeal.example' });
 
   fx.db
     .prepare(
-      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, expected_close_date, competitor, created_by_id, created_by, created_at, updated_by, updated_at)
-       VALUES (?, ?, 'OPEN', 'Starter', 500, 2000, 6, 'USD', NULL, '', ?, 'Admin', ?, 'Admin', ?)`,
+      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, competitor_name, created_by_id, created_by, created_at, updated_by, updated_at)
+       VALUES (?, ?, 'OPEN', 'Starter', 500, 2000, 6, 'USD', '', ?, 'Admin', ?, 'Admin', ?)`,
     )
     .run(fx.proj1, keepId, fx.admin.id, stamp, stamp);
   fx.db
     .prepare(
-      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, expected_close_date, competitor, created_by_id, created_by, created_at, updated_by, updated_at)
-       VALUES (?, ?, 'OPEN', 'Enterprise', 1000, 9000, 12, 'USD', '2026-11-15', 'AcmeCompetitor', ?, 'Admin', ?, 'Admin', ?)`,
+      `INSERT INTO deals (project_id, lead_id, outcome, plan, setup_fee, monthly_value, minimum_term_months, currency, competitor_name, created_by_id, created_by, created_at, updated_by, updated_at)
+       VALUES (?, ?, 'OPEN', 'Enterprise', 1000, 9000, 12, 'USD', 'AcmeCompetitor', ?, 'Admin', ?, 'Admin', ?)`,
     )
     .run(fx.proj1, dropId, fx.admin.id, stamp, stamp);
 
   fx.db
     .prepare(
-      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, given_by_id, given_by, given_at, updated_at)
-       VALUES (?, ?, 'Keep handoff note', 'REPLY', ?, 'Admin', ?, ?)`,
+      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, expected_value, expected_currency, expected_close_date, confidence, close_date_pushes, given_by_id, given_by, given_at, updated_at)
+       VALUES (?, ?, 'Keep handoff note', 'REPLY', NULL, NULL, NULL, NULL, 0, ?, 'Admin', ?, ?)`,
     )
     .run(fx.proj1, keepId, fx.admin.id, stamp, stamp);
   fx.db
     .prepare(
-      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, given_by_id, given_by, given_at, updated_at)
-       VALUES (?, ?, 'Drop handoff note', 'CALL', ?, 'Admin', ?, ?)`,
+      `INSERT INTO sales_handoffs (project_id, lead_id, note, source, expected_value, expected_currency, expected_close_date, confidence, close_date_pushes, given_by_id, given_by, given_at, updated_at)
+       VALUES (?, ?, 'Drop handoff note', 'CALL', 9000, 'USD', '2026-11-15', 'likely', 1, ?, 'Admin', ?, ?)`,
     )
     .run(fx.proj1, dropId, fx.admin.id, stamp, stamp);
 
@@ -880,20 +881,18 @@ test('merge: merges blank deal fields (including runtime W1-D columns) when both
   });
   assert.equal(res.status, 200, res.text);
 
-  // Survivor keeps its own non-empty plan/monthly_value, while adopting drop's non-empty expected_close_date and competitor!
+  // Survivor keeps its own non-empty plan/monthly_value, while adopting drop's non-empty competitor_name.
   const deal = fx.db
-    .prepare('SELECT plan, monthly_value, expected_close_date, competitor FROM deals WHERE project_id=? AND lead_id=?')
+    .prepare('SELECT plan, monthly_value, competitor_name FROM deals WHERE project_id=? AND lead_id=?')
     .get(fx.proj1, keepId) as {
     plan: string;
     monthly_value: number;
-    expected_close_date: string;
-    competitor: string;
+    competitor_name: string;
   };
   assert.deepEqual(deal, {
     plan: 'Starter',
     monthly_value: 2000,
-    expected_close_date: '2026-11-15',
-    competitor: 'AcmeCompetitor',
+    competitor_name: 'AcmeCompetitor',
   });
 
   // Drop's handoff note was preserved as a comment on keepId.
@@ -901,6 +900,26 @@ test('merge: merges blank deal fields (including runtime W1-D columns) when both
     .prepare('SELECT body FROM lead_comments WHERE project_id=? AND lead_id=?')
     .all(fx.proj1, keepId) as Array<{ body: string }>;
   assert.ok(comments.some((c) => c.body.includes('Drop handoff note')));
+
+  // Survivor's hand-off adopts drop's non-empty forecast fields when blank on survivor.
+  const handoff = fx.db
+    .prepare(
+      'SELECT expected_value, expected_currency, expected_close_date, confidence, close_date_pushes FROM sales_handoffs WHERE project_id=? AND lead_id=?',
+    )
+    .get(fx.proj1, keepId) as {
+    expected_value: number | null;
+    expected_currency: string | null;
+    expected_close_date: string | null;
+    confidence: string | null;
+    close_date_pushes: number;
+  };
+  assert.deepEqual(handoff, {
+    expected_value: 9000,
+    expected_currency: 'USD',
+    expected_close_date: '2026-11-15',
+    confidence: 'likely',
+    close_date_pushes: 1,
+  });
 });
 
 test('merge: keeps workspace-wide email and WhatsApp suppression rows completely untouched', async (t) => {

@@ -985,17 +985,86 @@ export function executeMerge(
       }
     }
 
-    // 2. Move sales_handoffs (UNIQUE(project_id, lead_id)).
+    // 2. Move sales_handoffs (UNIQUE(project_id, lead_id)) and merge blank forecast fields when both exist.
     const keepHandoff = db
-      .prepare('SELECT id, note FROM sales_handoffs WHERE project_id=? AND lead_id=?')
-      .get(project.id, keep.id) as { id: number; note: string } | undefined;
+      .prepare('SELECT * FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+      .get(project.id, keep.id) as Record<string, unknown> | undefined;
     const dropHandoff = db
-      .prepare('SELECT id, note FROM sales_handoffs WHERE project_id=? AND lead_id=?')
-      .get(project.id, drop.id) as { id: number; note: string } | undefined;
+      .prepare('SELECT * FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+      .get(project.id, drop.id) as Record<string, unknown> | undefined;
     if (dropHandoff) {
       if (!keepHandoff) {
-        db.prepare('UPDATE sales_handoffs SET lead_id=? WHERE id=?').run(keep.id, dropHandoff.id);
+        db.prepare('UPDATE sales_handoffs SET lead_id=? WHERE project_id=? AND lead_id=?').run(
+          keep.id,
+          project.id,
+          drop.id,
+        );
       } else {
+        const handoffCols = new Set(
+          (
+            db.prepare("SELECT name FROM pragma_table_info('sales_handoffs')").all() as Array<{
+              name: string;
+            }>
+          ).map((c) => c.name),
+        );
+        const setParts: string[] = [];
+        const setVals: unknown[] = [];
+
+        // expected_value and expected_currency move together only when the kept value is NULL.
+        if (handoffCols.has('expected_value')) {
+          const keepVal = keepHandoff.expected_value;
+          const dropVal = dropHandoff.expected_value;
+          if (keepVal == null && dropVal != null) {
+            setParts.push('"expected_value"=?');
+            setVals.push(dropVal);
+            if (handoffCols.has('expected_currency')) {
+              setParts.push('"expected_currency"=?');
+              setVals.push(dropHandoff.expected_currency ?? null);
+            }
+          }
+        }
+
+        // expected_close_date and close_date_pushes move together when the kept close date is blank.
+        if (handoffCols.has('expected_close_date')) {
+          const keepClose = keepHandoff.expected_close_date;
+          const dropClose = dropHandoff.expected_close_date;
+          const keepCloseBlank =
+            keepClose === null || keepClose === undefined || String(keepClose).trim() === '';
+          const dropCloseBlank =
+            dropClose === null || dropClose === undefined || String(dropClose).trim() === '';
+          if (keepCloseBlank && !dropCloseBlank) {
+            setParts.push('"expected_close_date"=?');
+            setVals.push(dropClose);
+            if (handoffCols.has('close_date_pushes')) {
+              setParts.push('"close_date_pushes"=?');
+              setVals.push(Number(dropHandoff.close_date_pushes ?? 0));
+            }
+          }
+        }
+
+        if (handoffCols.has('confidence')) {
+          const keepConf = keepHandoff.confidence;
+          const dropConf = dropHandoff.confidence;
+          const keepConfBlank =
+            keepConf === null || keepConf === undefined || String(keepConf).trim() === '';
+          const dropConfBlank =
+            dropConf === null || dropConf === undefined || String(dropConf).trim() === '';
+          if (keepConfBlank && !dropConfBlank) {
+            setParts.push('"confidence"=?');
+            setVals.push(dropConf);
+          }
+        }
+
+        if (setParts.length > 0) {
+          if (handoffCols.has('updated_at')) {
+            setParts.push('"updated_at"=?');
+            setVals.push(stamp);
+          }
+          db.prepare(
+            `UPDATE sales_handoffs SET ${setParts.join(', ')} WHERE project_id=? AND lead_id=?`,
+          ).run(...setVals, project.id, keep.id);
+        }
+
         // Preserve loser's handoff note as a comment so no context is lost.
         db.prepare(
           'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
@@ -1004,10 +1073,13 @@ export function executeMerge(
           keep.id,
           user.id,
           user.name,
-          `Merged hand-off note from ${drop.name}: ${dropHandoff.note}`,
+          `Merged hand-off note from ${drop.name}: ${String(dropHandoff.note ?? '')}`,
           stamp,
         );
-        db.prepare('DELETE FROM sales_handoffs WHERE id=?').run(dropHandoff.id);
+        db.prepare('DELETE FROM sales_handoffs WHERE project_id=? AND lead_id=?').run(
+          project.id,
+          drop.id,
+        );
       }
     }
 
@@ -1399,9 +1471,9 @@ export function executeMerge(
       project.id,
     );
 
-    // 10b. Preserve runtime extra columns on `leads` (UTM columns + any deal fields added by sibling
-    // streams such as deal_value, expected_close_date, confidence, next_step, won_reason, lost_reason,
-    // competitor) whenever the survivor has a blank value and the dropped record has a value.
+    // 10b. Preserve runtime extra columns on `leads` (UTM columns + W1-D `sales_next_step` /
+    // `sales_next_step_at` + any deal fields added by sibling streams) whenever the survivor has
+    // a blank value and the dropped record has a value.
     const runtimeLeadCols = [
       'utm_source',
       'utm_medium',
@@ -1414,8 +1486,6 @@ export function executeMerge(
       'close_date',
       'deal_confidence',
       'confidence_pct',
-      'deal_next_step',
-      'next_step',
       'won_reason',
       'lost_reason',
       'competitor',
@@ -1439,6 +1509,22 @@ export function executeMerge(
       if (curBlank && !incBlank) {
         extraSet.push(`"${col}"=?`);
         extraVals.push(inc);
+      }
+    }
+    if (leadSchemaCols.has('sales_next_step')) {
+      const keepStep = keepRawRecord.sales_next_step;
+      const dropStep = dropRawRecord.sales_next_step;
+      const keepStepBlank =
+        keepStep === null || keepStep === undefined || String(keepStep).trim() === '';
+      const dropStepBlank =
+        dropStep === null || dropStep === undefined || String(dropStep).trim() === '';
+      if (keepStepBlank && !dropStepBlank) {
+        extraSet.push('"sales_next_step"=?');
+        extraVals.push(dropStep);
+        if (leadSchemaCols.has('sales_next_step_at')) {
+          extraSet.push('"sales_next_step_at"=?');
+          extraVals.push(dropRawRecord.sales_next_step_at ?? null);
+        }
       }
     }
     if (extraSet.length > 0) {
