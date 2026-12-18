@@ -17,6 +17,7 @@ export type View =
   | 'inbox'
   | 'mailbox'
   | 'calls'
+  | 'tasks'
   | 'sales';
 
 export type NavGroupId = 'workspace' | 'project' | 'more';
@@ -51,6 +52,7 @@ export const pageTitles: Record<View, string> = {
   funnels: 'Sequences',
   inbox: 'Inbox',
   calls: 'Calls',
+  tasks: 'My tasks',
   sales: 'Sales leads',
   training: 'Training',
   overview: 'Overview',
@@ -75,6 +77,7 @@ const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
     { id: 'campaigns', label: 'Campaigns' },
     { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
     { id: 'pipeline', label: 'Pipeline' },
+    { id: 'tasks', label: 'My tasks' },
     { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
     { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
     { id: 'calls', label: 'Calls', badge: 'calls-due' },
@@ -86,6 +89,7 @@ const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
     { id: 'campaigns', label: 'Campaigns' },
     { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
     { id: 'pipeline', label: 'Pipeline' },
+    { id: 'tasks', label: 'My tasks' },
     { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
     { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
     { id: 'calls', label: 'Calls', badge: 'calls-due' },
@@ -96,6 +100,7 @@ const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
     { id: 'calls', label: 'Calls', badge: 'calls-due' },
     { id: 'leads', label: 'Companies' },
     { id: 'pipeline', label: 'Pipeline' },
+    { id: 'tasks', label: 'My tasks' },
   ],
 };
 
@@ -239,6 +244,7 @@ const projectScopedViews = new Set<View>([
   'pipeline',
   'review',
   'calls',
+  'tasks',
   'sales',
   'funnels',
   'inbox',

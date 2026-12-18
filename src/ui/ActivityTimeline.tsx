@@ -19,6 +19,7 @@ export function ActivityTimeline({ items }: { items: Item[] }) {
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(item);
   }
+  groups.get(upcoming)!.reverse();
   return (
     <div className="ui-timeline">
       {Array.from(

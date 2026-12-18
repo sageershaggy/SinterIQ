@@ -28,6 +28,7 @@ const views: View[] = [
   'inbox',
   'mailbox',
   'calls',
+  'tasks',
   'sales',
 ];
 

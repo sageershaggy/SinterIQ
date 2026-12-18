@@ -1,6 +1,8 @@
 import { useId, useMemo, useState } from 'react';
 import type { Brand } from '../shared/brands';
 import {
+  LOST_REASON_OPTIONS,
+  WON_REASON_OPTIONS,
   formatMoney,
   formatShortDay,
   formatSlotInZone,
@@ -21,6 +23,46 @@ import { api, json } from './api';
 import { Alert, Modal, Spinner } from './ui';
 import './SalesDialogs.css';
 
+function ReasonFields({
+  outcome,
+  reason,
+  competitor,
+  onReason,
+  onCompetitor,
+  busy,
+}: {
+  outcome: DealOutcome;
+  reason: string;
+  competitor: string;
+  onReason: (v: string) => void;
+  onCompetitor: (v: string) => void;
+  busy: boolean;
+}) {
+  return (
+    <>
+      <label className="sales-field">
+        Reason
+        <select disabled={busy} value={reason} onChange={(e) => onReason(e.target.value)}>
+          <option value="">Choose a reason</option>
+          {(outcome === 'WON' ? WON_REASON_OPTIONS : LOST_REASON_OPTIONS).map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </label>
+      {reason === 'Chose a competitor' && (
+        <label className="sales-field">
+          Competitor
+          <input
+            disabled={busy}
+            maxLength={80}
+            value={competitor}
+            onChange={(e) => onCompetitor(e.target.value)}
+          />
+        </label>
+      )}
+    </>
+  );
+}
 export interface SalesDialogTarget {
   leadId: number;
   companyName: string;
@@ -357,6 +399,8 @@ export function CallResultDialog({
   const [monthlyValue, setMonthlyValue] = useState('');
   const [minimumTerm, setMinimumTerm] = useState('3');
   const [currency, setCurrency] = useState<string>(currencies[0] ?? 'USD');
+  const [reason, setReason] = useState(''),
+    [competitor, setCompetitor] = useState('');
   const [lostReason, setLostReason] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -394,6 +438,8 @@ export function CallResultDialog({
       const setup = setupFee.trim() === '' ? null : Number(setupFee);
       const term = minimumTerm.trim() === '' ? null : Number(minimumTerm);
       payload.deal = {
+        reason_code: reason || null,
+        lost_reason: lostReason.trim(),
         plan,
         setup_fee: setup,
         monthly_value: monthly,
@@ -406,6 +452,8 @@ export function CallResultDialog({
           : 'Deal saved';
     } else if (result === 'LOST') {
       payload.deal = {
+        reason_code: reason || null,
+        competitor_name: reason === 'Chose a competitor' ? competitor : '',
         lost_reason: lostReason.trim(),
         currency,
       };
@@ -443,7 +491,11 @@ export function CallResultDialog({
                 className="sales-pill"
                 aria-pressed={result === item}
                 disabled={busy}
-                onClick={() => setResult(item)}
+                onClick={() => {
+                  setReason('');
+                  setCompetitor('');
+                  setResult(item);
+                }}
               >
                 {salesCallResultLabels[item]}
               </button>
@@ -661,14 +713,22 @@ export function CallResultDialog({
           </div>
         )}
 
-        {result === 'LOST' && (
+        {(result === 'WON' || result === 'LOST') && (
           <div className="sales-deal-section">
+            <ReasonFields
+              outcome={result}
+              reason={reason}
+              competitor={competitor}
+              onReason={setReason}
+              onCompetitor={setCompetitor}
+              busy={busy}
+            />
             <label className="sales-field">
-              <span className="sales-field-label">Reason</span>
+              <span className="sales-field-label">Deal note</span>
               <input
                 value={lostReason}
                 maxLength={300}
-                placeholder="e.g. Budget freeze, in-house hire, timing"
+                placeholder="Add context for your team"
                 disabled={busy}
                 onChange={(e) => setLostReason(e.target.value)}
               />
@@ -745,9 +805,11 @@ export function DealDialog({
       ? String(existing.minimum_term_months)
       : '3',
   );
-  const [currency, setCurrency] = useState<string>(
-    existing?.currency || currencies[0] || 'USD',
-  );
+  const [currency, setCurrency] = useState<string>(existing?.currency || currencies[0] || 'USD');
+  const [reason, setReason] = useState<string>(
+      existing?.outcome === outcome ? existing.reason_code || '' : '',
+    ),
+    [competitor, setCompetitor] = useState(existing?.competitor_name || '');
   const [lostReason, setLostReason] = useState<string>(
     existing?.lost_reason || target.lostReason || '',
   );
@@ -774,7 +836,9 @@ export function DealDialog({
             monthly_value: monthly,
             minimum_term_months: term,
             currency,
-            lost_reason: outcome === 'LOST' ? lostReason.trim() : '',
+            lost_reason: lostReason.trim(),
+            reason_code: reason || null,
+            competitor_name: reason === 'Chose a competitor' ? competitor : '',
             updated_at: existing?.updated_at ?? null,
           }),
         },
@@ -806,7 +870,11 @@ export function DealDialog({
               className="sales-pill"
               aria-pressed={outcome === 'WON'}
               disabled={busy}
-              onClick={() => setOutcome('WON')}
+              onClick={() => {
+                setReason('');
+                setCompetitor('');
+                setOutcome('WON');
+              }}
             >
               Won
             </button>
@@ -815,7 +883,11 @@ export function DealDialog({
               className="sales-pill"
               aria-pressed={outcome === 'LOST'}
               disabled={busy}
-              onClick={() => setOutcome('LOST')}
+              onClick={() => {
+                setReason('');
+                setCompetitor('');
+                setOutcome('LOST');
+              }}
             >
               Lost
             </button>
@@ -905,18 +977,24 @@ export function DealDialog({
           </label>
         </div>
 
-        {outcome === 'LOST' && (
-          <label className="sales-field">
-            <span className="sales-field-label">Reason</span>
-            <input
-              value={lostReason}
-              maxLength={300}
-              placeholder="e.g. Budget freeze, in-house hire, timing"
-              disabled={busy}
-              onChange={(e) => setLostReason(e.target.value)}
-            />
-          </label>
-        )}
+        <ReasonFields
+          outcome={outcome}
+          reason={reason}
+          competitor={competitor}
+          onReason={setReason}
+          onCompetitor={setCompetitor}
+          busy={busy}
+        />
+        <label className="sales-field">
+          <span className="sales-field-label">Deal note</span>
+          <input
+            value={lostReason}
+            maxLength={300}
+            placeholder="Add context for your team"
+            disabled={busy}
+            onChange={(e) => setLostReason(e.target.value)}
+          />
+        </label>
 
         <div className="form-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>

@@ -1,3 +1,4 @@
+import { salesFilters } from './sales-filters';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -549,6 +550,16 @@ function latestLostStageReason(db: DB, projectId: number, leadId: number): strin
   return row?.reason ?? '';
 }
 
+export function readScheduledCall(db: DB, projectId: number, leadId: number) {
+  return db
+    .prepare(
+      `SELECT c.scheduled_at, a.name AS caller_name FROM sales_calls c
+       JOIN accounts a ON a.id=c.caller_id
+       WHERE c.project_id=? AND c.lead_id=? AND c.status='SCHEDULED'`,
+    )
+    .get(projectId, leadId) as Pick<SalesCall, 'scheduled_at' | 'caller_name'> | undefined;
+}
+
 function readLeadSales(
   db: DB,
   projectId: number,
@@ -750,6 +761,7 @@ export function listSalesLeads(
       `SELECT
          h.id AS handoff_id,
          h.lead_id,
+         coalesce((SELECT e.created_at FROM lead_status_events e WHERE e.project_id=l.project_id AND e.lead_id=l.id ORDER BY e.id DESC LIMIT 1),l.created_at) entered_at,
          l.name,
          l.contact_name,
          l.contact_role,
@@ -787,6 +799,7 @@ export function listSalesLeads(
     .all(projectId) as Array<{
     handoff_id: number;
     lead_id: number;
+    entered_at: string;
     name: string;
     contact_name: string;
     contact_role: string;
@@ -863,6 +876,7 @@ export function listSalesLeads(
   };
 
   for (const raw of rawRows) {
+    if (who === 'none' && raw.owner_id !== null) continue;
     if (filterOwnerId !== null && raw.owner_id !== filterOwnerId && raw.owner_id !== null) {
       continue;
     }
@@ -896,6 +910,7 @@ export function listSalesLeads(
     byStep[step].push({
       lead_id: raw.lead_id,
       name: raw.name,
+      entered_at: raw.entered_at,
       stage,
       step,
       handoff_id: raw.handoff_id,
@@ -1175,13 +1190,12 @@ export function installSales(
   // -------------------------------------------------------------------------
   app.get('/api/projects/:projectId/sales', salesOrAdmin, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const rawWho = typeof req.query.who === 'string' ? req.query.who.trim() : 'all';
-    const who = rawWho || 'all';
+    const { who = 'all', tab, sort } = salesFilters.parse(req.query);
 
     let filterOwnerId: number | null = null;
     if (who === 'mine') {
       filterOwnerId = req.user.id;
-    } else if (who !== 'all') {
+    } else if (who !== 'all' && who !== 'none') {
       if (req.user.role !== 'admin') {
         throw new HttpError(400, 'Choose all or mine.');
       }
@@ -1191,7 +1205,11 @@ export function installSales(
       filterOwnerId = Number(who);
     }
 
-    res.json(listSalesLeads(db, project.id, { who, filterOwnerId, clock }));
+    const data = listSalesLeads(db, project.id, { who, filterOwnerId, clock });
+    if (tab) data.rows = data.rows.filter((r) => r.step === tab);
+    if (sort && sort !== 'updated')
+      data.rows.sort((a, b) => a.name.localeCompare(b.name) * (sort === 'name_asc' ? 1 : -1));
+    res.json(data);
   });
 
   // -------------------------------------------------------------------------

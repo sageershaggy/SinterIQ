@@ -1,3 +1,6 @@
+import { SavedViews, StageAge } from './SavedViews';
+import { viewColumns } from '../shared/saved-views';
+import { PageHeader } from './ui';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Briefcase } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -91,6 +94,8 @@ export default function SalesLeads({
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const mineWho = viewAs ? String(viewAs.id) : 'mine';
   const initialQuery = parseSalesQuery(query, user.role, viewAs?.id ?? null);
+  const [shown, setShown] = useState(viewColumns.sales);
+  const [sort, setSort] = useState('updated');
   const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
   const [tab, setTab] = useState<SalesStep>(initialQuery.tab ?? 'new');
   const [data, setData] = useState<SalesLeadsData | null>(null);
@@ -109,7 +114,7 @@ export default function SalesLeads({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}`)
+    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}&sort=${sort}`)
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -125,7 +130,7 @@ export default function SalesLeads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, who, refresh]);
+  }, [project.id, who, refresh, sort]);
 
   useEffect(() => {
     let cancelled = false;
@@ -365,51 +370,73 @@ export default function SalesLeads({
 
   return (
     <div className="sales-page">
-      <div className="sales-header">
-        <div>
-          <span className="eyebrow">SALES</span>
-          <div className="sales-header-title">
-            <h1>Sales leads</h1>
-            {data && <span className="sales-open-count">{data.open_count} open</span>}
-          </div>
-        </div>
-        {user.role === 'admin' && /^[1-9]\d*$/.test(who) && (
-          <div className="sales-who-pills" role="group" aria-label="Filtered Sales owner">
-            <span className="sales-who-pill" aria-pressed="true">
-              {data?.sales_people.find((p) => String(p.id) === who)?.name ?? 'Sales member'}
-            </span>
-            <button
-              type="button"
-              className="sales-who-pill"
-              aria-pressed={false}
-              onClick={() => setWho('all')}
-            >
-              All of Sales
-            </button>
-          </div>
+      <PageHeader
+        object="Sales leads"
+        icon={<Briefcase size={19} />}
+        title={
+          <SavedViews
+            project={project}
+            user={user}
+            page="sales"
+            current={{
+              filters: { who: who === mineWho ? 'mine' : who, tab },
+              columns: shown,
+              sort,
+            }}
+            onColumns={setShown}
+            builtin={
+              who === mineWho
+                ? 'mine'
+                : who === 'none'
+                  ? 'unassigned'
+                  : who === 'all'
+                    ? 'all'
+                    : null
+            }
+            onBuiltin={(v) => {
+              setWho(v === 'mine' ? mineWho : v === 'unassigned' ? 'none' : 'all');
+              setSort('updated');
+              setTab(v === 'mine' ? 'schedule' : 'new');
+            }}
+            onApply={(v) => {
+              const w = String(v.filters.who ?? 'all');
+              setWho(w === 'mine' ? mineWho : user.role !== 'admin' && /^\d/.test(w) ? 'all' : w);
+              setTab((v.filters.tab || 'new') as SalesStep);
+              setShown(v.columns);
+              setSort(v.sort);
+            }}
+          />
+        }
+        meta={(data?.open_count ?? 0) + ' open'}
+        actions={
+          <select
+            aria-label="Sort sales leads"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            <option value="updated">Sales step order</option>
+            <option value="name_asc">Company A to Z</option>
+            <option value="name_desc">Company Z to A</option>
+          </select>
+        }
+      />
+      <div className="crm-line">
+        {who !== 'all' && (
+          <button className="lead-chip" onClick={() => setWho('all')}>
+            {who === mineWho
+              ? 'Mine'
+              : who === 'none'
+                ? 'Unassigned'
+                : data?.sales_people.find((p) => String(p.id) === who)?.name}{' '}
+            ×
+          </button>
         )}
-        {user.role === 'sales' && (
-          <div className="sales-who-pills" role="group" aria-label="Whose leads">
-            <button
-              type="button"
-              className="sales-who-pill"
-              aria-pressed={who === 'all'}
-              onClick={() => setWho('all')}
-            >
-              All of Sales
-            </button>
-            <button
-              type="button"
-              className="sales-who-pill"
-              aria-pressed={who === mineWho}
-              onClick={() => setWho(mineWho)}
-            >
-              Mine
-            </button>
-          </div>
+        {tab !== 'new' && (
+          <button className="lead-chip" onClick={() => setTab('new')}>
+            {SALES_TABS.find(([id]) => id === tab)?.[1]} ×
+          </button>
         )}
       </div>
-
       {error && <Alert>{error}</Alert>}
 
       <div className="sales-tabs" role="tablist" aria-label="Sales steps">
@@ -457,7 +484,7 @@ export default function SalesLeads({
               <div className="sales-row" key={row.lead_id}>
                 <div className="sales-row-main">
                   <div className="sales-row-top">
-                    {row.step === 'new' && data && (
+                    {shown.includes('wait') && row.step === 'new' && data && (
                       <span
                         className={
                           'sales-chip' +
@@ -491,7 +518,8 @@ export default function SalesLeads({
                     >
                       {row.name}
                     </a>
-                    {row.brand_name && (
+                    <StageAge entered={row.entered_at} />
+                    {shown.includes('brand') && row.brand_name && (
                       <span
                         className="brand-chip"
                         style={{ '--brand-colour': row.brand_colour } as CSSProperties}
@@ -506,7 +534,11 @@ export default function SalesLeads({
                   {row.open_call && <BriefButton id={row.lead_id} booked />}
                 </div>
 
-                <div className="sales-owner">
+                <div
+                  className="sales-owner"
+                  hidden={!shown.includes('owner')}
+                  style={!shown.includes('owner') ? { display: 'none' } : undefined}
+                >
                   {user.role === 'admin' && data ? (
                     <select
                       className="sales-owner-select"

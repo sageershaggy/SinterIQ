@@ -1,3 +1,6 @@
+import { RecordLayout } from './ui';
+import { RecordActivity, RecordTasks, useRecordActivity } from './RecordActivity';
+import { DealCard } from './DealFields';
 import { CompanyAudit } from './Audits';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
@@ -115,6 +118,8 @@ import {
 
 export { NextStepBadge } from './CompanyQualification';
 
+import { SavedViews, StageAge, viewFilters, viewFacets } from './SavedViews';
+import { viewColumns } from '../shared/saved-views';
 export function listFiltersFromQuery(query: string, queue: boolean) {
   if (!query) return null;
   const facets = parseFacetParams(query);
@@ -229,6 +234,7 @@ export default function Leads({
     setFacets(next);
     setPage(1);
   };
+  const [shown, setShown] = useState(viewColumns.companies);
   const ownerTab =
     facets.assignee.length === 0
       ? 'all'
@@ -632,7 +638,43 @@ export default function Leads({
           icon={<Building2 size={21} />}
           object={queue ? 'For reviewing only' : 'Companies'}
           title={
-            queue ? 'Review queue.' : <ListViewPicker value={ownerTab} onChange={setOwnerTab} />
+            queue ? (
+              'Review queue.'
+            ) : (
+              <SavedViews
+                project={project}
+                user={user}
+                page="companies"
+                builtin={ownerTab}
+                current={{
+                  filters: { ...viewFilters(facets), search, status },
+                  columns: shown,
+                  sort: facets.sort,
+                }}
+                onApply={(v) => {
+                  const f = listFiltersFromQuery(
+                    new URLSearchParams({
+                      search: String(v.filters.search || ''),
+                      status: String(v.filters.status || 'ALL'),
+                    }).toString(),
+                    false,
+                  )!;
+                  setSearch(f.search);
+                  setQuery(f.search);
+                  setStatus(f.status);
+                  changeFacets(viewFacets(v));
+                  setShown(v.columns);
+                }}
+                onColumns={setShown}
+                onBuiltin={(v) => {
+                  clearAll();
+                  changeFacets({
+                    ...emptyFacets,
+                    assignee: v === 'mine' ? ['me'] : v === 'unassigned' ? ['none'] : [],
+                  });
+                }}
+              />
+            )
           }
           meta={
             queue ? (
@@ -1180,23 +1222,29 @@ export default function Leads({
                   <SortHeader column="name" facets={facets} onChange={changeFacets}>
                     Company
                   </SortHeader>
-                  <th>Contact</th>
-                  <SortHeader column="industry" facets={facets} onChange={changeFacets}>
-                    Industry / location
-                  </SortHeader>
-                  <th title="Services the latest qualification rates a good (solid) or possible (outline) fit">
-                    Service fit
-                  </th>
-                  <th>Brand</th>
-                  <SortHeader
-                    column="score"
-                    facets={facets}
-                    onChange={changeFacets}
-                    title={fitBandsText}
-                  >
-                    Fit score · qualification
-                  </SortHeader>
-                  <th>Owner</th>
+                  {shown.includes('contact') && <th>Contact</th>}
+                  {shown.includes('industry') && (
+                    <SortHeader column="industry" facets={facets} onChange={changeFacets}>
+                      Industry / location
+                    </SortHeader>
+                  )}
+                  {shown.includes('service') && (
+                    <th title="Services the latest qualification rates a good (solid) or possible (outline) fit">
+                      Service fit
+                    </th>
+                  )}
+                  {shown.includes('brand') && <th>Brand</th>}
+                  {shown.includes('score') && (
+                    <SortHeader
+                      column="score"
+                      facets={facets}
+                      onChange={changeFacets}
+                      title={fitBandsText}
+                    >
+                      Fit score · qualification
+                    </SortHeader>
+                  )}
+                  {shown.includes('owner') && <th>Owner</th>}
                   <th className="company-quick-actions">Actions</th>
                 </>
               }
@@ -1233,72 +1281,85 @@ export default function Leads({
                             {lead.name}
                           </button>
                           <ExternalLink url={lead.website} />
+                          <StageAge entered={lead.entered_at} />
                           <CameToUsRowMeta lead={lead} workingHours={workingHours} />
                         </div>
                       </div>
                     </div>
                   </td>
-                  <td data-label="Contact">
-                    <div>
-                      {lead.contact_name || lead.has_contact_email || lead.has_contact_phone ? (
-                        <>
-                          <span className="industry-text" title={lead.contact_name || undefined}>
-                            {lead.contact_name || 'Primary contact'}
-                          </span>
-                          <small className="table-subtext">
-                            {lead.contact_role || 'Role not published'}
-                          </small>
-                          {lead.contact_locked && (
-                            <details className="company-lock">
-                              <summary>Contact locked</summary>
-                              <ContactLockedInfo
-                                hasEmail={lead.has_contact_email}
-                                hasPhone={lead.has_contact_phone}
-                              />
-                            </details>
-                          )}
-                        </>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </div>
-                  </td>
-                  <td data-label="Industry / location">
-                    <div>
-                      <span className="industry-text" title={lead.industry || undefined}>
-                        {lead.industry || 'Industry unknown'}
-                      </span>
-                      <small className="table-subtext" title={lead.country || undefined}>
-                        {lead.country || 'Location unknown'}
-                      </small>
-                    </div>
-                  </td>
-                  <td data-label="Service fit">
-                    <div>
-                      <ServiceFitCell lead={lead} />
-                    </div>
-                  </td>
-                  <td data-label="Brand">
-                    <div>
-                      <BrandChip lead={lead} brands={brands} />
-                    </div>
-                  </td>
-                  <td data-label="Fit score">
-                    <div>
-                      <FitQualification lead={lead} />
-                    </div>
-                  </td>
-                  <td data-label="Owner">
-                    <div>
-                      {lead.assigned_to_name ? (
-                        <span className="industry-text" title={lead.assigned_to_name}>
-                          {lead.assigned_to_name}
+                  {shown.includes('contact') && (
+                    <td data-label="Contact">
+                      <div>
+                        {lead.contact_name || lead.has_contact_email || lead.has_contact_phone ? (
+                          <>
+                            <span className="industry-text" title={lead.contact_name || undefined}>
+                              {lead.contact_name || 'Primary contact'}
+                            </span>
+                            <small className="table-subtext">
+                              {lead.contact_role || 'Role not published'}
+                            </small>
+                            {lead.contact_locked && (
+                              <details className="company-lock">
+                                <summary>Contact locked</summary>
+                                <ContactLockedInfo
+                                  hasEmail={lead.has_contact_email}
+                                  hasPhone={lead.has_contact_phone}
+                                />
+                              </details>
+                            )}
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </div>
+                    </td>
+                  )}
+                  {shown.includes('industry') && (
+                    <td data-label="Industry / location">
+                      <div>
+                        <span className="industry-text" title={lead.industry || undefined}>
+                          {lead.industry || 'Industry unknown'}
                         </span>
-                      ) : (
-                        <span className="muted">Unassigned</span>
-                      )}
-                    </div>
-                  </td>
+                        <small className="table-subtext" title={lead.country || undefined}>
+                          {lead.country || 'Location unknown'}
+                        </small>
+                      </div>
+                    </td>
+                  )}
+                  {shown.includes('service') && (
+                    <td data-label="Service fit">
+                      <div>
+                        <ServiceFitCell lead={lead} />
+                      </div>
+                    </td>
+                  )}
+                  {shown.includes('brand') && (
+                    <td data-label="Brand">
+                      <div>
+                        <BrandChip lead={lead} brands={brands} />
+                      </div>
+                    </td>
+                  )}
+                  {shown.includes('score') && (
+                    <td data-label="Fit score">
+                      <div>
+                        <FitQualification lead={lead} />
+                      </div>
+                    </td>
+                  )}
+                  {shown.includes('owner') && (
+                    <td data-label="Owner">
+                      <div>
+                        {lead.assigned_to_name ? (
+                          <span className="industry-text" title={lead.assigned_to_name}>
+                            {lead.assigned_to_name}
+                          </span>
+                        ) : (
+                          <span className="muted">Unassigned</span>
+                        )}
+                      </div>
+                    </td>
+                  )}
 
                   <td className="company-quick-actions">
                     <Menu label={'Actions for ' + lead.name}>
@@ -1800,6 +1861,7 @@ function LeadDetail({
   } | null>(null);
   const [focusReplyId, setFocusReplyId] = useState<number | null>(null);
   const [focusCallId, setFocusCallId] = useState<number | null>(null);
+  const activity = useRecordActivity(base, refresh + pageRefresh, !lead || !!lead.contact_locked);
   const canGive = lead ? canGiveToSales(lead, user) : false;
   const [researching, setResearching] = useState(false),
     [research, setResearch] = useState<ResearchOutcome | null>(null),
@@ -1849,6 +1911,11 @@ function LeadDetail({
     setTab('outreach', 'email');
   }
   const { readOnly, readOnlyTip } = useViewAs();
+  const crmLocked = readOnly || !!project.archived_at || !!lead?.archived_at;
+  const crmChanged = () => {
+    setRefresh((n) => n + 1);
+    onChange();
+  };
   const guide = lead ? flowGuide(flowInputFromLead(lead, brands), user) : null;
   async function handleNextAction(action: FlowAction) {
     if (!lead) return;
@@ -2056,7 +2123,7 @@ function LeadDetail({
         next={guide}
         onNext={(action) => void handleNextAction(action)}
         nextBusy={nextBusy}
-        readOnly={readOnly}
+        readOnly={crmLocked}
         onEdit={isSales ? undefined : () => setEditing(true)}
         onResearch={isSales ? undefined : () => void researchLead()}
         onQualify={isSales ? undefined : ready ? () => void qualifyLead() : onTraining}
@@ -2065,14 +2132,9 @@ function LeadDetail({
         canExport={!isSales}
         status={{
           base,
-          projectBase: '/projects/' + project.id,
           userRole: user.role,
           onSaved: (crm) => {
             setLead((current) => current && { ...current, ...crm });
-            setRefresh((n) => n + 1);
-            onChange();
-          },
-          onDecided: () => {
             setRefresh((n) => n + 1);
             onChange();
           },
@@ -2197,7 +2259,24 @@ function LeadDetail({
               </div>
             )}
             {lead.legacy_json && <PreviousResearch lead={lead} projectName={project.name} />}
-            <>
+            <RecordLayout
+              activity={
+                <RecordActivity
+                  key={base}
+                  lead={lead}
+                  base={base}
+                  {...activity}
+                  locked={crmLocked}
+                  onEmail={() =>
+                    isSales || lead.contact_locked
+                      ? setTab('outreach', 'email')
+                      : openEmailComposer()
+                  }
+                  onCall={() => setTab('outreach', 'calls')}
+                  onChanged={crmChanged}
+                />
+              }
+            >
               <CompanyTabBar activeTab={activeTab} onSelect={(next) => setTab(next)} />
               <div
                 role="tabpanel"
@@ -2205,45 +2284,64 @@ function LeadDetail({
                 aria-labelledby={'company-tab-' + activeTab}
               >
                 {activeTab === 'profile' && (
-                  <CompanyProfile
-                    project={project}
-                    base={base}
-                    lead={lead}
-                    user={user}
-                    brands={brands}
-                    ready={!!ready}
-                    readOnly={readOnly}
-                    readOnlyTip={readOnlyTip}
-                    refreshKey={refresh + pageRefresh}
-                    onEditWebsite={isSales || busy || researching ? undefined : () => setEditing(true)}
-                    checkPanelRef={checkPanelRef}
-                    brandPanelRef={brandPanelRef}
-                    onTraining={onTraining}
-                    onTab={setTab}
-                    onJumpCheck={() => {
-                      setTab('profile');
-                      setScrollTarget('check');
-                    }}
-                    onLeadPatch={(patch) =>
-                      setLead((current) => (current ? { ...current, ...patch } : current))
-                    }
-                    onChanged={() => {
-                      setRefresh((n) => n + 1);
-                      onChange();
-                    }}
-                    onFocusReply={setFocusReplyId}
-                    onFocusCall={setFocusCallId}
-                    notify={notify}
-                    research={{
-                      missing: missingDetails(lead),
-                      outcome: research,
-                      running: researching,
-                      busy,
-                      ready: !!ready,
-                      onRun: () => void researchLead(),
-                      onQualify: () => (ready ? void qualifyLead() : onTraining()),
-                    }}
-                  />
+                  <>
+                    <DealCard
+                      key={base}
+                      base={base}
+                      user={user}
+                      lead={lead}
+                      refresh={refresh + pageRefresh}
+                      readOnly={crmLocked}
+                      onChanged={crmChanged}
+                    />
+                    <RecordTasks
+                      tasks={activity.tasks}
+                      user={user}
+                      lead={lead}
+                      locked={crmLocked}
+                    />
+                    <CompanyProfile
+                      project={project}
+                      base={base}
+                      lead={lead}
+                      user={user}
+                      brands={brands}
+                      ready={!!ready}
+                      readOnly={readOnly}
+                      readOnlyTip={readOnlyTip}
+                      refreshKey={refresh + pageRefresh}
+                      onEditWebsite={
+                        isSales || busy || researching ? undefined : () => setEditing(true)
+                      }
+                      checkPanelRef={checkPanelRef}
+                      brandPanelRef={brandPanelRef}
+                      onTraining={onTraining}
+                      onTab={setTab}
+                      onJumpCheck={() => {
+                        setTab('profile');
+                        setScrollTarget('check');
+                      }}
+                      onLeadPatch={(patch) =>
+                        setLead((current) => (current ? { ...current, ...patch } : current))
+                      }
+                      onChanged={() => {
+                        setRefresh((n) => n + 1);
+                        onChange();
+                      }}
+                      onFocusReply={setFocusReplyId}
+                      onFocusCall={setFocusCallId}
+                      notify={notify}
+                      research={{
+                        missing: missingDetails(lead),
+                        outcome: research,
+                        running: researching,
+                        busy,
+                        ready: !!ready,
+                        onRun: () => void researchLead(),
+                        onQualify: () => (ready ? void qualifyLead() : onTraining()),
+                      }}
+                    />
+                  </>
                 )}
                 {activeTab === 'outreach' && (
                   <CompanyOutreach
@@ -2325,7 +2423,7 @@ function LeadDetail({
                   />
                 )}
               </div>
-            </>
+            </RecordLayout>
           </>
         )}
       </div>

@@ -38,6 +38,9 @@ import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
 import { installContactRhythm } from './contact-rhythm';
 import { installDailyProgress } from './daily-progress';
+import { installSavedViews } from './saved-views';
+import { installPipelineSummary } from './pipeline-summary';
+import { installMondayPreferences, startMondayJob } from './monday-summary';
 import { installSystemEmail } from './system-email';
 import { installSignupDomains } from './account-links';
 import type { ReadInbox } from './imap';
@@ -127,7 +130,7 @@ import {
   retrainingChangedByLead,
   stageSql,
 } from './stages';
-import { countSalesNew, installSales, readWorkingHours } from './sales';
+import { countSalesNew, installSales, readScheduledCall, readWorkingHours } from './sales';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
@@ -181,6 +184,7 @@ import { createRequestTelemetry, tracedJob, linkQualification } from './request-
 import { installDiscovery } from './discovery';
 import {
   installLeadFilters,
+  enteredSql,
   leadOrder,
   leadSummary,
 } from './lead-filters';
@@ -556,7 +560,10 @@ export function createApp(options: {
     const {created,image}=await createCompanyImage(db,project,lead,req.user);
     res.status(created?201:200).json(image);
   });
-  installPipelineBoard(app, db);
+  installSavedViews(app, db, clock);
+  installMondayPreferences(app, db);
+  installPipelineSummary(app, db, clock);
+  installPipelineBoard(app, db, clock);
   installLeadFilters(app, {
     db,
     getProject,
@@ -1626,7 +1633,7 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
+        'SELECT l.*,' + enteredSql + ' entered_at,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id) call_count,(' +
           stageSql +
           ') stage,(' +
           contactedAgainSql +
@@ -2338,6 +2345,7 @@ export function createApp(options: {
         .all(lead.id, project.id),
       ...leadCrm(db, project.id, lead.id, req.user),
       handoff: readHandoff(db, project.id, lead.id),
+      scheduled_call: readScheduledCall(db, project.id, lead.id),
       is_first_email: isFirstEmail(db, project.id, lead.id),
       emails: db
         .prepare(
@@ -3827,6 +3835,7 @@ export function createApp(options: {
   // A job that was running when the server stopped carries on from where it was.
   qualificationJobs.resume();
   if (options.runJobs !== false) {
+    startMondayJob(db, secrets, deliver, clock, origin);
     signalPulls.resume();
     dnaRefresh.resume();
     reminders.resume();

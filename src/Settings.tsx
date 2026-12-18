@@ -1,3 +1,4 @@
+import { CrmSettings } from './CrmSettings';
 import { WorkspaceSettings } from './WorkspaceSettings';
 import { AuditSettings } from './Audits';
 import { useEffect, useState } from 'react';
@@ -194,6 +195,7 @@ export default function Settings({
         <Badge value="ready">{roleLabels[user.role]}</Badge>
       </div>
       {error && <Alert>{error}</Alert>}
+      <CrmSettings projects={projects} manager={user.role === 'admin'} />
       {user.role === 'admin' && (
         <section className="panel team-panel">
           <div className="section-title">

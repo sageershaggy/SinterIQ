@@ -1,0 +1,345 @@
+import { useState, useEffect } from 'react';
+import { ListChecks, X } from 'lucide-react';
+import type { TaskItem, TaskListResponse } from '../shared/tasks';
+import type { Project, Lead } from '../shared/types';
+import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
+import { Alert, Badge, PageHeader, Spinner, EmptyState } from './ui';
+import { leadLink } from './navigation';
+import { api, json } from './api';
+
+export function useTaskVersion() {
+  const [version, set] = useState(0);
+  useEffect(() => {
+    const refresh = () => set((v) => v + 1);
+    window.addEventListener('imt-tasks', refresh);
+    return () => window.removeEventListener('imt-tasks', refresh);
+  }, []);
+  return version;
+}
+export async function completeTask(task: TaskItem) {
+  await api('/projects/' + task.project_id + '/my-tasks/' + task.id + '/complete', {
+    method: 'POST',
+    body: json({}),
+  });
+  window.dispatchEvent(new Event('imt-tasks'));
+}
+
+export function TaskForm({
+  projectId,
+  leadId,
+  onSaved,
+}: {
+  projectId: number;
+  leadId?: number;
+  onSaved?: () => void;
+}) {
+  const [title, setTitle] = useState(''),
+    [due, setDue] = useState(''),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState(''),
+    [options, setOptions] = useState<Lead[]>([]),
+    [chosen, setChosen] = useState<number>();
+  useEffect(() => {
+    if (!search.trim() || leadId) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api<{ leads: Lead[] }>(
+        '/projects/' + projectId + '/leads?search=' + encodeURIComponent(search) + '&page_size=20',
+      )
+        .then((d) => {
+          if (live) setOptions(d.leads);
+        })
+        .catch((e) => {
+          if (live) setError(e.message);
+        });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [search, leadId, projectId]);
+  return (
+    <form
+      className="crm-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+          await api('/projects/' + projectId + '/my-tasks', {
+            method: 'POST',
+            body: json({
+              title,
+              due_at: due ? new Date(due).toISOString() : null,
+              lead_id: leadId ?? chosen ?? null,
+            }),
+          });
+          setTitle('');
+          setDue('');
+          setSearch('');
+          setChosen(undefined);
+          window.dispatchEvent(new Event('imt-tasks'));
+          onSaved?.();
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label>
+        Task
+        <input
+          placeholder="What needs doing?"
+          required
+          maxLength={160}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label>
+        Due in your local time (optional)
+        <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
+      </label>
+      {!leadId && (
+        <>
+          <label>
+            Company (optional)
+            <input
+              type="search"
+              maxLength={200}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setOptions([]);
+                setChosen(undefined);
+              }}
+            />
+          </label>
+          {search.trim() && (
+            <select
+              required
+              aria-label="Choose company"
+              value={chosen ?? ''}
+              onChange={(e) => setChosen(Number(e.target.value))}
+            >
+              <option value="">Choose company</option>
+              {options.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </>
+      )}
+      {error && <Alert>{error}</Alert>}
+      <button className="button primary" disabled={busy || !title.trim()}>
+        Add task
+      </button>
+    </form>
+  );
+}
+const groups = ['Overdue', 'Today', 'Upcoming', 'No date', 'Completed'];
+export function TaskGroups({
+  tasks,
+  tz,
+  onComplete,
+  filter = 'Open',
+  disabled = false,
+}: {
+  tasks: TaskItem[];
+  tz: string;
+  onComplete: (v: TaskItem) => void;
+  filter?: string;
+  disabled?: boolean;
+}) {
+  const zone = parseTimeZone(tz) ?? UTC_TIME_ZONE,
+    now = Date.now(),
+    today = calendarDayInTimeZone(now, zone);
+  const grouped = groups.map(() => [] as TaskItem[]);
+  for (const t of tasks) {
+    const stamp = Date.parse(t.due_at || '');
+    grouped[
+      t.done_at
+        ? 4
+        : !t.due_at
+          ? 3
+          : stamp < now
+            ? 0
+            : calendarDayInTimeZone(stamp, zone) === today
+              ? 1
+              : 2
+    ].push(t);
+  }
+  const visible = groups.map((g, i) =>
+    filter === g || (filter === 'Open' && i < 4) ? grouped[i] : [],
+  );
+  if (!visible.some((list) => list.length))
+    return <EmptyState icon={<ListChecks />} title="No tasks in this view" />;
+  return visible.map(
+    (rows, i) =>
+      rows.length > 0 && (
+        <section key={groups[i]} className="task-group">
+          <h3>
+            {groups[i]} <Badge tone={i === 0 ? 'negative' : 'neutral'}>{rows.length}</Badge>
+          </h3>
+          {rows.map((t) => (
+            <div className="task-row" key={t.id}>
+              <input
+                aria-label={'Complete ' + t.title}
+                type="checkbox"
+                checked={!!t.done_at}
+                disabled={disabled || !!t.done_at}
+                onChange={() => onComplete(t)}
+              />
+              <div>
+                {t.title} {t.owner_removed && <Badge>Owner removed</Badge>}
+                {t.lead_id && <a href={leadLink(t.project_id, t.lead_id)}>{t.lead_name}</a>}
+              </div>
+              <small>{t.due_label}</small>
+            </div>
+          ))}
+        </section>
+      ),
+  );
+}
+type Props = { project: Project; readOnly: boolean; owner?: number; refresh: number };
+export function MyTasks({
+  project,
+  readOnly,
+  owner,
+  refresh,
+  docked = false,
+}: Props & { docked?: boolean }) {
+  const [data, set] = useState<TaskListResponse>(),
+    [error, setError] = useState(''),
+    [filter, setFilter] = useState('Open'),
+    [busy, setBusy] = useState(false),
+    [adding, setAdding] = useState(false);
+  const version = useTaskVersion();
+  useEffect(() => {
+    let live = true;
+    api<TaskListResponse>(
+      '/projects/' + project.id + '/my-tasks?filter=all' + (owner ? '&owner_id=' + owner : ''),
+    )
+      .then((d) => {
+        if (live) {
+          set(d);
+          setError('');
+        }
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [project.id, owner, version, refresh]);
+  const locked = readOnly || !!project.archived_at;
+  const actions = (
+    <div className="crm-line">
+      {!docked && (
+        <select aria-label="Task filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          {['Open', ...groups].map((g) => (
+            <option key={g}>{g}</option>
+          ))}
+        </select>
+      )}
+      {!locked && (
+        <button className="button secondary small" onClick={() => setAdding(!adding)}>
+          {adding ? 'Cancel' : 'Add a task'}
+        </button>
+      )}
+    </div>
+  );
+  return (
+    <div className="crm-panel">
+      {docked ? (
+        <div className="crm-line">
+          <a className="text-button" href={'#projects/' + project.id + '/tasks'}>
+            Open My tasks
+          </a>
+          {actions}
+        </div>
+      ) : (
+        <PageHeader
+          object={project.name}
+          title="My tasks"
+          icon={<ListChecks />}
+          actions={actions}
+          meta={data && data.counts.open + ' open · ' + data.tz}
+        />
+      )}
+      {adding && !locked && (
+        <TaskForm
+          projectId={project.id}
+          onSaved={() => {
+            setAdding(false);
+            setFilter('Open');
+          }}
+        />
+      )}
+      {error && <Alert>{error}</Alert>}
+      {data ? (
+        <TaskGroups
+          tasks={data.tasks}
+          tz={data.tz}
+          disabled={locked || busy}
+          filter={filter}
+          onComplete={async (t) => {
+            setBusy(true);
+            try {
+              await completeTask(t);
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : (
+        !error && <Spinner />
+      )}
+    </div>
+  );
+}
+export function TaskDock(props: Props) {
+  const [open, set] = useState(false);
+  useEffect(() => {
+    const close = () => set(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('hashchange', close);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('hashchange', close);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+  return (
+    <>
+      <button
+        className="button secondary small"
+        aria-expanded={open}
+        data-readonly-allow="1"
+        onClick={() => set(!open)}
+      >
+        <ListChecks size={15} /> My tasks
+      </button>
+      {open && (
+        <aside className="task-dock" aria-label="My tasks">
+          <div className="crm-line">
+            <strong>{props.project.name}</strong>
+            <button aria-label="Close My tasks" onClick={() => set(false)}>
+              <X size={16} />
+            </button>
+          </div>
+          <MyTasks {...props} docked />
+        </aside>
+      )}
+    </>
+  );
+}

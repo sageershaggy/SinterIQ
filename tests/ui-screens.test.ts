@@ -110,10 +110,11 @@ test('company header preserves the Sales route, step guidance and read-only stat
       children: [false, false],
     }),
   );
-  assert.match(sales, /value="PROPOSAL"/);
-  assert.doesNotMatch(sales, /value="CONTACTED"|Set the qualification/);
+  assert.match(sales, /<button[^>]*>Proposal<\/button>/);
+  assert.doesNotMatch(sales, /<button[^>]*>Contacted<\/button>|Set the qualification/);
   assert.match(html, /Mark as current stage/);
-  assert.match(readOnly, /<select[^>]+disabled/);
+  assert.doesNotMatch(readOnly, /<select/);
+  assert.match(readOnly, /aria-label="Stage history"/);
   const locked = renderToStaticMarkup(
     h(LeadHeader, {
       ...props,
@@ -127,11 +128,11 @@ test('company header preserves the Sales route, step guidance and read-only stat
       next: null,
     }),
   );
-  assert.doesNotMatch(locked, /value="CONTACTED"|value="ASSIGNED"|Schedule call/);
+  assert.doesNotMatch(locked, /<button[^>]*>(Contacted|Assigned)<\/button>|Schedule call/);
   assert.match(locked, /disabled=""[^>]+aria-label="Create email/);
   assert.doesNotMatch(sales, /Create email|Run AI qualification|More company actions/);
 });
-test('Path and stage selector share the allowed moves for every role and stage', () => {
+test('Path offers only allowed moves for every role and stage', () => {
   for (const userRole of ['admin', 'researcher', 'sales'] as const) {
     for (const stage of stages) {
       const lead = {
@@ -150,10 +151,7 @@ test('Path and stage selector share the allowed moves for every role and stage',
       };
       const html = renderToStaticMarkup(h(LeadStatus, props));
       const allowed = allowedStageMoves(lead, stage, userRole);
-      assert.deepEqual(
-        Array.from(html.matchAll(/<option value="([A-Z_]+)"/g), (match) => match[1]),
-        allowed,
-      );
+      assert.doesNotMatch(html, /<select/);
       const path = html.split('</ol>')[0];
       assert.ok(path.includes('aria-current="step">' + stageLabels[stage]));
       for (const button of path.matchAll(/<button [^>]*>(.*?)<\/button>/g)) {

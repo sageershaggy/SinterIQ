@@ -6,6 +6,7 @@ import {
   Briefcase,
   Building2,
   CalendarDays,
+  ListChecks,
   Check,
   ChevronDown,
   Columns3,
@@ -59,6 +60,7 @@ import {
 import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
 import { Alert, Badge, Brand, Empty, ExternalLink, Modal, NewBadge, Spinner, Toast, UtilityBar } from './ui';
 import { Notifications } from './Notifications';
+import { MyTasks, TaskDock } from './MyTasks';
 import { AccountMenu } from './AccountMenu';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { CommandPalette } from './CommandPalette';
@@ -167,6 +169,7 @@ const navIcons: Record<View, typeof ScanLine> = {
   funnels: Send,
   inbox: InboxIcon,
   calls: PhoneCall,
+  tasks: ListChecks,
   sales: Briefcase,
   training: BookOpen,
   overview: LayoutGrid,
@@ -1114,6 +1117,15 @@ export default function App({
                     </button>
                   </Alert>
                 )}
+              {activeProject && view === 'tasks' && (
+                <MyTasks
+                  key={activeProject.id + '-' + effectiveUser.id}
+                  project={activeProject}
+                  refresh={refresh}
+                  owner={viewAs?.id}
+                  readOnly={readOnly}
+                />
+              )}
               {activeProject && view === 'pipeline' && (
                 <Pipeline
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
@@ -1257,6 +1269,15 @@ export default function App({
         </BriefLauncher>
         {assistantContext && (
           <UtilityBar>
+            {activeProject && (
+              <TaskDock
+                key={activeProject.id + '-' + effectiveUser.id}
+                project={activeProject}
+                refresh={refresh}
+                owner={viewAs?.id}
+                readOnly={readOnly}
+              />
+            )}
             <button
               type="button"
               id="assistant-toggle"

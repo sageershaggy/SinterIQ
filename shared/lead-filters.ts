@@ -158,6 +158,7 @@ export const leadStatusLabels = stageLabels;
 
 /** Stored contact information is independent of outreach status. */
 export const emailPresence = ['present', 'missing'] as const;
+export const inactiveDays = ['7', '14', '30'] as const;
 export const overdueFilters = ['calls'] as const;
 /** Email status: the outreach status the mail and funnel code maintains. */
 export const emailStatuses = [
@@ -254,6 +255,8 @@ export interface LeadFacets {
   lead_status: LeadStatusValue[];
   contact_email: (typeof emailPresence)[number][];
   channel: string[];
+  inactive: (typeof inactiveDays)[number][];
+  pushed: 'yes'[];
   overdue: (typeof overdueFilters)[number][];
   entered_from: string;
   entered_to: string;
@@ -287,6 +290,8 @@ export const emptyFacets: LeadFacets = {
   lead_status: [],
   contact_email: [],
   channel: [],
+  inactive: [],
+  pushed: [],
   overdue: [],
   entered_from: '',
   entered_to: '',
@@ -313,6 +318,8 @@ export const listFacets = [
   'lead_status',
   'contact_email',
   'channel',
+  'inactive',
+  'pushed',
   'overdue',
   'email_status',
   'research',
@@ -556,6 +563,8 @@ export function parseFacetParams(query: string): LeadFacets {
     })(),
     contact_email: pickKnown(params, 'contact_email', emailPresence),
     channel: pickUnique(params, 'channel'),
+    inactive: pickKnown(params, 'inactive', inactiveDays),
+    pushed: pickKnown(params, 'pushed', ['yes']),
     overdue: pickKnown(params, 'overdue', overdueFilters),
     entered_from: pickMatching(params, 'entered_from', isoDay)[0] ?? '',
     entered_to: pickMatching(params, 'entered_to', isoDay)[0] ?? '',

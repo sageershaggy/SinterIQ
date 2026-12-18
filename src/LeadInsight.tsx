@@ -308,10 +308,7 @@ export function LeadHeader({
   onGiveToSales?: () => void;
   compact?: boolean;
   canExport?: boolean;
-  status: Pick<
-    ComponentProps<typeof LeadStatus>,
-    'base' | 'projectBase' | 'userRole' | 'onSaved' | 'onDecided'
-  >;
+  status: Pick<ComponentProps<typeof LeadStatus>, 'base' | 'userRole' | 'onSaved'>;
   owner: ReactNode;
   brand: ReactNode;
   lane: ReactNode;
@@ -396,8 +393,24 @@ export function LeadHeader({
                     </details>
                   ),
                 },
-                { label: 'Lane', value: lane },
-                { label: 'Service', value: <ServiceFitCell lead={lead} /> },
+                ...(lead.handoff
+                  ? [
+                      {
+                        label: 'Expected value',
+                        value:
+                          lead.handoff.expected_value != null
+                            ? (lead.handoff.expected_currency || '') +
+                              ' ' +
+                              lead.handoff.expected_value.toLocaleString() +
+                              '/mo'
+                            : '—',
+                      },
+                      { label: 'Close date', value: lead.handoff.expected_close_date || '—' },
+                    ]
+                  : [
+                      { label: 'Lane', value: lane },
+                      { label: 'Service', value: <ServiceFitCell lead={lead} /> },
+                    ]),
               ]
             : []
         }
@@ -530,12 +543,12 @@ export function LeadHeader({
         <LeadStatus
           key={stage}
           {...status}
-          canDecide={status.userRole !== 'sales'}
           lead={lead}
           readOnly={readOnly}
           guidance={
             next && (
               <FlowLine guide={next} compact={compact}>
+                {lead.handoff && lane}
                 {showReview && next?.action && next.action.id !== 'schedule_call' ? (
                   nextHref && !readOnly ? (
                     <a className="button primary" href={nextHref}>
@@ -622,7 +635,7 @@ export function ContactsCard({
           <p className="muted">
             {soughtText.length
               ? 'The training asks for: ' + soughtText.join(', ') + '.'
-              : 'Found on the company’s own website, each with the sentence that names them.'}
+              : 'Check each person’s source before contacting them.'}
           </p>
         </div>
         <Users size={18} />
@@ -746,8 +759,13 @@ export function ContactsCard({
         </p>
       )}
       {canErase && contacts.length > 1 && (
-        <button type="button" className="text-button contacts-erase-all" disabled={busy} onClick={onEraseAll}>
-          Erase all {contacts.length} researched contacts
+        <button
+          type="button"
+          className="text-button contacts-erase-all"
+          disabled={busy}
+          onClick={onEraseAll}
+        >
+          Erase all {contacts.length} contacts
         </button>
       )}
     </section>

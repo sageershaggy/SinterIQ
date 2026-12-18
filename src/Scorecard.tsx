@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Target } from 'lucide-react';
-import { revenueDealsUrl, type RevenueDealsResponse } from '../shared/revenue';
+import { formatRevenueList, revenueDealsUrl, type RevenueDealsResponse } from '../shared/revenue';
 import {
   DEFAULT_SCORECARD_TARGETS,
   type ScorecardBy,
@@ -33,12 +33,14 @@ export {
 export function ProjectScorecard({
   projectId,
   userRole,
+  compact = false,
   initialOpen = false,
   refresh = 0,
   onEditTargets,
 }: {
   projectId: number;
   userRole: Role;
+  compact?: boolean;
   initialOpen?: boolean;
   refresh?: number;
   onEditTargets?: () => void;
@@ -127,16 +129,63 @@ export function ProjectScorecard({
   return (
     <div className="scorecard-wrap">
       {error && <Alert>{error}</Alert>}
-      <ScorecardStrip
-        week={data?.weeks[0]}
-        targets={data?.targets ?? DEFAULT_SCORECARD_TARGETS}
-        month={showRevenue ? data?.month : undefined}
-        recurringNow={showRevenue ? data?.recurring_now : undefined}
-        showRevenue={showRevenue}
-        open={open}
-        onToggle={() => setOpen((prev) => !prev)}
-        onOpenDeals={handleOpenDeals}
-      />
+      {compact ? (
+        <div className="crm-line scorecard-summary">
+          <span>
+            {data ? (
+              <>
+                This week · {data.weeks[0]?.total.contacts ?? 0} contacts ·{' '}
+                {data.weeks[0]?.total.positive ?? 0} positive replies ·{' '}
+                {data.weeks[0]?.total.calls_held ?? 0} calls · {data.weeks[0]?.total.proposals ?? 0}{' '}
+                proposals
+              </>
+            ) : (
+              'Weekly scorecard'
+            )}
+          </span>
+          <button
+            type="button"
+            className="text-button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Hide' : 'Open'} scorecard
+          </button>
+        </div>
+      ) : (
+        <ScorecardStrip
+          week={data?.weeks[0]}
+          targets={data?.targets ?? DEFAULT_SCORECARD_TARGETS}
+          month={showRevenue ? data?.month : undefined}
+          recurringNow={showRevenue ? data?.recurring_now : undefined}
+          showRevenue={showRevenue}
+          open={open}
+          onToggle={() => setOpen((prev) => !prev)}
+          onOpenDeals={handleOpenDeals}
+        />
+      )}
+      {compact && open && data?.month && (
+        <div className="crm-line crm-panel">
+          <strong>Monthly revenue</strong>
+          {(['WON', 'LOST'] as const).map((outcome) => {
+            const title = outcome === 'WON' ? 'Added' : 'Lost';
+            const month = data.month!;
+            return (
+              <button
+                className="text-button"
+                key={outcome}
+                onClick={() =>
+                  handleOpenDeals({ title, from: month.start, to: month.end, outcome })
+                }
+              >
+                {title} ·{' '}
+                {formatRevenueList(outcome === 'WON' ? month.revenue_added : month.revenue_lost)}
+              </button>
+            );
+          })}
+          <span>Recurring now · {formatRevenueList(data.recurring_now ?? [])}</span>
+        </div>
+      )}
       {open &&
         (loading && !data ? (
           <section className="panel scorecard-panel">
@@ -198,11 +247,7 @@ export function ScorecardTodayLine({
   return <ScorecardTodayLineView projectId={projectId} week={week} />;
 }
 
-export function ScorecardTargetsSettings({
-  notify,
-}: {
-  notify: (message: string) => void;
-}) {
+export function ScorecardTargetsSettings({ notify }: { notify: (message: string) => void }) {
   const [targets, setTargets] = useState<ScorecardTargets>(DEFAULT_SCORECARD_TARGETS);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
