@@ -744,7 +744,13 @@ test('11. assistant guides are served on sandbox to signed-in users, 404 elsewhe
   }
 });
 
-test('12. assistant guides are present in the Docker copy rules and allowed by .dockerignore', () => {
+// The build context leaves out Dockerfile and .dockerignore; this repository check runs outside it.
+const dockerFilesPresent = ['Dockerfile', '.dockerignore'].every((name) =>
+  fs.existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', name)),
+);
+test('12. assistant guides are present in the Docker copy rules and allowed by .dockerignore', {
+  skip: !dockerFilesPresent && 'Dockerfile and .dockerignore are not in the build context',
+}, () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8');
   const dockerignore = fs.readFileSync(path.join(repoRoot, '.dockerignore'), 'utf8');

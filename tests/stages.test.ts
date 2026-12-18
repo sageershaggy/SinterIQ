@@ -652,7 +652,11 @@ test('4. applyStageMigration rolls back completely if the 5th insert throws; no 
   }
 });
 
-test('Compose forwards an opt-in stage migration in production and sandbox', () => {
+// The build context leaves out the Compose files; this repository check runs outside it.
+const composePresent = ['prod', 'sandbox'].every((env) => fs.existsSync('docker-compose.' + env + '.yml'));
+test('Compose forwards an opt-in stage migration in production and sandbox', {
+  skip: !composePresent && 'Compose files are not in the build context',
+}, () => {
   for (const env of ['prod', 'sandbox']) {
     const compose = fs.readFileSync('docker-compose.' + env + '.yml', 'utf8');
     assert.match(compose, /^      IMT_STAGE_MIGRATION: \$\{IMT_STAGE_MIGRATION:-\}$/m);
