@@ -1003,7 +1003,7 @@ export const pageHelp = {
   },
   'settings:appearance': {
     title: 'Appearance',
-    short: 'Choose screen brightness and spacing for this browser.',
+    short: 'Set the company colours for everyone, and your own brightness and spacing.',
     what: 'Your view controls how the workspace looks in this browser. The company theme sets the colours for everyone.',
     how: [
       'Choose Light or Dark, or use Match my computer to follow your device settings.',
