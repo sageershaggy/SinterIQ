@@ -75,7 +75,77 @@ export function rolesSought(texts: string[]): { categories: RoleCategory[]; phra
   return { categories: [...categories], phrases: [...phrases].slice(0, 12) };
 }
 
-export type ContactSourceKind = 'website' | 'import' | 'manual' | 'extension';
+export const contactSourceKinds = ['website', 'import', 'manual', 'extension'] as const;
+export type ContactSourceKind = (typeof contactSourceKinds)[number];
+
+export const contactProvenanceFields = [
+  'name',
+  'role',
+  'buying_role',
+  'email',
+  'phone',
+  'profile_url',
+  'source_url',
+] as const;
+export type ContactProvenanceField = (typeof contactProvenanceFields)[number];
+export type ContactFieldSources = Partial<Record<ContactProvenanceField, ContactSourceKind>>;
+
+export function buildContactFieldSources(
+  fields: Partial<Record<ContactProvenanceField, string | null | undefined>>,
+  sourceKind: ContactSourceKind,
+): ContactFieldSources {
+  const result: ContactFieldSources = {};
+  for (const field of contactProvenanceFields) {
+    const val = fields[field];
+    if (typeof val === 'string' && val.trim()) {
+      result[field] = sourceKind;
+    }
+  }
+  return result;
+}
+
+export function parseContactFieldSources(
+  rawJson: string | null | undefined,
+  currentValues: Partial<Record<ContactProvenanceField, string | null | undefined>>,
+  fallbackKind: ContactSourceKind,
+): ContactFieldSources {
+  const parsed: ContactFieldSources = {};
+  if (rawJson) {
+    try {
+      const obj = JSON.parse(rawJson) as Record<string, unknown>;
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const field of contactProvenanceFields) {
+          const val = obj[field];
+          if (typeof val === 'string' && (contactSourceKinds as readonly string[]).includes(val)) {
+            parsed[field] = val as ContactSourceKind;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupted JSON and fall back to row source_kind.
+    }
+  }
+  for (const field of contactProvenanceFields) {
+    const val = currentValues[field];
+    const hasVal = typeof val === 'string' && val.trim().length > 0;
+    if (hasVal) {
+      if (!parsed[field]) parsed[field] = fallbackKind;
+    } else {
+      delete parsed[field];
+    }
+  }
+  return parsed;
+}
+
+export const BUYING_ROLES = [
+  'Decision maker',
+  'Champion',
+  'Technical',
+  'Finance',
+  'Gatekeeper',
+  'Other',
+] as const;
+export type BuyingRole = (typeof BUYING_ROLES)[number];
 
 /** A person associated with a company (from its website, imported list, manual entry, or Chrome capture). */
 export interface LeadContact {
@@ -85,6 +155,7 @@ export interface LeadContact {
   name: string;
   role: string;
   role_category: RoleCategory;
+  buying_role?: BuyingRole | null;
   email: string;
   phone: string;
   /** The person's own profile page (e.g., LinkedIn or company bio). '' otherwise. */
@@ -92,7 +163,11 @@ export interface LeadContact {
   source_url: string;
   /** Where this contact came from: website research, CSV/Apollo import, manual form, or Chrome capture. */
   source_kind?: ContactSourceKind;
+  /** Per-field provenance recording how each populated contact field was obtained. */
+  field_sources?: ContactFieldSources;
   evidence: string;
+  /** Plain-English label for manual contacts ("Added by <person>"). */
+  added_by_label?: string;
   created_at: string;
   created_by: string;
   /** Whether the role is one the project's training asks for. Computed when read. */

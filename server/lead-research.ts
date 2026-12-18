@@ -27,7 +27,21 @@ import {
   type TrainingSnapshot,
   type User,
 } from '../shared/types';
-import { classifyRole, rolesSought, type FieldCitation, type LeadContact, type QualificationResearch, type ResearchFact, type ResearchProfile, type ResearchRunSummary } from '../shared/research';
+import {
+  buildContactFieldSources,
+  BUYING_ROLES,
+  classifyRole,
+  parseContactFieldSources,
+  rolesSought,
+  type BuyingRole,
+  type ContactSourceKind,
+  type FieldCitation,
+  type LeadContact,
+  type QualificationResearch,
+  type ResearchFact,
+  type ResearchProfile,
+  type ResearchRunSummary,
+} from '../shared/research';
 import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -350,11 +364,26 @@ export function createLeadResearch(deps: {
               outcome.notes.push(
                 'Not kept for ' + (contact.name || 'a contact') + ': ' + dropped.join('; ') + '.',
               );
+            const keptEmail = email.ok ? contact.email : '';
+            const keptPhone = phone.ok ? contact.phone : '';
+            const fieldSourcesJson = JSON.stringify(
+              buildContactFieldSources(
+                {
+                  name: contact.name,
+                  role: contact.role,
+                  email: keptEmail,
+                  phone: keptPhone,
+                  profile_url: contact.profile_url,
+                  source_url: contact.source_url,
+                },
+                'website',
+              ),
+            );
             const inserted = db
               .prepare(
                 `INSERT OR IGNORE INTO lead_contacts
-                  (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,evidence,created_at,created_by)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                  (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,field_sources_json,evidence,created_at,created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,'website',?,?,?,?)`,
               )
               .run(
                 project.id,
@@ -363,10 +392,11 @@ export function createLeadResearch(deps: {
                 nameKey(contact.name),
                 contact.role,
                 contact.role_category,
-                email.ok ? contact.email : '',
-                phone.ok ? contact.phone : '',
+                keptEmail,
+                keptPhone,
                 contact.profile_url,
                 contact.source_url,
+                fieldSourcesJson,
                 contact.evidence + addressNote(contact.email, email, mail),
                 now(),
                 actor,
@@ -703,15 +733,34 @@ export function createLeadResearch(deps: {
     return (
       db
         .prepare(
-          'SELECT id,project_id,lead_id,name,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
+          'SELECT id,project_id,lead_id,name,role,role_category,buying_role,email,phone,profile_url,source_url,source_kind,field_sources_json,evidence,created_at,created_by FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
         )
-        .all(project.id, leadId) as LeadContact[]
+        .all(project.id, leadId) as Array<LeadContact & { field_sources_json?: string }>
     )
-      .map((contact) => {
+      .map(({ field_sources_json, ...contact }) => {
         const has_email = Boolean(contact.email?.trim());
         const has_phone = Boolean(contact.phone?.trim());
+        const sourceKind: ContactSourceKind = contact.source_kind ?? 'website';
+        const field_sources = parseContactFieldSources(
+          field_sources_json,
+          {
+            name: contact.name,
+            role: contact.role,
+            buying_role: contact.buying_role ?? null,
+            email: contact.email,
+            phone: contact.phone,
+            profile_url: contact.profile_url,
+            source_url: contact.source_url,
+          },
+          sourceKind,
+        );
         return {
           ...contact,
+          source_kind: sourceKind,
+          buying_role: (contact.buying_role ?? null) as BuyingRole | null,
+          field_sources,
+          added_by_label:
+            sourceKind === 'manual' ? 'Added by ' + contact.created_by : '',
           email: locked ? '' : contact.email,
           phone: locked ? '' : contact.phone,
           evidence: locked ? '' : contact.evidence,
@@ -768,6 +817,7 @@ export function createLeadResearch(deps: {
       .object({
         name: z.string().trim().min(2).max(120),
         role: z.string().trim().max(120).optional().default(''),
+        buying_role: z.enum(BUYING_ROLES).nullable().optional().default(null),
         email: z.string().trim().max(200).optional().default(''),
         phone: z.string().trim().max(60).optional().default(''),
         profile_url: z.string().trim().max(500).optional().default(''),
@@ -775,6 +825,29 @@ export function createLeadResearch(deps: {
         source_kind: z.enum(['manual', 'extension']).optional().default('manual'),
       })
       .strict();
+    const editContactSchema = z
+      .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        role: z.string().trim().max(120).optional(),
+        buying_role: z.enum(BUYING_ROLES).nullable().optional(),
+        email: z.string().trim().max(200).optional(),
+        phone: z.string().trim().max(60).optional(),
+        profile_url: z.string().trim().max(500).optional(),
+        source_url: z.string().trim().max(2000).optional(),
+      })
+      .strict();
+    const safeContactHttp = (raw: string, fieldName: string) => {
+      const val = raw.trim();
+      if (!val) return '';
+      try {
+        const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
+        if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
+          throw new Error();
+        return u.href;
+      } catch {
+        throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
+      }
+    };
     app.post('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
       const { project, lead } = scope(req);
       const isChrome = req.get('X-Innovista-Capture') === 'chrome';
@@ -789,31 +862,31 @@ export function createLeadResearch(deps: {
         const checked = checkPhone(cleanPhone);
         if (!checked.ok) throw new HttpError(400, 'Invalid phone number: ' + checked.reason + '.');
       }
-      const safeHttp = (raw: string, fieldName: string) => {
-        const val = raw.trim();
-        if (!val) return '';
-        try {
-          const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
-          if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
-            throw new Error();
-          return u.href;
-        } catch {
-          throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
-        }
-      };
-      const profileUrl = safeHttp(input.profile_url, 'Profile URL');
-      const sourceUrl = safeHttp(input.source_url, 'Source URL');
+      const profileUrl = safeContactHttp(input.profile_url, 'Profile URL');
+      const sourceUrl = safeContactHttp(input.source_url, 'Source URL');
       const sourceKind = isChrome ? 'extension' : input.source_kind;
       const key = nameKey(input.name);
       if (!key) throw new HttpError(400, 'Enter a valid contact name.');
 
       let duplicate = false;
       db.transaction(() => {
+        const initialSources = buildContactFieldSources(
+          {
+            name: input.name,
+            role: input.role,
+            buying_role: input.buying_role,
+            email: cleanEmail,
+            phone: cleanPhone,
+            profile_url: profileUrl,
+            source_url: sourceUrl,
+          },
+          sourceKind,
+        );
         const inserted = db
           .prepare(
             `INSERT OR IGNORE INTO lead_contacts
-              (project_id,lead_id,name,name_key,role,role_category,email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              (project_id,lead_id,name,name_key,role,role_category,buying_role,email,phone,profile_url,source_url,source_kind,field_sources_json,evidence,created_at,created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             project.id,
@@ -822,14 +895,16 @@ export function createLeadResearch(deps: {
             key,
             input.role,
             classifyRole(input.role),
+            input.buying_role,
             cleanEmail,
             cleanPhone,
             profileUrl,
             sourceUrl,
             sourceKind,
+            JSON.stringify(initialSources),
             sourceKind === 'extension'
               ? 'Captured via Chrome extension by ' + req.user.name + '.'
-              : 'Added manually by ' + req.user.name + '.',
+              : 'Added by ' + req.user.name,
             now(),
             req.user.name,
           );
@@ -837,22 +912,60 @@ export function createLeadResearch(deps: {
           duplicate = true;
           const existing = db
             .prepare(
-              'SELECT id,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
+              'SELECT id,name,role,buying_role,email,phone,profile_url,source_url,source_kind,field_sources_json FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?',
             )
             .get(project.id, lead.id, key) as
-            | { id: number; role: string; email: string; phone: string; profile_url: string }
+            | {
+                id: number;
+                name: string;
+                role: string;
+                buying_role: BuyingRole | null;
+                email: string;
+                phone: string;
+                profile_url: string;
+                source_url: string;
+                source_kind: ContactSourceKind;
+                field_sources_json: string;
+              }
             | undefined;
-          if (existing) {
+          // A duplicate manual/extension submission must NEVER fill blank fields of a
+          // website-researched contact while keeping its website source; edit deliberately via PATCH.
+          if (existing && existing.source_kind !== 'website') {
             const nextRole = existing.role || input.role;
+            const nextBuyingRole = existing.buying_role ?? input.buying_role ?? null;
+            const nextEmail = existing.email || cleanEmail;
+            const nextPhone = existing.phone || cleanPhone;
+            const nextProfile = existing.profile_url || profileUrl;
+            const nextSourceUrl = existing.source_url || sourceUrl;
+
+            const sources = parseContactFieldSources(
+              existing.field_sources_json,
+              existing,
+              existing.source_kind,
+            );
+            if (!existing.role && nextRole) sources.role = sourceKind;
+            if (!existing.buying_role && nextBuyingRole) sources.buying_role = sourceKind;
+            if (!existing.email && nextEmail) sources.email = sourceKind;
+            if (!existing.phone && nextPhone) sources.phone = sourceKind;
+            if (!existing.profile_url && nextProfile) sources.profile_url = sourceKind;
+            if (!existing.source_url && nextSourceUrl) sources.source_url = sourceKind;
+
             db.prepare(
-              'UPDATE lead_contacts SET role=?,role_category=?,email=?,phone=?,profile_url=? WHERE id=?',
+              `UPDATE lead_contacts
+               SET role=?,role_category=?,buying_role=?,email=?,phone=?,profile_url=?,source_url=?,field_sources_json=?
+               WHERE id=? AND project_id=? AND lead_id=?`,
             ).run(
               nextRole,
               classifyRole(nextRole),
-              existing.email || cleanEmail,
-              existing.phone || cleanPhone,
-              existing.profile_url || profileUrl,
+              nextBuyingRole,
+              nextEmail,
+              nextPhone,
+              nextProfile,
+              nextSourceUrl,
+              JSON.stringify(sources),
               existing.id,
+              project.id,
+              lead.id,
             );
           }
         }
@@ -877,6 +990,149 @@ export function createLeadResearch(deps: {
       const list = contactsOf(project, lead.id);
       const saved = list.find((c) => nameKey(c.name) === key) ?? null;
       res.status(duplicate ? 200 : 201).json({ contact: saved, duplicate, contacts: list });
+    });
+    app.patch('/api/projects/:projectId/leads/:leadId/contacts/:contactId', (req, res) => {
+      const { project, lead } = scope(req);
+      const contactId = positiveId(req.params.contactId);
+      const input = editContactSchema.parse(req.body ?? {});
+
+      if (input.email !== undefined && input.email.trim()) {
+        const checked = checkEmail(input.email.trim(), lead.website);
+        if (!checked.ok) throw new HttpError(400, 'Invalid email address: ' + checked.reason + '.');
+      }
+      if (input.phone !== undefined && input.phone.trim()) {
+        const checked = checkPhone(input.phone.trim());
+        if (!checked.ok) throw new HttpError(400, 'Invalid phone number: ' + checked.reason + '.');
+      }
+      const nextProfileUrl =
+        input.profile_url !== undefined ? safeContactHttp(input.profile_url, 'Profile URL') : undefined;
+      const nextSourceUrl =
+        input.source_url !== undefined ? safeContactHttp(input.source_url, 'Source URL') : undefined;
+
+      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+
+      db.transaction(() => {
+        const existing = db
+          .prepare(
+            'SELECT id,name,name_key,role,buying_role,email,phone,profile_url,source_url,source_kind,field_sources_json FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?',
+          )
+          .get(contactId, project.id, lead.id) as
+          | {
+              id: number;
+              name: string;
+              name_key: string;
+              role: string;
+              buying_role: BuyingRole | null;
+              email: string;
+              phone: string;
+              profile_url: string;
+              source_url: string;
+              source_kind: ContactSourceKind;
+              field_sources_json: string;
+            }
+          | undefined;
+        if (!existing) throw new HttpError(404, 'Contact not found on this lead.');
+
+        const nextName = input.name !== undefined ? input.name : existing.name;
+        const nextNameKey = nameKey(nextName);
+        if (!nextNameKey) throw new HttpError(400, 'Enter a valid contact name.');
+        if (nextNameKey !== existing.name_key) {
+          const clash = db
+            .prepare(
+              'SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=? AND id<>?',
+            )
+            .get(project.id, lead.id, nextNameKey, existing.id);
+          if (clash) {
+            throw new HttpError(409, 'Another contact with that name already exists on this company.');
+          }
+        }
+
+        const nextRole = input.role !== undefined ? input.role : existing.role;
+        const nextBuyingRole =
+          input.buying_role !== undefined ? input.buying_role : (existing.buying_role ?? null);
+        // Never erase a hidden email/phone when the company stage is locked.
+        const nextEmail =
+          input.email === undefined
+            ? existing.email
+            : locked && !input.email.trim() && existing.email
+              ? existing.email
+              : input.email.trim();
+        const nextPhone =
+          input.phone === undefined
+            ? existing.phone
+            : locked && !input.phone.trim() && existing.phone
+              ? existing.phone
+              : input.phone.trim();
+        const finalProfileUrl = nextProfileUrl !== undefined ? nextProfileUrl : existing.profile_url;
+        const finalSourceUrl = nextSourceUrl !== undefined ? nextSourceUrl : existing.source_url;
+
+        const sources = parseContactFieldSources(
+          existing.field_sources_json,
+          existing,
+          existing.source_kind ?? 'website',
+        );
+        const updateProvenance = (
+          field: keyof typeof sources,
+          prev: string | null,
+          next: string | null,
+        ) => {
+          const p = (prev ?? '').trim();
+          const n = (next ?? '').trim();
+          if (p === n) return;
+          if (n) sources[field] = 'manual';
+          else delete sources[field];
+        };
+        updateProvenance('name', existing.name, nextName);
+        updateProvenance('role', existing.role, nextRole);
+        updateProvenance('buying_role', existing.buying_role ?? null, nextBuyingRole);
+        updateProvenance('email', existing.email, nextEmail);
+        updateProvenance('phone', existing.phone, nextPhone);
+        updateProvenance('profile_url', existing.profile_url, finalProfileUrl);
+        updateProvenance('source_url', existing.source_url, finalSourceUrl);
+
+        db.prepare(
+          `UPDATE lead_contacts
+           SET name=?, name_key=?, role=?, role_category=?, buying_role=?,
+               email=?, phone=?, profile_url=?, source_url=?, field_sources_json=?
+           WHERE id=? AND project_id=? AND lead_id=?`,
+        ).run(
+          nextName,
+          nextNameKey,
+          nextRole,
+          classifyRole(nextRole),
+          nextBuyingRole,
+          nextEmail,
+          nextPhone,
+          finalProfileUrl,
+          finalSourceUrl,
+          JSON.stringify(sources),
+          existing.id,
+          project.id,
+          lead.id,
+        );
+
+        // Changing a contact's email stops any queued/blocked sequence for that person so the
+        // old address is never mailed and the new address requires explicit re-enrollment.
+        if (existing.email.trim().toLowerCase() !== nextEmail.trim().toLowerCase()) {
+          db.prepare(
+            `UPDATE funnel_enrollments
+             SET status='STOPPED', stop_cause='CONTACT_CHANGED', reason=?, updated_at=?
+             WHERE project_id=? AND lead_id=? AND contact_id=? AND status IN ('QUEUED','BLOCKED')`,
+          ).run(
+            'This person’s email address changed after they joined, so the sequence stopped. Add them again to use the new address.',
+            now(),
+            project.id,
+            lead.id,
+            existing.id,
+          );
+        }
+
+        audit(db, project.id, req.user.name, 'lead.contact_updated', lead.name);
+      })();
+
+      const list = contactsOf(project, lead.id);
+      const updated = list.find((c) => c.id === contactId) ?? null;
+      res.json({ contact: updated, contacts: list });
     });
     // Erasure. The row holds the quote that names the person, so deleting it deletes the
     // citation too; nothing about them is left behind in the research log. Whatever campaign

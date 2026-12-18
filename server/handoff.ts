@@ -6,6 +6,7 @@ import { assertStageOpen } from './gate';
 import { currentStage, moveStage, stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
+import type { DealConfidence } from '../shared/deal-fields';
 import type { HandoffSource, SalesHandoff, SalesPerson } from '../shared/handoff';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Project, User } from '../shared/types';
@@ -46,6 +47,11 @@ interface RawHandoffRow {
   owner_name: string | null;
   given_by: string;
   given_at: string;
+  expected_value: number | null;
+  expected_currency: string | null;
+  expected_close_date: string | null;
+  confidence: DealConfidence | null;
+  close_date_pushes: number;
 }
 
 /**
@@ -67,7 +73,12 @@ export function readHandoff(db: DB, projectId: number, leadId: number): SalesHan
          h.owner_id,
          own_acc.name AS owner_name,
          h.given_by,
-         h.given_at
+         h.given_at,
+         h.expected_value,
+         h.expected_currency,
+         h.expected_close_date,
+         h.confidence,
+         h.close_date_pushes
        FROM sales_handoffs h
        LEFT JOIN incoming_messages m
          ON m.id = h.incoming_message_id AND m.project_id = h.project_id AND m.lead_id = h.lead_id
@@ -95,6 +106,11 @@ export function readHandoff(db: DB, projectId: number, leadId: number): SalesHan
         : null,
     given_by: row.given_by,
     given_at: row.given_at,
+    expected_value: row.expected_value ?? null,
+    expected_currency: row.expected_currency ?? null,
+    expected_close_date: row.expected_close_date ?? null,
+    confidence: row.confidence ?? null,
+    close_date_pushes: row.close_date_pushes ?? 0,
   };
 }
 

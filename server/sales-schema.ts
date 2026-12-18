@@ -62,4 +62,16 @@ export function installSalesSchema(db: DB) {
       UNIQUE(project_id, lead_id)
     );
   `);
+
+  const dealCols = db
+    .prepare("SELECT name FROM pragma_table_info('deals')")
+    .all() as Array<{ name: string }>;
+  for (const [column, definition] of [
+    ['reason_code', 'TEXT'],
+    ['competitor_name', "TEXT NOT NULL DEFAULT ''"],
+  ] as const) {
+    if (!dealCols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE deals ADD COLUMN ${column} ${definition}`);
+    }
+  }
 }

@@ -106,6 +106,8 @@ function serializeLeadBase(
     result_changed_after_retraining: Boolean(resultChangedAfterRetraining),
     // A superseded result must not keep advertising an outreach step.
     next_step: stale ? 'NONE' : nextStepFor(row.status, row.score),
+    sales_next_step: row.sales_next_step ?? '',
+    sales_next_step_at: row.sales_next_step_at ?? null,
     service_fit,
     brand_id,
     brand_fixed_at,

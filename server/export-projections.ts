@@ -20,8 +20,10 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at,superseded_at',
   company_page_snapshots:
     'id,project_id,lead_id,url,category,sentence_hashes,content_hash,fetched_at',
+  deal_field_history:
+    'id,project_id,lead_id,field,previous_value,new_value,changed_by_id,changed_by,changed_at',
   deals:
-    'id,project_id,lead_id,outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,created_by_id,created_by,created_at,updated_by,updated_at',
+    'id,project_id,lead_id,outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,reason_code,competitor_name,created_by_id,created_by,created_at,updated_by,updated_at',
   discovery_templates: 'project_id,training_version,templates_json,model,created_at',
   dna_answers: 'id,run_id,question_id,question_key,answer,found,evidence_json',
   dna_questions:
@@ -53,7 +55,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,channel,status,video_id,message_id,note,sent_by_id,sent_by,created_at,sent_at,week_start,voided_at,voided_by',
   lead_comments: 'id,project_id,lead_id,author_id,author,body,created_at,updated_at',
   lead_contacts:
-    'id,project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,profile_url,source_kind',
+    'id,project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,profile_url,source_kind,buying_role,field_sources_json',
   lead_feedback:
     'id,project_id,lead_id,run_id,verdict,expected_decision,notes,applied_version,created_by,created_at',
   lead_field_history:
@@ -71,7 +73,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_videos:
     'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
   leads:
-    'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at',
+    'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,sales_next_step,sales_next_step_at',
   mailboxes:
     'id,project_id,brand_id,owner_id,active,from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_enabled_by,imap_last_sync,imap_last_error,daily_cap,warmup_started_on,dkim_selector,spf_status,dkim_status,dmarc_status,dmarc_policy,dns_checked_at,paused_at,pause_reason,pause_detail,health_reset_at,revision,created_at,created_by',
   notifications: 'id,account_id,project_id,lead_id,kind,title,created_at,read_at',
@@ -80,6 +82,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,name,category,description,subject,preview_text,blocks_json,created_by,created_at,html',
   project_members: 'project_id,account_id,assigned_by,assigned_at',
   project_notifications: 'id,account_id,project_id,kind,title,created_at,read_at',
+  project_revenue_targets: 'project_id,month,currency,monthly_target,updated_by,updated_at',
   projects:
     'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,archived_at,archived_by',
   qualification_job_items: 'id,job_id,project_id,lead_id,status,decision,error,updated_at,attempts',
@@ -95,7 +98,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   sales_calls:
     'id,project_id,lead_id,scheduled_at,channel,caller_id,status,result,call_log_id,created_by_id,created_by,created_at,closed_at',
   sales_handoffs:
-    'id,project_id,lead_id,note,source,incoming_message_id,call_log_id,requested_owner_id,owner_id,given_by_id,given_by,given_at,taken_at,later_on,updated_at',
+    'id,project_id,lead_id,note,source,incoming_message_id,call_log_id,requested_owner_id,owner_id,given_by_id,given_by,given_at,taken_at,later_on,updated_at,expected_value,expected_currency,expected_close_date,confidence,close_date_pushes',
   sequence_tasks:
     'id,project_id,lead_id,enrollment_id,funnel_id,step,kind,title,note,assignee_id,due_at,status,call_log_id,created_at,done_at',
   settings: 'key,value',
@@ -108,6 +111,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
   source_uploads:
     'id,project_id,source_id,filename,size,status,characters,words,reason,created_at,created_by,file_sha256,duplicate_of',
   sources: 'id,project_id,kind,title,url,content,filename,mime,sha256,created_at,file_sha256',
+  tasks:
+    'id,project_id,lead_id,owner_id,title,due_at,done_at,created_by_id,created_by,created_at,updated_at',
   training_analyses: 'id,project_id,revision,result_json,model,created_at,created_by',
   training_version_rules: 'project_id,version,suggestion_id,kind,rule_text',
   training_versions: 'id,project_id,version,revision,snapshot_json,created_at,created_by',

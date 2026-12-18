@@ -5,8 +5,9 @@ import { listActiveBrands } from './brand-schema';
 import { audit, type DB } from './database';
 import { savedWorkspaceZone } from './workspace-profile-schema';
 import { tzSchema } from './lead-filters';
+import { expectedRevenueForMonth } from './deal-fields';
 import { installRevenueRoutes, scorecardRevenue } from './revenue';
-import { readWorkingHours } from './sales';
+import { readDealCurrencies, readWorkingHours } from './sales';
 import { STAGES_LIVE_AT_META_KEY } from './stage-migration';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { readChannels, readLanes } from './workspace-lists';
@@ -16,6 +17,7 @@ import {
   parseTimeZone,
   type ParsedTimeZone,
 } from '../shared/lead-filters';
+import type { Money, RevenueTargetsResponse } from '../shared/revenue';
 import {
   DEFAULT_SCORECARD_TARGETS,
   FALLBACK_DIMENSION_KEYS,
@@ -93,6 +95,135 @@ export function saveScorecardTargets(db: DB, raw: unknown, actor: string): Score
     );
   })();
   return next;
+}
+
+const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function parseMonthParam(raw: unknown): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (typeof raw !== 'string') throw new HttpError(400, 'Use a valid YYYY-MM month.');
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!YEAR_MONTH_RE.test(trimmed)) {
+    throw new HttpError(400, 'Use a valid YYYY-MM month.');
+  }
+  return trimmed;
+}
+
+const projectRevenueTargetsPutSchema = z
+  .object({
+    month: z.string().trim().optional(),
+    targets: z
+      .array(
+        z
+          .object({
+            currency: z.string().trim().min(1).max(10),
+            amount: z.number(),
+          })
+          .strict(),
+      )
+      .max(20),
+  })
+  .strict();
+
+export function readProjectRevenueTargets(db: DB, projectId: number, month: string): Money[] {
+  const rows = db
+    .prepare(
+      `SELECT currency, monthly_target,
+              (SELECT value FROM settings WHERE key = 'deal_currencies') AS currencies_json
+       FROM project_revenue_targets
+       WHERE project_id = ? AND month = ? AND monthly_target > 0`,
+    )
+    .all(projectId, month) as Array<{
+    currency: string;
+    monthly_target: number;
+    currencies_json: string | null;
+  }>;
+  if (!rows.length) return [];
+  let order: string[] = ['USD', 'AED', 'EUR', 'GBP'];
+  if (rows[0]?.currencies_json) {
+    try {
+      const parsed = JSON.parse(rows[0].currencies_json);
+      if (Array.isArray(parsed) && parsed.length) {
+        order = parsed.map((c) => String(c).trim().toUpperCase());
+      }
+    } catch {
+      // keep default order
+    }
+  }
+  const rank = new Map<string, number>();
+  order.forEach((code, idx) => rank.set(code, idx));
+  return rows
+    .map((r) => ({ currency: r.currency.trim().toUpperCase(), amount: r.monthly_target }))
+    .sort((a, b) => {
+      const ra = rank.get(a.currency) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b.currency) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb || a.currency.localeCompare(b.currency);
+    });
+}
+
+export function saveProjectRevenueTargets(
+  db: DB,
+  projectId: number,
+  raw: unknown,
+  actor: string,
+  clock: () => number = Date.now,
+): RevenueTargetsResponse {
+  const parsed = projectRevenueTargetsPutSchema.parse(raw ?? {});
+  const defaultTz = resolveScorecardTimeZone(db, undefined);
+  const month =
+    parseMonthParam(parsed.month) ?? calendarDayInTimeZone(clock(), defaultTz, 0).slice(0, 7);
+  const currencies = readDealCurrencies(db);
+  const seen = new Set<string>();
+  const cleaned: Money[] = [];
+
+  for (const item of parsed.targets) {
+    const code = item.currency.trim().toUpperCase();
+    if (!currencies.includes(code)) {
+      throw new HttpError(400, `Choose a supported currency: ${currencies.join(', ')}.`);
+    }
+    if (seen.has(code)) {
+      throw new HttpError(400, `Duplicate currency: ${code}.`);
+    }
+    seen.add(code);
+    if (!Number.isSafeInteger(item.amount) || item.amount < 0 || item.amount > 10_000_000) {
+      throw new HttpError(400, 'Monthly target must be a whole number from 0 to 10,000,000.');
+    }
+    if (item.amount > 0) {
+      cleaned.push({ currency: code, amount: item.amount });
+    }
+  }
+
+  const stamp = new Date(clock()).toISOString();
+  db.transaction(() => {
+    db.prepare('DELETE FROM project_revenue_targets WHERE project_id = ? AND month = ?').run(
+      projectId,
+      month,
+    );
+    const insert = db.prepare(
+      `INSERT INTO project_revenue_targets (project_id, month, currency, monthly_target, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    for (const item of cleaned) {
+      insert.run(projectId, month, item.currency, item.amount, actor, stamp);
+    }
+    const summary = cleaned.length
+      ? cleaned.map((c) => `${c.currency} ${c.amount}`).join(', ')
+      : 'cleared';
+    audit(
+      db,
+      projectId,
+      actor,
+      'scorecard.revenue_targets_updated',
+      `Monthly revenue target (${month}): ${summary}`,
+    );
+  })();
+
+  return {
+    month,
+    targets: readProjectRevenueTargets(db, projectId, month),
+    currencies,
+  };
 }
 
 /** Reads the stable cutoff timestamp after which stage events count as post-migration work. */
@@ -506,7 +637,7 @@ export function computeScorecard(
   clock: () => number = Date.now,
   options?: { includeRevenue?: boolean },
 ): ScorecardResponse {
-  const includeRevenue = Boolean(options?.includeRevenue);
+  const includeRevenue = options?.includeRevenue ?? true;
   const { tz, tzName, week, weeks: weeksCount, by } = parseScorecardQuery(db, rawQuery, clock);
   const windows = computeWeekWindows(week, weeksCount, tz);
   const monthWin = includeRevenue ? computeMonthWindow(week, tz) : null;
@@ -520,6 +651,14 @@ export function computeScorecard(
 
   const revenue =
     includeRevenue && monthWin ? scorecardRevenue(db, projectId, windows, monthWin) : null;
+  const todayInZone = calendarDayInTimeZone(clock(), tz, 0);
+  const monthYm = monthWin ? monthWin.start.slice(0, 7) : null;
+  const expected =
+    includeRevenue && monthWin
+      ? expectedRevenueForMonth(db, projectId, monthWin.start, monthWin.end, todayInZone)
+      : null;
+  const revenueTargets =
+    includeRevenue && monthYm ? readProjectRevenueTargets(db, projectId, monthYm) : null;
 
   const weeks: ScorecardWeek[] = windows.map((win, idx) => {
     // Total is always computed by its own query, never by adding rows.
@@ -580,11 +719,13 @@ export function computeScorecard(
     };
   });
 
-  if (revenue && monthWin) {
+  if (revenue && monthWin && monthYm) {
     return {
       tz: tzName,
       by,
       targets,
+      revenue_targets: revenueTargets ?? [],
+      revenue_targets_month: monthYm,
       weeks,
       month: {
         start: monthWin.start,
@@ -592,7 +733,13 @@ export function computeScorecard(
         revenue_added: revenue.month.revenue_added,
         revenue_lost: revenue.month.revenue_lost,
         lost_without_value: revenue.month.lost_without_value,
+        expected_weighted: expected?.weighted ?? [],
+        expected_unweighted: expected?.unweighted ?? [],
+        expected_no_confidence: expected?.no_confidence ?? [],
+        expected_no_confidence_count: expected?.no_confidence_count ?? 0,
       },
+      expected_no_date: expected?.no_date ?? [],
+      expected_no_date_count: expected?.no_date_count ?? 0,
       recurring_now: revenue.recurring_now,
     };
   }
@@ -613,12 +760,30 @@ export function installScorecard(
 
   app.get('/api/projects/:projectId/scorecard', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const includeRevenue = req.user.role === 'admin' || req.user.role === 'sales';
     res.json(
       computeScorecard(db, project.id, req.query as Record<string, unknown>, clock, {
-        includeRevenue,
+        includeRevenue: true,
       }),
     );
+  });
+
+  app.get('/api/projects/:projectId/scorecard/revenue-targets', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rawMonth = parseSingleQueryParam(req.query.month, 'month');
+    const rawTz = parseSingleQueryParam(req.query.tz, 'tz');
+    const tz = resolveScorecardTimeZone(db, rawTz);
+    const month = parseMonthParam(rawMonth) ?? calendarDayInTimeZone(clock(), tz, 0).slice(0, 7);
+    const body: RevenueTargetsResponse = {
+      month,
+      targets: readProjectRevenueTargets(db, project.id, month),
+      currencies: readDealCurrencies(db),
+    };
+    res.json(body);
+  });
+
+  app.put('/api/projects/:projectId/scorecard/revenue-targets', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(saveProjectRevenueTargets(db, project.id, req.body, req.user.name, clock));
   });
 
   installRevenueRoutes(app, { db, getProject, resolveTz: resolveScorecardTimeZone });

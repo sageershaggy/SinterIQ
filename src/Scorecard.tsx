@@ -53,8 +53,8 @@ export function ProjectScorecard({
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState('');
 
-  const canSeeRevenue = userRole === 'admin' || userRole === 'sales';
-  const showRevenue = canSeeRevenue && Boolean(data?.month);
+  // All project roles (Manager, BDA and Sales) see revenue; target editing stays Manager-only.
+  const showRevenue = Boolean(data?.month);
 
   useEffect(() => {
     if (initialOpen) setOpen(true);
@@ -64,7 +64,7 @@ export function ProjectScorecard({
     setDrawerReq(null);
     setDrawerData(null);
     setDrawerError('');
-  }, [projectId, canSeeRevenue]);
+  }, [projectId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +88,7 @@ export function ProjectScorecard({
   }, [projectId, by, refresh]);
 
   useEffect(() => {
-    if (!drawerReq || !canSeeRevenue) return;
+    if (!drawerReq) return;
     let cancelled = false;
     setDrawerLoading(true);
     setDrawerError('');
@@ -111,7 +111,7 @@ export function ProjectScorecard({
     return () => {
       cancelled = true;
     };
-  }, [projectId, drawerReq, canSeeRevenue, data?.tz]);
+  }, [projectId, drawerReq, data?.tz]);
 
   useEffect(() => {
     if (!drawerReq) return;
@@ -122,9 +122,7 @@ export function ProjectScorecard({
     return () => document.removeEventListener('keydown', onKey);
   }, [drawerReq]);
 
-  const handleOpenDeals = canSeeRevenue
-    ? (req: RevenueDrawerRequest) => setDrawerReq(req)
-    : undefined;
+  const handleOpenDeals = (req: RevenueDrawerRequest) => setDrawerReq(req);
 
   return (
     <div className="scorecard-wrap">
@@ -156,7 +154,7 @@ export function ProjectScorecard({
             onClose={() => setOpen(false)}
           />
         ) : null)}
-      {drawerReq && canSeeRevenue && (
+      {drawerReq && (
         <RevenueDealsDrawerView
           projectId={projectId}
           title={drawerReq.title}

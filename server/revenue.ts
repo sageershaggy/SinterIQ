@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import type { DB } from './database';
-import { salesOrAdmin } from './roles';
+import { expectedRevenueForMonth } from './deal-fields';
 import { readDealCurrencies } from './sales';
 import { calendarDay, HttpError, positiveId } from './validation';
 import { dayStartIsoInTimeZone, type ParsedTimeZone } from '../shared/lead-filters';
@@ -12,6 +12,8 @@ import type {
 } from '../shared/revenue';
 import { DEFAULT_DEAL_CURRENCIES, type DealOutcome } from '../shared/sales';
 import type { Project, User } from '../shared/types';
+
+export { expectedRevenueForMonth };
 
 type GetProject = (db: DB, id: number, user: User) => Project;
 
@@ -170,6 +172,8 @@ export function dealsBetween(
               d.setup_fee,
               d.currency,
               d.lost_reason,
+              d.reason_code,
+              d.competitor_name,
               l.archived_at,
               e.created_at AS closed_at
        FROM deals d
@@ -199,6 +203,8 @@ export function dealsBetween(
     setup_fee: number | null;
     currency: string;
     lost_reason: string;
+    reason_code: string | null;
+    competitor_name: string;
     archived_at: string | null;
     closed_at: string;
   }>;
@@ -212,6 +218,8 @@ export function dealsBetween(
     currency: row.currency.trim().toUpperCase(),
     closed_at: row.closed_at,
     lost_reason: row.lost_reason,
+    reason_code: row.reason_code ?? null,
+    competitor_name: row.competitor_name ?? '',
     archived: row.archived_at !== null,
   }));
 }
@@ -339,7 +347,7 @@ export function installRevenueRoutes(
 ) {
   const { db, getProject, resolveTz } = deps;
 
-  app.get('/api/projects/:projectId/revenue/deals', salesOrAdmin, (req, res) => {
+  app.get('/api/projects/:projectId/revenue/deals', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const raw = req.query as Record<string, unknown>;
 

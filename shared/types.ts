@@ -284,6 +284,10 @@ export interface Lead {
   channel?: string | null;
   call_count?: number;
   next_step: NextStep;
+  /** Plain-text commercial next step for the company (before and after hand-off, max 200 chars). */
+  sales_next_step?: string;
+  /** ISO timestamp of when sales_next_step was last changed. */
+  sales_next_step_at?: string | null;
   stale: boolean;
   reviewed: boolean;
   /** True when a post-Qualified company's latest run after retraining differs from its Qualified-time decision. */

@@ -21,6 +21,7 @@ import { installQuickDecisionSchema } from './quick-decision-schema';
 import { installCrmSchema, installStageSchema } from './crm-schema';
 import { installHandoffSchema } from './handoff-schema';
 import { installSalesSchema } from './sales-schema';
+import { installDealFieldsSchema } from './deal-fields-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
@@ -57,6 +58,7 @@ import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
 import { installDnaRefreshSchema } from './dna-refresh-schema';
 import { installScorecardSchema } from './scorecard-schema';
+import { installTasksSchema } from './tasks-schema';
 import { installProjectArchiveSchema } from './project-archive-schema';
 import { installAssistantSchema } from './assistant/schema';
 
@@ -214,6 +216,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installCrmSchema(db);
   installHandoffSchema(db);
   installSalesSchema(db);
+  installDealFieldsSchema(db);
   installActivitySchema(db);
   installIntelSchema(db);
   installEmailSchema(db);
@@ -259,6 +262,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     assertStageMigrationAllowed(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);
+    installTasksSchema(db);
     installProjectArchiveSchema(db);
     installAssistantSchema(db);
     runStageMigration(db, dataDir);
