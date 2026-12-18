@@ -120,6 +120,13 @@ export interface CallQueueRow {
   locked?: boolean;
   has_contact_email?: boolean;
   has_contact_phone?: boolean;
+  open_call?: {
+    id: number;
+    scheduled_at: string;
+    channel: 'PHONE' | 'VIDEO';
+    caller_id: number;
+  } | null;
+  sales_owner_id?: number | null;
 }
 export interface CallQueue {
   rows: CallQueueRow[];

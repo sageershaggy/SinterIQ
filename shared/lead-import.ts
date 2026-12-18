@@ -68,6 +68,8 @@ export interface PreviewRow {
   missing: MissingContactField[];
   /** The lead already in this project that the import would match this row to. */
   duplicate: ExistingLead | null;
+  /** Names of other projects the viewer can access that also hold this website domain. */
+  other_projects?: string[];
   /**
    * The file line of an earlier row in this same file that is the same company (same name or
    * website domain, matched as the import matches leads), or null. Such a row is counted once:

@@ -18,7 +18,12 @@ export type View =
   | 'mailbox'
   | 'calls'
   | 'tasks'
-  | 'sales';
+  | 'sales'
+  | 'inquiries'
+  | 'duplicates'
+  | 'assign-rules'
+  | 'website-forms'
+  | 'check-outcomes';
 
 export type NavGroupId = 'workspace' | 'project' | 'more';
 
@@ -59,6 +64,11 @@ export const pageTitles: Record<View, string> = {
   review: 'Review queue',
   mailbox: 'Mailbox',
   activity: 'Research log',
+  inquiries: 'Inquiries',
+  duplicates: 'Duplicates',
+  'assign-rules': 'Assignment rules',
+  'website-forms': 'Website forms',
+  'check-outcomes': 'Do our checks find good customers?',
 };
 
 export function pageTitleFor(view: View): string {
@@ -110,11 +120,23 @@ const moreNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
     { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
     { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
     { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+    { id: 'inquiries', label: 'Inquiries', roles: ['admin', 'researcher'] },
+    { id: 'duplicates', label: 'Duplicates', roles: ['admin', 'researcher'] },
+    { id: 'assign-rules', label: 'Assignment rules', adminOnly: true, roles: ['admin'] },
+    { id: 'website-forms', label: 'Website forms', adminOnly: true, roles: ['admin'] },
+    {
+      id: 'check-outcomes',
+      label: 'Do our checks find good customers?',
+      adminOnly: true,
+      roles: ['admin'],
+    },
   ],
   researcher: [
     { id: 'overview', label: 'Overview' },
     { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
     { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+    { id: 'inquiries', label: 'Inquiries', roles: ['admin', 'researcher'] },
+    { id: 'duplicates', label: 'Duplicates', roles: ['admin', 'researcher'] },
   ],
   sales: [
     { id: 'overview', label: 'Overview' },
@@ -251,6 +273,11 @@ const projectScopedViews = new Set<View>([
   'mailbox',
   'training',
   'activity',
+  'inquiries',
+  'duplicates',
+  'assign-rules',
+  'website-forms',
+  'check-outcomes',
 ]);
 
 export function switchProjectHash(

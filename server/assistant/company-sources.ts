@@ -1,4 +1,5 @@
 import { callOutcomeLabels } from '../../shared/calls';
+import { dealConfidenceLabels, type DealConfidence } from '../../shared/deal-fields';
 import { salesCallResultLabels, type Deal, type SalesCallResult } from '../../shared/sales';
 import { stageLabel } from '../../shared/stages';
 import type { CallOutcome, Lead, Project, User } from '../../shared/types';
@@ -121,25 +122,101 @@ function callHistory(db: DB, lead: Lead, field: (value: string, max?: number) =>
     .prepare('SELECT note FROM sales_handoffs WHERE project_id=? AND lead_id=?')
     .pluck()
     .get(...ids);
-  const deal = db
+  const opportunities = db
     .prepare(
-      `SELECT outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason
-    FROM deals WHERE project_id=? AND lead_id=?`,
+      `SELECT id, name, stage, expected_value, expected_currency, expected_close_date, confidence,
+              sales_next_step, plan, setup_fee, monthly_value, minimum_term_months, currency,
+              lost_reason, reason_code, competitor_name
+       FROM opportunities
+       WHERE project_id=? AND lead_id=?
+       ORDER BY CASE WHEN stage='OPEN' THEN 0 ELSE 1 END, id ASC
+       LIMIT 10`,
     )
-    .get(...ids) as Deal | undefined;
-  const terms =
-    deal &&
-    [
-      stageLabel(deal.outcome),
-      field(deal.plan),
-      deal.setup_fee !== null && 'Setup ' + deal.setup_fee + ' ' + field(deal.currency),
-      deal.monthly_value !== null && 'Monthly ' + deal.monthly_value + ' ' + field(deal.currency),
-      deal.minimum_term_months !== null && 'Minimum term ' + deal.minimum_term_months + ' months',
-      note(deal.lost_reason).slice(0, 300),
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  const dealFields = [{ source: 'Deal fields', text: terms || 'No deal recorded.' }];
+    .all(...ids) as Array<{
+    id: number;
+    name: string;
+    stage: 'OPEN' | 'WON' | 'LOST';
+    expected_value: number | null;
+    expected_currency: string | null;
+    expected_close_date: string | null;
+    confidence: DealConfidence | null;
+    sales_next_step: string;
+    plan: string;
+    setup_fee: number | null;
+    monthly_value: number | null;
+    minimum_term_months: number | null;
+    currency: string;
+    lost_reason: string;
+    reason_code: string | null;
+    competitor_name: string;
+  }>;
+  const dealFields: Fact[] = [];
+  if (opportunities.length) {
+    for (const [index, opp] of opportunities.entries()) {
+      const source = index === 0 ? 'Deal fields' : 'Deal #' + opp.id;
+      if (opp.stage === 'OPEN') {
+        const oppStep = note(opp.sales_next_step).slice(0, 200);
+        const text = [
+          'Open',
+          field(opp.name, 120),
+          opp.expected_value !== null &&
+            'Expected ' +
+              opp.expected_value +
+              (opp.expected_currency ? ' ' + field(opp.expected_currency, 10) : '') +
+              '/mo',
+          opp.expected_close_date && 'Close ' + day(opp.expected_close_date),
+          opp.confidence && 'Confidence ' + dealConfidenceLabels[opp.confidence],
+          oppStep && 'Next step ' + oppStep,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        dealFields.push({ source, text: text || 'Open deal.' });
+      } else {
+        const title =
+          opp.plan &&
+          opp.name &&
+          opp.name.toLowerCase() !== opp.plan.toLowerCase() &&
+          opp.name !== 'First deal'
+            ? [field(opp.name, 120), field(opp.plan)]
+            : [field(opp.plan || opp.name)];
+        const text = [
+          stageLabel(opp.stage),
+          ...title,
+          opp.setup_fee !== null && 'Setup ' + opp.setup_fee + ' ' + field(opp.currency, 10),
+          opp.monthly_value !== null && 'Monthly ' + opp.monthly_value + ' ' + field(opp.currency, 10),
+          opp.minimum_term_months !== null && 'Minimum term ' + opp.minimum_term_months + ' months',
+          opp.reason_code && 'Reason ' + field(opp.reason_code, 120),
+          opp.competitor_name && 'Competitor ' + field(opp.competitor_name, 80),
+          note(opp.lost_reason).slice(0, 300),
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        dealFields.push({ source, text: text || stageLabel(opp.stage) });
+      }
+    }
+  } else {
+    const deal = db
+      .prepare(
+        `SELECT outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,reason_code,competitor_name
+      FROM deals WHERE project_id=? AND lead_id=?`,
+      )
+      .get(...ids) as Deal | undefined;
+    const terms =
+      deal &&
+      [
+        stageLabel(deal.outcome),
+        field(deal.plan),
+        deal.setup_fee !== null && 'Setup ' + deal.setup_fee + ' ' + field(deal.currency, 10),
+        deal.monthly_value !== null && 'Monthly ' + deal.monthly_value + ' ' + field(deal.currency, 10),
+        deal.minimum_term_months !== null && 'Minimum term ' + deal.minimum_term_months + ' months',
+        deal.reason_code && 'Reason ' + field(deal.reason_code, 120),
+        deal.competitor_name && 'Competitor ' + field(deal.competitor_name, 80),
+        note(deal.lost_reason).slice(0, 300),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    dealFields.push({ source: 'Deal fields', text: terms || 'No deal recorded.' });
+  }
   if ('sales_next_step' in lead && typeof lead.sales_next_step === 'string') {
     const step = note(lead.sales_next_step).slice(0, 200);
     if (step) dealFields.push({ source: 'Sales next step', text: step });

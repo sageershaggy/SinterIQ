@@ -241,11 +241,19 @@ export function addDueTasks(
   // Task titles are free text a person typed. They are shown in the panel only and
   // never sent to the AI provider: model-facing callers pass false and get the count.
   withTitles = true,
+  dayEndIso?: string,
 ) {
   let total: number | undefined;
-  const tasks = list(db, projectId, accountId, now, (n) => {
-    total = n;
-  });
+  const tasks = list(
+    db,
+    projectId,
+    accountId,
+    now,
+    (n) => {
+      total = n;
+    },
+    dayEndIso,
+  );
   if (!tasks.length) return;
   const count = total ?? tasks.length;
   if (!withTitles) {
@@ -282,8 +290,8 @@ export function addDueTasks(
     count,
     title: count === 1 ? '1 task is due' : count + ' tasks are due',
     reason: titles.join(' / ') || 'These tasks are assigned to you.',
-    href: '',
-    action: '',
+    href: `#projects/${projectId}/tasks`,
+    action: 'Show',
   });
   brief.empty = null;
 }
@@ -294,6 +302,7 @@ export type ListDueTasks = (
   accountId: number,
   now: number,
   reportTotal?: (count: number) => void,
+  dayEndIso?: string,
 ) => readonly unknown[];
 
 export function readBrief(
@@ -308,13 +317,14 @@ export function readBrief(
   const day = readToday(db, project, viewer, options, () => now);
   const tz = parseTimeZone(day.tz)!;
   const [year, month, date] = day.today.split('-').map(Number);
+  const dayEnd = dayStartIsoInTimeZone(year, month, date, tz, 1);
   const queues = readDayQueues(db, project, day.person, {
     now,
     today: day.today,
     dayStart: dayStartIsoInTimeZone(year, month, date, tz),
-    dayEnd: dayStartIsoInTimeZone(year, month, date, tz, 1),
+    dayEnd,
   });
   const brief = rankDay(queues, day.person, day.today, project.id, tz);
-  addDueTasks(brief, db, project.id, day.person.id, now, listDueTasks);
+  addDueTasks(brief, db, project.id, day.person.id, now, listDueTasks, true, dayEnd);
   return brief;
 }

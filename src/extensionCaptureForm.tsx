@@ -1,4 +1,5 @@
 import type { FormEvent } from 'react';
+import type { CrossProjectMatch } from '../shared/duplicates';
 import type { CapturedPost } from '../shared/extension-capture';
 import { isPersonProfileUrl } from '../shared/dna';
 import { label } from './api';
@@ -57,6 +58,7 @@ export function Capture({
   companyWebsite,
   onCompanyWebsiteChange,
   duplicateLead,
+  otherProjects = [],
   checkingDup,
   dnaMatch,
   dnaMatching,
@@ -86,6 +88,7 @@ export function Capture({
   companyWebsite: string;
   onCompanyWebsiteChange: (value: string) => void;
   duplicateLead: DuplicateLeadInfo | null;
+  otherProjects?: CrossProjectMatch[];
   checkingDup: boolean;
   dnaMatch: DnaCompanyMatch | null;
   dnaMatching: boolean;
@@ -413,6 +416,9 @@ export function Capture({
               {duplicateLead.score !== null ? ` · score ${duplicateLead.score}` : ''}).
             </Alert>
           )}
+          {otherProjects.length > 0 && (
+            <Alert>Also in {otherProjects.map((p) => p.name).join(', ')}.</Alert>
+          )}
           <label>
             Full name
             <input
@@ -517,6 +523,9 @@ export function Capture({
               {duplicateLead.score !== null ? ` · score ${duplicateLead.score}` : ''}).{' '}
               <a href={leadLink(Number(projectId), duplicateLead.id)}>Open existing lead</a>
             </Alert>
+          )}
+          {otherProjects.length > 0 && (
+            <Alert>Also in {otherProjects.map((p) => p.name).join(', ')}.</Alert>
           )}
           <div className="form-actions">
             <button

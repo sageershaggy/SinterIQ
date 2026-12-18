@@ -8,6 +8,7 @@ import {
   type DnaCompanyMatch,
   type DuplicateLeadInfo,
 } from './extensionCaptureForm';
+import type { CrossProjectMatch } from '../shared/duplicates';
 import type { CapturedPost } from '../shared/extension-capture';
 import { isPersonProfileUrl, profileSiteInfo } from '../shared/dna';
 import { sourceFromUrl } from '../shared/signals';
@@ -130,6 +131,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     profileUrl: '',
   });
   const [duplicateLead, setDuplicateLead] = useState<DuplicateLeadInfo | null>(null);
+  const [otherProjects, setOtherProjects] = useState<CrossProjectMatch[]>([]);
   const [checkingDup, setCheckingDup] = useState(false);
   const [dnaMatch, setDnaMatch] = useState<DnaCompanyMatch | null>(null);
   const [dnaMatching, setDnaMatching] = useState(false);
@@ -187,6 +189,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
       (!activeName.trim() && !activeSite.trim())
     ) {
       setDuplicateLead(null);
+      setOtherProjects([]);
       setCheckingDup(false);
       return;
     }
@@ -197,14 +200,22 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
         name: activeName.trim(),
         website: activeSite.trim(),
       });
-      api<{ duplicate: boolean; lead: DuplicateLeadInfo | null }>(
-        `/projects/${projectId}/leads/check-duplicate?${qs}`,
-      )
+      api<{
+        duplicate: boolean;
+        lead: DuplicateLeadInfo | null;
+        other_projects?: CrossProjectMatch[];
+      }>(`/projects/${projectId}/leads/check-duplicate?${qs}`)
         .then((res) => {
-          if (active) setDuplicateLead(res.duplicate ? res.lead : null);
+          if (active) {
+            setDuplicateLead(res.duplicate ? res.lead : null);
+            setOtherProjects(res.other_projects ?? []);
+          }
         })
         .catch(() => {
-          if (active) setDuplicateLead(null);
+          if (active) {
+            setDuplicateLead(null);
+            setOtherProjects([]);
+          }
         })
         .finally(() => {
           if (active) setCheckingDup(false);
@@ -477,6 +488,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
             companyWebsite={companyWebsite}
             onCompanyWebsiteChange={setCompanyWebsite}
             duplicateLead={duplicateLead}
+            otherProjects={otherProjects}
             checkingDup={checkingDup}
             dnaMatch={dnaMatch}
             dnaMatching={dnaMatching}

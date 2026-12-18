@@ -12,6 +12,31 @@ import { intakeLabel } from './CompanyFacts';
 import { Alert, CameToUsChip, Spinner } from './ui';
 import './IntakePanel.css';
 
+const UTM_LABELS: ReadonlyArray<readonly [keyof Pick<LeadIntakeRow, 'utm_source' | 'utm_medium' | 'utm_campaign' | 'utm_content' | 'utm_term'>, string]> = [
+  ['utm_source', 'Source'],
+  ['utm_medium', 'Medium'],
+  ['utm_campaign', 'Campaign'],
+  ['utm_content', 'Content'],
+  ['utm_term', 'Term'],
+];
+
+export function IntakeUtmTags({ item }: { item: LeadIntakeRow }) {
+  const tags = UTM_LABELS.flatMap(([key, label]) => {
+    const val = item[key]?.trim();
+    return val ? [[label, val] as const] : [];
+  });
+  if (!tags.length) return null;
+  return (
+    <ul className="intake-utm-tags" aria-label="UTM tags">
+      {tags.map(([label, val]) => (
+        <li key={label} className="intake-utm-tag">
+          <span>{label}:</span> {val}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Company page panel "Where it came from": shows how the company came in, the time (in the
  * viewer's time zone), the campaign name, and the company's own words (hidden when erased).
@@ -24,14 +49,16 @@ export function IntakePanel({
   user,
   onChanged,
   notify,
+  initialRows,
 }: {
   base: string;
   lead: Lead;
   user?: User;
   onChanged?: () => void;
   notify?: (text: string) => void;
+  initialRows?: LeadIntakeRow[] | null;
 }) {
-  const [rows, setRows] = useState<LeadIntakeRow[] | null>(null);
+  const [rows, setRows] = useState<LeadIntakeRow[] | null>(initialRows ?? null);
   const [error, setError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -155,6 +182,7 @@ export function IntakePanel({
                   <div className="intake-item-campaign">{item.campaign_name}</div>
                 )}
                 {item.detail && <p className="intake-item-detail">{item.detail}</p>}
+                <IntakeUtmTags item={item} />
               </li>
             );
           })}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, lazy, Suspense, type FormEvent } from 'rea
 import {
   Archive,
   ArrowRight,
+  BarChart3,
   BookOpen,
   Briefcase,
   Building2,
@@ -11,10 +12,13 @@ import {
   ChevronDown,
   Columns3,
   FolderOpen,
+  GitMerge,
+  Globe,
   History,
   LayoutGrid,
   MoreHorizontal,
   Plus,
+  Route,
   ScanLine,
   Search,
   Send,
@@ -93,6 +97,17 @@ const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
 const Campaigns = lazy(() => import('./Campaigns'));
+const InquiriesInbox = lazy(() =>
+  import('./InquiriesInbox').then((m) => ({ default: m.InquiriesInbox })),
+);
+const Duplicates = lazy(() => import('./Duplicates').then((m) => ({ default: m.Duplicates })));
+const AssignRules = lazy(() => import('./AssignRules').then((m) => ({ default: m.AssignRules })));
+const WebsiteForms = lazy(() =>
+  import('./WebsiteForms').then((m) => ({ default: m.WebsiteForms })),
+);
+const CheckOutcomes = lazy(() =>
+  import('./CheckOutcomes').then((m) => ({ default: m.CheckOutcomes })),
+);
 
 let buildRequest: Promise<BuildInfo | undefined> | undefined;
 
@@ -176,6 +191,11 @@ const navIcons: Record<View, typeof ScanLine> = {
   review: ShieldCheck,
   mailbox: Mail,
   activity: History,
+  inquiries: InboxIcon,
+  duplicates: GitMerge,
+  'assign-rules': Route,
+  'website-forms': Globe,
+  'check-outcomes': BarChart3,
 };
 
 export { ViewAsContext } from './ViewAs';
@@ -1247,6 +1267,52 @@ export default function App({
                     refresh={refresh}
                     activity={<Activity projectId={activeProject.id} refresh={refresh} />}
                   />
+                )}
+              {activeProject &&
+                view === 'inquiries' &&
+                isProjectViewVisible('inquiries', effectiveUser.role) && (
+                  <InquiriesInbox
+                    key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                    projectId={activeProject.id}
+                    user={effectiveUser}
+                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                    onOpenLead={(leadId) => {
+                      window.location.hash = leadLink(activeProject.id, leadId);
+                    }}
+                  />
+                )}
+              {activeProject &&
+                view === 'duplicates' &&
+                isProjectViewVisible('duplicates', effectiveUser.role) && (
+                  <Duplicates
+                    key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                    projectId={activeProject.id}
+                    userRole={effectiveUser.role}
+                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                  />
+                )}
+              {activeProject &&
+                view === 'assign-rules' &&
+                isProjectViewVisible('assign-rules', effectiveUser.role) && (
+                  <AssignRules
+                    key={activeProject.id}
+                    projectId={activeProject.id}
+                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                  />
+                )}
+              {activeProject &&
+                view === 'website-forms' &&
+                isProjectViewVisible('website-forms', effectiveUser.role) && (
+                  <WebsiteForms
+                    key={activeProject.id}
+                    projectId={activeProject.id}
+                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                  />
+                )}
+              {activeProject &&
+                view === 'check-outcomes' &&
+                isProjectViewVisible('check-outcomes', effectiveUser.role) && (
+                  <CheckOutcomes key={activeProject.id} projectId={activeProject.id} />
                 )}
               {view === 'welcome' && canSetUp && (
                 <Onboarding setup={setup} projects={projects} notify={setNotice} onRefresh={reload} />

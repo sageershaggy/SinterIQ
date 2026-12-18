@@ -239,6 +239,7 @@ export function CompanyProfile({
           <LeadSales
             refreshKey={refreshKey}
             projectId={project.id}
+            archived={Boolean(project.archived_at)}
             lead={lead}
             user={user}
             brands={brands}

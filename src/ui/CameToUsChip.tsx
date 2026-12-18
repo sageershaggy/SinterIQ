@@ -22,6 +22,24 @@ export function CameToUsChip({ lead }: { lead: CameToUsLeadLike }) {
   return <span className="came-to-us-chip">They came to us</span>;
 }
 
+/** Shown on companies that wrote in again via a campaign or website form after already existing. */
+export function ContactedAgainBadge({
+  lead,
+}: {
+  lead: { contacted_again?: boolean; contacted_again_at?: string | null };
+}) {
+  if (!lead.contacted_again) return null;
+  const when = formatIntakeTime(lead.contacted_again_at);
+  return (
+    <span
+      className="contacted-again-chip"
+      title={when ? 'Contacted us again · ' + when : 'This company wrote in again via a form.'}
+    >
+      Contacted us again
+    </span>
+  );
+}
+
 /**
  * List-row block for came-to-us companies: warning chip, way in + local time, "Waiting X h"
  * (in warning colour after 4 working hours), and the company's own words shortened to 120 chars.

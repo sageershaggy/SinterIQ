@@ -197,9 +197,9 @@ test('invite.ics returns valid iCalendar with escaped text, UTC times, no PII, e
     assert.equal((await f.admin('get', url)).status, 403);
     assert.equal((await f.admin('delete', '/admin/view-as')).status, 200);
 
-    // Archived project: read-only GET still returns 200 for authorized member; booking a move returns 409
+    // Archived project: GET invite.ics returns 409 for authorized member, 404 for outsider; booking a move returns 409
     assert.equal((await f.admin('post', `/projects/${f.project.id}/archive`, {})).status, 200);
-    assert.equal((await f.salesAssigned.req('get', url)).status, 200);
+    assert.equal((await f.salesAssigned.req('get', url)).status, 409);
     assert.equal((await f.salesOutsider.req('get', url)).status, 404);
     assert.equal(
       (

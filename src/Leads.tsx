@@ -35,6 +35,7 @@ import { api, json, label } from './api';
 import {
   Alert,
   CameToUsRowMeta,
+  ContactedAgainBadge,
   DataTable,
   EmptyState,
   ExternalLink,
@@ -1282,6 +1283,7 @@ export default function Leads({
                           </button>
                           <ExternalLink url={lead.website} />
                           <StageAge entered={lead.entered_at} />
+                          <ContactedAgainBadge lead={lead} />
                           <CameToUsRowMeta lead={lead} workingHours={workingHours} />
                         </div>
                       </div>
@@ -2172,6 +2174,16 @@ function LeadDetail({
             />
           )
         }
+        brief={
+          lead &&
+          !lead.archived_at && (
+            <BriefButton
+              id={lead.id}
+              stage={lead.stage ?? 'NEW'}
+              booked={Boolean(lead.scheduled_call?.scheduled_at)}
+            />
+          )
+        }
       >
         {lead && !isSales && (
           <LeadArchiveButton
@@ -2194,9 +2206,6 @@ function LeadDetail({
           >
             <Trash2 size={15} /> Delete company
           </button>
-        )}
-        {lead && !lead.archived_at && (
-          <BriefButton id={lead.id} stage={lead.stage ?? 'NEW'} booked={!!lead.sales?.next_call_at} />
         )}
       </LeadHeader>
       {lead && !lead.archived_at && <CompanyAudit key={base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}

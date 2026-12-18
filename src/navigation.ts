@@ -30,6 +30,11 @@ const views: View[] = [
   'calls',
   'tasks',
   'sales',
+  'inquiries',
+  'duplicates',
+  'assign-rules',
+  'website-forms',
+  'check-outcomes',
 ];
 
 export function readRoute(hash = window.location.hash): {

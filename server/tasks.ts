@@ -190,8 +190,9 @@ function resolveTaskTimeZone(db: DB, rawTz: string | undefined): ParsedTimeZone 
 
 /**
  * Small exported source for the Start my day brief (owned by W1-C):
- * returns open tasks owned by `accountId` in `projectId` whose due time is at or before `now`
- * (excluding tasks linked to archived leads), oldest due first. The assistant masks titles before use.
+ * returns open tasks owned by `accountId` in `projectId` that are overdue or due later today
+ * (excluding tasks linked to archived leads), overdue first then due today (oldest due first).
+ * The assistant masks titles before use in the panel and sends only the count to the AI.
  */
 export function listDueTasks(
   db: DB,
@@ -199,6 +200,7 @@ export function listDueTasks(
   accountId: number,
   now: number | string | Date = Date.now(),
   reportTotal?: (count: number) => void,
+  dayEndIso?: string,
 ): DueTaskSummary[] {
   const nowMs =
     typeof now === 'number'
@@ -206,7 +208,16 @@ export function listDueTasks(
       : now instanceof Date
         ? now.getTime()
         : Date.parse(now);
-  const cutoffIso = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString();
+  const refMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  let cutoffIso: string;
+  if (dayEndIso && Number.isFinite(Date.parse(dayEndIso))) {
+    cutoffIso = new Date(Date.parse(dayEndIso)).toISOString();
+  } else {
+    const tz = resolveTaskTimeZone(db, undefined);
+    const todayYmd = calendarDayInTimeZone(refMs, tz, 0);
+    const [y, m, d] = todayYmd.split('-').map(Number);
+    cutoffIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
+  }
 
   const rows = db
     .prepare(
@@ -217,7 +228,7 @@ export function listDueTasks(
          AND t.owner_id = ?
          AND t.done_at IS NULL
          AND t.due_at IS NOT NULL
-         AND julianday(t.due_at) <= julianday(?)
+         AND julianday(t.due_at) < julianday(?)
          AND (t.lead_id IS NULL OR l.archived_at IS NULL)
        ORDER BY julianday(t.due_at) ASC, t.id ASC
        LIMIT 50`,
@@ -232,7 +243,6 @@ export function listDueTasks(
   }>;
 
   reportTotal?.(rows[0]?.total ?? 0);
-  const refMs = Date.parse(cutoffIso);
   return rows.map((row) => ({
     id: row.id,
     lead_id: row.lead_id ?? null,
