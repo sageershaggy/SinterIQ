@@ -135,9 +135,9 @@ test('B: Contacted us again badge renders on record header and is wired on compa
   assert.ok(leadsSrc.includes('<ContactedAgainBadge lead={lead} />'));
 });
 
-test('B: Extension capture form and LeadImport show cross-project "Also in <Project>" warning', () => {
+function captureProps() {
   const noop = () => {};
-  const baseCaptureProps = {
+  return {
     post: { url: 'https://acme.example', title: 'Acme', text: 'Acme Corp' },
     projects: [{ id: 1, name: 'Alpha' }],
     projectId: '1',
@@ -177,7 +177,27 @@ test('B: Extension capture form and LeadImport show cross-project "Also in <Proj
     onSaveLead: noop,
     onSaveContact: noop,
   };
+}
 
+test('B: Extension capture hides previous project warnings while checking a new company', () => {
+  const props = captureProps();
+  for (const mode of ['lead', 'contact'] as const) {
+    const companyWebsite = 'https://next.example';
+    const html = render(
+      h(Capture, {
+        ...props,
+        mode,
+        companyWebsite,
+        contact: { ...props.contact, companyWebsite },
+        checkingDup: true,
+      }),
+    );
+    assert.doesNotMatch(html, /Also in|Beta Project|Gamma Project/);
+  }
+});
+
+test('B: Extension capture form and LeadImport show cross-project "Also in <Project>" warning', () => {
+  const baseCaptureProps = captureProps();
   const leadHtml = render(h(Capture, { ...baseCaptureProps, mode: 'lead' }));
   assert.match(leadHtml, /Also in Beta Project, Gamma Project/);
   // Cross-project match is informational and must not disable Save lead on its own.

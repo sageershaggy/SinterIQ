@@ -259,12 +259,69 @@ test('D: prepare-call Deal section includes open opportunity forecast and closed
   assert.match(combined, /Confidence Likely/);
   assert.match(combined, /Next step Send scope/);
   // Closed deal reason and competitor
-  assert.match(combined, /Lost · PPC Pilot/);
+  assert.match(combined, /Lost · Monthly 2000 USD/);
+  assert.doesNotMatch(combined, /PPC Pilot/);
   assert.match(combined, /Monthly 2000 USD/);
   assert.match(combined, /Reason Chose a competitor/);
   assert.match(combined, /Competitor Rival Agency/);
   // Masking & private filtering
   assert.doesNotMatch(combined, /Nora|Sykes|nora@turbineworks|https:\/\/rival\.example|secret discount/i);
+});
+
+test('D: prepare-call drops private deal fields before masking and clipping', async (t) => {
+  const f = await setupWorkspace(t);
+  const lead = (
+    await f.admin('post', `/projects/${f.project.id}/leads`, { name: 'Pump Works' }).expect(201)
+  ).body as Lead;
+  const stamp = new Date(f.nowMs).toISOString();
+  const insert = f.db.prepare(`
+    INSERT INTO opportunities (project_id, lead_id, created_at, updated_at, stage, name,
+      sales_next_step, plan, reason_code, competitor_name, lost_reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const ids = [f.project.id, lead.id, stamp, stamp];
+  insert.run(
+    ...ids,
+    'OPEN',
+    '[private] nickname',
+    'Pri\u200bvate: discount ceiling',
+    '',
+    '',
+    '',
+    '',
+  );
+  insert.run(
+    ...ids,
+    'LOST',
+    'Closed',
+    '',
+    'Ｐｒｉｖａｔｅ: plan',
+    'Pri\u2066vate: reason',
+    'Rival ' + 'x'.repeat(80) + ' [PRIVATE]',
+    'Pr\u200divate: margin',
+  );
+  const brief = companySources(f.db, f.project, f.adminUser, lead.id, 'prepare-call', f.nowMs);
+  assert.deepEqual(
+    brief.sections.Deal.map((fact) => fact.text),
+    ['Open', 'Lost'],
+  );
+});
+
+test('D: prepare-call omits closed opportunity names with or without a plan', async (t) => {
+  const f = await setupWorkspace(t);
+  const lead = (
+    await f.admin('post', `/projects/${f.project.id}/leads`, { name: 'Pump Works' }).expect(201)
+  ).body as Lead;
+  const stamp = new Date(f.nowMs).toISOString();
+  const insert = f.db.prepare(`
+    INSERT INTO opportunities (project_id, lead_id, created_at, updated_at, stage, name, plan)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  insert.run(f.project.id, lead.id, stamp, stamp, 'WON', 'Internal renewal', 'Annual service');
+  insert.run(f.project.id, lead.id, stamp, stamp, 'LOST', 'Internal pilot', '');
+  const brief = companySources(f.db, f.project, f.adminUser, lead.id, 'prepare-call', f.nowMs);
+  assert.deepEqual(
+    brief.sections.Deal.map((fact) => fact.text),
+    ['Won · Annual service', 'Lost'],
+  );
 });
 
 test('F: Start my day includes overdue + due later today tasks in order, links to My tasks, and keeps AI tool count-only', async (t) => {

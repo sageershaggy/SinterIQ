@@ -416,7 +416,7 @@ export function Capture({
               {duplicateLead.score !== null ? ` · score ${duplicateLead.score}` : ''}).
             </Alert>
           )}
-          {otherProjects.length > 0 && (
+          {!checkingDup && otherProjects.length > 0 && (
             <Alert>Also in {otherProjects.map((p) => p.name).join(', ')}.</Alert>
           )}
           <label>
@@ -524,7 +524,7 @@ export function Capture({
               <a href={leadLink(Number(projectId), duplicateLead.id)}>Open existing lead</a>
             </Alert>
           )}
-          {otherProjects.length > 0 && (
+          {!checkingDup && otherProjects.length > 0 && (
             <Alert>Also in {otherProjects.map((p) => p.name).join(', ')}.</Alert>
           )}
           <div className="form-actions">

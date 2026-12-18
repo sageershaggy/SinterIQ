@@ -130,9 +130,11 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     phone: '',
     profileUrl: '',
   });
-  const [duplicateLead, setDuplicateLead] = useState<DuplicateLeadInfo | null>(null);
-  const [otherProjects, setOtherProjects] = useState<CrossProjectMatch[]>([]);
-  const [checkingDup, setCheckingDup] = useState(false);
+  const [matches, setMatches] = useState<{
+    url: string;
+    lead: DuplicateLeadInfo | null;
+    otherProjects: CrossProjectMatch[];
+  } | null>(null);
   const [dnaMatch, setDnaMatch] = useState<DnaCompanyMatch | null>(null);
   const [dnaMatching, setDnaMatching] = useState(false);
   const [dnaSelectedLead, setDnaSelectedLead] = useState<DnaCompanyMatch | null>(null);
@@ -180,52 +182,43 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     };
   }, [claim, reload]);
 
+  // Invalidate both matches on the first render of an edit, before the debounce starts.
+  const name = (mode === 'contact' ? contact.companyName : companyName).trim();
+  const website = (mode === 'contact' ? contact.companyWebsite : companyWebsite).trim();
+  const lookupUrl =
+    (mode === 'lead' || mode === 'contact') && projectId && (name || website)
+      ? `/projects/${projectId}/leads/check-duplicate?${new URLSearchParams({ name, website })}`
+      : null;
+  const currentMatches = matches?.url === lookupUrl ? matches : null;
+  const duplicateLead = currentMatches?.lead ?? null;
+
   useEffect(() => {
-    const activeName = mode === 'contact' ? contact.companyName : companyName;
-    const activeSite = mode === 'contact' ? contact.companyWebsite : companyWebsite;
-    if (
-      (mode !== 'lead' && mode !== 'contact') ||
-      !projectId ||
-      (!activeName.trim() && !activeSite.trim())
-    ) {
-      setDuplicateLead(null);
-      setOtherProjects([]);
-      setCheckingDup(false);
-      return;
-    }
+    if (!lookupUrl) return;
     let active = true;
-    setCheckingDup(true);
     const timer = setTimeout(() => {
-      const qs = new URLSearchParams({
-        name: activeName.trim(),
-        website: activeSite.trim(),
-      });
       api<{
         duplicate: boolean;
         lead: DuplicateLeadInfo | null;
         other_projects?: CrossProjectMatch[];
-      }>(`/projects/${projectId}/leads/check-duplicate?${qs}`)
+      }>(lookupUrl)
         .then((res) => {
           if (active) {
-            setDuplicateLead(res.duplicate ? res.lead : null);
-            setOtherProjects(res.other_projects ?? []);
+            setMatches({
+              url: lookupUrl,
+              lead: res.duplicate ? res.lead : null,
+              otherProjects: res.other_projects ?? [],
+            });
           }
         })
         .catch(() => {
-          if (active) {
-            setDuplicateLead(null);
-            setOtherProjects([]);
-          }
-        })
-        .finally(() => {
-          if (active) setCheckingDup(false);
+          if (active) setMatches({ url: lookupUrl, lead: null, otherProjects: [] });
         });
     }, 250);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [mode, projectId, companyName, companyWebsite, contact.companyName, contact.companyWebsite]);
+  }, [lookupUrl]);
 
   // Auto-match existing company for "Save to company DNA" by website domain or stored LinkedIn URL.
   useEffect(() => {
@@ -488,8 +481,8 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
             companyWebsite={companyWebsite}
             onCompanyWebsiteChange={setCompanyWebsite}
             duplicateLead={duplicateLead}
-            otherProjects={otherProjects}
-            checkingDup={checkingDup}
+            otherProjects={currentMatches?.otherProjects}
+            checkingDup={Boolean(lookupUrl && !currentMatches)}
             dnaMatch={dnaMatch}
             dnaMatching={dnaMatching}
             dnaSelectedLead={dnaSelectedLead}
