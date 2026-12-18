@@ -39,9 +39,7 @@ interface CheckedLeadRow {
   replied: number;
   positive_reply: number;
   call_booked: number;
-  deal_outcome: string | null;
-  deal_monthly_value: number | null;
-  deal_currency: string | null;
+  revenue_json: string;
 }
 
 interface BucketAccumulator {
@@ -177,21 +175,11 @@ function addLeadToBucket(acc: BucketAccumulator, row: CheckedLeadRow, isTooNew: 
   if (row.replied) acc.replied += 1;
   if (row.positive_reply) acc.positive_reply += 1;
   if (row.call_booked) acc.call_booked += 1;
-  const isWon = row.current_stage === 'WON';
-  if (isWon) {
-    acc.won += 1;
-    if (
-      row.deal_outcome === 'WON' &&
-      row.deal_monthly_value !== null &&
-      row.deal_monthly_value > 0 &&
-      row.deal_currency
-    ) {
-      const code = row.deal_currency.trim().toUpperCase();
-      acc.revenueByCurrency.set(
-        code,
-        (acc.revenueByCurrency.get(code) ?? 0) + row.deal_monthly_value,
-      );
-    }
+  if (row.current_stage === 'WON') acc.won += 1;
+  // A company is counted once, even when several opportunities closed in different currencies.
+  for (const [currency, value] of JSON.parse(row.revenue_json) as [string, number][]) {
+    const code = currency.trim().toUpperCase();
+    acc.revenueByCurrency.set(code, (acc.revenueByCurrency.get(code) ?? 0) + value);
   }
 }
 
@@ -287,12 +275,11 @@ export function computeCheckOutcomes(
                AND e.to_status = 'CALL_BOOKED'
            )
          ) AS call_booked,
-         d.outcome AS deal_outcome,
-         d.monthly_value AS deal_monthly_value,
-         d.currency AS deal_currency
+         (SELECT json_group_array(json_array(o.currency,o.monthly_value))
+          FROM opportunities o WHERE o.project_id=l.project_id AND o.lead_id=l.id
+            AND o.stage='WON' AND o.closed_at IS NOT NULL AND o.monthly_value>0) AS revenue_json
        FROM leads l
        LEFT JOIN campaigns c ON c.id = l.campaign_id AND c.project_id = l.project_id
-       LEFT JOIN deals d ON d.project_id = l.project_id AND d.lead_id = l.id
        WHERE l.project_id = ?
          AND (
            l.latest_run_id IS NOT NULL

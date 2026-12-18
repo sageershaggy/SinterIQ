@@ -1,3 +1,5 @@
+import { stageSql } from './stages';
+import { beforeContactStages } from '../shared/intake';
 import type Database from 'better-sqlite3';
 import type { DB } from './database';
 
@@ -50,6 +52,9 @@ export function installIntakeSchema(db: DB) {
   `);
 }
 
+const eligible = `l.came_to_us_at IS NULL AND l.archived_at IS NULL
+  AND ${stageSql} IN ('${beforeContactStages.join("','")}')`;
+
 /** Read-only planner for the one-time `came_to_us_v1` backfill from `campaign_submissions`. */
 export function planCameToUsBackfill(db: Database.Database): CameToUsBackfillPlan {
   const submissions = (
@@ -69,7 +74,7 @@ export function planCameToUsBackfill(db: Database.Database): CameToUsBackfillPla
         `SELECT COUNT(DISTINCT cs.lead_id) AS n
          FROM campaign_submissions cs
          JOIN leads l ON l.id = cs.lead_id AND l.project_id = cs.project_id
-         WHERE l.came_to_us_at IS NULL`,
+         WHERE ${eligible}`,
       )
       .get() as { n: number }
   ).n;
@@ -79,7 +84,7 @@ export function planCameToUsBackfill(db: Database.Database): CameToUsBackfillPla
 /**
  * One-time backfill (meta key `came_to_us_v1`, dry-run counts first, one transaction):
  * every `campaign_submissions` row gets a `lead_intake` row (`how='CAMPAIGN_FORM'`, `detail`
- * copied from `ask`, `created_at` kept), and `leads.came_to_us_at` is set to the earliest of them.
+ * copied from `ask`, `created_at` kept), and `leads.came_to_us_at` is set for active companies before contact only.
  * Nothing else is touched.
  */
 export function applyCameToUsBackfill(
@@ -128,16 +133,16 @@ export function applyCameToUsBackfill(
     ).run();
 
     db.prepare(
-      `UPDATE leads
+      `UPDATE leads AS l
        SET came_to_us_at = (
          SELECT MIN(cs.created_at)
          FROM campaign_submissions cs
-         WHERE cs.lead_id = leads.id AND cs.project_id = leads.project_id
+         WHERE cs.lead_id = l.id AND cs.project_id = l.project_id
        )
-       WHERE came_to_us_at IS NULL
+       WHERE ${eligible}
          AND EXISTS (
            SELECT 1 FROM campaign_submissions cs
-           WHERE cs.lead_id = leads.id AND cs.project_id = leads.project_id
+           WHERE cs.lead_id = l.id AND cs.project_id = l.project_id
          )`,
     ).run();
 

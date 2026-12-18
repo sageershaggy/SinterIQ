@@ -59,11 +59,21 @@ function parse(raw: string) {
     throw new AiFailure('reply');
   }
 }
+const signOff = /^(?:best(?: wishes| regards)?|kind regards|warm regards|regards|sincerely|thanks(?: again)?|thank you|cheers|yours sincerely|mit freundlichen gr\u00fc(?:ss|\u00df)en|viele gr\u00fc(?:ss|\u00df)e|(?:bien )?cordialement|saludos|atentamente|saluti)(?=$|[\s,!.:-])/iu;
+const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meinem .+ gesendet|envoy\u00e9 de mon |enviado desde mi )/iu;
+
 function newText(body: string) {
-  return extractNewReplyText(body).split(
-    /^\s*(?:--+|(?:best(?: wishes| regards)?|kind regards|warm regards|regards|sincerely|thanks(?: again)?|thank you|cheers|yours sincerely)[,!. ]*|sent from my .*)\s*$/im,
-    1,
-  )[0];
+  const lines = extractNewReplyText(body).split('\n');
+  const end = lines.findIndex((raw) => {
+    const line = raw.trim();
+    if (/^--+$/.test(line) || mobileFooter.test(line)) return true;
+    const closing = signOff.exec(line);
+    if (!closing) return false;
+    const suffix = line.slice(closing[0].length).trim();
+    // A closing may share a line with a name. Keep sentences like "Thanks for the quote".
+    return !suffix || /^[,!.:-]/.test(suffix) || /^\p{Lu}[\p{L}\p{M}.' -]{0,80}$/u.test(suffix);
+  });
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
 }
 export function prepareEmail(ctx: ChangeContext, request: Request) {
   const { db, user, project } = ctx;

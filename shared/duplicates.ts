@@ -92,6 +92,7 @@ export interface MergeFieldChoice {
   drop_display: string;
   conflict: boolean;
   locked: boolean;
+  fixed_on_drop: boolean;
   fixed_on_keep: boolean;
   default_choice: 'keep' | 'drop';
 }
@@ -116,6 +117,7 @@ export interface MergeMoveCounts {
 }
 
 export interface MergePreview {
+  supersede_drop_video: boolean;
   keep: DuplicateLeadSummary;
   drop: DuplicateLeadSummary;
   fields: MergeFieldChoice[];

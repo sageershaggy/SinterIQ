@@ -28,7 +28,7 @@ async function fixture(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-crm-'));
   const host = 'crm.example.org';
   let now = Date.parse('2026-12-14T04:00:00Z');
-  const { app, db } = createApp({
+  const { app, db, reminders } = createApp({
     dataDir: dir,
     origin: 'https://' + host,
     runJobs: false,
@@ -96,6 +96,7 @@ async function fixture(t: TestContext) {
   return {
     db,
     now,
+    reminders,
     setClock: (stamp: string) => {
       now = Date.parse(stamp);
     },
@@ -315,6 +316,84 @@ test('merge keeps both opportunities and their scoped history', async (t) => {
   assert.deepEqual(db.pragma('foreign_key_check'), []);
 });
 
+test('legacy form and call cannot overwrite a stale or independently closed opportunity', async (t) => {
+  const f = await fixture(t);
+  const { url, lead } = company(f);
+  const sales = f.base + '/leads/' + lead + '/sales';
+  const first = (await f.admin('patch', url, offer).expect(200)).body.opportunities[0];
+  const originalVersion = (await f.admin('get', sales)).body.opportunity_updated_at;
+  const lost = { outcome: 'LOST', reason_code: 'Price' };
+  await f.admin('put', sales + '/deal', lost).expect(409);
+  assert.equal(originalVersion, first.updated_at);
+  await f.admin('put', sales + '/deal', { ...lost, opportunity_updated_at: 'stale' }).expect(409);
+  const won = (
+    await f
+      .admin('patch', url, {
+        action: 'close',
+        deal_id: first.id,
+        updated_at: first.updated_at,
+        outcome: 'WON',
+        reason_code: 'Speed',
+      })
+      .expect(200)
+  ).body.opportunities[0];
+  await f.admin('put', sales + '/deal', lost).expect(409);
+  const call = f.db
+    .prepare(
+      `INSERT INTO sales_calls(project_id,lead_id,scheduled_at,channel,caller_id,created_by_id,created_by,created_at)
+    VALUES(?,?,?,'PHONE',?,?,'Manager',?)`,
+    )
+    .run(f.id, lead, won.closed_at, f.sales.id, f.manager, won.closed_at).lastInsertRowid;
+  await f
+    .admin('put', sales + '/deal', { ...lost, opportunity_updated_at: won.updated_at })
+    .expect(409);
+  await f
+    .admin('post', sales + '/calls/' + call + '/result', {
+      result: 'LOST',
+      deal: { reason_code: 'Price' },
+      opportunity_updated_at: won.updated_at,
+    })
+    .expect(409);
+  assert.deepEqual((await f.admin('get', url)).body.opportunities, [won]);
+  assert.equal(
+    f.db
+      .prepare('SELECT count(*) FROM deals WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(f.id, lead),
+    0,
+  );
+});
+
+test('Today and deal alerts count opportunity closures once by owner and close date', async (t) => {
+  const f = await fixture(t);
+  const { url } = company(f);
+  f.setClock('2026-11-02T12:00:00Z');
+  const first = (await f.admin('patch', url, offer).expect(200)).body.opportunities[0];
+  f.setClock('2026-12-14T04:00:00Z');
+  await f
+    .admin('patch', url, {
+      action: 'close',
+      deal_id: first.id,
+      updated_at: first.updated_at,
+      outcome: 'WON',
+      reason_code: 'Speed',
+    })
+    .expect(200);
+  const today = (await f.admin('get', f.base + '/today').expect(200)).body;
+  assert.equal(today.sales.find((s: { account_id: number }) => s.account_id === f.sales.id).won, 1);
+  await f.reminders.tick();
+  await f.reminders.tick();
+  assert.deepEqual(
+    f.db
+      .prepare(
+        "SELECT object_key FROM alert_deliveries WHERE project_id=? AND event='deal_won' AND bell_status='SENT'",
+      )
+      .pluck()
+      .all(f.id),
+    ['opportunity:' + first.id + ':WON'],
+  );
+});
+
 test('single-deal inline edits and Sales terms share a row and a close date', async (t) => {
   const f = await fixture(t);
   const { url, lead } = company(f);
@@ -330,6 +409,7 @@ test('single-deal inline edits and Sales terms share a row and a close date', as
     .call('put', salesUrl + '/deal', {
       outcome: 'WON',
       plan: 'Starter',
+      opportunity_updated_at: value.opportunities[0].updated_at,
       monthly_value: 900,
       reason_code: 'Speed',
     })

@@ -89,6 +89,8 @@ export function installStageSchema(db: DB, dataDir?: string) {
           (id, project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at)
           SELECT id, project_id, lead_id, from_status, to_status, created_by_id, created_by, created_at
           FROM lead_status_events;
+        -- References the old table during RENAME. Reinstalled by installOpportunitiesSchema.
+        DROP TRIGGER IF EXISTS opportunity_on_deal_insert;
         DROP TABLE lead_status_events;
         ALTER TABLE lead_status_events_new RENAME TO lead_status_events;
         CREATE INDEX IF NOT EXISTS lead_status_events_lead

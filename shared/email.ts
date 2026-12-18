@@ -56,6 +56,7 @@ export interface CampaignSuggestion {
 }
 /** What the composer saves as a private draft while someone writes. */
 export interface EmailDraftDocument {
+  reply_to_message_id?: number;
   to: string;
   subject: string;
   preview_text: string;
@@ -67,6 +68,24 @@ export interface EmailDraftDocument {
   /** Chosen follow-up times, ISO strings, one per later campaign message. */
   followups?: string[];
 }
+/** Build the rich-text send request from the editable fields of a new or restored draft. */
+export function composerMessage(
+  draft: EmailDraftDocument,
+  attachmentIds: number[],
+  clearDraft: boolean,
+) {
+  const { to, subject, preview_text, html, reply_to_message_id } = draft;
+  return {
+    to,
+    subject,
+    preview_text,
+    html,
+    reply_to_message_id,
+    attachment_ids: attachmentIds,
+    clear_draft: clearDraft,
+  };
+}
+
 export interface BounceNotice {
   recipient: string;
   source: 'SMTP' | 'DSN';

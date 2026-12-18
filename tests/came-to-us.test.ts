@@ -6,6 +6,7 @@ import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import request from 'supertest';
+import { openDatabase } from '../server/database';
 import { createApp } from '../server/app';
 import {
   CAME_TO_US_META_KEY,
@@ -178,7 +179,7 @@ async function createFixture(options?: { startMs?: number }) {
   }
 
   function dispose() {
-    instance.db.close();
+    if (instance.db.open) instance.db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
@@ -203,6 +204,7 @@ async function createFixture(options?: { startMs?: number }) {
 test('1. Schema twice is a no-op; backfill dry run writes nothing; applied backfill backfills submissions once and second run is a no-op', async () => {
   const fx = await createFixture();
   try {
+    assert.ok(fx.db.prepare('SELECT 1 FROM meta WHERE key=?').get(CAME_TO_US_META_KEY));
     // Calling installIntakeSchema twice is an idempotent no-op.
     installIntakeSchema(fx.db);
     installIntakeSchema(fx.db);
@@ -235,6 +237,11 @@ test('1. Schema twice is a no-op; backfill dry run writes nothing; applied backf
     // Clear meta key if present so we can test the one-time backfill cleanly.
     fx.db.prepare('DELETE FROM meta WHERE key=?').run(CAME_TO_US_META_KEY);
 
+    fx.setStageDirect(leadB, 'CONTACTED');
+    fx.db.prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?').run(tLate, fx.projectId, leadA);
+    assert.equal(planCameToUsBackfill(fx.db).leads_to_mark, 0);
+    fx.setStageDirect(leadB, 'QUALIFIED');
+    fx.db.prepare('UPDATE leads SET archived_at=NULL WHERE project_id=? AND id=?').run(fx.projectId, leadA);
     const plan = planCameToUsBackfill(fx.db);
     assert.equal(plan.submissions, 3);
     assert.equal(plan.leads_to_mark, 2);
@@ -538,6 +545,14 @@ test('4. Form submission sets mark and CAMPAIGN_FORM intake; duplicate on New se
     assert.equal(contactedIntakes.length, 1);
     assert.equal(contactedIntakes[0].how, 'CAMPAIGN_FORM');
     assert.equal(contactedIntakes[0].detail, 'Saw your ad too.');
+    fx.db.close();
+    const restarted = openDatabase(fx.dir).db;
+    try {
+      assert.equal(restarted.prepare('SELECT came_to_us_at FROM leads WHERE project_id=? AND id=?')
+        .pluck().get(fx.projectId, contacted), null);
+    } finally {
+      restarted.close();
+    }
   } finally {
     fx.dispose();
   }

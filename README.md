@@ -127,6 +127,12 @@ Restore into a copy, verify the copy, and only then point the app at it.
 6. Start the app and check `GET /api/health` reports `database: "connected"`, then sign in and confirm a project's leads and training sources are present.
 7. Prove the key matches the database: open a project's **Mailbox** and use **Send a test**. A database restored with the wrong key looks healthy but cannot decrypt a single mailbox password or provider key, and this is the only check that says so. If it fails, the research data is still fine — re-enter each project's mailbox password and the provider key in settings.
 
+## One-time stage migration for existing installations
+
+1. Before upgrading a workspace with leads, stop writes and make a verified backup of the database and encryption key. Run `npm run stages:dry-run -- <path-to-database-copy>` with the new code and review the stage, hand-off and brand counts.
+2. Rehearse the upgrade on an isolated copy in sandbox. For each approved upgrade, set `IMT_STAGE_MIGRATION=apply` in the environment of that one Compose deployment (production or sandbox). The default is empty and startup refuses unmigrated leads.
+3. Verify health, compare the migration log with the reviewed counts and check the snapshots. Remove the variable and recreate the app container. Confirm a healthy restart. If the upgrade fails after migration begins, restore the verified backup before starting the previous release.
+
 ## Security and deployment
 
 All business APIs require an authenticated server session. Passwords use salted scrypt hashes. Sessions expire after 12 hours and are revoked on logout, password changes or account deactivation. Writes require CSRF and request-verification headers. Administrator privileges are explicit roles, not inferred from names.

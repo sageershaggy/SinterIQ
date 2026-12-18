@@ -988,6 +988,85 @@ test('Start my day shows my due task titles in the panel and sends only the coun
   assert.match(sent, /2 tasks are due/);
   assert.doesNotMatch(sent, /Order samples|Pay invoice|hidden-|Nora|Sykes|person@example|2026-01-01/);
 });
+test('quality records timeout and provider failure under the selected company skill', async (t) => {
+  const { db, send, script } = briefFixture(t);
+  for (const [skill, body] of [
+    ['prepare-call', prep],
+    ['why-now', why],
+    ['email-help', { text: 'Draft a reply', context: prep.context }],
+  ] as const) {
+    if (skill === 'email-help')
+      db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2 WHERE project_id=1 AND id=1;
+      UPDATE incoming_messages SET from_email='x@example.org' WHERE project_id=1 AND lead_id=1;
+      INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,1,'NEW','REPLIED','manager','${at}')`);
+    for (const kind of ['timeout', 'network'] as const) {
+      script.reply = async () => {
+        throw new AiFailure(kind);
+      };
+      await send(body, 2).expect(502);
+      assert.deepEqual(
+        db
+          .prepare(
+            'SELECT skill,error_kind FROM assistant_turn_metrics WHERE project_id=1 ORDER BY id DESC LIMIT 1',
+          )
+          .get(),
+        { skill, error_kind: kind === 'timeout' ? 'timeout' : 'provider_error' },
+      );
+    }
+  }
+});
+
+test('confirmed assistant replies keep their incoming ID through preview, autosave and send', async (t) => {
+  const { send, db, script, app, headers } = briefFixture(t);
+  db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2 WHERE project_id=1 AND id=1;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES(1,1,'NEW','REPLIED','manager','${at}');`);
+  script.reply = async () => ({
+    ...answer,
+    content: JSON.stringify({ subject: 'Pumps', body: 'We can discuss pumps.' }),
+  });
+  const { message } = (await send({ text: 'Draft a reply', context: prep.context }, 2).expect(200)).body;
+  const { composerDraft } = await import('../src/assistant/ChangeCard');
+  const { composerMessage } = await import('../shared/email');
+  const confirmed = await request(app)
+    .post(base + '/actions/' + message.action.id + '/confirm')
+    .set(headers(2))
+    .send({})
+    .expect(200);
+  const draft = composerDraft(confirmed.body.action.change.request);
+  const expected = db
+    .prepare('SELECT id FROM incoming_messages WHERE project_id=1 AND lead_id=1 AND uid=1')
+    .pluck()
+    .get();
+  assert.equal(draft.reply_to_message_id, expected);
+  const email = '/api/projects/1/leads/1/email';
+  const saved = await request(app)
+    .put(email + '/draft')
+    .set(headers(2))
+    .send({
+      ...draft,
+      to: 'x@example.org',
+      preview_text: '',
+      revision: 0,
+    })
+    .expect(200);
+  // A different recipient must be refused by the reply path before any transport is used.
+  await request(app)
+    .post(email + '/preview')
+    .set(headers(2))
+    .send(saved.body.document)
+    .expect(200);
+  const payload = composerMessage(
+    { ...saved.body.document, to: 'different@example.org' },
+    [],
+    true,
+  );
+  assert.equal(payload.reply_to_message_id, expected);
+  const refused = await request(app).post(email).set(headers(2)).send(payload).expect(400);
+  assert.match(refused.text, /original sender/);
+});
+
 test('reply draft uses only the latest cleaned body and never sends or replays it', async (t) => {
   const { send, db, script, inputs, config } = briefFixture(t);
   db.exec(`UPDATE leads SET contact_email='x@example.org',assigned_to=2 WHERE project_id=1;
@@ -1016,8 +1095,26 @@ hidden-signature
     wire,
     /hidden-|Nora|Sykes|123456|@|tooling|samples|private-note|Other company/i,
   );
+  for (const closing of [
+    'Best regards, Thomas Faraday',
+    'Best regards Thomas Faraday',
+    'Cordialement, Marie',
+    'Sent from my iPhone',
+    'Kind regards,',
+  ]) {
+    db.prepare(
+      'UPDATE incoming_messages SET body=? WHERE project_id=1 AND lead_id=1 AND uid=2',
+    ).run('Yes please!\n' + closing + '\nFinance director, unit 73\n17 Private Road, London');
+    await send({ text: 'Draft a reply', context: prep.context }, 2).expect(200);
+    const prompt = requestBody(config, inputs.at(-1)!);
+    assert.match(prompt, /Yes please/);
+    assert.doesNotMatch(prompt, /Faraday|Marie|iPhone|Finance director|Private Road/);
+  }
   await send({ thread_id, text: 'next' }, 2).expect(200);
-  assert.doesNotMatch(requestBody(config, inputs[1]), /discuss pumps|New pumps|Nora|x@example/);
+  assert.doesNotMatch(
+    requestBody(config, inputs.at(-1)!),
+    /discuss pumps|New pumps|Nora|x@example/,
+  );
   assert.equal(
     db.prepare('SELECT count(*) FROM email_messages WHERE project_id=1').pluck().get(),
     1,

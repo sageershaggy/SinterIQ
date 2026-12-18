@@ -42,6 +42,7 @@ services:
 
       # Exact public HTTPS origin. The app REFUSES to start in production
       # without an https:// origin, and rejects any other Host header.
+      IMT_STAGE_MIGRATION: ${IMT_STAGE_MIGRATION:-}
       INNOVISTA_ORIGIN: ${INNOVISTA_ORIGIN}
       INNOVISTA_EXTENSION_STORE_URL: ${INNOVISTA_EXTENSION_STORE_URL:-}
 

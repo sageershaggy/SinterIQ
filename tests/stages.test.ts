@@ -652,6 +652,44 @@ test('4. applyStageMigration rolls back completely if the 5th insert throws; no 
   }
 });
 
+test('Compose forwards an opt-in stage migration in production and sandbox', () => {
+  for (const env of ['prod', 'sandbox']) {
+    const compose = fs.readFileSync('docker-compose.' + env + '.yml', 'utf8');
+    assert.match(compose, /^      IMT_STAGE_MIGRATION: \$\{IMT_STAGE_MIGRATION:-\}$/m);
+  }
+});
+
+test('refusal leaves a pre-upgrade file copy byte-for-byte unchanged', () => {
+  const dir = tempDir();
+  const { db } = buildMigrationFixture(dir, true);
+  const copy = tempDir();
+  try {
+    db.exec("DROP TABLE assistant_turn_metrics; DELETE FROM meta WHERE key='came_to_us_v1'");
+    db.close();
+    const file = path.join(copy, 'innovista.db');
+    fs.copyFileSync(path.join(dir, 'innovista.db'), file);
+    const key = '.innovista-encryption-key';
+    if (fs.existsSync(path.join(dir, key)))
+      fs.copyFileSync(path.join(dir, key), path.join(copy, key));
+    const original = fs.readFileSync(file);
+    assert.throws(() => openDatabase(copy), /stage migration has not run/);
+    assert.ok(original.equals(fs.readFileSync(file)));
+    const check = new Database(file, { readonly: true });
+    try {
+      assert.equal(
+        check.prepare("SELECT 1 FROM sqlite_schema WHERE name='assistant_turn_metrics'").get(),
+        undefined,
+      );
+      assert.equal(check.prepare("SELECT 1 FROM meta WHERE key='came_to_us_v1'").get(), undefined);
+    } finally {
+      check.close();
+    }
+  } finally {
+    cleanup(copy);
+    cleanup(dir);
+  }
+});
+
 test('5. boot with leads and no IMT_STAGE_MIGRATION throws the required message and writes nothing', () => {
   const dir = tempDir();
   const { db } = buildMigrationFixture(dir);

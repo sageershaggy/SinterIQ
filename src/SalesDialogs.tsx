@@ -71,6 +71,7 @@ export interface SalesDialogTarget {
   contactPhone: string;
   ownerId: number | null;
   openCallId?: number | null;
+  opportunity_updated_at?: string | null;
   deal?: Deal | null;
   lostReason?: string;
 }
@@ -409,6 +410,7 @@ export function CallResultDialog({
   async function submit() {
     setError('');
     const payload: Record<string, unknown> = { result, notes: notes.trim() };
+    if (result === 'WON' || result === 'LOST') payload.opportunity_updated_at = target.opportunity_updated_at;
     let toast = `Saved. Offer waiting for ${target.companyName}`;
 
     if (result === 'NO_ANSWER') {
@@ -840,6 +842,7 @@ export function DealDialog({
             reason_code: reason || null,
             competitor_name: reason === 'Chose a competitor' ? competitor : '',
             updated_at: existing?.updated_at ?? null,
+            opportunity_updated_at: target.opportunity_updated_at,
           }),
         },
       );

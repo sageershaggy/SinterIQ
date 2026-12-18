@@ -41,7 +41,11 @@ export function RelatedContacts({
       <td data-label="Email">{locked || c.locked ? 'Locked' : c.email || '—'}</td>
       <td data-label="Phone">{locked || c.locked ? 'Locked' : c.phone || '—'}</td>
       <td data-label="Source">
-        <Badge>{label(c.source_kind ?? 'website')}</Badge>
+        {new Set(Object.values(c.field_sources ?? {})).size > 1 ? (
+          Object.entries(c.field_sources ?? {}).map(([field, source]) => (
+            <small key={field}>{label(field)} ({label(source)})</small>
+          ))
+        ) : <Badge>{label(c.source_kind ?? 'website')}</Badge>}
         {c.added_by_label && <small>{c.added_by_label}</small>}
       </td>
       {base && (

@@ -884,6 +884,81 @@ test('4. Companies added by upload, campaign form, and by hand each get a DNA ru
   }
 });
 
+test('recollection excludes deleted comments and cleared notes from sources and previous answers', async (t) => {
+  let wire = '';
+  const ws = await setupWorkspace({
+    generate: makeEchoAi({
+      onCall: (_, input) => {
+        wire = JSON.stringify(input);
+      },
+    }),
+  });
+  t.after(() => ws.cleanup());
+  const p = (await ws.createProject('Internal notes')).id;
+  const l = (
+    await ws.createLead(p, { name: 'Foundry LLC', country: 'Germany', notes: 'RemovedNoteValue' })
+  ).id;
+  const base = `/api/projects/${p}/leads/${l}`;
+  const comment = ws.db
+    .prepare(
+      'INSERT INTO lead_comments(project_id,lead_id,author_id,author,body,created_at) VALUES(?,?,?,?,?,?)',
+    )
+    .run(
+      p,
+      l,
+      ws.adminId,
+      'Manager',
+      'DeletedCommentValue',
+      new Date().toISOString(),
+    ).lastInsertRowid;
+  const check = () =>
+    ws.admin
+      .post(base + '/dna')
+      .set(ws.adminHeaders)
+      .send({})
+      .expect(200);
+  const first = await check();
+  assert.match(wire, /RemovedNoteValue/);
+  assert.match(wire, /DeletedCommentValue/);
+  const sourceId = ws.db
+    .prepare(
+      "SELECT id FROM dna_sources WHERE project_id=? AND lead_id=? AND url LIKE 'internal:comment:%'",
+    )
+    .pluck()
+    .get(p, l);
+  ws.db
+    .prepare("UPDATE dna_answers SET answer='DeletedCommentValue',evidence_json=? WHERE run_id=?")
+    .run(
+      JSON.stringify([{ source_id: sourceId, quote: 'DeletedCommentValue' }]),
+      first.body.run.id,
+    );
+  await ws.admin
+    .delete(base + '/comments/' + comment)
+    .set(ws.adminHeaders)
+    .expect(200);
+  assert.doesNotMatch(
+    JSON.stringify(
+      ws.db
+        .prepare('SELECT answer,evidence_json FROM dna_answers WHERE run_id=?')
+        .all(first.body.run.id),
+    ),
+    /DeletedCommentValue/,
+  );
+  ws.db.prepare("UPDATE leads SET notes='' WHERE project_id=? AND id=?").run(p, l);
+  await check();
+  assert.match(wire, /Foundry/);
+  assert.doesNotMatch(wire, /RemovedNoteValue|DeletedCommentValue/);
+  assert.equal(
+    ws.db
+      .prepare(
+        "SELECT count(*) FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='note' AND (url LIKE 'internal:comment:%' OR url='internal:lead-notes')",
+      )
+      .pluck()
+      .get(p, l),
+    0,
+  );
+});
+
 test('5. A company with no website gets a DNA run from its internal sources only', async (t) => {
   const site = await startFakeSite({});
   const ws = await setupWorkspace({
@@ -953,7 +1028,7 @@ test('5. A company with no website gets a DNA run from its internal sources only
     .prepare(
       `INSERT INTO incoming_messages
         (account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
-       VALUES ('acct','1',1,'<m1@foundry.example>','[]','ops@foundry.example','Ops','sales@innovista.example','Re: Intro','We currently quote orders by spreadsheet and want a portal.','2026-12-04T12:00:00.000Z',?,?,?)`,
+       VALUES ('acct','1',1,'<m1@foundry.example>','[]','ops@foundry.example','Ops','sales@innovista.example','Re: ops@foundry.example','We currently quote orders by spreadsheet and want a portal.','2026-12-04T12:00:00.000Z',?,?,?)`,
     )
     .run(project.id, lead.id, '2026-12-04T12:00:00.000Z');
 
@@ -977,6 +1052,7 @@ test('5. A company with no website gets a DNA run from its internal sources only
   assert.ok(kinds.has('list'), 'should include list data');
   assert.ok(kinds.has('call_note'), 'should include call note');
   assert.ok(kinds.has('signal'), 'should include accepted signal');
+  assert.doesNotMatch(sourcesRes.text, /ops@foundry/);
   assert.ok(kinds.has('reply'), 'should include reply');
   assert.ok(kinds.has('note'), 'should include comments/notes');
 
@@ -1524,7 +1600,7 @@ test('10. A project-only question appears only for that project’s companies', 
 
 test('11. No route response contains html_gz, raw HTML from a stored page, or a contact email/phone', async (t) => {
   const secretHtml =
-    '<!doctype html><html><head><title>Privacy Co</title></head><body><div class="raw-html-secret-marker">Privacy Co builds encryption appliances for European banks. Reach ceo@privacy.example or +49 30 5550199.</div></body></html>';
+    '<!doctype html><html><head><title>Privacy Co ceo@privacy.example</title></head><body><div class="raw-html-secret-marker">Privacy Co builds encryption appliances for European banks. Reach ceo@privacy.example or +49 30 5550199.</div></body></html>';
   const site = await startFakeSite({
     'privacy.example/': secretHtml,
   });
@@ -1582,11 +1658,29 @@ test('11. No route response contains html_gz, raw HTML from a stored page, or a 
     .set(ws.adminHeaders)
     .send({
       url: 'https://www.linkedin.com/company/privacy-co',
-      title: 'Privacy Co LinkedIn',
+      title: 'Privacy Co LinkedIn ceo@privacy.example',
       text: 'Privacy Co hires hardware security engineers in Berlin.',
     })
     .expect(201);
 
+  assert.doesNotMatch(
+    JSON.stringify(
+      ws.db
+        .prepare('SELECT title FROM dna_sources WHERE project_id=? AND lead_id=?')
+        .all(project.id, lead.id),
+    ),
+    /ceo@privacy/,
+  );
+  ws.db
+    .prepare("UPDATE dna_sources SET title='ceo@privacy.example' WHERE project_id=? AND lead_id=?")
+    .run(project.id, lead.id);
+  for (const suffix of ['', '/sources']) {
+    const legacy = await ws.admin
+      .get(`/api/projects/${project.id}/leads/${lead.id}/dna` + suffix)
+      .set(ws.adminHeaders)
+      .expect(200);
+    assert.doesNotMatch(legacy.text, /ceo@privacy/);
+  }
   for (const res of [postRun, getDna, getSources, postCapture]) {
     const raw = res.text;
     assert.ok(!raw.includes('html_gz'), 'response must not contain html_gz');

@@ -38,8 +38,9 @@ export interface LeadIntakeSummary {
 }
 
 /** Stages before first contact: New, Assigned or Qualified. */
+export const beforeContactStages: readonly Stage[] = ['NEW', 'ASSIGNED', 'QUALIFIED'];
 export function isStageBeforeContact(stage: Stage): boolean {
-  return stage === 'NEW' || stage === 'ASSIGNED' || stage === 'QUALIFIED';
+  return beforeContactStages.includes(stage);
 }
 
 /**

@@ -248,13 +248,19 @@ function upsertDnaSource(
         (input.pageKind || '').trim().slice(0, 80), input.httpStatus ?? null,
         input.projectId, input.leadId, existing.id, input.fetchedAt,
       );
+    } else {
+      // Refresh titles on older, unredacted captures and replies even when the body matches.
+      const title = input.title.trim().slice(0, 500);
+      db.prepare('UPDATE dna_sources SET title=? WHERE project_id=? AND lead_id=? AND id=? AND title<>?')
+        .run(title, input.projectId, input.leadId, existing.id, title);
     }
     return { id: existing.id, inserted: false, superseded: false };
   }
 
   let superseded = false;
   if (existing) {
-    db.prepare('UPDATE dna_sources SET superseded_at = ? WHERE id = ?').run(now(), existing.id);
+    db.prepare('UPDATE dna_sources SET superseded_at=? WHERE project_id=? AND lead_id=? AND id=?')
+      .run(now(), input.projectId, input.leadId, existing.id);
     superseded = true;
   }
 
@@ -326,6 +332,7 @@ export async function addDnaCaptures(
     ORDER BY id DESC LIMIT 12`).all(projectId, lead.id) as
     { url: string; title: string; text: string; fetched_at: string }[];
   if (!captures.length || !lead.website) return;
+  const contacts = contactRedactListForLead(db, projectId, lead);
   const limits = getDnaLimits(db);
   const seen = new Set(pages.map((page) => page.url));
   const skipped = new Set(skipVerification.map(pageKey));
@@ -378,8 +385,8 @@ export async function addDnaCaptures(
       evidence.push({
         id: 'E' + (evidence.length + 1),
         kind: 'website',
-        title: 'Verified company page · ' + new URL(verified.url).pathname,
-        url: verified.url,
+        title: 'Verified company page · ' + scrubContactDetails(new URL(safeWebsiteUrl(verified.url)).pathname, contacts),
+        url: safeWebsiteUrl(verified.url),
         content,
         captured_at: now(),
       });
@@ -387,9 +394,9 @@ export async function addDnaCaptures(
       evidence.push({
         id: 'E' + (evidence.length + 1),
         kind: 'dna_capture',
-        title: 'Company DNA capture (team provided) · ' + scrubContactDetails(row.title),
-        url: url.href,
-        content: scrubContactDetails(row.text).slice(0, 5000),
+        title: 'Company DNA capture (team provided) · ' + scrubContactDetails(row.title, contacts),
+        url: safeWebsiteUrl(url.href),
+        content: scrubContactDetails(row.text, contacts).slice(0, 5000),
         captured_at: row.fetched_at,
       });
     }
@@ -620,6 +627,30 @@ export async function discoverCompanyPages(
   }, { loads, deadline });
 }
 
+export function sourceMetadataRedactor(db: DB, project: number, id: number) {
+  const lead = db
+    .prepare('SELECT id, contact_email, contact_phone FROM leads WHERE project_id=? AND id=?')
+    .get(project, id) as Lead | undefined;
+  const contacts = contactRedactListForLead(db, project, lead ?? { id });
+  return <T extends { title: string; url: string }>(source: T): T => ({
+    ...source,
+    title: scrubContactDetails(source.title, contacts),
+    url: source.url.startsWith('internal:') ? source.url : safeWebsiteUrl(source.url),
+  });
+}
+
+// Also cover stale copies created before the edit/delete triggers were installed.
+export function reconcileDnaNotes(db: DB, project: number, id: number) {
+  db.prepare(
+    `DELETE FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='note' AND (
+    (url='internal:lead-notes' AND NOT EXISTS (
+      SELECT 1 FROM leads l WHERE l.project_id=dna_sources.project_id AND l.id=dna_sources.lead_id AND trim(l.notes)<>''))
+    OR (url GLOB 'internal:comment:*' AND NOT EXISTS (
+      SELECT 1 FROM lead_comments c WHERE c.project_id=dna_sources.project_id AND c.lead_id=dna_sources.lead_id
+        AND 'internal:comment:' || c.id=dna_sources.url AND trim(c.body)<>'')))`,
+  ).run(project, id);
+}
+
 export async function collectSources(
   db: DB,
   projectId: number,
@@ -703,6 +734,10 @@ export async function collectSources(
     }
   }
 
+  // The company can be edited while the website is being fetched.
+  const refreshed = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(projectId,leadId) as Lead | undefined;
+  if (!refreshed) throw new HttpError(404, 'Lead not found in this project.');
+  lead = refreshed;
   const redact = contactRedactListForLead(db, projectId, lead);
 
   let websitePagesStored = 0;
@@ -712,6 +747,7 @@ export async function collectSources(
   const stamp = now();
 
   db.transaction(() => {
+    reconcileDnaNotes(db, projectId, leadId);
     // 1. Store website pages (raw HTML gzip + clean text) and refresh baseline sentence snapshots.
     const snapshotPages: CrawledPage[] = [];
     for (const { page, category } of crawledPages) {
@@ -734,7 +770,7 @@ export async function collectSources(
         leadId,
         kind: 'website',
         url: page.url,
-        title: page.title?.trim() || fallbackTitle,
+        title: scrubContactDetails(page.title?.trim() || fallbackTitle, redact),
         pageKind: category,
         htmlGz,
         text: page.content,
@@ -758,6 +794,7 @@ export async function collectSources(
     ) => {
       const res = upsertDnaSource(db, {
         ...entry,
+        title: scrubContactDetails(entry.title, redact),
         projectId,
         leadId,
         htmlGz: null,
@@ -1046,7 +1083,7 @@ export function captureDnaSource(
       leadId,
       kind: 'capture',
       url: body.url,
-      title: body.title,
+      title: scrubContactDetails(body.title, redact),
       pageKind,
       htmlGz: null,
       text: scrubContactDetails(body.text, redact),
@@ -1060,15 +1097,15 @@ export function captureDnaSource(
   const row = db
     .prepare(
       `SELECT id, kind, url, title, page_kind, length(text) AS size, http_status, fetched_at, captured_by_id, superseded_at
-       FROM dna_sources WHERE id = ?`,
+       FROM dna_sources WHERE project_id=? AND lead_id=? AND id = ?`,
     )
-    .get(res.id) as DnaSourceSummary;
+    .get(projectId, leadId, res.id) as DnaSourceSummary;
 
-  return { source: row, duplicate: !res.inserted };
+  return { source: sourceMetadataRedactor(db, projectId, leadId)(row), duplicate: !res.inserted };
 }
 
 export function listDnaSources(db: DB, projectId: number, leadId: number): DnaSourceSummary[] {
-  return db
+  const rows = db
     .prepare(
       `SELECT id, kind, url, title, page_kind, length(text) AS size, http_status, fetched_at, captured_by_id, superseded_at
        FROM dna_sources
@@ -1076,6 +1113,7 @@ export function listDnaSources(db: DB, projectId: number, leadId: number): DnaSo
        ORDER BY fetched_at DESC, id DESC`,
     )
     .all(projectId, leadId) as DnaSourceSummary[];
+  return rows.map(sourceMetadataRedactor(db, projectId, leadId));
 }
 
 function extractUrls(text: string): string[] {
@@ -1232,7 +1270,7 @@ export function missingProfilesForLead(
     if (capturedSites.has(info.site) || (key && capturedKeys.has(key))) continue;
     if (seenSites.has(info.site)) continue;
     seenSites.add(info.site);
-    missing.push({ site: info.site, label: info.label, url: clean });
+    missing.push({ site: info.site, label: info.label, url: safeWebsiteUrl(clean) });
   }
   return missing;
 }

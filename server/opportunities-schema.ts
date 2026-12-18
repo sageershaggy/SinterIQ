@@ -90,7 +90,11 @@ export function installOpportunitiesSchema(db: DB) {
     // Legacy routes write terms before appending the stage event. An edit of
     // the same outcome must retain the original close time.
     db.exec(`
- CREATE TRIGGER IF NOT EXISTS opportunity_on_deal_insert AFTER INSERT ON deals BEGIN
+ DROP TRIGGER IF EXISTS opportunity_on_deal_insert;
+ CREATE TRIGGER opportunity_on_deal_insert AFTER INSERT ON deals BEGIN
+ SELECT RAISE(ABORT,'Cannot close an ambiguous or closed opportunity')
+ WHERE (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)>1
+ OR EXISTS (SELECT 1 FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage<>'OPEN');
  INSERT INTO opportunities(project_id,lead_id,name,owner_id,sales_next_step,created_at,updated_at,expected_value,expected_currency)
  SELECT l.project_id,l.id,coalesce(nullif(trim(NEW.plan),''),'First deal'),h.owner_id,l.sales_next_step,
  NEW.created_at,NEW.updated_at,NEW.monthly_value,NEW.currency
@@ -107,18 +111,20 @@ export function installOpportunitiesSchema(db: DB) {
  WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id=(
  SELECT min(id) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id);
  END;
- CREATE TRIGGER IF NOT EXISTS opportunity_on_deal_edit AFTER UPDATE OF outcome ON deals BEGIN
+ DROP TRIGGER IF EXISTS opportunity_on_deal_edit;
+ CREATE TRIGGER opportunity_on_deal_edit AFTER UPDATE OF outcome ON deals BEGIN
  UPDATE opportunities SET stage=NEW.outcome,plan=NEW.plan,monthly_value=NEW.monthly_value,
  currency=NEW.currency,setup_fee=NEW.setup_fee,minimum_term_months=NEW.minimum_term_months,
  lost_reason=NEW.lost_reason,reason_code=NEW.reason_code,competitor_name=NEW.competitor_name,
- updated_at=NEW.updated_at,closed_at=CASE WHEN stage=NEW.outcome THEN closed_at ELSE NEW.updated_at END
+ updated_at=NEW.updated_at,closed_at=coalesce(closed_at,NEW.updated_at)
  WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND legacy_deal_id=NEW.id;
  END;
- CREATE TRIGGER IF NOT EXISTS opportunity_reopen AFTER INSERT ON lead_status_events
+ DROP TRIGGER IF EXISTS opportunity_reopen;
+ CREATE TRIGGER opportunity_reopen AFTER INSERT ON lead_status_events
  WHEN NEW.from_status IN ('WON','LOST') AND NEW.to_status NOT IN ('WON','LOST')
  BEGIN
  UPDATE opportunities SET stage='OPEN',closed_at=NULL,updated_at=NEW.created_at
- WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status
+ WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND stage=NEW.from_status AND legacy_deal_id IS NOT NULL
  AND (SELECT count(*) FROM opportunities WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id)=1;
  END;
  DROP TRIGGER IF EXISTS opportunity_owner;

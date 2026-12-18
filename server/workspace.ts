@@ -63,6 +63,7 @@ const draftSchema = z
     // Drafts from the block editor keep their blocks; the rich-text editor saves HTML.
     blocks: draftBlocks.optional(),
     html: z.string().max(maxEmailHtml).optional(),
+    reply_to_message_id: z.number().int().positive().optional(),
     funnel_id: z.number().int().positive().nullable().optional(),
     attachment_ids: z.array(z.number().int().positive()).max(10).optional(),
     followups: z.array(z.string().max(40)).max(3).optional(),
