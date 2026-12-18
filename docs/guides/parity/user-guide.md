@@ -23,7 +23,7 @@ Every feature below is wired into IMT screens and navigation:
 ## Rules that apply to every role
 
 - **View as is read-only.** Only a Manager can use **View as**. While **View as** is active, every edit, send, assign, save, delete, Assistant chat message, feedback rating, calendar invite download, and Audit history view is blocked.
-- **Archived projects are read-only.** You can still open an archived project to read records. You cannot add, edit, assign, move stages, send email, schedule sends, log calls, manage tasks, download calendar invites, or open the bottom-right **Assistant**.
+- **Archived projects are read-only.** You can still open an archived project to read records. You cannot add, edit, assign, move stages, send email, schedule sends, log calls, manage tasks, edit that project's DNA questions, download calendar invites, or open the bottom-right **Assistant**. Managers may still invite people or update project membership for an archived project in **Settings** to prepare the team before restoring it.
 - **Never test on real customers.** Use made-up names like `Pinecrest Machinery` and addresses ending in `@example.com` when practising.
 
 ---
@@ -173,16 +173,16 @@ Tracks open deal forecasts (expected value, close date, confidence, next step), 
 
 1. Open a handed-over company such as **Pinecrest Machinery**. In the **Deal** panel on **Overview**, click the edit icon beside **Expected value**, **Currency**, **Expected close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), or **Next step**, type the new value, and save.
 2. Scroll to the **Deals** related list to see every deal on the company (Stage, Monthly value, Close date, Owner). Click **New deal** to add a second or renewal deal, enter **Deal name**, **Expected value per month**, **Currency**, **Expected close date**, **Confidence**, **Sales owner**, and **Next step**, and save.
-3. Click any deal name to edit an **Open** deal, or click **Close as won** / **Close as lost**. Choose a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), optionally enter **Competitor (optional)** when `Chose a competitor` is chosen, add a **Deal note**, and save. <!-- verify after fixes -->
+3. Click any deal name to edit an **Open** deal, or click **Close as won** / **Close as lost**. Choose a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), optionally enter **Competitor (optional)** (or **Competitor** in the Sales call/deal dialog when `Chose a competitor` is chosen), add a **Deal note**, and save.
 4. Reassigning a company's Sales hand-off automatically moves open deals owned by the previous Sales person to the new Sales owner.
-5. Open **Pipeline** to inspect **What moved since Monday** (**New offers**, **Close dates pushed**, **Deals won**, **Deals lost** — click **New offers** or **Close dates pushed** to filter **Companies** to those records). Expand **Forecast · Monthly revenue for this month and next** to compare **Target**, **Won**, **Expected**, **Weighted** (`Likely` 70%, `Possible` 40%, `Long shot` 10%), and **No confidence** by currency, plus the **No date** count of open deals outside the forecast. <!-- verify after fixes -->
+5. Open **Pipeline** to inspect **What moved since Monday** (**New offers**, **Close dates pushed**, **Deals won**, **Deals lost** — click **New offers** or **Close dates pushed** to filter **Companies** to those records). Expand **Forecast · Monthly revenue for this month and next** to compare **Target**, **Won**, **Expected**, **Weighted** (`Likely` 70%, `Possible` 40%, `Long shot` 10%), and **No confidence** by currency across all open deals, plus `No date · N deals outside the forecast`.
 6. Open **Settings → Account** and toggle **Monday summary email** on or off to receive counts and links for each of your active projects at 08:00 on Mondays in the workspace time zone.
 7. Expand **Project · Targets** in **Settings**, choose a project and month, enter **Monthly revenue targets** per currency, and click **Save targets**.
 
 ### What you cannot do
 
 - You cannot add a deal before a company has been given to Sales (`Give this company to Sales to add a deal.`).
-- Closed deals (**Won** or **Lost**) are locked from casual overwrites in the legacy Sales dialog; edit or open a separate deal in **Deals** instead. <!-- verify after fixes -->
+- Closed deals (**Won** or **Lost**) are protected from overwrites in the legacy Sales dialog (`This opportunity has already closed.`); when a company has multiple deals, close or edit each deal directly inside **Deals** (`Choose the deal to close in the company Deals list.`).
 - Changing deal fields or next step never changes a company's qualification score, fit decision, or stage.
 - If two people edit open deal fields at the same time, the older save is rejected (`Someone else changed this. Refresh first.`).
 - You cannot edit deals, targets, or Monday summary settings in **View as** or on an archived project.
@@ -254,17 +254,17 @@ Lets teams share Manager-approved email templates with version history, insert r
 1. Open **Sequences → Templates & snippets**. Under **Templates**, filter by status (**Draft**, **Approved**, **Retired**) or purpose (**First email**, **Follow-up**, **Reply**, **Meeting**).
 2. Click **New draft template** (or **Save as template** from the email composer), set **Name**, **Purpose**, **Brand**, **Availability** (`Whole project` or `Only me`), subject, preview text, and body. Check the **First-email check** badge to catch links, images, or word-count issues early.
 3. Click **Preview** to test merge fields against a real company in the project, or **History** to inspect saved revisions (`v1`, `v2`, …). Editing an **Approved** template automatically saves a new revision.
-4. Click **Approve** so BDAs and Sales see the template under **Approved templates** in the composer, or **Retire** when it should no longer be used. <!-- verify after fixes -->
+4. Click **Approve** so BDAs and Sales see the template under **Approved templates** in the composer, or **Retire** when it should no longer be used. `Only me` templates stay private to their owner across all template routes.
 5. Switch to **Snippets** to create reusable text blocks with a shortcut (for example `/pricing` or `/intro`), set to `Whole project` or `Only me`. In the email editor, click **Snippet (/)** or type `/` directly in the message to pick and insert a snippet.
-6. To set up a brand's voice, go to **Settings → Brands**, expand **Voice and proof kit**, add **Tone rules**, **Proof points** (each with a required internal source note — source notes stay inside IMT and are never sent to AI providers <!-- verify after fixes -->), and **Banned phrases** (checked and flagged/enforced on AI email, sequence, and reply drafts <!-- verify after fixes -->), then save.
-7. To schedule an email, open the email composer on a qualified company. If the draft was created by AI, review it and click **Approve AI draft** first (approval is recorded on the server <!-- verify after fixes -->). Click **Send later**, choose a date and time in the recipient's local time zone, and confirm.
-8. Open **Sequences → Outbox** to monitor queued messages across **Scheduled**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule** to change the text or time, or **Cancel to draft** to pull a scheduled email back to drafts.
+6. To set up a brand's voice, go to **Settings → Brands**, expand **Voice and proof kit**, add **Tone rules**, **Approved proof points** (each with a required internal source note — source notes stay inside IMT and are never sent to AI providers), and **Banned phrases** (banned phrases are removed automatically and unverified numbers are flagged across AI email, sequence, and reply drafts), then save.
+7. To schedule an email, open the email composer on a qualified company. If the draft was created or improved by AI, review it and click **Approve AI draft** first (approval is recorded on the server for that exact saved draft; editing it clears approval until you approve it again). Click **Send later**, choose a working day and time in the recipient's estimated time zone (`Estimated <time zone>`), and confirm.
+8. Open **Sequences → Outbox** to monitor queued messages across **Scheduled**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule** to change the time (and text for non-AI drafts; to change approved AI copy, click **Cancel to draft** and approve the revised draft before scheduling again), or **Cancel to draft** to pull a scheduled email back to drafts. For **Blocked** or **Cancelled** items, click **Restore draft** when you want to recover the text.
 
 ### What you cannot do
 
-- Scheduling never bypasses IMT sending rules: right before delivery, the server rechecks sender role and project access, archived project/company status, lead revision, the qualified gate, suppressions, the 3-email workspace cap, mailbox health and daily caps, and first-email guards. <!-- verify after fixes -->
-- A cancelled or rescheduled message will not double-send, and if a scheduled message fails a rule at send time it moves to **Blocked** with the reason (never silently overwriting a newer draft). <!-- verify after fixes -->
-- If a company moves back behind the qualification gate, **Outbox** hides its locked recipient email address. <!-- verify after fixes -->
+- Scheduling never bypasses IMT sending rules: the worker claims each due email atomically and rechecks sender role and project access, archived project/company status, lead revision, brand lock, the qualified gate, suppressions, the 3-email workspace cap, mailbox health and daily caps, first-email rules, and server-side AI approval right before delivery.
+- A cancelled or rescheduled message cannot double-send. If a scheduled message fails a rule at send time it moves to **Blocked** with the reason and restores to Drafts only when no newer draft exists.
+- If a company moves back behind the qualification gate, **Outbox** hides its locked recipient email address, replaces the subject with `Contact locked`, and disables editing or restoring.
 - You cannot create, approve, retire, schedule, reschedule, or cancel templates, snippets, voice kits, or outbox emails in **View as** or on an archived project.
 
 ## 9. Sequence pause and branches, campaign payback, and email reports
@@ -281,14 +281,14 @@ Lets you pause a single company in a sequence without stopping everyone else, ad
 
 ### Step by step
 
-1. To build a branching sequence, open **Sequences**, create or edit a sequence, and on Steps 2–4 choose an `If no reply` action: send a follow-up email, **Create a call task**, **Create a task** (follow-up research/action task), or **Stop sequence**. Branches set to `If no reply` do not fire once a reply arrives. <!-- verify after fixes -->
+1. To build a branching sequence, open **Sequences**, create or edit a sequence, and on Steps 2–4 choose an `If no reply` action: send a follow-up email, **Create a call task**, **Create a task** (follow-up research/action task), or **Stop sequence**. Steps marked `If no reply` stop and do not fire once a reply arrives.
 2. To pause just one company in a running sequence, open the sequence's enrollment table (or that company's **Outreach** tab) and click **Pause**. Optionally pick a **Resume on date** (or leave blank to pause indefinitely) and add a reason, then click **Pause company**. Click **Resume early** at any time to restart it.
 3. Open **Campaigns** and create or edit a campaign to record an optional **Actual cost** and **Currency**.
 4. Click a campaign to open its detail view. Manage **Campaign members** (add companies, update each company's **Member status**, or remove members) and review **Payback**: total leads, replies, wins, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (divided equally across every campaign a won company belongs to).
 5. Open **Sequences → Email reports** to compare:
    - **Results by template revision** (Sent, Human replies, Positive, Calls booked, Hand-offs, Bounces, Unsubscribes, Opens approx.)
    - **Results by sequence step** (same metrics per sequence and step)
-   - **Best send times (recipient time zone)** heatmap (weekday × hour reply rates; slots below the minimum sample display `too few`). <!-- verify after fixes -->
+   - **Best send times (recipient time zone)** heatmap (weekday × hour reply rates in the estimated local time zone for each recipient's country; slots below the minimum sample display `too few`).
 
 ### What you cannot do
 
@@ -322,7 +322,7 @@ Gives you ranked morning warnings and due tasks in **Start my day**, factual num
 2. Switch to **Ask IMT** (when Assistant chat is enabled and tested in **Settings**) to ask numbers questions (`"How many companies are in each stage by brand?"`, `"Show this week's scorecard against targets"`, `"How did our campaigns perform in the last 30 days?"`, `"Compare our active sequences"`, `"What revenue did we win this month?"`).
 3. Ask **Ask IMT** to prepare an action — for example, assigning up to 50 unassigned companies, logging a call, setting a **Sales next step**, moving a stage, setting a **Later** date, giving a company to Sales (**Note for Sales**), reopening a **Not a fit** company, enrolling in a sequence, or pausing/starting a campaign (**Change campaign status**). Review the **Confirm** card (showing `Before → After` and any skipped rows), fill any required note/date/reason, and click **Confirm** or **Cancel**. Cards expire 15 minutes after creation.
 4. Click **Proposed changes** in the **Ask IMT** header to view all pending, done, expired, and cancelled Confirm cards in this project.
-5. On any company page, expand **Email help** inside **Ask IMT** and click **Draft a first email**, **Draft a reply**, **Draft a follow-up after a call**, or **Triage the latest reply**. For a draft, click **Confirm and open composer** to review and edit it in the email composer before sending. Reply triage classifies the latest reply (after stripping quotes, signatures, and known contact details <!-- verify after fixes -->) and proposes the right Confirm card (keeping the incoming reply link in the composer <!-- verify after fixes -->).
+5. On any company page, expand **Email help** inside **Ask IMT** and click **Draft a first email**, **Draft a reply**, **Draft a follow-up after a call**, or **Triage the latest reply**. For a draft, click **Confirm and open composer** to review and edit it in the email composer before sending. Reply triage strips quotes, common sign-offs/signatures, mobile footers, and known contact details before AI, classifies the latest reply, and proposes the matching Confirm card while preserving the incoming reply link (`reply_to_message_id`) in the composer.
 6. Press `Ctrl+K` (`⌘+K` on Mac), type a plain filter such as `qualified uae no email` or `overdue calls mine`, check the chips under **Show filtered companies** (ignored words appear under **Not understood: ...**), and press `Enter`.
 
 ### What you cannot do
@@ -346,15 +346,15 @@ Lets Managers and BDAs use **Ask IMT** to discover new prospect companies matchi
 ### Step by step
 
 1. To find look-alike companies, ask **Ask IMT** (for example, `"Find 10 companies like Pinecrest Machinery"`).
-2. Review the **Confirm search** card: it shows the search provider (**Tavily** or **Google Places**), estimated API credits/requests and USD cost, remaining monthly API cap, estimated AI cost and tokens, and remaining monthly assistant tokens. Click **Confirm search** (or **Cancel**).
-3. When results return, review the candidate list: duplicates are flagged (`Already in this project` — disabled from import — or `Also in another project you can access`). Tick the companies you want, check source links, optionally decide on first checks <!-- verify after fixes -->, and click **Confirm import (N)**.
-4. To enrich missing company facts (never contact details), open a company or ask **Ask IMT** to fill missing details for up to 50 companies. Review the **Confirm research** card with estimated AI cost and remaining tokens, then click **Confirm research**.
-5. Review each verified change (`Field · Empty → New value → Source link`), choose which companies/fields to apply <!-- verify after fixes -->, and click **Confirm updates (N)**. Services found are saved as research evidence while personal contact details stay untouched.
+2. Review the **Find companies** card: it shows the search provider (**Tavily** or **Google Places**), estimated API credits/requests and USD cost, remaining monthly API cap, **Maximum estimated AI cost** and tokens, and remaining monthly assistant tokens. Click **Confirm search** (or **Cancel**). While running, the card shows `Processing… Checking for results.` with **Check status** and **Cancel** buttons.
+3. When results return (**Choose companies to import**), review the candidate list: duplicates are flagged (`Already in this project` — disabled from import — or `Also in another project you can access`). Tick the companies you want, check source links, and click **Confirm import (N)** (imports do not run first checks automatically).
+4. To enrich missing company facts (never contact details), open a company or ask **Ask IMT** to fill missing details for up to 50 companies. Review the **Fill in missing details** card with **Maximum estimated AI cost** and remaining tokens, then click **Confirm research** (while running, use **Check status** or **Cancel**).
+5. Review each verified change (`Field · Empty → New value → Source link`), tick the specific companies and individual fields you want to apply, and click **Confirm updates (N companies, M changes)**. Services found are saved as research evidence while personal contact details stay untouched.
 
 ### What you cannot do
 
-- **Find companies like this** and **Fill missing details** never run paid search or website research without your **Confirm** click, and cards expire after 15 minutes.
-- Concurrent searches share one durable monthly API cap; a failed paid confirmation cannot double-charge on retry; and saving already-paid results still succeeds even if the remaining monthly token budget reaches zero. <!-- verify after fixes -->
+- **Find companies like this** and **Fill missing details** never run paid search or website research without your **Confirm** click, and waiting cards expire after 15 minutes.
+- Concurrent searches share one durable monthly API cap; a failed paid confirmation cannot double-charge on retry; each research card enforces its estimated spending limit (if it stops partway, you can still save selected results and ask for a separate proposal for remaining company IDs); and saving already-paid results succeeds even if the remaining monthly token budget reaches zero.
 - **Fill missing details** never overwrites personal contact details (name, email, phone) or researches person profile pages.
 - Unavailable in **View as** or on archived projects.
 
@@ -376,7 +376,7 @@ Helps Managers draft and review qualification rules with AI (**Training coach**)
 3. Review the proposed draft-rule **Confirm** card in **Ask IMT** (showing added or updated rules and any optional **Must have** display flags). Click **Confirm** to save the changes to your draft rubric.
 4. Notice the reminder on the card and in **Training**: **Must have** flags are for human review only and do not change fit-score weights. Saving a draft never publishes it — click **Publish** in **Training** separately when you are ready.
 5. Open **More → Approved answers** to manage the project's answer library. Search by question, brand, or tags, filter by **Status** (`Draft`, `Approved`, `Retired`), and click **New answer** (or **Edit** on a row) to enter a question, answer, brand, tags, owner, and status.
-6. In **Ask IMT**, ask `"Find an approved answer about…"` — IMT matches only **Approved** answers from active brands in the current project and quotes them with `[Answer #id]` citations. <!-- verify after fixes -->
+6. In **Ask IMT**, ask `"Find an approved answer about…"` — IMT matches only **Approved** answers from active brands in the current project and quotes them with `[Answer #id]` citations (any forged citation is rejected). Answers tied to an archived brand show `Brand archived · not quoted in chat`. **Training coach** responds only to explicit training or rubric requests so normal company and email questions stay on their own skills.
 
 ### What you cannot do
 
@@ -402,7 +402,7 @@ Lets every user rate Assistant answers with thumbs up or thumbs down (with a sho
 2. To review team-wide quality, open **Settings → Assistant quality**.
 3. Switch the time period between **7**, **30**, and **90** days (or click **Refresh**).
 4. Review the four summary KPIs: **Questions asked**, **People using it**, **Thumbs up rate**, and **AI cost this month**.
-5. Check the **By skill** table (Skill, Uses, Up, Down, Top down reason, Avg answer time, Failures <!-- verify after fixes -->), the **Usage by person** table (Person, Role, Questions, Last used), and the **Latest evaluation** card (`Passed`, `Failed`, or `Not run`).
+5. Check the **By skill** table (Skill, Uses, Up, Down, Top down reason, Avg answer time, Failures — attributed to the actual selected skill), the **Usage by person** table (Person, Role, Questions, Last used), and the **Latest evaluation** card (`Passed`, `Failed`, or `Not run`).
 
 ### What you cannot do
 
@@ -477,12 +477,12 @@ Finds companies that look like the same business (same website domain, same name
 1. Open **More → Duplicates** inside your project to review possible duplicate pairs and their match reasons.
 2. Mark unrelated businesses as **Different** or postpone with **Later** (you can reveal postponed pairs again when needed).
 3. On a true duplicate pair, open **Merge preview**, choose which company to keep (the older company by default), and pick field-by-field values (name, website, country, city, industry, employees, brand, and contact details).
-4. Confirm the merge. IMT moves contacts, emails, replies, calls, comments, company DNA, qualification history, stage history, hand-off, deals/opportunities, tasks, videos/audits, and submissions onto the surviving company in one transaction, keeps all email suppressions intact, and logs the merge in **Audit history**. <!-- verify after fixes -->
+4. Confirm the merge. IMT moves contacts, emails, replies, calls, comments, company DNA, qualification history, stage history, hand-off, deals/opportunities, tasks, audits, and submissions onto the surviving company in one transaction (keeping the surviving company's current video and moving the other video to history), keeps all email suppressions intact, and logs the merge in **Audit history**.
 
 ### What you cannot do
 
-- Locked contact phone numbers and emails are never revealed on pre-qualification duplicate pairs (`Same phone number` is shown instead of raw digits). <!-- verify after fixes -->
-- Merging preserves a fixed brand (after a company's first email), respects locked contacts, and keeps each contact's true source (`Website` vs manually added). <!-- verify after fixes -->
+- Locked contact phone numbers and emails are never revealed on pre-qualification duplicate pairs (`Same phone number` is shown instead of raw digits).
+- Merging preserves a fixed brand lock on either company (marked `(fixed)` so it cannot be switched), respects locked contacts, and keeps each contact's true field origin (`Website` vs manually added).
 - You cannot merge records or change duplicate decisions in **View as** or on an archived project.
 
 ## 17. Inquiries inbox, inbound escalation, and repeat contact
@@ -585,7 +585,7 @@ Gives you a short, cited one-company brief before a booked call (**Prepare for t
 
 ### What you cannot do
 
-- Briefs never send contact names, contact emails, phone numbers, teammates' names, full email bodies, private notes (notes containing the word `private`), deleted comments, cleared notes, tasks, or other companies to the AI provider. <!-- verify after fixes -->
+- Briefs never send contact names, contact emails, phone numbers, teammates' names, full email bodies, closed deal names, text containing the word `private` (across notes, call notes, or deal fields), deleted comments, cleared notes, tasks, or other companies to the AI provider.
 - **Why contact this company now?** is refused for companies already past `Qualified` (for example `Contacted` or `Replied`) or archived.
 - You cannot generate a brief while using **View as** or inside an archived project.
 
@@ -776,15 +776,15 @@ Lets you use Manager-approved email templates, save drafts or personal templates
 
 1. Open **Sequences → Templates & snippets** to browse approved project templates, preview them against a company (**Preview**), inspect revision **History**, or create a **Draft** template or `Only me` personal template.
 2. Under **Snippets**, create your own `Only me` snippets or use `Whole project` snippets. Inside the email editor, click **Snippet (/)** or type `/` to insert one.
-3. In a qualified company's email composer, choose an approved template or write your message. If AI drafted or improved the text, review it carefully and click **Approve AI draft** first (tracked on the server <!-- verify after fixes -->).
-4. Click **Send later**, choose a date and time in the recipient's local time zone, and confirm.
-5. Open **Sequences → Outbox** to check **Scheduled**, **Blocked**, **Sent**, and **Cancelled** emails, and click **Edit / Reschedule** or **Cancel to draft** on your scheduled messages.
+3. In a qualified company's email composer, choose an approved template or write your message. If AI drafted or improved the text, review it carefully and click **Approve AI draft** first (tracked on the server for that exact saved draft; editing it requires approving again).
+4. Click **Send later**, choose a working day and time in the recipient's estimated time zone (`Estimated <time zone>`), and confirm.
+5. Open **Sequences → Outbox** to check **Scheduled**, **Blocked**, **Sent**, and **Cancelled** emails, and click **Edit / Reschedule**, **Cancel to draft**, or **Restore draft** on your messages. To edit approved AI copy, click **Cancel to draft** and approve the revised draft before scheduling again.
 
 ### What you cannot do
 
-- You cannot **Approve** or **Retire** project templates (Manager only) — drafts you create stay **Draft** until a Manager approves them. <!-- verify after fixes -->
-- You cannot edit **Settings → Brands → Voice and proof kit** (Manager only), though its tone rules, proof points, and banned phrases automatically apply to your AI drafts. <!-- verify after fixes -->
-- Sending rules are rechecked right before scheduled delivery, and **Outbox** hides locked recipient email addresses if a company is not qualified. <!-- verify after fixes -->
+- You cannot **Approve** or **Retire** project templates (Manager only) — drafts you create stay **Draft** until a Manager approves them, and `Only me` templates remain private to their owner.
+- You cannot edit **Settings → Brands → Voice and proof kit** (Manager only), though its tone rules, approved proof points (never its internal source notes), and banned phrases automatically apply to your AI drafts.
+- Sending rules are rechecked right before scheduled delivery, and **Outbox** hides locked recipient email addresses and subjects (`Contact locked`) if a company is not qualified.
 - You cannot schedule or send emails in an archived project.
 
 ## 9. Sequence pause and branches, campaign payback, and email reports
@@ -802,7 +802,7 @@ Lets you pause or resume an individual company in a sequence, work with `If no r
 
 1. On a sequence enrollment or a company's **Outreach** tab, click **Pause** to pause just that company (optional **Resume on date** and reason), or click **Resume early** to restart it.
 2. Open **Campaigns** and click a campaign to review **Payback** (leads, replies, wins, **Revenue won — First-touch** and **Revenue won — Even-split**) and manage **Campaign members** where permitted.
-3. Open **Sequences → Email reports** to check **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)**. <!-- verify after fixes -->
+3. Open **Sequences → Email reports** to check **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)** (estimated by country, with `too few` on small slots).
 
 ### What you cannot do
 
@@ -825,7 +825,7 @@ Gives you your daily BDA queue and due tasks in **Start my day**, numbers answer
 1. Click **Assistant** to check **Start my day** (companies to check, replies, calls due, and your overdue/due-today tasks with a **Show** link to **My tasks**).
 2. In **Ask IMT**, ask numbers questions (`"How many qualified companies are in each lane?"`, `"Show this week's scorecard"`, `"How did our campaigns perform in the last 30 days?"`, `"Compare our sequence variants"`, `"What revenue did we win this month?"`).
 3. Ask **Ask IMT** to propose allowed BDA actions — such as logging a call, updating **Next step** on a company you own, moving an allowed stage, giving your company to Sales (**Note for Sales**), or enrolling in a sequence — and click **Confirm** or **Cancel** on the card (or check **Proposed changes**).
-4. On a company page, expand **Email help** in **Ask IMT** and click **Draft a first email**, **Draft a reply**, **Draft a follow-up after a call**, or **Triage the latest reply**. Click **Confirm and open composer** to review and edit any draft before sending. <!-- verify after fixes -->
+4. On a company page, expand **Email help** in **Ask IMT** and click **Draft a first email**, **Draft a reply**, **Draft a follow-up after a call**, or **Triage the latest reply**. Reply triage strips quotes, signatures, mobile footers, and contact details before AI and keeps the reply link when opening the composer. Click **Confirm and open composer** to review and edit any draft before sending.
 5. Press `Ctrl+K` (`⌘+K` on Mac), type a filter such as `qualified germany no email` or `mine overdue calls`, check the preview chips, and press `Enter`.
 
 ### What you cannot do
@@ -847,13 +847,13 @@ Lets you ask **Ask IMT** to discover new companies similar to a good fit in your
 ### Step by step
 
 1. Ask **Ask IMT** `"Find 10 companies like Harbor Valley Dental"` (or any company in your project).
-2. Check the **Confirm search** card (provider, estimated API credits/cost, remaining cap, estimated AI tokens) and click **Confirm search**.
-3. Review the returned candidates (`Already in this project` rows cannot be re-imported; `Also in another project you can access` warns you), tick the ones you want, and click **Confirm import (N)**. <!-- verify after fixes -->
-4. To fill missing website facts on the open company or up to 50 companies, ask **Ask IMT** to fill missing details, click **Confirm research**, review each verified `Empty → New value → Source link` change, choose which changes to apply <!-- verify after fixes -->, and click **Confirm updates (N)**.
+2. Check the **Find companies** card (provider, estimated API credits/cost, remaining cap, **Maximum estimated AI cost**, and remaining tokens) and click **Confirm search** (while running, use **Check status** or **Cancel**).
+3. Review the returned candidates (**Choose companies to import** — `Already in this project` rows cannot be re-imported; `Also in another project you can access` warns you), tick the ones you want, and click **Confirm import (N)** (imports do not run first checks automatically).
+4. To fill missing website facts on the open company or up to 50 companies, ask **Ask IMT** to fill missing details, click **Confirm research** (**Check status** and **Cancel** appear while running), review each verified `Empty → New value → Source link` change, tick the specific companies and fields to apply, and click **Confirm updates (N companies, M changes)**.
 
 ### What you cannot do
 
-- Paid search or research never runs without your **Confirm** click, and monthly API/token caps are enforced across the workspace. <!-- verify after fixes -->
+- Paid search or research never runs without your **Confirm** click, per-card spending limits and workspace monthly API/token caps are enforced, and saving already-paid results still succeeds if remaining monthly tokens reach zero.
 - **Fill missing details** never alters personal contact details.
 - Unavailable on archived or unassigned projects.
 
@@ -872,7 +872,7 @@ Lets you rehearse calls privately against an AI prospect (**Practice a call**) a
 
 1. Open a company such as **Harbor Valley Dental**, open **Assistant → Ask IMT**, and click **Practice a call**.
 2. Practise your opener and objection handling. The AI uses only that company's website quotes and your current practice conversation. Your practice transcript stays private to your account.
-3. Open **More → Approved answers** to search questions, brands, or tags, or ask **Ask IMT** `"Find an approved answer about…"` to get an exact **Approved** answer with `[Answer #id]` citation. <!-- verify after fixes -->
+3. Open **More → Approved answers** to search questions, brands, or tags, or ask **Ask IMT** `"Find an approved answer about…"` to get an exact **Approved** answer from an active brand with an `[Answer #id]` citation.
 
 ### What you cannot do
 
@@ -963,7 +963,7 @@ Lets you check possible duplicate pairs in your assigned projects, see `Also in 
 ### What you cannot do
 
 - You cannot preview or run a merge (Manager only).
-- You cannot see unassigned projects in cross-project `Also in <Project>` checks, and locked contact phone numbers are never shown on pre-qualification pairs. <!-- verify after fixes -->
+- You cannot see unassigned projects in cross-project `Also in <Project>` checks, and locked contact phone numbers are never shown on pre-qualification pairs (`Same phone number` appears instead of raw digits).
 
 ## 17. Inquiries inbox, inbound escalation, and repeat contact
 
@@ -1163,14 +1163,14 @@ Lets you manage open deal forecasts, add multiple deals for one customer, close 
 1. Open **Sales leads** (or a company's **Overview → Sales** panel) and click **Take it** on an unassigned hand-off.
 2. In the **Deal** panel on **Overview**, click the edit icons to set **Expected value**, **Currency**, **Expected close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), and **Next step**.
 3. In the **Deals** related list, click **New deal** to add an additional opportunity for the same customer (for example, a phase-2 rollout or renewal), or click an existing open deal you own to update it or click **Close as won** / **Close as lost**.
-4. In **Call result**, **Won**, **Lost**, or **Close as won** / **Close as lost**, pick a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), add **Competitor (optional)** when `Chose a competitor` is picked, add a **Deal note**, and save. <!-- verify after fixes -->
-5. Open **Pipeline** to review **What moved since Monday** and expand **Forecast · Monthly revenue for this month and next** (showing **Target**, **Won**, **Expected**, **Weighted**, and **No confidence** per currency). <!-- verify after fixes -->
+4. In **Call result**, **Won**, **Lost**, or **Close as won** / **Close as lost**, pick a structured **Reason** (`Won`: `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`; `Lost`: `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`), add **Competitor (optional)** (or **Competitor** when `Chose a competitor` is picked), add a **Deal note**, and save.
+5. Open **Pipeline** to review **What moved since Monday** and expand **Forecast · Monthly revenue for this month and next** (showing **Target**, **Won**, **Expected**, **Weighted**, and **No confidence** per currency across all open deals, plus `No date · N deals outside the forecast`).
 6. Open **Settings → Account** to toggle **Monday summary email** on or off.
 
 ### What you cannot do
 
 - You cannot reassign a Sales hand-off or deal to another Sales person (only a Manager can change Sales ownership), and you cannot edit open deals or hand-offs owned by another Sales person.
-- Closed deals (**Won** or **Lost**) are locked from casual overwrites in the legacy Sales dialog; open a new deal in **Deals** instead. <!-- verify after fixes -->
+- Closed deals (**Won** or **Lost**) are protected from overwrites in the legacy Sales dialog (`This opportunity has already closed.`); when multiple deals exist, close or edit each deal in **Deals** instead.
 - You cannot edit weekly activity targets or **Monthly revenue targets** (Manager only).
 - You cannot edit deals or forecasts in an archived project.
 
@@ -1272,7 +1272,7 @@ Shows your booked calls, waiting hand-offs, stalled offers, and due tasks in **S
 1. Click **Assistant** to check **Start my day** (booked calls, waiting hand-offs, stalled offers, and your overdue/due-today tasks with a **Show** link to **My tasks**).
 2. In **Ask IMT**, ask Sales numbers questions (`"How many hand-offs are in each stage?"`, `"Show this week's scorecard"`, `"What revenue did we win this month?"`).
 3. Ask **Ask IMT** to prepare an allowed Sales action — such as logging a call, setting **Next step** on your deal, moving a handed-over company to **Proposal**, or setting a **Later** return date — and click **Confirm** or **Cancel** (or inspect **Proposed changes**).
-4. On a handed-over company page at `Replied` or later, expand **Email help** in **Ask IMT** to click **Draft a reply** (prepared video reply only) or **Triage the latest reply**, then click **Confirm and open composer** to review before sending. <!-- verify after fixes -->
+4. On a handed-over company page at `Replied` or later, expand **Email help** in **Ask IMT** to click **Draft a reply** (prepared video reply only) or **Triage the latest reply** (which strips quotes, signatures, and contact details before AI and preserves the incoming reply link), then click **Confirm and open composer** to review before sending.
 5. Press `Ctrl+K` (`⌘+K` on Mac) and type a filter such as `mine proposal` or `overdue calls`. For Sales, `mine` filters by your **Sales owner** hand-offs and `overdue calls` matches your overdue booked Sales calls.
 
 ### What you cannot do
@@ -1315,7 +1315,7 @@ Lets you rehearse upcoming Sales calls privately (**Practice a call**) and look 
 
 1. Open a company such as **Pinecrest Machinery**, open **Assistant → Ask IMT**, and click **Practice a call**.
 2. Rehearse your discovery questions and objection responses privately (uses only that company's website quotes and your current practice chat; never changes the company record).
-3. Open **More → Approved answers** to browse approved Q&A by brand or tags, or ask **Ask IMT** `"Find an approved answer about…"` to receive an **Approved** answer with `[Answer #id]` citation. <!-- verify after fixes -->
+3. Open **More → Approved answers** to browse approved Q&A by brand or tags, or ask **Ask IMT** `"Find an approved answer about…"` to receive an **Approved** answer from an active brand with an `[Answer #id]` citation.
 
 ### What you cannot do
 

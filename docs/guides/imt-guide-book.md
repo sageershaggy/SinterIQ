@@ -1,0 +1,493 @@
+# Innovista Marketing Tool (IMT) — Team Guide Book
+
+Welcome to **Innovista Marketing Tool (IMT)**. This book is your day-to-day manual for finding companies, checking fit, sending careful outreach, managing deals, and using the built-in Assistant.
+
+It is written for all three roles in the sales team — **Manager**, **BDA**, and **Sales** — using exact IMT button and screen names. All company and people names used in examples (**Pinecrest Machinery**, **Harbor Valley Dental**, **Redwood Tooling**, **Maya Patel**, **Samir Khan**, `example.com`) are fictional.
+
+---
+
+## Contents
+
+1. [What IMT is and the 7-step process](#1-what-imt-is-and-the-7-step-process)
+2. [Getting around](#2-getting-around)
+3. [Manager chapter](#3-manager-chapter)
+4. [BDA chapter](#4-bda-chapter)
+5. [Sales chapter](#5-sales-chapter)
+6. [The assistant](#6-the-assistant)
+7. [Safety rules](#7-safety-rules)
+8. [Admin: settings, integrations, and one-time upgrade step](#8-admin-settings-integrations-and-one-time-upgrade-step)
+9. [Sandbox test checklist](#9-sandbox-test-checklist)
+10. [Glossary](#10-glossary)
+
+---
+
+## 1. What IMT is and the 7-step process
+
+IMT is a project-based workspace for lead generation, company research, branded email outreach, Sales hand-offs, and deal tracking.
+
+Every company lives inside one **project**. Team members only see projects assigned to them.
+
+### The three roles
+
+| Role | In IMT | Main focus |
+|---|---|---|
+| **Manager** | `admin` | Sets up projects, training rules, brands, mailboxes, targets, templates, alerts, and team access. Reaches every project and sees all reports. |
+| **BDA** | `researcher` | Finds companies, checks Company DNA, qualifies leads, sends emails, runs follow-up sequences, logs BDA calls, and hands interested companies to Sales. |
+| **Sales** | `sales` | Takes Sales hand-offs, books and runs calls, manages open deals and forecasts, sends proposals, records **Won** / **Lost** outcomes, and sends prepared video replies. |
+
+Everyone in an assigned project — including BDAs — can see deal values, monthly revenue targets, and pipeline forecasts.
+
+### The 7-step process
+
+Every company moves through seven clear steps:
+
+1. **Find** — Add a company by hand, upload a database (CSV, TSV, JSON, or XLSX), capture a public job post in **Signals**, receive a **Campaign** or **Website form** inquiry, or discover companies with **Ask IMT**.
+2. **Assign** — Give the company to a BDA by hand, share unassigned companies evenly, or let **Assignment rules** route it automatically.
+3. **Check** — Build **Company DNA** from public website sources and run qualification against the project's published training rules. A human BDA or Manager makes the final decision: **Qualified** or **Not a fit**.
+4. **Choose brand** — Pick which workspace brand will contact the company. Once the first email goes out, that brand is locked to the company.
+5. **Contact** — Send a plain-text first email (under 80 words, no links or attachments), schedule follow-ups with **Send later** or **Sequences**, log BDA calls, and answer replies in **Inbox**.
+6. **Give to Sales** — When a company shows interest, hand it over with a **Note for Sales**. Queued outreach sequences stop automatically and the stage moves to **Replied**.
+7. **Call and offer** — A Sales person takes the hand-off, books a call, prepares with **Prepare for this call**, updates open **Deals** and **Next step**, moves the company to **Proposal**, and records **Won**, **Lost**, or **Later**.
+
+### One rule sits above everything else
+
+**No email or call goes out before a person checks and qualifies the company.**
+
+While a company is in **New**, **Assigned**, or **Not a fit**, its contact email address and phone number stay locked (`Locked`). Email sending, call logging, and sequences are blocked until a person marks the company **Qualified** on a current check.
+
+### Company stages
+
+Every company has one current stage, shown in its header and **Path**:
+
+`New` → `Assigned` → `Qualified` → `Contacted` → `Replied` → `Call booked` → `Proposal` → `Won` / `Lost` / `Later` / `Not a fit`
+
+- Assignment, sent emails, logged calls, and replies move a company forward automatically.
+- Only a person can mark a company **Qualified** or **Not a fit** — AI never does this on its own.
+- Stage history is append-only. Every manual move records who moved it and why.
+
+---
+
+## 2. Getting around
+
+### Left navigation rail
+
+Click **Collapse navigation** or **Expand navigation** at the top of the left sidebar (or **Open navigation** on phones). The sidebar has three groups: **Workspace**, **Project**, and **More**.
+
+| Group | Manager sees | BDA sees | Sales sees |
+|---|---|---|---|
+| **Workspace** | **Today**, **Projects**, **Settings** | **Today**, **Projects**, **Settings** | **Today**, **Projects**, **Settings** |
+| **Project** | **Companies**, **Campaigns**, **Signals**, **Pipeline**, **My tasks**, **Sequences**, **Inbox**, **Calls**, **Sales leads**, **Training** | **Companies**, **Campaigns**, **Signals**, **Pipeline**, **My tasks**, **Sequences**, **Inbox**, **Calls**, **Training** | **Sales leads**, **Calls**, **Companies**, **Pipeline**, **My tasks** |
+| **More** | **Overview**, **Review queue**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, **Approved answers** | **Overview**, **Review queue**, **Research log**, **Inquiries**, **Duplicates**, **Approved answers** | **Overview**, **Campaigns** (read-only), **Approved answers** (read-only) |
+
+### Top bar and quick search (`Ctrl+K`)
+
+Across the top of IMT you will find:
+- **Breadcrumb path** showing your current project and screen.
+- **Search or jump to…** (`Ctrl+K` or `⌘+K` on Mac) to jump to screens or filter **Companies** in plain English. Type phrases like `qualified uae no email` or `mine overdue calls`. Check the chips under **Show filtered companies** (ignored words appear under **Not understood: …**) and press `Enter`.
+- **Analysis running** indicator whenever background checks are running.
+- **Notifications** bell for hand-offs, replies, inquiries, callbacks, booked calls, and unsubscribes.
+- **View as** menu (Managers only) and your **Account menu**.
+
+### Saved views and filters on Companies
+
+Open **Project → Companies**:
+- Use the view picker beside the page title to switch between **All companies**, **Mine**, **Unassigned**, and your pinned or shared saved views. BDAs start on **Mine** by default.
+- Open **Filters** to narrow by stage, brand, channel, email address, overdue calls, or **No activity for** (`7`, `14`, or `30` days).
+- Open **View actions** to **Save as new view**, pick **Columns**, **Pin** or **Unpin** a view at the top, **Save**, **Rename**, **Share** a private view with the whole project, or **Delete** it.
+- Only the person who created a private view can **Rename**, **Share**, or **Delete** it.
+
+### Pipeline and Kanban board
+
+Open **Project → Pipeline**:
+- At the top, read **What moved since Monday** (**New offers**, **Close dates pushed**, **Deals won**, **Deals lost**). Click **New offers** or **Close dates pushed** to filter **Companies** to those records.
+- Expand **Forecast · Monthly revenue for this month and next** to compare **Target**, **Won**, **Expected**, **Weighted**, and **No confidence** by currency, plus `No date · N deals outside the forecast`.
+- Switch between **Kanban** and **Table**. Each **Kanban** card shows the company name, owner initials, days in stage, fit score, expected monthly value, close date (highlighted if past due), and a **Stalled** badge when inactive.
+- Drag a card to an allowed stage or open **Move \<company\> to…**. Moving backward or to **Not a fit** opens **Move to \<Stage\>** so you can enter a reason (required for **Not a fit**).
+
+### Company page
+
+Click any company (for example, **Pinecrest Machinery**) to open its record:
+- **Header:** six key fields (**Stage**, **Owner**, **Brand**, **Fit score**, **Lane**, **Service**) plus main actions.
+- **Path:** horizontal stage bar with **Mark as current stage**, **Move stage back**, and the **Stage history** clock icon. Expand **Guidance** to see the recommended next step.
+- **Overview panels:** **Deal** / **Sales** panel (with inline edits), **Deals** related list, **Contacts** (with buying roles), **Tasks**, **Where it came from** (source, campaign, and **UTM tags**), and the **Activity** timeline with **Task**, **Note**, **Email**, and **Call** tabs.
+- **Other tabs:** **Outreach**, **Qualification** (Company DNA and rule-by-rule evidence), and **Activity**.
+
+### My tasks and the bottom-right utility bar
+
+On every active project page, the bottom-right utility bar gives quick access to **My tasks** and **Assistant**. (This bar is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.)
+
+- Open **Project → My tasks** or click **My tasks** in the bottom-right bar to open the slide-over dock (**Open My tasks** opens the full page).
+- Filter by **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**. Managers can also filter by teammate.
+- Click **New task** (or use **Activity → Task** on a company page), enter a title, optional **Due in your local time (optional)**, and optional **Company (optional)**.
+- Tick a checkbox to complete a task, or reopen or delete your own tasks. Open tasks whose owner left the workspace show an **Owner removed** badge.
+
+### Opening Ask IMT
+
+Click **Assistant** in the bottom-right corner on any active project page.
+- **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
+- **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers** (once a Manager enables and tests Assistant chat in **Settings**).
+
+---
+
+## 3. Manager chapter
+
+As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations.
+
+### Projects, team, and targets
+
+- **Projects (`Workspace → Projects`):** Searchable table with row menus to create, edit, assign team members, **Archive project**, restore, or delete a project.
+- **Team (`Workspace → Settings`):** Invite teammates, assign projects, change roles, or remove accounts. Removing an account ends its sessions and returns assigned leads to the pool while keeping history. The last active Manager cannot be demoted or removed.
+- **Targets (`Settings → Weekly targets` and `Settings → Project · Targets`):** Set weekly activity targets and **Monthly revenue targets** per project, month, and currency, then click **Save targets**.
+- **Monday summary email (`Settings → Account`):** Toggle **Monday summary email** on or off to receive Monday 08:00 workspace-time counts and links for all active projects.
+
+### Training, rule suggestions, Training coach, and Approved answers
+
+- **Training (`Project → Training`):** Upload reference documents (PDF, DOCX, Markdown, text, notes, or web pages), analyze them, edit draft criteria and exclusions, and click **Publish** when ready.
+- **Rule suggestions:** Review server-computed patterns from won/lost and replied/not-a-fit outcomes, edit or dismiss them, approve batches into one published version, and start project-wide requalification.
+- **Training coach (`Project → Training`):** Save any edits first, then expand **Training coach**. Click **Review saved rules**, type a customer description and click **Propose draft rules**, or click **Draft rules from this document with AI** on an uploaded document. Review the **Confirm** card in **Ask IMT** and click **Confirm** to save to your draft rubric. Optional **Must have** flags are for human review only and do not change fit-score weights. Saving a draft never publishes it — click **Publish** separately in **Training**.
+- **Approved answers (`More → Approved answers`):** Create and maintain Q&A pairs for each active brand (**New answer** / **Edit**). Set status to **Draft**, **Approved**, or **Retired**. Only **Approved** answers on active brands are quoted by **Ask IMT** (with `[Answer #id]` citations). Answers on an archived brand show `Brand archived · not quoted in chat` and can only be retired or moved to an active brand.
+
+### Lead flow: Assignment rules, Duplicates, Inquiries, and Website forms
+
+- **Assignment rules (`More → Assignment rules`):** Build ordered rules matching country, industry, lane, channel, campaign, service fit, brand, or inquiry flag. Assign matching companies to a specific active BDA/Manager or an even-share group (never Sales or removed accounts). Use the test form to check a sample company, then run **Preview** and **Apply** on unassigned companies. Rules also run automatically whenever an unassigned company arrives. Applying rules never overwrites an existing owner.
+- **Duplicates (`More → Duplicates`):** Review possible duplicate pairs (same domain, name, email domain, phone, or close name in the same country). Mark pairs **Different** or **Later**, or click **Merge preview** to merge two records into one transaction.
+  - Pre-qualification pairs never reveal locked phone numbers (`Same phone number` is shown instead).
+  - If either company already sent an email and locked its brand, that brand is marked `(fixed)` and cannot be switched.
+  - Merging keeps all contacts with their true field origins (`Website` vs manual), keeps the surviving company's current video (moving the other video to history), moves all history, DNA, calls, emails, deals, tasks, and submissions, keeps suppressions intact, and logs the merge in **Audit history**.
+- **Inquiries (`More → Inquiries`):** Track incoming **They came to us** companies across **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**. If an inquiry waits more than 4 working hours without action, active Managers get one bell alert (`Inquiry waiting over 4 working hours without action`) and see it in **Start my day**.
+- **Website forms (`More → Website forms`):** Create forms for your own website, set allowed origins and daily limits, copy the ready-to-paste HTML snippet (with spam trap and required consent checkbox), and use the row menu to **Rotate token** whenever needed. Both website forms and hosted campaign forms (`/c/:token`) capture **UTM tags** (`Source`, `Medium`, `Campaign`, `Content`, `Term`) and show them in **Where it came from**.
+
+### Brand voice kit, templates, sequences, Outbox, and reports
+
+- **Brand voice and proof kit (`Settings → Brands`):** Expand **Voice and proof kit** on any brand. Add **Tone rules**, **Approved proof points** (each requires an internal source note that stays inside IMT and never goes to AI), and **Banned phrases**. Every AI email, sequence, and reply draft removes banned phrases automatically (`Removed banned phrases — …`) and flags unverified numbers (`Verify these numbers before sending — …`).
+- **Templates & snippets (`Project → Sequences → Templates & snippets`):** Create **Draft** templates (`Whole project` or `Only me`), test them with **Preview** against a real company (checking **First-email check**), inspect **History** (`v1`, `v2`, …), and click **Approve** or **Retire**. Editing an **Approved** template automatically saves a new revision. Create shared or personal `/` **Snippets** too.
+- **Sequences (`Project → Sequences`):** Build up to 4 steps. On Steps 2–4, set `If no reply` actions: follow-up email, **Create a call task**, **Create a task**, or **Stop sequence**. Steps marked `If no reply` stop and never fire once a reply arrives. Use **Pause** (with optional **Resume on date** and reason) and **Resume early** to pause or restart a single company without affecting others. Activate a sequence with **Review & start** only when the project has a ready mailbox and copy address.
+- **Send later & Outbox (`Sequences → Outbox`):** Review queued emails across **Scheduled**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule**, **Cancel to draft**, or **Restore draft**. See [Chapter 7](#7-safety-rules) for AI draft approval and send-time safety rules.
+- **Campaigns & Payback (`Project → Campaigns`):** Record an optional **Actual cost** and **Currency** on any campaign. Open a campaign to manage **Campaign members** and check **Payback**: leads, replies, wins, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (split evenly across every campaign a won company belongs to).
+- **Email reports (`Sequences → Email reports`):** Compare **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)** (estimated by country; slots below the minimum sample display `too few`). Open counts are approximate.
+- **Check quality (`More → Do our checks find good customers?`):** Inspect how fit scores convert to replies, calls, wins, and revenue by **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month**. Companies checked fewer than 30 days ago appear under **Too new**, and groups with fewer than 10 mature companies show **Too few to tell**.
+
+### Monitoring, replies, quality, and audit
+
+- **Inbox (`Project → Inbox`):** Review matched replies and `Possible unsubscribe mention — review in Inbox before blocking.` notes. Only a Manager can click **Remove this block** to undo a mistaken automatic reply block (logged in Audit history; never restarts stopped sequences).
+- **Deals & hand-offs:** Reassigning a company's Sales hand-off automatically moves open deals owned by the previous Sales person to the new Sales owner.
+- **Start my day warnings:** Open **Assistant → Start my day** to see ranked Manager warnings: hand-offs waiting, unanswered replies, overdue inquiries (>4 working hours), paused mailboxes, stalled calls/proposals (7+ days), reply-rate drops (>30% vs prior 4 weeks), unassigned companies, and the BDA with the most checks waiting.
+- **Assistant quality (`Settings → Assistant quality`):** Switch between **7**, **30**, and **90** days to view **Questions asked**, **People using it**, **Thumbs up rate**, **AI cost this month**, **By skill** (including failure attribution), **Usage by person**, and **Latest evaluation** (`Passed`, `Failed`, or `Not run`). No private chat text is ever shown.
+- **Audit history (`Settings → Audit history`):** Filter workspace actions and sign-in history by **Person**, **Project**, **Action**, and **From** / **To** dates, then click **Filter**, **Reset**, or **Download CSV** (`audit-history.csv`).
+
+---
+
+## 4. BDA chapter
+
+As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales.
+
+### Your daily routine
+
+1. Open **Today** or click **Assistant → Start my day** in the bottom-right bar to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**).
+2. Open **Companies** (starts on **Mine** by default). Switch to **Unassigned** and click **Take it** to claim new companies, or filter by **No activity for** 7, 14, or 30 days.
+3. Check **More → Inquiries** so **They came to us** leads are checked within 4 working hours. Watch for **Contacted us again** badges and bell alerts on companies you own.
+
+### Finding and enriching companies
+
+- **Add companies:** Add one company, log an inquiry, capture public job posts from Chrome into **Signals**, or click **Upload a database** to import CSV/TSV/JSON/XLSX files (with optional quick-screening and `Also in <Project>` warnings for other projects you can reach).
+- **Ask IMT prospecting:** Ask **Ask IMT** to `"Find 10 companies like Harbor Valley Dental"` or `"Fill missing details"` for up to 50 companies. Every paid run shows upfront cost estimates and requires **Confirm search** / **Confirm research**, then **Confirm import (N)** or **Confirm updates (N companies, M changes)** with per-company and per-field selection. See [Chapter 6](#6-the-assistant).
+- **Duplicates (`More → Duplicates`):** Mark unrelated pairs **Different** or postpone with **Later**. Ask a Manager whenever two real duplicates should be merged.
+
+### Checking Company DNA and qualifying
+
+1. Open an assigned company and go to **Qualification** to gather public website sources, check **Company DNA**, and run qualification against the published training rules.
+2. Click **Why contact this company now?** (in the company header, **Companies** row menu, or **Ask IMT**) on any `New`, `Assigned`, or `Qualified` company for a short, cited summary of why it fits and what to check next. Click **Copy brief** if needed.
+3. Make the human check decision: mark the company **Qualified** (unlocking contact email and phone numbers) or **Not a fit** (with a required reason).
+4. Once qualified, open **Contacts** on the company's **Overview** tab to add or update people (**New contact** / **Edit**) and set each person's **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`). Changing a contact's email stops queued sequences for that contact automatically.
+
+### Outreach, templates, Send later, and sequences
+
+1. Choose the company's **Brand** before your first email (it locks on the first send attempt).
+2. Open the email composer on a qualified company:
+   - Click **Use template** to pick a Manager-approved template, or save your own drafts (`Whole project` draft or `Only me` personal template) in **Sequences → Templates & snippets**.
+   - Click **Snippet (/)** or type `/` in the editor to insert reusable text blocks.
+   - Or open **Ask IMT → Email help** and click **Draft a first email**, **Draft a reply**, or **Draft a follow-up after a call**, then click **Confirm and open composer**.
+3. If AI drafted or improved your message, review it carefully (check any **VoiceWarnings** banner for removed banned phrases or flagged numbers) and click **Approve AI draft** before scheduling. Editing an approved AI draft clears approval until you approve it again.
+4. Send right away, or click **Send later** to pick a working day and time in the recipient's estimated time zone (`Estimated <time zone>`).
+5. Track scheduled emails in **Sequences → Outbox** (**Scheduled**, **Blocked**, **Sent**, **Cancelled**). Use **Edit / Reschedule**, **Cancel to draft**, or **Restore draft**. To change approved AI copy in **Outbox**, click **Cancel to draft** and approve the revised message in drafts.
+6. Enroll qualified companies into active **Sequences**. To pause just one company, click **Pause** (optional **Resume on date** and reason) on the sequence or the company's **Outreach** tab; click **Resume early** to restart it.
+7. Check **Sequences → Email reports** to see which template revisions, sequence steps, and estimated send times get the best human replies.
+
+### Replies, calls, practice, and giving to Sales
+
+- **Inbox (`Project → Inbox`):** Answer replies or use **Ask IMT → Email help → Triage the latest reply** to classify a reply and open the right **Confirm** card. If you see `Possible unsubscribe mention — review in Inbox before blocking.`, read it and click **Unsubscribe** if the person wants to opt out.
+- **Practice & answers:** Click **Practice a call** inside **Ask IMT** on any company page to rehearse privately (only you can see your practice chat). Search **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for cited answers.
+- **Give to Sales:** When a prospect is ready for Sales, click **Give to Sales** (or ask **Ask IMT** to propose it), enter a clear **Note for Sales**, and confirm. Queued sequences stop and the stage moves to **Replied**.
+- **After hand-off:** You can still read all **Deals**, **Pipeline** forecasts, and **Campaigns → Payback**, update **Next step** on companies you own, and click **Add to calendar** on **Calls** or **Overview → Sales** for a booked call on a company you own.
+
+### What a BDA cannot do
+
+- Reach unassigned projects (they answer `404`), open **Sales leads**, **Mailbox**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, **Audit history**, **Assistant quality**, or **Real-time alert webhooks**.
+- Assign companies to another person, reopen a **Not a fit** company, merge duplicates, **Approve** / **Retire** templates, edit **Voice and proof kit**, use **Training coach**, edit **Approved answers**, click **Remove this block**, or create/edit/close **Deals** (except **Next step** on your own company).
+
+---
+
+## 5. Sales chapter
+
+As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**.
+
+### Taking hand-offs and booking calls
+
+1. Check **Today**, **Sales leads**, or **Assistant → Start my day** for waiting hand-offs, booked calls, stalled offers, and due tasks.
+2. On **Sales leads** (or a company's **Overview → Sales** panel), click **Take it** on an unassigned hand-off. Taking is first come, first served.
+3. Book a call inside workspace working hours (at most one active booked call per company). Watch your **Notifications** bell (and optional Slack DM) for `Sales hand-off waiting over 2 working hours` and `Booked call starting in 15 minutes`.
+4. Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or the company's **Overview → Sales** panel to download `call-<id>.ics`. If you reschedule with **Move call**, downloading again updates the same calendar event. Or connect automatic one-way calendar sync in **Settings → Calendar**.
+
+### Preparing and practising for calls
+
+- Click **Prepare for this call** in the company header, on **Sales leads**, on **Calls**, or by typing `Prepare for this call` in **Ask IMT**. You get a cited brief covering *Who they are*, *Qualification*, *What happened so far*, *Hand-off*, *Deal* (open forecast + closed terms), *Open questions*, *Three questions to ask*, and *Possible objections and answers*. Click **Copy brief** to copy it (**Copied**).
+- Click **Practice a call** in **Ask IMT** on any company page to rehearse discovery and objections privately.
+- Browse **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for approved company responses with `[Answer #id]` citations.
+- Check **Contacts** (read-only) for each person's **Buying role**, **Where it came from** for **UTM tags**, and **Activity** to review history or log a **Task**, **Note**, or **Call**.
+
+### Managing deals, proposals, and forecast
+
+1. On a handed-over company's **Overview → Deal** panel, edit **Expected value per month**, **Currency**, **Close date**, **Confidence** (`Likely`, `Possible`, `Long shot`, or `No confidence`), and **Next step** inline.
+2. When you send an offer on a company at `Replied` or later, move it to **Proposal** using **Pipeline → Kanban** (drag or **Move \<company\> to…**), **Path → Mark as current stage**, or a **Confirm** card in **Ask IMT**.
+3. To track more than one opportunity for the same customer (such as a renewal or phase 2), scroll to **Deals** and click **New deal**. Enter **Deal name**, **Expected value per month**, **Currency**, **Expected close date**, **Confidence**, and **Next step**.
+4. Record outcomes in **Call result**, **Won**, **Lost**, or **Close as won** / **Close as lost** inside **Deals**:
+   - Pick a structured **Reason**:
+     - **Won:** `Price`, `Speed`, `Quality of proof`, `Relationship`, `Other`
+     - **Lost:** `Price`, `Timing`, `Chose a competitor`, `No budget`, `No reply`, `Not a fit`, `Other`
+   - If you pick `Chose a competitor`, enter **Competitor (optional)** (or **Competitor** in the Sales dialog).
+   - Add a **Deal note** and save.
+   - Closed deals are protected from accidental overwrites in the legacy Sales dialog (`This opportunity has already closed.`). If a company has multiple deals, close or edit each deal directly inside **Deals**.
+5. If a prospect asks to reconnect later, set **Later** with a return date. On that date, the company returns to you automatically (or to **New** if the owner left).
+6. Open **Pipeline** to inspect **What moved since Monday** and **Forecast · Monthly revenue for this month and next** (`Likely` 70%, `Possible` 40%, `Long shot` 10%).
+7. You can also click **Add companies** on **Companies** to **Add an inquiry** or **Add one company**, and watch for **Contacted us again** bell alerts if one of your handed-over companies submits a form again.
+
+### Prepared video replies
+
+After a company is handed over at `Replied` or later, you can send a prepared video reply from the company's **Outreach** tab or **Ask IMT → Email help → Draft a reply** (plus **Triage the latest reply**). Click **Confirm and open composer** to review before sending.
+
+### What Sales cannot do
+
+- Open unassigned projects, **Inbox**, **Sequences**, **Outbox**, **Email reports**, **Signals**, **Training**, **Review queue**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, or workspace admin settings.
+- Send cold outreach emails, schedule **Send later**, run qualification checks, edit contacts, assign BDAs, reassign Sales hand-offs/deals to another Sales person, edit another Sales person's open deals, run **Why contact this company now?**, **Find companies like this**, **Fill missing details**, or **Training coach**.
+
+---
+
+## 6. The assistant
+
+Click **Assistant** in the bottom-right corner on any active project page.
+
+### Start my day vs Ask IMT
+
+- **Start my day** needs no AI and works whenever a project is active. It shows role-specific priorities plus your overdue and due-today tasks (`Show` links to **My tasks**).
+- **Ask IMT** uses your workspace's configured AI provider once a Manager enables and tests Assistant chat in **Settings**.
+
+### What Ask IMT can do
+
+| Capability | Manager | BDA | Sales |
+|---|---|---|---|
+| Numbers questions (pipeline, scorecard, revenue) | All project data | All project data | Hand-offs, scorecard, revenue |
+| Campaign & sequence numbers | Yes | Yes | No |
+| **Confirm** action cards & **Proposed changes** | All allowed actions (incl. assign up to 50, reopen `Not a fit`, campaign status) | Own allowed actions (call, next step, stage, give to Sales, enroll sequence) | Own allowed actions (call, next step, move to `Proposal`, set `Later`) |
+| **Email help** (drafts & reply triage) | All drafts + triage | All drafts + triage | Prepared video reply + triage |
+| **Prepare for this call** brief | Yes | Yes | Yes |
+| **Why contact this company now?** brief | Yes (`New`/`Assigned`/`Qualified`) | Yes (`New`/`Assigned`/`Qualified`) | No |
+| **Find companies like this** & **Fill missing details** | Yes | Yes | No |
+| **Training coach** (explicit training requests only) | Yes | No | No |
+| **Practice a call** (private per user) | No | Yes | Yes |
+| **Approved answers** lookup (`[Answer #id]`) | Yes | Yes | Yes |
+| Thumbs up / down feedback | Yes | Yes | Yes |
+
+### What the assistant cannot do
+
+- **Never writes without your click.** Every change appears as a **Confirm** card showing `Before → After`. Nothing changes until you click **Confirm**. Cards expire after 15 minutes and stay visible in **Proposed changes**.
+- **Never sends emails automatically.** Email drafts always open in the composer (**Confirm and open composer**) so you can review, edit, and send (or approve before **Send later**).
+- **Never runs first checks on assistant imports.** **Choose companies to import** imports the companies you tick — it does not run qualification checks automatically.
+- **Never changes personal contacts during website research.** **Fill in missing details** only fills company fields (`Website`, `Industry`, `Employees`, `Country`, and `Services` as research evidence).
+- **Never hijacks normal questions into Training coach.** **Training coach** runs only when a Manager asks an explicit training, rubric, or rule-drafting request. Normal company and email questions stay on their own skills.
+- **Never fabricates citations.** Approved answers are quoted only from **Approved** entries on active brands in the current project with real `[Answer #id]` tags. Forged citations are rejected automatically.
+- **Never shares private chats.** Conversations and **Practice a call** threads are private to your account, project, and role. Even Managers cannot read teammates' chats.
+
+### Working with Confirm cards, Find companies, and Fill missing details
+
+1. **Upfront estimates:** Before any paid web search or website research runs, the card shows the provider (**Tavily** or **Google Places**), estimated API credits/requests and USD cost, remaining monthly API cap, **Maximum estimated AI cost** and tokens, and assistant tokens left this month.
+2. **Processing controls:** While a search or research card is running, it displays `Processing… Checking for results.` with two buttons:
+   - **Check status** — refresh the run's progress immediately.
+   - **Cancel** — stop any further steps cleanly. Runs also settle cleanly after a server restart.
+3. **Choosing what to save:**
+   - On **Choose companies to import**, `Already in this project` rows are disabled and `Also in another project you can access` warns you. Tick the rows you want and click **Confirm import (N)**.
+   - On **Fill in missing details**, tick whole companies or individual fields (`Field · Empty → New value → Source link`) and click **Confirm updates (N companies, M changes)**.
+
+### Privacy rules for the assistant
+
+IMT strips sensitive data before anything leaves the server to the AI provider:
+- **Never sent:** contact names, contact email addresses, phone numbers, teammates' real names (replaced with `you`, `nobody`, `Person 1`), free-text task titles (only the due count is shared), voice-kit internal source notes, deleted comments, cleared notes, closed deal names, or any text containing the word `private` (in notes, call notes, or deal fields).
+- **Email and reply text:** Only sent when you explicitly ask to draft or triage that one message — and reply triage strips quoted history, common sign-offs/signatures, mobile footers, and contact details first.
+- **Keep in mind:** Whatever you type into the chat box goes to the AI provider as typed, and public website quotes may still mention names. Do not paste passwords or private customer data into chat.
+
+### Spending limits, monthly budget, and feedback
+
+- **Monthly workspace token budget:** Set by a Manager (default `5,000,000` tokens per UTC month). IMT reserves estimated tokens before each AI call and settles the actual cost afterward.
+- **Per-card spending limits:** Each **Fill in missing details** card enforces its own maximum estimated spending limit and shows **Recorded AI cost** once finished. If a run stops partway at its limit, you can still save the selected verified results right away; IMT lists the remaining company IDs with a new estimate so you can ask for and confirm a separate run.
+- **No double charges:** Concurrent searches share one durable monthly API cap, failed paid confirmations cannot double-charge on retry, and saving already-paid results still succeeds even if the remaining monthly token budget reaches zero.
+- **Per-person pace limits:** One active turn at a time, up to 20 messages per 15 minutes across projects.
+- **Rating answers:** Use the thumbs-up or thumbs-down buttons below every **Ask IMT** answer. For thumbs down, choose a reason (**Wrong facts**, **Not useful**, **Too long**, **Unsafe or private**, or **Other**). Ratings feed **Settings → Assistant quality** in aggregate without exposing chat text.
+
+---
+
+## 7. Safety rules
+
+These rules are enforced by the IMT server on every request.
+
+### View as (Manager-only read-only mode)
+
+- Only a Manager can switch **View as** in the top bar to preview what a specific BDA or Sales person sees.
+- While **View as** is active, every write action — creating, editing, assigning, moving stages, sending or scheduling email, logging calls, managing tasks, sending **Ask IMT** messages, confirming cards, submitting thumbs feedback, connecting integrations, or downloading `.ics` invites — is blocked (`403`).
+- Sensitive Manager panels (**Audit history**, **Request history**, **Calendar**, **Slack**, and **Company status in Chrome**) are hidden while **View as** is on.
+- Starting and ending **View as** are logged in **Audit history**, and it ends automatically on sign-out.
+
+### Archived projects
+
+- Archiving a project makes it hidden from default lists and strictly read-only. You can still open it to read past records.
+- Every write route on an archived project — including creating, editing, reordering, or deleting that project's **DNA questions** — is refused (`409 This project is archived. Restore it first.`).
+- No emails, sequences, inbox syncs, alerts, Slack DMs, or calendar syncs run for an archived project. The bottom-right utility bar (**My tasks** and **Assistant**) and **Add to calendar** are hidden.
+- **One deliberate Manager exception:** Managers may still invite people or update team project membership for an archived project in **Settings**, so the right team is ready before clicking **Restore**.
+- Deleting a project is Manager-only, requires typing the exact project name, and first writes a verified database snapshot. Workspace-wide recipient history (deliveries, bounces, suppressions, unsubscribes) stays intact even after a project is deleted.
+
+### Unsubscribe, bounces, and the 3-email workspace limit
+
+- **Unsubscribe links** in every outreach email block that email address across the whole workspace immediately.
+- **Automatic reply unsubscribe:** When a matched reply's newly written text clearly asks to stop emails (in English, German, French, or Spanish), IMT blocks that address across the workspace right away, stops active sequences for that address, and notifies the company owner. Quoted earlier emails, forwarded blocks, IMT footers, and negations (`"Don't unsubscribe me"`) are ignored. Unclear mentions stay in **Inbox** for human review (`Possible unsubscribe mention — review in Inbox before blocking.`).
+- **Undoing a mistaken auto-block:** Only a Manager can click **Remove this block** in **Inbox** (audited; never restarts stopped sequences; old replies will not re-block it). Manual **Unsubscribe**, link unsubscribes, and hard bounces cannot be undone with this button.
+- **Hard bounces & mailbox health:** Permanent bounces stop sequences for that address, suppress it, and mark the lead **BOUNCED**. A mailbox that exceeds the workspace bounce threshold (or fails SPF/DKIM/DMARC checks) pauses automatically until a Manager resumes it.
+- **3-email workspace cap:** Individual emails and sequences share a workspace-wide limit of three outreach emails per recipient address — even across different projects or if a company is deleted and re-imported.
+
+### First email rules, brand locks, and AI draft approval
+
+- **First email rules:** A company's very first email must be **plain text**, **under 80 words**, with **no links, no images, no attachments, and no open-tracking pixel**.
+- **No placeholders:** Every email is refused if it contains an unfilled placeholder (`{…}`, `[…]`, `<…>`, `%…%`, `XXX`, `Lorem ipsum`, or unresolved `{{field}}`).
+- **Brand lock:** A company's brand locks on its first email attempt and cannot be changed afterward.
+- **Qualified gate in Outbox & Duplicates:** If a company moves back behind the qualification gate (`New`, `Assigned`, or `Not a fit`), **Outbox** hides its recipient email and subject (`Contact locked`) and disables editing/restoring, and **Duplicates** hides locked phone numbers (`Same phone number`).
+- **Server-side AI approval for Send later:** Any draft created or improved by AI requires clicking **Approve AI draft** on that exact saved message before **Send later** will accept it. Editing an approved AI draft clears approval until you approve it again. In **Outbox**, approved AI copy cannot be edited inline — click **Cancel to draft**, edit it in Drafts, and approve it again before rescheduling.
+- **Atomic Send later checks:** Scheduled emails are claimed atomically so cancelling or rescheduling never double-sends. Right before delivery, IMT rechecks sender role, project access, archive state, brand lock, lead revision, qualification gate, suppressions, 3-email cap, mailbox health/daily cap, first-email rules, and AI approval. Any blocked email moves to **Blocked** with the exact reason without overwriting a newer draft.
+
+---
+
+## 8. Admin: settings, integrations, and one-time upgrade step
+
+### Core workspace settings (`Workspace → Settings`)
+
+Managers configure the workspace in **Settings**:
+- **System email:** SMTP sender used **only** for sign-up links, password resets, test emails, and the **Monday summary email** (never as a fallback for project outreach).
+- **Sign-up domains:** Exact domains allowed for self-sign-up (never subdomains or look-alike domains).
+- **AI provider & Jev:** Configure Gemini or an OpenAI-compatible provider (plus OpenRouter Jev for fast screening). Keys are encrypted at rest and never returned to the browser.
+- **Assistant settings & Assistant quality:** Turn Assistant chat on (requires server environment locks `IMT_ASSISTANT_CHAT=1` and matching tested configuration), set monthly token limits, and review aggregate quality.
+- **Brands:** Add or archive workspace brands and configure each brand's **Voice and proof kit**.
+- **Mailboxes (`Project → More → Mailbox` or `Settings`):** Each mailbox belongs to one project and one brand (with optional BDA owner). No cross-brand or workspace fallback exists.
+- **Working hours, Weekly targets, and Project · Targets:** Set workspace booking hours, weekly activity targets, and **Monthly revenue targets**.
+- **Real-time alert webhooks:** Choose **Bell** and **Webhook** delivery per project for hand-offs waiting (>2 working hours), deals **Won** / **Lost**, and paused mailboxes. (**Booked call starting in 15 minutes** and **BDA callback due now** are always **Bell only**.) Use **Send test** to verify a webhook URL. Webhooks never send contact emails or phone numbers.
+- **DNA questions & Company refresh:** Manage workspace and per-project Company DNA questions (archived projects' questions are locked and hidden from editing).
+
+### Integrations
+
+#### Calendar (`.ics` invites and one-way sync)
+
+- **Manual `.ics` invites:** Work out of the box with no setup. Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or a company's **Overview → Sales** panel to download `call-<id>.ics` (30-minute UTC slot, company name, channel, and IMT link — never contact email or phone). Moving a call and downloading again updates the existing calendar event.
+- **Automatic one-way sync (`Settings → Calendar`):**
+  1. Manager expands **Workspace calendar app**, copies `<origin>/calendar/return` into the Google or Microsoft OAuth app, enters the client ID and client secret, and saves.
+  2. Each team member opens **Settings → Calendar** and clicks **Connect my Google calendar** or **Connect my Microsoft calendar** (and **Disconnect** anytime).
+  3. New, moved, and cancelled Sales calls assigned to that person sync automatically from IMT to their calendar. Sync is one-way: editing in Google or Microsoft Calendar does not change IMT. Replacing or removing the workspace app disconnects everyone.
+
+#### Slack (`Settings → Slack`)
+
+1. Manager expands **Workspace Slack app**, points the `/imt` slash command URL to `<origin>/slack/command`, grants bot scopes `commands`, `users:read`, `users:read.email`, `im:write`, and `chat:write`, pastes the **Bot token** and **Signing secret**, and clicks **Save app**.
+2. Each team member opens **Settings → Slack** and ticks **Also send my alerts to Slack** to receive their eligible IMT alerts as Slack DMs (title and IMT link only — never contact details).
+3. In Slack, type `/imt` followed by the exact company name (for example `/imt Pinecrest Machinery`) for a private reply visible only to you, scoped strictly to your assigned projects.
+
+#### Chrome extension (`Settings → Chrome extension` and `Company status in Chrome`)
+
+- **Capturing job posts:** Install the IMT Chrome extension (**Open Chrome Web Store** or **Download Chrome extension**). On a public job post, click the extension toolbar icon → **Send to IMT**, review the post in IMT (**Review captured post**), pick the project, and click **Save post** into **Signals**.
+- **Company status while browsing (`Settings → Company status in Chrome`):** Click **Connect Chrome** (or **Reconnect Chrome** / **Disconnect Chrome**). Opening the extension on any company website checks that domain against your accessible projects and displays `In IMT: <Stage> · Owner <Owner> · <Age>`, next step, and a link to open it in IMT. Access ends automatically when you sign out of IMT or restart Chrome.
+
+### One-time stage migration step for existing installations
+
+If you are upgrading an existing IMT workspace that already contains leads from before the single-stage model, run this one-time migration carefully:
+
+1. **Back up and dry-run:** Stop writes to the workspace and make a verified backup of both the SQLite database and the encryption key. With the new code, run:
+   ```sh
+   npm run stages:dry-run -- <path-to-database-copy>
+   ```
+   Review the printed stage, hand-off, and brand counts before proceeding.
+2. **Rehearse, then apply once:** Rehearse the upgrade on an isolated copy in sandbox first. For each approved upgrade (sandbox or production), set `IMT_STAGE_MIGRATION=apply` in the environment of that single Compose deployment. The default is empty, and startup refuses unmigrated leads before making any schema changes.
+3. **Verify and clear the flag:** Check `GET /api/health`, compare the migration log with your reviewed dry-run counts, and verify snapshots. Remove `IMT_STAGE_MIGRATION` from the environment, recreate the app container, and confirm a healthy restart. If anything fails after migration starts, restore the verified backup before starting the previous release.
+
+---
+
+## 9. Sandbox test checklist
+
+For the full 21-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in [`docs/guides/README.md`](README.md).)
+
+Before rolling out a release, run this **30-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `@example.com` companies across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
+
+| # | Role | Quick check | Expected result | Pass / Fail |
+|---|---|---|---|---|
+| 1 | Manager | Collapse and expand the left rail; check **Workspace**, **Project**, and **More** groups. | Sidebar collapses/expands cleanly and shows all Manager items including **My tasks**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, and **Approved answers**. | |
+| 2 | BDA | Open **Project Alpha → Companies**, apply **Filters → No activity for 14 days**, and use **View actions → Save as new view** and **Pin**. | Default view opens on **Mine**; saved view persists, pins at top, and only the view owner can **Share** or **Rename** it. | |
+| 3 | Manager | Open **Pipeline → Kanban**, inspect deal cards, and drag a qualified company forward and back. | Cards show owner initials, days in stage, fit score, expected monthly value, close date, and **Stalled** badge; backward/Not-a-fit moves open **Move to \<Stage\>**. | |
+| 4 | Sales | Open **Pipeline → Kanban** and move a handed-over `Replied` company to **Proposal**; try moving a `New` company. | Moving `Replied` → `Proposal` succeeds; pre-`Replied` moves are blocked. | |
+| 5 | BDA | Open a `New` company and inspect **Contacts**, then mark it **Qualified** on a current check. | Email and phone show `Locked` before qualification and unlock once a person marks it **Qualified**. | |
+| 6 | BDA | On a qualified company, click **New contact**, assign a **Buying role** (`Decision maker`), and log a **Note** and **Task** in **Activity**. | Contact saves with `Added by <BDA>` badge and buying role; timeline shows the new note and task. | |
+| 7 | Sales | Open **My tasks** (and the bottom-right **My tasks** dock), create a task due today linked to a company, and check **Start my day**. | Task appears in **My tasks**, the dock, the company **Tasks** list, and **Start my day** (`Show` link); checking it off moves it to **Completed**. | |
+| 8 | Sales | On a handed-over company's **Overview → Deal** panel, edit **Expected value per month**, **Close date**, **Confidence**, and **Next step**. | Fields save inline without changing qualification score or stage; stale concurrent edits return `409`. | |
+| 9 | Sales | Under **Deals**, click **New deal**, create a second deal, then click **Close as lost** with `Chose a competitor` and **Competitor (optional)**. | Both deals appear in **Deals**; closed deal shows reason and competitor; legacy Sales dialog refuses to overwrite closed deals. | |
+| 10 | Manager | Set **Monthly revenue targets** in **Settings → Project · Targets** and open **Pipeline → Forecast · Monthly revenue for this month and next**. | **What moved since Monday** and **Forecast** show **Target**, **Won**, **Expected**, **Weighted** (70%/40%/10%), **No confidence**, and `No date` count across all open deals. | |
+| 11 | Manager | In **Settings → Brands → Voice and proof kit**, add a tone rule, an **Approved proof point** with an internal source note, and a **Banned phrase**. | Kit saves; internal source notes never leave IMT to AI; banned phrases are stripped and unverified numbers flagged on AI drafts. | |
+| 12 | BDA | Create a `Whole project` **Draft** template and an `Only me` template in **Templates & snippets**, then insert a `/` snippet in the email composer. | Draft and personal templates save; **Approve** / **Retire** are hidden for BDA (`403`); `Only me` stays private; `/` inserts snippets cleanly. | |
+| 13 | BDA | Generate an AI draft in the composer, try **Send later** before approving, then click **Approve AI draft** and schedule for tomorrow in the recipient's estimated time zone. | Unapproved AI draft cannot be scheduled (`409`); after **Approve AI draft**, it appears in **Sequences → Outbox → Scheduled** with `Estimated <time zone>`. | |
+| 14 | BDA | Edit an approved AI draft in the composer; also open an AI-origin email in **Outbox → Edit / Reschedule** and test **Cancel to draft**. | Editing in the composer clears AI approval; **Outbox** refuses inline AI text edits (`To edit approved AI copy, cancel to draft and approve the revised message.`); **Cancel to draft** moves it to **Cancelled** safely. | |
+| 15 | Manager | Move a company with a scheduled email back behind the qualification gate and inspect **Sequences → Outbox**. | **Outbox** hides the locked email address, displays `Contact locked`, and disables editing or restoring. | |
+| 16 | Manager | Create a sequence with Step 2 `If no reply → Create a task`, enroll two qualified companies, **Pause** one company, and verify a reply stops `If no reply` steps. | Only the paused company pauses (`Paused`); **Resume early** restarts it; `If no reply` steps never run after a reply arrives. | |
+| 17 | Manager | Set **Actual cost** on a campaign, add **Campaign members**, and check **Payback** and **Sequences → Email reports**. | **Payback** shows First-touch and Even-split won revenue; **Email reports** shows template revisions, sequence steps, and **Best send times** (estimated recipient time zone with `too few` on small slots). | |
+| 18 | Manager | Inject a clear opt-out reply (`"Please remove me from your list"`), an unclear reply (`"Should I unsubscribe?"`), and test **Remove this block** in **Inbox**. | Clear opt-out blocks immediately and stops sequences; unclear mention stays in **Inbox** for review; only Manager can click **Remove this block** (BDA gets `403`). | |
+| 19 | Manager | Open **More → Assignment rules**, create a country rule, test it, and run **Preview** / **Apply** on unassigned companies. | Matching unassigned companies assign automatically; owned companies are untouched; Sales is never assigned. | |
+| 20 | Manager | Open **More → Duplicates** on two `New` companies sharing a phone number, then test **Merge preview** on a true duplicate pair. | Locked pair shows `Same phone number` (no raw digits); merge preserves fixed brands `(fixed)`, contact field origins, surviving video, history, and suppressions. | |
+| 21 | Manager | Create a **Website form**, submit it with consent and `utm_source=linkedin`, and repeat-submit a campaign form for an existing company. | New inquiry shows **They came to us** and **UTM tags** in **Where it came from**; repeat submission adds **Contacted us again** badge and alerts owner without overwriting fields. | |
+| 22 | Manager | Open **More → Do our checks find good customers?** and check score bands, **Too new**, and **Too few to tell**. | Tables render with `(count/checked)` figures; BDA and Sales get `403`. | |
+| 23 | BDA & Sales | Press `Ctrl+K`, type `qualified uae no email xyzzy` (BDA) or `mine overdue calls` (Sales), and press `Enter`. | Chips match understood words, ignored words show under **Not understood: …**, and **Companies** opens filtered. | |
+| 24 | Manager | Open **Ask IMT**, ask a numbers question, propose an action (**Confirm** card), and verify **Proposed changes** and thumbs feedback. | Teammate names are masked; nothing writes until **Confirm**; thumbs rating saves and appears in **Settings → Assistant quality** (`GET /api/settings/assistant/quality`, `403` for BDA/Sales). | |
+| 25 | BDA | Run **Find companies like this** and **Fill missing details** in **Ask IMT**, checking cost estimates, **Check status** / **Cancel** while processing, no first-check option on import, and per-field selection on updates. | Upfront **Maximum estimated AI cost** and caps display; **Check status** and **Cancel** work while processing; imports offer no first checks; updates apply only ticked companies and fields (`Confirm updates (N companies, M changes)`). | |
+| 26 | Manager | Use **Training coach** on **Training** (and verify a normal email question does not trigger coach), then add an **Approved** answer in **More → Approved answers** and ask **Ask IMT** for it. | Coach takes only explicit training requests and saves draft rules without publishing; **Ask IMT** quotes only **Approved** active-brand answers with `[Answer #id]`. | |
+| 27 | Sales & BDA | Click **Prepare for this call** (Sales) and **Why contact this company now?** (BDA), plus **Practice a call** (BDA or Sales). | Cited briefs open with **Copy brief** and omit contact details, `private` text, deleted comments, and closed deal names; **Practice a call** stays private per user; Sales gets `403` on **Why contact this company now?**. | |
+| 28 | Sales & Manager | Click **Add to calendar** on a booked call; verify **Settings → Calendar**, **Slack** (`/imt`), **Company status in Chrome**, and **Real-time alert webhooks**. | `.ics` downloads with no contact email/phone; Manager configures workspace apps while BDA/Sales see only personal **Connect** / opt-in toggles; **Booked call starting in 15 minutes** and **BDA callback due now** stay **Bell only**. | |
+| 29 | Manager | Turn on **View as** (as BDA or Sales) and try editing, sending, confirming an Assistant card, submitting feedback, downloading `.ics`, or opening **Audit history**. | Every write, Assistant message/confirm/feedback, `.ics` download, and **Audit history** (`GET /api/admin/audit`) is hidden or blocked (`403`). | |
+| 30 | All roles | Open **Project Beta** (unassigned, as BDA/Sales) and **Project Gamma** (archived, as all roles); test DNA question edits on **Project Gamma** and Manager inviting a user onto **Project Gamma**. | Unassigned project answers `404` everywhere. Archived project is read-only (`409` on writes and DNA question changes), hides utility bar and **Add to calendar**, while Manager can still invite users and set project membership for **Project Gamma**. | |
+
+---
+
+## 10. Glossary
+
+- **Approved answer:** A Manager-approved Q&A entry stored in **More → Approved answers** for an active brand. **Ask IMT** quotes it with an `[Answer #id]` citation.
+- **Assignment rule:** A Manager-defined rule in **More → Assignment rules** that automatically assigns incoming unassigned companies to a BDA, Manager, or even-share group.
+- **BDA (`researcher`):** Business Development Associate. Finds companies, checks Company DNA, qualifies leads, runs outreach, and hands interested companies to Sales.
+- **Brand lock:** Once the first email attempt goes out to a company, its workspace brand is locked (`fixed`) and cannot be changed, even during a duplicate merge.
+- **Buying role:** A contact's role in a buying decision (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, or `Other`).
+- **Company DNA:** Structured answers about a company pulled strictly from stored public sources (with verified quotes), used to support human qualification.
+- **Confirm card:** An interactive preview card in **Ask IMT** (`Before → After`) that expires after 15 minutes. No record change or paid search/research runs until you click **Confirm**.
+- **Contact locked:** The state of a company in **New**, **Assigned**, or **Not a fit** where contact email addresses and phone numbers are hidden (`Locked` on company screens, `Contact locked` in **Outbox**, `Same phone number` in **Duplicates**).
+- **Deal / Opportunity:** A tracked commercial opportunity on a handed-over company with **Expected value per month**, **Currency**, **Expected close date**, **Confidence**, **Next step**, and structured **Won** / **Lost** reasons and **Competitor**. A company can have multiple deals.
+- **First-touch vs Even-split payback:** Two ways **Campaigns → Payback** credits won revenue. **First-touch** gives 100% of a won company's revenue to its first campaign; **Even-split** divides it equally across every campaign the company belongs to.
+- **Fit score:** A 0–100 score from evaluating a company against the project's published training rules. It guides human qualification (default threshold 60) but never marks a company **Qualified** automatically.
+- **Forecast weights:** The confidence multipliers used in **Pipeline → Forecast**: `Likely` = 70%, `Possible` = 40%, `Long shot` = 10%. Deals with `No confidence` count only toward **Expected** (unweighted).
+- **Hand-off (Give to Sales):** Passing a qualified company from a BDA or Manager to Sales with a required **Note for Sales**. Moves the stage to **Replied** and stops queued sequences.
+- **If no reply step:** A sequence step (Steps 2–4) that sends a follow-up email, creates a call task, creates a follow-up task, or stops the sequence — and never runs once a reply arrives.
+- **Inquiry (`They came to us`):** An inbound company from a manual inquiry, hosted campaign form (`/c/:token`), or **Website form**. Sorts ahead of outbound companies and escalates to Managers if untouched after 4 working hours.
+- **Outbox (`Sequences → Outbox`):** The queue for **Send later** emails across **Scheduled**, **Blocked**, **Sent**, and **Cancelled**.
+- **Path:** The horizontal stage bar on a company page showing progress, **Mark as current stage**, **Move stage back**, **Stage history**, and collapsible **Guidance**.
+- **Qualification gate:** The server-enforced rule blocking emails, calls, sequences, and unlocked contact details until a person marks a company **Qualified** on a current check.
+- **Saved view:** A reusable filtered column layout on **Companies** or **Pipeline** that you can **Pin** or **Share** with your project.
+- **Sequence (`Project → Sequences`):** A scheduled multi-step follow-up workflow (up to 4 steps) sent through the project's own brand mailbox.
+- **Signal (`Project → Signals`):** A captured public job post or buying signal suggesting a company may need one of your services.
+- **Snippet (`/`):** A short reusable text block stored in **Templates & snippets** and inserted in the email composer by typing `/` or clicking **Snippet (/)**.
+- **Stage:** The single current status of a company (`New`, `Assigned`, `Qualified`, `Contacted`, `Replied`, `Call booked`, `Proposal`, `Won`, `Lost`, `Later`, or `Not a fit`).
+- **UTM tags:** Marketing source tags (`Source`, `Medium`, `Campaign`, `Content`, `Term`) captured on **Website forms** and hosted campaign forms and shown in **Where it came from**.
+- **View as:** A Manager-only, read-only preview mode showing IMT as a specific BDA or Sales teammate sees it. Blocks all writes, Assistant chat/feedback, `.ics` downloads, and **Audit history**.
+- **Voice and proof kit:** Per-brand **Tone rules**, **Approved proof points** (with internal-only source notes), and **Banned phrases** configured in **Settings → Brands** and applied to AI email, sequence, and reply drafts.
