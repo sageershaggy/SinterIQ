@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, Badge, EmptyState, FormField, Spinner } from './ui';
 import './EmailTab.css';
+import './WorkspaceLists.css';
 
 const categoryLabels: Record<ReplyCategory, string> = {
   INTERESTED: 'Interested',
@@ -22,11 +23,7 @@ function ReplyCategoryBadge({ message }: { message: IncomingMessage }) {
     category === 'OUT_OF_OFFICE' && message.ooo_return_date
       ? `Out of office · snoozed until ${message.ooo_return_date}`
       : categoryLabels[category];
-  return (
-    <span className={'reply-badge reply-badge--' + category.toLowerCase()}>
-      {text}
-    </span>
-  );
+  return <span className={'reply-badge reply-badge--' + category.toLowerCase()}>{text}</span>;
 }
 
 export function ReplyForm({
@@ -128,12 +125,10 @@ export function ReplyForm({
         </div>
       ) : (
         <form onSubmit={send}>
-          <label>
-            Reply to
+          <FormField label="Reply to">
             <input value={message.from_email} readOnly />
-          </label>
-          <label>
-            Your reply
+          </FormField>
+          <FormField label="Your reply">
             <textarea
               rows={6}
               required
@@ -143,7 +138,7 @@ export function ReplyForm({
               disabled={busy || drafting}
               onChange={(e) => setBody(e.target.value)}
             />
-          </label>
+          </FormField>
           {aiNotes && <p className="reply-ai-note">AI draft note: {aiNotes}</p>}
           <p className="muted">
             Sends through this project&apos;s mailbox. Recipient limits and opt-outs still apply.
@@ -173,7 +168,10 @@ export function ReplyForm({
                 Close reply
               </button>
             )}
-            <button className="button primary" disabled={busy || drafting || body.trim().length < 20}>
+            <button
+              className="button primary"
+              disabled={busy || drafting || body.trim().length < 20}
+            >
               <Send size={15} />
               {busy ? 'Sending…' : 'Send reply'}
             </button>
@@ -239,9 +237,7 @@ export function IncomingReplies({
         method: 'POST',
         body: json({}),
       });
-      setMessages((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      setMessages((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -252,7 +248,7 @@ export function IncomingReplies({
   return (
     <section className="incoming-replies">
       <div className="section-title">
-        <h3>Incoming replies</h3>
+        <h3>Incoming replies {!loading && <Badge>{messages.length}</Badge>}</h3>
         <button className="button secondary small" onClick={() => setRefresh((n) => n + 1)}>
           <RefreshCw size={14} /> Refresh replies
         </button>
@@ -262,10 +258,9 @@ export function IncomingReplies({
         <Spinner text="Loading replies…" />
       ) : (
         !messages.length && (
-          <p className="muted">
-            No linked incoming messages yet. An administrator connects this project&apos;s inbox on
-            its Mailbox screen.
-          </p>
+          <EmptyState title="No linked incoming messages yet.">
+            An administrator connects this project&apos;s inbox on its Mailbox screen.
+          </EmptyState>
         )
       )}
       {messages.map((message) => (

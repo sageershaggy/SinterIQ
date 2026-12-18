@@ -12,10 +12,20 @@ import type { Project } from '../shared/types';
 import { api, date, json, label, safeHref } from './api';
 import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
-import { Alert, NewBadge, Spinner } from './ui';
+import {
+  Alert,
+  Badge,
+  DataTable,
+  EmptyState,
+  FormField,
+  NewBadge,
+  PageHeader,
+  Spinner,
+} from './ui';
 import { SignalSources } from './SignalSources';
 import { useViewAs } from './ViewAs';
 import './Signals.css';
+import './WorkspaceLists.css';
 
 function formatUpworkBadges(meta: UpworkJobMetadata): string[] {
   const badges: string[] = [];
@@ -195,9 +205,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         }
       }
       if (res.skipped.length) {
-        parts.push(
-          `Skipped ${res.skipped.length} (${res.skipped[0].reason})`,
-        );
+        parts.push(`Skipped ${res.skipped.length} (${res.skipped[0].reason})`);
       }
       setNotice(parts.join(' '));
       if (res.qualify_warning) setWarning(res.qualify_warning);
@@ -252,6 +260,12 @@ export default function Signals({ project, admin }: { project: Project; admin: b
 
   return (
     <div className="signals-layout">
+      <PageHeader
+        icon={<Radio size={20} />}
+        object={project.name}
+        title="Signals"
+        meta={signals && `${signals.length} posts shown`}
+      />
       <section className="panel">
         <div className="section-title">
           <h2>
@@ -259,18 +273,15 @@ export default function Signals({ project, admin }: { project: Project; admin: b
           </h2>
         </div>
         <form className="signals-form" onSubmit={add}>
-          <label>
-            Post address
+          <FormField label="Post address">
             <input name="url" type="url" required />
-          </label>
-          <label>
-            Title
+          </FormField>
+          <FormField label="Title">
             <input name="title" required maxLength={300} />
-          </label>
-          <label>
-            Post text
+          </FormField>
+          <FormField label="Post text">
             <textarea name="text" rows={5} required maxLength={20000} />
-          </label>
+          </FormField>
           <div>
             <button
               className="button primary"
@@ -331,10 +342,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
           </label>
           <label>
             Sort by
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as 'newest' | 'priority')}
-            >
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'newest' | 'priority')}>
               <option value="newest">Newest</option>
               <option value="priority">Priority (Win score)</option>
             </select>
@@ -388,9 +396,18 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         ) : !signals ? (
           <Spinner />
         ) : signals.length === 0 ? (
-          <p className="muted">No signals match these filters.</p>
+          <EmptyState title="No signals match these filters." />
         ) : (
-          <ul className="signals-list">
+          <DataTable
+            className="workspace-list signals-list"
+            label="Signals"
+            head={
+              <>
+                <th>Post</th>
+                <th>Actions</th>
+              </>
+            }
+          >
             {signals.map((signal) => {
               const isUpwork = signal.source === 'upwork';
               const winScore = isUpwork
@@ -401,288 +418,299 @@ export default function Signals({ project, admin }: { project: Project; admin: b
               const showDraft = openDraftId === signal.id;
               const isEditingCompany = editingCompanyId === signal.id;
               return (
-                <li key={signal.id}>
-                  <div>
-                    <p className="signals-source">
-                      {signal.status === 'NEW' && (
-                        <input
-                          type="checkbox"
-                          className="signal-row-check"
-                          aria-label={`Select ${signal.title}`}
-                          checked={selectedIds.has(signal.id)}
-                          onChange={() => toggleSelect(signal.id)}
-                        />
-                      )}
-                      <Radio size={15} aria-hidden="true" />{' '}
-                      {signal.source === 'rss' ? 'RSS / Atom' : label(signal.source)} ·{' '}
-                      {isUpwork
-                        ? upworkWorkflowLabels[signal.workflow_status ?? 'NEW']
-                        : label(signal.status)}
-                      {signal.assigned_to_name ? ` · Assigned to ${signal.assigned_to_name}` : ''}
-                      {winScore !== null && (
-                        <span className="signal-win-pill">Win score {winScore}</span>
-                      )}
-                    </p>
-                    <h3>
-                      <a href={safeHref(signal.url)} target="_blank" rel="noreferrer">
-                        {signal.title}
-                      </a>
-                    </h3>
-                    <p>
-                      {[
-                        signal.company_name || (signal.status === 'NEW' ? 'No company identified' : ''),
-                        signal.company_website,
-                        signal.matched_category,
-                        signal.posted_at && date(signal.posted_at),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                    {isEditingCompany && (
-                      <form
-                        className="signal-company-edit"
-                        onSubmit={(e) => saveCompany(signal, e)}
-                      >
-                        <label>
-                          Company name
+                <tr key={signal.id}>
+                  <td data-label="Post">
+                    <div>
+                      <p className="signals-source">
+                        {signal.status === 'NEW' && (
                           <input
-                            value={companyNameInput}
-                            onChange={(e) => setCompanyNameInput(e.target.value)}
-                            required
-                            maxLength={160}
-                            placeholder="e.g. Kestrel Robotics"
+                            type="checkbox"
+                            className="signal-row-check"
+                            aria-label={`Select ${signal.title}`}
+                            checked={selectedIds.has(signal.id)}
+                            onChange={() => toggleSelect(signal.id)}
                           />
-                        </label>
-                        <label>
-                          Company website (optional)
-                          <input
-                            value={companyWebsiteInput}
-                            onChange={(e) => setCompanyWebsiteInput(e.target.value)}
-                            maxLength={300}
-                            placeholder="https://example.com"
-                          />
-                        </label>
-                        <div className="signals-actions">
-                          <button type="submit" className="button primary" disabled={busy}>
-                            Save company
-                          </button>
+                        )}
+                        <Radio size={15} aria-hidden="true" />{' '}
+                        {signal.source === 'rss' ? 'RSS / Atom' : label(signal.source)} ·{' '}
+                        <Badge>
+                          {isUpwork
+                            ? upworkWorkflowLabels[signal.workflow_status ?? 'NEW']
+                            : label(signal.status)}
+                        </Badge>
+                        {signal.assigned_to_name ? ` · Assigned to ${signal.assigned_to_name}` : ''}
+                        {winScore !== null && (
+                          <span className="signal-win-pill">Win score {winScore}</span>
+                        )}
+                      </p>
+                      <h3>
+                        <a href={safeHref(signal.url)} target="_blank" rel="noreferrer">
+                          {signal.title}
+                        </a>
+                      </h3>
+                      <p>
+                        {[
+                          signal.company_name ||
+                            (signal.status === 'NEW' ? 'No company identified' : ''),
+                          signal.company_website,
+                          signal.matched_category,
+                          signal.posted_at && date(signal.posted_at),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      {isEditingCompany && (
+                        <form
+                          className="signal-company-edit"
+                          onSubmit={(e) => saveCompany(signal, e)}
+                        >
+                          <label>
+                            Company name
+                            <input
+                              value={companyNameInput}
+                              onChange={(e) => setCompanyNameInput(e.target.value)}
+                              required
+                              maxLength={160}
+                              placeholder="e.g. Kestrel Robotics"
+                            />
+                          </label>
+                          <label>
+                            Company website (optional)
+                            <input
+                              value={companyWebsiteInput}
+                              onChange={(e) => setCompanyWebsiteInput(e.target.value)}
+                              maxLength={300}
+                              placeholder="https://example.com"
+                            />
+                          </label>
+                          <div className="signals-actions">
+                            <button type="submit" className="button primary" disabled={busy}>
+                              Save company
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={busy}
+                              onClick={() => setEditingCompanyId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                      {metaBadges.length > 0 && (
+                        <div className="signal-meta-row">
+                          {metaBadges.map((item) => (
+                            <span key={item} className="signal-meta-pill">
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {signal.metadata?.skills?.length ? (
+                        <div className="signal-meta-row">
+                          {signal.metadata.skills.map((skill) => (
+                            <span key={skill} className="signal-skill-pill">
+                              {skill}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      {signal.quote && <blockquote>{signal.quote}</blockquote>}
+
+                      {isUpwork && (
+                        <div className="upwork-workflow-bar">
+                          <label>
+                            Stage
+                            <select
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                              value={signal.workflow_status ?? 'NEW'}
+                              onChange={(e) =>
+                                updateWorkflow(
+                                  signal,
+                                  { workflow_status: e.target.value as UpworkWorkflowStatus },
+                                  'Proposal stage updated.',
+                                )
+                              }
+                            >
+                              {upworkWorkflowStatuses.map((stage) => (
+                                <option key={stage} value={stage}>
+                                  {upworkWorkflowLabels[stage]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            Owner
+                            <select
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                              value={signal.assigned_to ?? ''}
+                              onChange={(e) =>
+                                updateWorkflow(
+                                  signal,
+                                  { assigned_to: e.target.value ? Number(e.target.value) : null },
+                                  'Proposal owner updated.',
+                                )
+                              }
+                            >
+                              <option value="">Unassigned</option>
+                              {members.map((member) => (
+                                <option key={member.id} value={member.id}>
+                                  {member.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                           <button
                             type="button"
                             className="button"
-                            disabled={busy}
-                            onClick={() => setEditingCompanyId(null)}
+                            disabled={readOnly || busy}
+                            title={readOnly ? readOnlyTip : undefined}
+                            onClick={() => draftProposal(signal)}
                           >
-                            Cancel
+                            <Sparkles size={14} />
+                            {signal.proposal_draft
+                              ? 'Redraft proposal (AI)'
+                              : 'Draft proposal (AI)'}
                           </button>
+                          {(signal.proposal_draft || showDraft) && (
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => setOpenDraftId(showDraft ? null : signal.id)}
+                            >
+                              {showDraft ? 'Hide draft' : 'View proposal draft'}
+                            </button>
+                          )}
+                          <a
+                            className="button primary"
+                            href={safeHref(signal.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <ExternalLink size={14} />
+                            Open on Upwork
+                          </a>
                         </div>
-                      </form>
-                    )}
-                    {metaBadges.length > 0 && (
-                      <div className="signal-meta-row">
-                        {metaBadges.map((item) => (
-                          <span key={item} className="signal-meta-pill">
-                            {item}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {signal.metadata?.skills?.length ? (
-                      <div className="signal-meta-row">
-                        {signal.metadata.skills.map((skill) => (
-                          <span key={skill} className="signal-skill-pill">
-                            {skill}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {signal.quote && <blockquote>{signal.quote}</blockquote>}
+                      )}
 
-                    {isUpwork && (
-                      <div className="upwork-workflow-bar">
-                        <label>
-                          Stage
-                          <select
-                            disabled={readOnly || busy}
-                            title={readOnly ? readOnlyTip : undefined}
-                            value={signal.workflow_status ?? 'NEW'}
-                            onChange={(e) =>
-                              updateWorkflow(
-                                signal,
-                                { workflow_status: e.target.value as UpworkWorkflowStatus },
-                                'Proposal stage updated.',
-                              )
-                            }
-                          >
-                            {upworkWorkflowStatuses.map((stage) => (
-                              <option key={stage} value={stage}>
-                                {upworkWorkflowLabels[stage]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          Owner
-                          <select
-                            disabled={readOnly || busy}
-                            title={readOnly ? readOnlyTip : undefined}
-                            value={signal.assigned_to ?? ''}
-                            onChange={(e) =>
-                              updateWorkflow(
-                                signal,
-                                { assigned_to: e.target.value ? Number(e.target.value) : null },
-                                'Proposal owner updated.',
-                              )
-                            }
-                          >
-                            <option value="">Unassigned</option>
-                            {members.map((member) => (
-                              <option key={member.id} value={member.id}>
-                                {member.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                      {isUpwork && showDraft && (
+                        <div className="upwork-proposal-box">
+                          <label>
+                            Upwork proposal draft (review and submit directly on Upwork)
+                            <textarea
+                              rows={7}
+                              value={draftText}
+                              onChange={(e) =>
+                                setEditingDrafts((prev) => ({
+                                  ...prev,
+                                  [signal.id]: e.target.value,
+                                }))
+                              }
+                            />
+                          </label>
+                          <div className="signals-actions">
+                            <button
+                              type="button"
+                              className="button primary"
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                              onClick={() =>
+                                updateWorkflow(
+                                  signal,
+                                  { proposal_draft: draftText },
+                                  'Proposal draft saved.',
+                                )
+                              }
+                            >
+                              Save draft
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={!draftText.trim()}
+                              onClick={() =>
+                                void navigator.clipboard
+                                  ?.writeText(draftText)
+                                  .then(() => setNotice('Proposal copied to clipboard.'))
+                              }
+                            >
+                              <Copy size={14} />
+                              Copy proposal
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  <td data-label="Actions">
+                    <div className="signals-actions">
+                      {signal.status === 'NEW' && (
                         <button
                           type="button"
                           className="button"
                           disabled={readOnly || busy}
                           title={readOnly ? readOnlyTip : undefined}
-                          onClick={() => draftProposal(signal)}
-                        >
-                          <Sparkles size={14} />
-                          {signal.proposal_draft ? 'Redraft proposal (AI)' : 'Draft proposal (AI)'}
-                        </button>
-                        {(signal.proposal_draft || showDraft) && (
-                          <button
-                            type="button"
-                            className="button"
-                            onClick={() => setOpenDraftId(showDraft ? null : signal.id)}
-                          >
-                            {showDraft ? 'Hide draft' : 'View proposal draft'}
-                          </button>
-                        )}
-                        <a
-                          className="button primary"
-                          href={safeHref(signal.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          <ExternalLink size={14} />
-                          Open on Upwork
-                        </a>
-                      </div>
-                    )}
-
-                    {isUpwork && showDraft && (
-                      <div className="upwork-proposal-box">
-                        <label>
-                          Upwork proposal draft (review and submit directly on Upwork)
-                          <textarea
-                            rows={7}
-                            value={draftText}
-                            onChange={(e) =>
-                              setEditingDrafts((prev) => ({
-                                ...prev,
-                                [signal.id]: e.target.value,
-                              }))
+                          onClick={() => {
+                            if (isEditingCompany) {
+                              setEditingCompanyId(null);
+                            } else {
+                              setEditingCompanyId(signal.id);
+                              setCompanyNameInput(signal.company_name || '');
+                              setCompanyWebsiteInput(signal.company_website || '');
                             }
-                          />
-                        </label>
-                        <div className="signals-actions">
+                          }}
+                        >
+                          <Pencil size={14} />
+                          {signal.company_name ? 'Edit company' : 'Set company'}
+                        </button>
+                      )}
+                      {signal.status === 'NEW' && (!isUpwork || signal.company_name) && (
+                        <>
                           <button
-                            type="button"
+                            className="button"
+                            disabled={readOnly || busy}
+                            title={readOnly ? readOnlyTip : undefined}
+                            onClick={() => accept(signal, false)}
+                          >
+                            Accept
+                          </button>
+                          <button
                             className="button primary"
                             disabled={readOnly || busy}
                             title={readOnly ? readOnlyTip : undefined}
-                            onClick={() =>
-                              updateWorkflow(
-                                signal,
-                                { proposal_draft: draftText },
-                                'Proposal draft saved.',
-                              )
-                            }
+                            onClick={() => accept(signal, true)}
                           >
-                            Save draft
+                            Accept and qualify
                           </button>
-                          <button
-                            type="button"
-                            className="button"
-                            disabled={!draftText.trim()}
-                            onClick={() =>
-                              void navigator.clipboard
-                                ?.writeText(draftText)
-                                .then(() => setNotice('Proposal copied to clipboard.'))
-                            }
-                          >
-                            <Copy size={14} />
-                            Copy proposal
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="signals-actions">
-                    {signal.status === 'NEW' && (
-                      <button
-                        type="button"
-                        className="button"
-                        disabled={readOnly || busy}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() => {
-                          if (isEditingCompany) {
-                            setEditingCompanyId(null);
-                          } else {
-                            setEditingCompanyId(signal.id);
-                            setCompanyNameInput(signal.company_name || '');
-                            setCompanyWebsiteInput(signal.company_website || '');
-                          }
-                        }}
-                      >
-                        <Pencil size={14} />
-                        {signal.company_name ? 'Edit company' : 'Set company'}
-                      </button>
-                    )}
-                    {signal.status === 'NEW' && (!isUpwork || signal.company_name) && (
-                      <>
+                        </>
+                      )}
+                      {signal.status === 'NEW' && !isUpwork && (
                         <button
                           className="button"
                           disabled={readOnly || busy}
                           title={readOnly ? readOnlyTip : undefined}
-                          onClick={() => accept(signal, false)}
+                          onClick={() =>
+                            void act(async () => {
+                              await api(`${base}/${signal.id}/dismiss`, { method: 'POST' });
+                              setNotice('Signal dismissed.');
+                            })
+                          }
                         >
-                          Accept
+                          Dismiss
                         </button>
-                        <button
-                          className="button primary"
-                          disabled={readOnly || busy}
-                          title={readOnly ? readOnlyTip : undefined}
-                          onClick={() => accept(signal, true)}
-                        >
-                          Accept and qualify
-                        </button>
-                      </>
-                    )}
-                    {signal.status === 'NEW' && !isUpwork && (
-                      <button
-                        className="button"
-                        disabled={readOnly || busy}
-                        title={readOnly ? readOnlyTip : undefined}
-                        onClick={() =>
-                          void act(async () => {
-                            await api(`${base}/${signal.id}/dismiss`, { method: 'POST' });
-                            setNotice('Signal dismissed.');
-                          })
-                        }
-                      >
-                        Dismiss
-                      </button>
-                    )}
-                    {signal.lead_id && <a href={leadLink(project.id, signal.lead_id)}>Open lead</a>}
-                  </div>
-                </li>
+                      )}
+                      {signal.lead_id && (
+                        <a href={leadLink(project.id, signal.lead_id)}>Open lead</a>
+                      )}
+                    </div>
+                  </td>
+                </tr>
               );
             })}
-          </ul>
+          </DataTable>
         )}
       </section>
       {admin && sourcesAvailable && (

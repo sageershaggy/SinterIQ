@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { AdminDailyProgress, MyDailyProgress } from '../shared/daily-progress';
 import { api } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, Spinner } from './ui';
 import './DailyProgress.css';
+import './WorkspaceLists.css';
 
 function barPercent(sent: number, target: number): number {
   if (target <= 0) return 0;
@@ -10,9 +11,7 @@ function barPercent(sent: number, target: number): number {
 }
 
 function pausedLabel(count: number): string {
-  return count === 1
-    ? '1 of your mailboxes is paused.'
-    : `${count} of your mailboxes are paused.`;
+  return count === 1 ? '1 of your mailboxes is paused.' : `${count} of your mailboxes are paused.`;
 }
 
 /**
@@ -130,62 +129,59 @@ export function BusinessDevelopmentToday({ refresh = 0 }: { refresh?: number }) 
         <p className="muted">No business development accounts yet.</p>
       )}
       {data && data.rows.length > 0 && (
-        <div className="table-scroll">
-          <table className="bda-today-table">
-            <thead>
-              <tr>
-                <th>Person</th>
-                <th>Emails</th>
-                <th>Mailboxes</th>
+        <DataTable
+          label="Business development today"
+          className="workspace-list bda-today-table"
+          head={
+            <>
+              <th>Person</th>
+              <th>Emails</th>
+              <th>Mailboxes</th>
+            </>
+          }
+        >
+          {data.rows.map((row) => {
+            const done =
+              data.working_day && data.range !== null && row.emails_sent >= data.range.min;
+            return (
+              <tr key={row.account_id}>
+                <td data-label="Person">
+                  <strong>{row.name}</strong>
+                </td>
+                <td data-label="Emails">
+                  <div className="bda-today-emails">
+                    <span className="bda-today-count">
+                      {data.working_day && data.target !== null
+                        ? `${row.emails_sent} of ${data.target}`
+                        : String(row.emails_sent)}
+                    </span>
+                    {data.working_day && data.target !== null && (
+                      <div className="daily-progress-bar-track" aria-hidden="true">
+                        <div
+                          className={'daily-progress-bar-fill' + (done ? ' is-done' : '')}
+                          style={{ width: `${barPercent(row.emails_sent, data.target)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </td>
+                <td data-label="Mailboxes">
+                  <div className="bda-today-mailboxes">
+                    <span className="muted">{row.capacity} / day</span>
+                    {row.shortfall > 0 && (
+                      <span className="bda-today-warn">Short by {row.shortfall}</span>
+                    )}
+                    {row.mailboxes_paused > 0 && (
+                      <span className="bda-today-warn">
+                        <a href="#settings?section=mailboxes">{row.mailboxes_paused} paused</a>
+                      </span>
+                    )}
+                  </div>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((row) => {
-                const done =
-                  data.working_day && data.range !== null && row.emails_sent >= data.range.min;
-                return (
-                  <tr key={row.account_id}>
-                    <td>
-                      <strong>{row.name}</strong>
-                    </td>
-                    <td>
-                      <div className="bda-today-emails">
-                        <span className="bda-today-count">
-                          {data.working_day && data.target !== null
-                            ? `${row.emails_sent} of ${data.target}`
-                            : String(row.emails_sent)}
-                        </span>
-                        {data.working_day && data.target !== null && (
-                          <div className="daily-progress-bar-track" aria-hidden="true">
-                            <div
-                              className={'daily-progress-bar-fill' + (done ? ' is-done' : '')}
-                              style={{ width: `${barPercent(row.emails_sent, data.target)}%` }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="bda-today-mailboxes">
-                        <span className="muted">{row.capacity} / day</span>
-                        {row.shortfall > 0 && (
-                          <span className="bda-today-warn">Short by {row.shortfall}</span>
-                        )}
-                        {row.mailboxes_paused > 0 && (
-                          <span className="bda-today-warn">
-                            <a href="#settings?section=mailboxes">
-                              {row.mailboxes_paused} paused
-                            </a>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            );
+          })}
+        </DataTable>
       )}
     </section>
   );

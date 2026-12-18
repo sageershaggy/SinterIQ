@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Download, FileText, ScanLine, Sparkles, Upload } from 'lucide-react';
 import { api, json, label } from './api';
-import { Alert, Modal, NewBadge, Spinner } from './ui';
+import { Alert, DataTable, Modal, NewBadge, Spinner } from './ui';
 import { csvCell } from '../shared/csv';
 import { stageLabels } from '../shared/stages';
 import type { ImtLists } from '../shared/campaigns';
@@ -18,6 +18,7 @@ import {
 } from '../shared/lead-import';
 import './AssignDialog.css';
 import './LeadImport.css';
+import './WorkspaceLists.css';
 
 /** Verdicts by file line, so a row keeps its verdict whichever batch it was screened in. */
 type Verdicts = Record<number, ScreenVerdict>;
@@ -77,7 +78,9 @@ function standingOf(existing: ExistingLead) {
   return (
     ' · ' +
     label(existing.status) +
-    (existing.score === null || existing.score === undefined ? '' : ', ' + existing.score + '/100') +
+    (existing.score === null || existing.score === undefined
+      ? ''
+      : ', ' + existing.score + '/100') +
     (existing.stale ? ' (out of date)' : '') +
     (existing.archived ? ', archived' : '') +
     ', kept as it is'
@@ -224,8 +227,7 @@ export function ImportModal({
         ]
       : groups.ready;
   const canShareEvenly = isAdmin && chosen.length > 1 && bdas.length > 0;
-  const effectiveAssign =
-    assignChoice === 'even' && !canShareEvenly ? null : assignChoice;
+  const effectiveAssign = assignChoice === 'even' && !canShareEvenly ? null : assignChoice;
   const assignTo = typeof effectiveAssign === 'number' ? effectiveAssign : null;
   const leftOut = {
     rejected: groups && screened && !include.rejected ? groups.rejected : [],
@@ -235,16 +237,17 @@ export function ImportModal({
   const leftOutRows = [...leftOut.rejected, ...leftOut.unclear, ...leftOut.unscreened].sort(
     (a, b) => a.row - b.row,
   );
-  const ownedByOthers = !preview || assignTo === null
-    ? 0
-    : (() => {
-        const ids = new Set<number>();
-        for (const row of preview.rows) {
-          const dup = row.duplicate;
-          if (dup && dup.assigned_to != null && dup.assigned_to !== assignTo) ids.add(dup.id);
-        }
-        return ids.size;
-      })();
+  const ownedByOthers =
+    !preview || assignTo === null
+      ? 0
+      : (() => {
+          const ids = new Set<number>();
+          for (const row of preview.rows) {
+            const dup = row.duplicate;
+            if (dup && dup.assigned_to != null && dup.assigned_to !== assignTo) ids.add(dup.id);
+          }
+          return ids.size;
+        })();
 
   async function read(
     next: File,
@@ -439,19 +442,22 @@ export function ImportModal({
       : row.repeat_of
         ? 'Same as row ' + row.repeat_of
         : verdicts[row.row]?.reason || '';
-  const newRowsCount = preview ? preview.rows.filter((r) => !r.duplicate && !r.repeat_of).length : 0;
-  const previewSummaryLine = preview && groups
-    ? [
-        plural(newRowsCount, 'new company', 'new companies'),
-        number(groups.duplicate.length) + ' already here',
-        ...(preview.missing_counts.contact_phone > 0
-          ? [number(preview.missing_counts.contact_phone) + ' without a phone number']
-          : []),
-        ...(preview.missing_counts.contact_email > 0
-          ? [number(preview.missing_counts.contact_email) + ' without an email']
-          : []),
-      ].join(', ') + '.'
-    : '';
+  const newRowsCount = preview
+    ? preview.rows.filter((r) => !r.duplicate && !r.repeat_of).length
+    : 0;
+  const previewSummaryLine =
+    preview && groups
+      ? [
+          plural(newRowsCount, 'new company', 'new companies'),
+          number(groups.duplicate.length) + ' already here',
+          ...(preview.missing_counts.contact_phone > 0
+            ? [number(preview.missing_counts.contact_phone) + ' without a phone number']
+            : []),
+          ...(preview.missing_counts.contact_email > 0
+            ? [number(preview.missing_counts.contact_email) + ' without an email']
+            : []),
+        ].join(', ') + '.'
+      : '';
   // Rows answered from an earlier screen of the same rows against the same published training.
   const reused = Object.values(verdicts).filter((verdict) => verdict.reused).length;
   const downloadButton = leftOutRows.length > 0 && preview && file && (
@@ -472,9 +478,9 @@ export function ImportModal({
           <>
             <p className="muted">
               Import up to 5,000 leads per batch from CSV, TSV, plain text, JSON or multi-sheet
-              Excel (.xlsx) files up to 50 MB (including Apollo exports and large directories). Filter
-              by city, industry, title, sheet, or row range before importing — nothing is saved until
-              you confirm.
+              Excel (.xlsx) files up to 50 MB (including Apollo exports and large directories).
+              Filter by city, industry, title, sheet, or row range before importing — nothing is
+              saved until you confirm.
             </p>
             <div className="csv-example">
               <strong>CSV column headers</strong>
@@ -482,10 +488,10 @@ export function ImportModal({
                 name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
               </code>
               <small>
-                Apollo &amp; directory columns are recognised automatically: Company Name, First Name
-                + Last Name, Title / Designation, Category / Business Activity, # Employees,
-                Mobile/Direct/Corporate Phone, Person LinkedIn URL. Multiple rows for the same company
-                are grouped into decision-maker contacts automatically.
+                Apollo &amp; directory columns are recognised automatically: Company Name, First
+                Name + Last Name, Title / Designation, Category / Business Activity, # Employees,
+                Mobile/Direct/Corporate Phone, Person LinkedIn URL. Multiple rows for the same
+                company are grouped into decision-maker contacts automatically.
               </small>
             </div>
             <a className="text-button" href="/branding/leads-template.csv" download>
@@ -732,62 +738,61 @@ export function ImportModal({
             {screenState === 'off' && (
               <>
                 <div className="import-preview-wrap">
-                  <table className="import-preview-table">
-                    <thead>
-                      <tr>
+                  <DataTable
+                    label="Import preview"
+                    className="workspace-list import-preview-table"
+                    head={
+                      <>
                         <th>Company</th>
                         <th>Person</th>
                         <th>Email</th>
                         <th>Phone</th>
+                      </>
+                    }
+                  >
+                    {preview.rows.slice(0, 30).map((row) => (
+                      <tr key={row.row}>
+                        <td data-label="Company">
+                          <strong>{row.lead.name}</strong>
+                          {(row.lead.industry || row.lead.city) && (
+                            <small className="import-preview-sub">
+                              {[row.lead.industry, row.lead.city].filter(Boolean).join(' · ')}
+                            </small>
+                          )}
+                        </td>
+                        <td data-label="Person">
+                          {row.lead.contact_name ? (
+                            row.lead.contact_name
+                          ) : (
+                            <span className="import-missing-chip">Missing</span>
+                          )}
+                        </td>
+                        <td data-label="Email">
+                          {row.duplicate ? (
+                            <span className="import-status-chip">
+                              Already in IMT
+                              {row.duplicate.stage ? ' · ' + stageLabels[row.duplicate.stage] : ''}
+                            </span>
+                          ) : row.repeat_of ? (
+                            <span className="import-status-chip">Same as row {row.repeat_of}</span>
+                          ) : row.missing.includes('contact_email') ? (
+                            <span className="import-missing-chip">Missing</span>
+                          ) : (
+                            row.lead.contact_email
+                          )}
+                        </td>
+                        <td data-label="Phone" className="import-preview-phone">
+                          {row.duplicate || row.repeat_of ? (
+                            row.lead.contact_phone || <span className="muted">—</span>
+                          ) : row.missing.includes('contact_phone') ? (
+                            <span className="import-missing-chip">Missing</span>
+                          ) : (
+                            row.lead.contact_phone
+                          )}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {preview.rows.slice(0, 30).map((row) => (
-                        <tr key={row.row}>
-                          <td>
-                            <strong>{row.lead.name}</strong>
-                            {(row.lead.industry || row.lead.city) && (
-                              <small className="import-preview-sub">
-                                {[row.lead.industry, row.lead.city].filter(Boolean).join(' · ')}
-                              </small>
-                            )}
-                          </td>
-                          <td>
-                            {row.lead.contact_name ? (
-                              row.lead.contact_name
-                            ) : (
-                              <span className="import-missing-chip">Missing</span>
-                            )}
-                          </td>
-                          <td>
-                            {row.duplicate ? (
-                              <span className="import-status-chip">
-                                Already in IMT
-                                {row.duplicate.stage
-                                  ? ' · ' + stageLabels[row.duplicate.stage]
-                                  : ''}
-                              </span>
-                            ) : row.repeat_of ? (
-                              <span className="import-status-chip">Same as row {row.repeat_of}</span>
-                            ) : row.missing.includes('contact_email') ? (
-                              <span className="import-missing-chip">Missing</span>
-                            ) : (
-                              row.lead.contact_email
-                            )}
-                          </td>
-                          <td className="import-preview-phone">
-                            {row.duplicate || row.repeat_of ? (
-                              row.lead.contact_phone || <span className="muted">—</span>
-                            ) : row.missing.includes('contact_phone') ? (
-                              <span className="import-missing-chip">Missing</span>
-                            ) : (
-                              row.lead.contact_phone
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                    ))}
+                  </DataTable>
                   {preview.rows.length > 30 && (
                     <p className="import-preview-more">
                       Showing the first 30 of {number(preview.rows.length)} rows.
@@ -834,13 +839,15 @@ export function ImportModal({
                 <p className="import-screen-status">
                   {screenState === 'done' && !groups.unscreened.length
                     ? 'Quick screen finished. Choose what to import.'
-                    : (screenState === 'done' ? 'Quick screen finished. ' : 'Quick screen stopped. ') +
+                    : (screenState === 'done'
+                        ? 'Quick screen finished. '
+                        : 'Quick screen stopped. ') +
                       plural(groups.unscreened.length, 'row was', 'rows were') +
                       ' not screened.'}
                   {reused > 0 && (
                     <small className="import-screen-reused">
-                      {plural(reused, 'row was', 'rows were')} screened before against this
-                      training version and kept the same verdict.
+                      {plural(reused, 'row was', 'rows were')} screened before against this training
+                      version and kept the same verdict.
                     </small>
                   )}
                   {/*
@@ -1106,9 +1113,11 @@ export function ImportModal({
                 {chosen.length
                   ? 'Add ' + plural(chosen.length, 'company', 'companies')
                   : onDuplicate === 'update' && groups!.duplicate.length
-                    ? 'Update ' + plural(groups!.duplicate.length, 'existing company', 'existing companies')
+                    ? 'Update ' +
+                      plural(groups!.duplicate.length, 'existing company', 'existing companies')
                     : isAdmin && assignTo !== null && reassignExisting && ownedByOthers > 0
-                      ? 'Reassign ' + plural(ownedByOthers, 'existing company', 'existing companies')
+                      ? 'Reassign ' +
+                        plural(ownedByOthers, 'existing company', 'existing companies')
                       : 'Add ' + plural(chosen.length, 'company', 'companies')}
               </button>
             )}

@@ -144,7 +144,7 @@
 
 .scorecard-panel-head h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   color: var(--ink);
 }
 
@@ -186,40 +186,6 @@
   color: var(--ink);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-}
-
-.scorecard-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  min-width: 740px;
-}
-
-.scorecard-table th {
-  text-align: right;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-
-.scorecard-table th:first-child,
-.scorecard-table td:first-child {
-  text-align: left;
-}
-
-.scorecard-table td {
-  text-align: right;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--line);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.scorecard-table tbody tr:last-child td {
-  border-bottom: none;
 }
 
 .scorecard-week-cell {
@@ -445,22 +411,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.revenue-deals-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.revenue-deals-table th {
-  text-align: left;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  padding: 8px 8px;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-
 .revenue-deals-table th:nth-child(3),
 .revenue-deals-table th:nth-child(4),
 .revenue-deal-num,
@@ -468,16 +418,6 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.revenue-deals-table td {
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
-  vertical-align: top;
-}
-
-.revenue-deals-table tbody tr:last-child td {
-  border-bottom: none;
 }
 
 .revenue-deal-link {
@@ -525,4 +465,13 @@
   .scorecard-targets-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.scorecard-table table :is(td, th):not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.scorecard-segmented {
+  flex-wrap: wrap;
 }

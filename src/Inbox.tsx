@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import type { Lead, Project, User } from '../shared/types';
@@ -7,10 +7,11 @@ import { api, json } from './api';
 import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
-import { Alert, Spinner } from './ui';
+import { Alert, Badge, PageHeader, Spinner, Tabs } from './ui';
 import { useViewAs } from './ViewAs';
 import './EmailTab.css';
 import './Inbox.css';
+import './WorkspaceLists.css';
 
 const PAGE_SIZE = 30;
 
@@ -139,9 +140,7 @@ export default function Inbox({
     };
   }, [project.id, selectedLeadId, refresh]);
 
-  const selectedFullMessage = selected
-    ? (thread.find((m) => m.id === selected.id) ?? null)
-    : null;
+  const selectedFullMessage = selected ? (thread.find((m) => m.id === selected.id) ?? null) : null;
 
   async function classify(item: InboxItem, category: ReplyCategory) {
     setTriageBusy(true);
@@ -259,13 +258,17 @@ export default function Inbox({
 
   return (
     <div className="inbox-page">
-      <div className="inbox-header">
-        <div className="inbox-header-title">
-          <h1>Inbox</h1>
-          <span className="inbox-waiting-count">{counts.waiting} waiting</span>
-        </div>
-        <div className="inbox-header-actions">
-          <span className="inbox-target-note">{targetLine(targetMinutes)}</span>
+      <PageHeader
+        icon={<Mail size={20} />}
+        object={project.name}
+        title={
+          <>
+            Inbox{' '}
+            <Badge tone={counts.waiting ? 'warning' : 'neutral'}>{counts.waiting} waiting</Badge>
+          </>
+        }
+        meta={targetLine(targetMinutes)}
+        actions={
           <button
             type="button"
             className="button secondary small"
@@ -274,299 +277,305 @@ export default function Inbox({
           >
             <RefreshCw size={14} /> Refresh
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
 
-      <div className="inbox-tabs" role="tablist" aria-label="Inbox filters">
-        {TABS.map(([key, tabLabel]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            className="inbox-tab"
-            aria-selected={filter === key}
-            onClick={() => {
-              setFilter(key);
-              setPage(1);
-              setSelectedId(null);
-            }}
-          >
-            <span>{tabLabel}</span>
-            <span className="inbox-tab-count">{counts[key]}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="inbox-layout">
-        <section className="inbox-list-panel" aria-label="Replies list">
-          {isManager && items.length > 0 && (
-            <div className="inbox-list-head">
-              <span>Company &amp; Owner</span>
-              <span>Wait</span>
-            </div>
-          )}
-          {loading && !data ? (
-            <div className="inbox-empty-pane">
-              <Spinner text="Loading replies…" />
-            </div>
-          ) : items.length === 0 ? (
-            <div className="inbox-empty-pane">
-              {filter === 'waiting' ? 'No replies waiting.' : 'No replies in this view.'}
-            </div>
-          ) : (
-            <div className="inbox-list" role="listbox" aria-label="Inbox replies">
-              {ownedItems.map(renderRow)}
-              {isManager && unownedItems.length > 0 && (
-                <>
-                  <div className="inbox-group-heading">
-                    <span>No owner</span>
-                    <span>{unownedItems.length}</span>
-                  </div>
-                  {unownedItems.map(renderRow)}
-                </>
-              )}
-            </div>
-          )}
-          {totalPages > 1 && (
-            <div className="inbox-pager">
-              <button
-                type="button"
-                className="button secondary small"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                Previous
-              </button>
-              <span className="muted">
-                Page {page} of {totalPages}
-              </span>
-              <button
-                type="button"
-                className="button secondary small"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                Next
-              </button>
-            </div>
-          )}
-        </section>
-
-        <section className="inbox-reading-pane" aria-label="Reply thread">
-          {!selected ? (
-            <div className="inbox-empty-pane">
-              {filter === 'waiting' ? 'No replies waiting.' : 'Select a reply to read the thread.'}
-            </div>
-          ) : (
-            <>
-              <div className="inbox-reading-head">
-                <div className="inbox-reading-title">
-                  <h2>
-                    <span>{selected.company}</span>
-                    <span className={'inbox-wait-chip' + (selected.late ? ' is-late' : '')}>
-                      {selected.wait_label}
-                    </span>
-                  </h2>
-                  <div className="inbox-reading-sub">
-                    {selected.subject} · {selected.from_name || selected.from_email} (
-                    {selected.from_email})
-                    {isManager && ` · Owner: ${selected.owner_name || 'No owner'}`}
-                  </div>
-                </div>
-                <a
-                  className="button secondary small"
-                  href={leadLink(project.id, selected.lead_id, 'outreach', false, 'email')}
-                >
-                  Open company <ArrowUpRight size={14} />
-                </a>
-              </div>
-
-              {threadError && (
-                <div style={{ padding: '12px 18px 0' }}>
-                  <Alert>{threadError}</Alert>
-                </div>
-              )}
-
-              <div className="inbox-thread-list">
-                {threadLoading ? (
-                  <Spinner text="Loading thread…" />
-                ) : thread.length === 0 ? (
-                  <p className="muted">No messages found on this company.</p>
-                ) : (
-                  thread.map((msg) => (
-                    <article
-                      key={msg.id}
-                      className={'inbox-thread-msg' + (msg.id === selected.id ? ' is-current' : '')}
-                    >
-                      <div className="inbox-thread-msg-head">
-                        <strong>
-                          {msg.from_name || msg.from_email}
-                          {msg.from_name ? ` (${msg.from_email})` : ''}
-                        </strong>
-                        <span className="muted">{new Date(msg.received_at).toLocaleString()}</span>
-                      </div>
-                      <div className="inbox-reading-sub" style={{ marginBottom: 6 }}>
-                        {msg.subject}
-                      </div>
-                      <p className="preserve-text">{msg.body}</p>
-                      {msg.notice && <p className="muted">{msg.notice}</p>}
-                    </article>
-                  ))
-                )}
-              </div>
-
-              {!selected.is_delivery_report && (
-                <div className="inbox-reply-box">
-                  <ReplyForm
-                    key={selected.id}
-                    base={`/projects/${project.id}/leads/${selected.lead_id}`}
-                    message={{
-                      id: selected.id,
-                      from_email: selected.from_email,
-                      subject: selected.subject,
-                    }}
-                    defaultOpen
-                    draftLabel="Draft with AI"
-                    onSent={() => {
-                      notify('Reply sent.');
-                      setRefresh((n) => n + 1);
-                      onChange();
-                    }}
-                  />
-                </div>
-              )}
-            </>
-          )}
-        </section>
-
-        <aside className="inbox-triage-pane" aria-label="Reply actions">
-          {!selected ? (
-            <p className="muted">Select a reply to classify it or mark it handled.</p>
-          ) : (
-            <>
-              <div className="inbox-triage-head">
-                <h3>Classify</h3>
-                {selected.reply_category ? (
-                  <CategoryChip
-                    category={selected.reply_category}
-                    oooReturnDate={selected.ooo_return_date}
-                  />
-                ) : (
-                  <span className="muted">{selected.waiting ? 'Waiting' : selected.wait_label}</span>
-                )}
-              </div>
-
-              {selected.is_delivery_report ? (
-                <p className="muted">Delivery failure reports cannot be classified.</p>
-              ) : (
-                <div className="inbox-triage-buttons">
-                  {selected.handed_off ? (
-                    <div className="inbox-with-sales">
-                      <span>With Sales</span>
-                      <a
-                        className="text-button"
-                        href={leadLink(project.id, selected.lead_id, 'profile')}
-                      >
-                        View
-                      </a>
+      <Tabs
+        label="Inbox filters"
+        value={filter}
+        onChange={(key) => {
+          setFilter(key as InboxFilter);
+          setPage(1);
+          setSelectedId(null);
+        }}
+        tabs={TABS.map(([id, label]) => ({
+          id,
+          label: label + ' (' + counts[id] + ')',
+          content:
+            id === filter ? (
+              <div className="inbox-layout">
+                <section className="inbox-list-panel" aria-label="Replies list">
+                  {isManager && items.length > 0 && (
+                    <div className="inbox-list-head">
+                      <span>Company &amp; Owner</span>
+                      <span>Wait</span>
+                    </div>
+                  )}
+                  {loading && !data ? (
+                    <div className="inbox-empty-pane">
+                      <Spinner text="Loading replies…" />
+                    </div>
+                  ) : items.length === 0 ? (
+                    <div className="inbox-empty-pane">
+                      {filter === 'waiting' ? 'No replies waiting.' : 'No replies in this view.'}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      className={
-                        'inbox-triage-btn is-interested' +
-                        (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
-                      }
-                      disabled={triageBusy}
-                      onClick={() => void classify(selected, 'INTERESTED')}
-                    >
-                      <span>Interested</span>
-                      {selected.reply_category === 'INTERESTED' && <Check size={14} />}
-                    </button>
+                    <div className="inbox-list" role="listbox" aria-label="Inbox replies">
+                      {ownedItems.map(renderRow)}
+                      {isManager && unownedItems.length > 0 && (
+                        <>
+                          <div className="inbox-group-heading">
+                            <span>No owner</span>
+                            <span>{unownedItems.length}</span>
+                          </div>
+                          {unownedItems.map(renderRow)}
+                        </>
+                      )}
+                    </div>
                   )}
-
-                  <button
-                    type="button"
-                    className={
-                      'inbox-triage-btn' +
-                      (selected.reply_category === 'QUESTION' ? ' is-active' : '')
-                    }
-                    disabled={triageBusy}
-                    onClick={() => void classify(selected, 'QUESTION')}
-                  >
-                    <span>Question</span>
-                    {selected.reply_category === 'QUESTION' && <Check size={14} />}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={
-                      'inbox-triage-btn' +
-                      (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
-                    }
-                    disabled={triageBusy}
-                    onClick={() => void classify(selected, 'NOT_NOW')}
-                  >
-                    <span>Not now</span>
-                    {selected.reply_category === 'NOT_NOW' && <Check size={14} />}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={
-                      'inbox-triage-btn' +
-                      (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
-                    }
-                    disabled={triageBusy}
-                    onClick={() => void classify(selected, 'NOT_INTERESTED')}
-                  >
-                    <span>Not interested</span>
-                    {selected.reply_category === 'NOT_INTERESTED' && <Check size={14} />}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={
-                      'inbox-triage-btn is-danger' +
-                      (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
-                    }
-                    disabled={triageBusy}
-                    onClick={() => void classify(selected, 'UNSUBSCRIBE')}
-                  >
-                    <span>Unsubscribe</span>
-                    {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
-                  </button>
-
-                  {isManager && !readOnly && selected.auto_suppressed && (
-                    <button
-                      type="button"
-                      className="inbox-triage-btn"
-                      disabled={triageBusy}
-                      onClick={() => void removeAutoBlock(selected)}
-                    >
-                      <span>Remove this block</span>
-                    </button>
+                  {totalPages > 1 && (
+                    <div className="inbox-pager">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </button>
+                      <span className="muted">
+                        Page {page} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={page >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </button>
+                    </div>
                   )}
+                </section>
 
-                  <div className="inbox-triage-divider" />
+                <section className="inbox-reading-pane" aria-label="Reply thread">
+                  {!selected ? (
+                    <div className="inbox-empty-pane">
+                      {filter === 'waiting'
+                        ? 'No replies waiting.'
+                        : 'Select a reply to read the thread.'}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="inbox-reading-head">
+                        <div className="inbox-reading-title">
+                          <h2>
+                            <span>{selected.company}</span>
+                            <span className={'inbox-wait-chip' + (selected.late ? ' is-late' : '')}>
+                              {selected.wait_label}
+                            </span>
+                          </h2>
+                          <div className="inbox-reading-sub">
+                            {selected.subject} · {selected.from_name || selected.from_email} (
+                            {selected.from_email})
+                            {isManager && ` · Owner: ${selected.owner_name || 'No owner'}`}
+                          </div>
+                        </div>
+                        <a
+                          className="button secondary small"
+                          href={leadLink(project.id, selected.lead_id, 'outreach', false, 'email')}
+                        >
+                          Open company <ArrowUpRight size={14} />
+                        </a>
+                      </div>
 
-                  <button
-                    type="button"
-                    className="inbox-triage-btn"
-                    disabled={triageBusy || selected.handled_at !== null}
-                    onClick={() => void markHandled(selected)}
-                  >
-                    <span>{selected.handled_at !== null ? 'Handled' : 'Mark as handled'}</span>
-                    {selected.handled_at !== null && <Check size={14} />}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </aside>
-      </div>
+                      {threadError && (
+                        <div style={{ padding: '12px 18px 0' }}>
+                          <Alert>{threadError}</Alert>
+                        </div>
+                      )}
+
+                      <div className="inbox-thread-list">
+                        {threadLoading ? (
+                          <Spinner text="Loading thread…" />
+                        ) : thread.length === 0 ? (
+                          <p className="muted">No messages found on this company.</p>
+                        ) : (
+                          thread.map((msg) => (
+                            <article
+                              key={msg.id}
+                              className={
+                                'inbox-thread-msg' + (msg.id === selected.id ? ' is-current' : '')
+                              }
+                            >
+                              <div className="inbox-thread-msg-head">
+                                <strong>
+                                  {msg.from_name || msg.from_email}
+                                  {msg.from_name ? ` (${msg.from_email})` : ''}
+                                </strong>
+                                <span className="muted">
+                                  {new Date(msg.received_at).toLocaleString()}
+                                </span>
+                              </div>
+                              <div className="inbox-reading-sub" style={{ marginBottom: 6 }}>
+                                {msg.subject}
+                              </div>
+                              <p className="preserve-text">{msg.body}</p>
+                              {msg.notice && <p className="muted">{msg.notice}</p>}
+                            </article>
+                          ))
+                        )}
+                      </div>
+
+                      {!selected.is_delivery_report && (
+                        <div className="inbox-reply-box">
+                          <ReplyForm
+                            key={selected.id}
+                            base={`/projects/${project.id}/leads/${selected.lead_id}`}
+                            message={{
+                              id: selected.id,
+                              from_email: selected.from_email,
+                              subject: selected.subject,
+                            }}
+                            defaultOpen
+                            draftLabel="Draft with AI"
+                            onSent={() => {
+                              notify('Reply sent.');
+                              setRefresh((n) => n + 1);
+                              onChange();
+                            }}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+
+                <aside className="inbox-triage-pane" aria-label="Reply actions">
+                  {!selected ? (
+                    <p className="muted">Select a reply to classify it or mark it handled.</p>
+                  ) : (
+                    <>
+                      <div className="inbox-triage-head">
+                        <h3>Classify</h3>
+                        {selected.reply_category ? (
+                          <CategoryChip
+                            category={selected.reply_category}
+                            oooReturnDate={selected.ooo_return_date}
+                          />
+                        ) : (
+                          <span className="muted">
+                            {selected.waiting ? 'Waiting' : selected.wait_label}
+                          </span>
+                        )}
+                      </div>
+
+                      {selected.is_delivery_report ? (
+                        <p className="muted">Delivery failure reports cannot be classified.</p>
+                      ) : (
+                        <div className="inbox-triage-buttons">
+                          {selected.handed_off ? (
+                            <div className="inbox-with-sales">
+                              <span>With Sales</span>
+                              <a
+                                className="text-button"
+                                href={leadLink(project.id, selected.lead_id, 'profile')}
+                              >
+                                View
+                              </a>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className={
+                                'inbox-triage-btn is-interested' +
+                                (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
+                              }
+                              disabled={triageBusy}
+                              onClick={() => void classify(selected, 'INTERESTED')}
+                            >
+                              <span>Interested</span>
+                              {selected.reply_category === 'INTERESTED' && <Check size={14} />}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            className={
+                              'inbox-triage-btn' +
+                              (selected.reply_category === 'QUESTION' ? ' is-active' : '')
+                            }
+                            disabled={triageBusy}
+                            onClick={() => void classify(selected, 'QUESTION')}
+                          >
+                            <span>Question</span>
+                            {selected.reply_category === 'QUESTION' && <Check size={14} />}
+                          </button>
+
+                          <button
+                            type="button"
+                            className={
+                              'inbox-triage-btn' +
+                              (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
+                            }
+                            disabled={triageBusy}
+                            onClick={() => void classify(selected, 'NOT_NOW')}
+                          >
+                            <span>Not now</span>
+                            {selected.reply_category === 'NOT_NOW' && <Check size={14} />}
+                          </button>
+
+                          <button
+                            type="button"
+                            className={
+                              'inbox-triage-btn' +
+                              (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
+                            }
+                            disabled={triageBusy}
+                            onClick={() => void classify(selected, 'NOT_INTERESTED')}
+                          >
+                            <span>Not interested</span>
+                            {selected.reply_category === 'NOT_INTERESTED' && <Check size={14} />}
+                          </button>
+
+                          <button
+                            type="button"
+                            className={
+                              'inbox-triage-btn is-danger' +
+                              (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
+                            }
+                            disabled={triageBusy}
+                            onClick={() => void classify(selected, 'UNSUBSCRIBE')}
+                          >
+                            <span>Unsubscribe</span>
+                            {selected.reply_category === 'UNSUBSCRIBE' && <Check size={14} />}
+                          </button>
+
+                          {isManager && !readOnly && selected.auto_suppressed && (
+                            <button
+                              type="button"
+                              className="inbox-triage-btn"
+                              disabled={triageBusy}
+                              onClick={() => void removeAutoBlock(selected)}
+                            >
+                              <span>Remove this block</span>
+                            </button>
+                          )}
+
+                          <div className="inbox-triage-divider" />
+
+                          <button
+                            type="button"
+                            className="inbox-triage-btn"
+                            disabled={triageBusy || selected.handled_at !== null}
+                            onClick={() => void markHandled(selected)}
+                          >
+                            <span>
+                              {selected.handled_at !== null ? 'Handled' : 'Mark as handled'}
+                            </span>
+                            {selected.handled_at !== null && <Check size={14} />}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </aside>
+              </div>
+            ) : null,
+        }))}
+      />
 
       {handoffState && (
         <GiveToSalesDialog

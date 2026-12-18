@@ -13,7 +13,7 @@ import {
   type UpworkPullIntervalMinutes,
 } from '../shared/upwork';
 import { api, date, json, label } from './api';
-import { Alert, NewBadge, Spinner } from './ui';
+import { Alert, Badge, DataTable, Menu, NewBadge, Spinner } from './ui';
 
 const connectors = ['hn', 'greenhouse', 'lever', 'ashby', 'rss', 'web', 'upwork'] as const;
 const needsBoard = (source: string) =>
@@ -249,7 +249,8 @@ export function SignalSources({
   const editFilters = editing?.filters ?? defaultUpworkFilters;
   const intervalChoices = source === 'upwork' ? upworkIntervals : nonUpworkIntervals;
   const defaultInterval =
-    editing?.interval_minutes && (intervalChoices as readonly number[]).includes(editing.interval_minutes)
+    editing?.interval_minutes &&
+    (intervalChoices as readonly number[]).includes(editing.interval_minutes)
       ? editing.interval_minutes
       : source === 'upwork'
         ? 30
@@ -304,7 +305,8 @@ export function SignalSources({
             {discoveredBoards.map((board) => (
               <li key={`${board.source}:${board.board_token}`}>
                 <span>
-                  <strong>{board.company_name}</strong> · {label(board.source)} ({board.board_token})
+                  <strong>{board.company_name}</strong> · {label(board.source)} ({board.board_token}
+                  )
                 </span>
                 <button
                   type="button"
@@ -543,89 +545,121 @@ export function SignalSources({
           )}
         </div>
       </form>
-      <ul className="signals-list">
-        {queries?.map((query) => (
-          <li key={query.id}>
-            <div>
-              <h3>
-                {query.source === 'upwork'
-                  ? 'Upwork'
-                  : query.source === 'rss'
-                    ? 'RSS / Atom'
-                    : label(query.source)}{' '}
-                · {query.query || query.board_token || query.feed_url}
-              </h3>
-              <p>
-                {query.enabled ? 'Enabled' : 'Paused'} ·{' '}
-                {query.last_run_at ? `Last run ${date(query.last_run_at)}` : 'No runs yet'}
-                {query.source === 'upwork'
-                  ? ` · ${summarizeUpwork(query)}`
-                  : query.interval_minutes
-                    ? ` · ${upworkIntervalLabels[query.interval_minutes]}`
-                    : ''}
-                {query.source === 'rss' && query.feed_url ? ` · ${query.feed_url}` : ''}
-              </p>
-              {query.last_error && <Alert>{query.last_error}</Alert>}
-            </div>
-            <div className="signals-actions">
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() => void runNow(query)}
-                title="Pull matching posts right now"
-              >
-                <Play size={14} />
-                Pull now
-              </button>
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() => {
-                  setEditing(query);
-                  setSource(query.source);
-                  setQueryText(query.query);
-                  setFeedUrl(query.feed_url ?? '');
-                }}
-              >
-                Edit
-              </button>
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() =>
-                  void write(`${base}/${query.id}`, {
-                    method: 'PATCH',
-                    body: json({ enabled: !query.enabled }),
-                  })
-                }
-              >
-                {query.enabled ? 'Pause' : 'Enable'}
-              </button>
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Remove the ${label(query.source)} source for “${query.query || query.board_token || query.feed_url}”?`,
-                    )
-                  )
-                    void write(`${base}/${query.id}`, { method: 'DELETE' }).then((removed) => {
-                      if (removed && editing?.id === query.id) {
-                        setEditing(undefined);
-                        setSource('upwork');
-                        setQueryText('');
-                        setFeedUrl('');
+      {!!queries?.length && (
+        <DataTable
+          className="workspace-list signals-list"
+          label="Signal sources"
+          head={
+            <>
+              <th>Source</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </>
+          }
+        >
+          {queries?.map((query) => (
+            <tr key={query.id}>
+              <td data-label="Source">
+                <div>
+                  <h3>
+                    {query.source === 'upwork'
+                      ? 'Upwork'
+                      : query.source === 'rss'
+                        ? 'RSS / Atom'
+                        : label(query.source)}{' '}
+                    · {query.query || query.board_token || query.feed_url}
+                  </h3>
+                </div>
+              </td>
+              <td data-label="Status">
+                <div>
+                  <p>
+                    <Badge tone={query.enabled ? 'positive' : 'neutral'}>
+                      {query.enabled ? 'Enabled' : 'Paused'}
+                    </Badge>{' '}
+                    · {query.last_run_at ? `Last run ${date(query.last_run_at)}` : 'No runs yet'}
+                    {query.source === 'upwork'
+                      ? ` · ${summarizeUpwork(query)}`
+                      : query.interval_minutes
+                        ? ` · ${upworkIntervalLabels[query.interval_minutes]}`
+                        : ''}
+                    {query.source === 'rss' && query.feed_url ? ` · ${query.feed_url}` : ''}
+                  </p>
+                  {query.last_error && <Alert>{query.last_error}</Alert>}
+                </div>
+              </td>
+              <td data-label="Actions">
+                <div className="signals-actions">
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => void runNow(query)}
+                    title="Pull matching posts right now"
+                  >
+                    <Play size={14} />
+                    Pull now
+                  </button>
+                  <Menu
+                    label={
+                      'More actions for ' +
+                      (query.query || query.board_token || query.feed_url || label(query.source))
+                    }
+                    disabled={busy}
+                  >
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditing(query);
+                        setSource(query.source);
+                        setQueryText(query.query);
+                        setFeedUrl(query.feed_url ?? '');
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void write(`${base}/${query.id}`, {
+                          method: 'PATCH',
+                          body: json({ enabled: !query.enabled }),
+                        })
                       }
-                    });
-                }}
-              >
-                Remove
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+                    >
+                      {query.enabled ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Remove the ${label(query.source)} source for “${query.query || query.board_token || query.feed_url}”?`,
+                          )
+                        )
+                          void write(`${base}/${query.id}`, { method: 'DELETE' }).then(
+                            (removed) => {
+                              if (removed && editing?.id === query.id) {
+                                setEditing(undefined);
+                                setSource('upwork');
+                                setQueryText('');
+                                setFeedUrl('');
+                              }
+                            },
+                          );
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </Menu>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
     </section>
   );
 }

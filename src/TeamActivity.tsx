@@ -17,8 +17,9 @@ import {
 import type { Project } from '../shared/types';
 import { api, date } from './api';
 import { leadsFilterLink } from './navigation';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, Spinner } from './ui';
 import './TeamActivity.css';
+import './WorkspaceLists.css';
 
 type RangePreset = 'today' | '7' | '30' | '90' | 'custom';
 
@@ -262,11 +263,7 @@ export function TeamActivity({ projects, query = '' }: { projects: Project[]; qu
             </label>
             <label>
               To
-              <input
-                type="date"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-              />
+              <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
             </label>
           </>
         )}
@@ -292,127 +289,117 @@ export function TeamActivity({ projects, query = '' }: { projects: Project[]; qu
       ) : rows.length === 0 ? (
         <p className="muted">No team accounts found.</p>
       ) : (
-        <div className="table-scroll">
-          <table className="team-table team-activity-table">
-            <thead>
-              <tr>
-                <th scope="col">Member</th>
-                <th scope="col">Created</th>
-                <th scope="col">Captures</th>
-                <th scope="col">Owned</th>
-                <th scope="col">Stage</th>
-                <th scope="col">Qualification</th>
-                <th scope="col">Calls</th>
-                <th scope="col">Emails sent</th>
-                <th scope="col">Checked</th>
-                <th scope="col">Given to Sales</th>
-                <th scope="col">Stage changes</th>
-                <th scope="col">Last active</th>
+        <DataTable
+          label="Team activity"
+          className="workspace-list team-table team-activity-table"
+          head={
+            <>
+              <th scope="col">Member</th>
+              <th scope="col">Created</th>
+              <th scope="col">Captures</th>
+              <th scope="col">Owned</th>
+              <th scope="col">Stage</th>
+              <th scope="col">Qualification</th>
+              <th scope="col">Calls</th>
+              <th scope="col">Emails sent</th>
+              <th scope="col">Checked</th>
+              <th scope="col">Given to Sales</th>
+              <th scope="col">Stage changes</th>
+              <th scope="col">Last active</th>
+            </>
+          }
+        >
+          {rows.map((row) => {
+            const createdTotal = totalCreated(row.created);
+            const cHref = creatorHref(row.account_id);
+            const oHref = ownedHref(row.account_id);
+            const activeStatuses = stages.filter((stage) => (row.owned_by_status[stage] ?? 0) > 0);
+            return (
+              <tr
+                key={row.account_id}
+                className={
+                  highlightPersonId === row.account_id ? 'team-activity-highlighted' : undefined
+                }
+              >
+                <th scope="row">
+                  <strong>{row.name}</strong>
+                </th>
+                <td data-label="Created" className="team-activity-num">
+                  <div>{renderCount(createdTotal, cHref, 'Open leads created by ' + row.name)}</div>
+                  <div className="team-activity-breakdown">
+                    <span>Manual {renderCount(row.created.manual, cHref)}</span>
+                    <span>Import {renderCount(row.created.import, cHref)}</span>
+                    <span>Extension {renderCount(row.created.extension, cHref)}</span>
+                    <span>Discovery {renderCount(row.created.discovery, cHref)}</span>
+                    <span>Inquiry {renderCount(row.created.inquiry, cHref)}</span>
+                  </div>
+                </td>
+                <td data-label="Captures" className="team-activity-num">
+                  <div className="team-activity-breakdown">
+                    <span>Saved {row.captures.saved}</span>
+                    <span>Duplicate {row.captures.duplicate}</span>
+                    <span>Refused {row.captures.refused}</span>
+                  </div>
+                </td>
+                <td data-label="Owned" className="team-activity-num">
+                  {renderCount(row.owned, oHref, 'Open leads owned by ' + row.name)}
+                </td>
+                <td data-label="Stage">
+                  {activeStatuses.length === 0 ? (
+                    <span className="muted">None</span>
+                  ) : (
+                    <div className="team-activity-breakdown">
+                      {activeStatuses.map((stage) => {
+                        const count = row.owned_by_status[stage] ?? 0;
+                        const href = statusHref(row.account_id, stage);
+                        return (
+                          <span className="team-activity-chip" key={stage}>
+                            {stageLabels[stage]}{' '}
+                            {href ? <a href={href}>{count}</a> : <strong>{count}</strong>}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </td>
+                <td data-label="Qualification">
+                  <div className="team-activity-breakdown">
+                    {qualificationLabels.map(({ key, label }) => {
+                      const count = row.qualification[key];
+                      const href = qualificationHref(row.account_id, key);
+                      return (
+                        <span className="team-activity-chip" key={key}>
+                          {label} {renderCount(count, href)}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </td>
+                <td data-label="Calls" className="team-activity-num">
+                  {row.calls}
+                </td>
+                <td data-label="Emails sent" className="team-activity-num">
+                  {row.emails_sent}
+                </td>
+                <td data-label="Checked" className="team-activity-num">
+                  {row.checked}
+                </td>
+                <td data-label="Given to Sales" className="team-activity-num">
+                  {row.given_to_sales}
+                </td>
+                <td data-label="Stage changes" className="team-activity-num">
+                  {row.status_changes}
+                </td>
+                <td
+                  data-label="Last active"
+                  title={row.last_seen_at ? new Date(row.last_seen_at).toLocaleString() : undefined}
+                >
+                  {formatLastSeen(row.last_seen_at)}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const createdTotal = totalCreated(row.created);
-                const cHref = creatorHref(row.account_id);
-                const oHref = ownedHref(row.account_id);
-                const activeStatuses = stages.filter(
-                  (stage) => (row.owned_by_status[stage] ?? 0) > 0,
-                );
-                return (
-                  <tr
-                    key={row.account_id}
-                    className={
-                      highlightPersonId === row.account_id ? 'team-activity-highlighted' : undefined
-                    }
-                  >
-                    <th scope="row">
-                      <strong>{row.name}</strong>
-                    </th>
-                    <td className="team-activity-num">
-                      <div>
-                        {renderCount(createdTotal, cHref, 'Open leads created by ' + row.name)}
-                      </div>
-                      <div className="team-activity-breakdown">
-                        <span>
-                          Manual {renderCount(row.created.manual, cHref)}
-                        </span>
-                        <span>
-                          Import {renderCount(row.created.import, cHref)}
-                        </span>
-                        <span>
-                          Extension {renderCount(row.created.extension, cHref)}
-                        </span>
-                        <span>
-                          Discovery {renderCount(row.created.discovery, cHref)}
-                        </span>
-                        <span>
-                          Inquiry {renderCount(row.created.inquiry, cHref)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="team-activity-num">
-                      <div className="team-activity-breakdown">
-                        <span>Saved {row.captures.saved}</span>
-                        <span>Duplicate {row.captures.duplicate}</span>
-                        <span>Refused {row.captures.refused}</span>
-                      </div>
-                    </td>
-                    <td className="team-activity-num">
-                      {renderCount(row.owned, oHref, 'Open leads owned by ' + row.name)}
-                    </td>
-                    <td>
-                      {activeStatuses.length === 0 ? (
-                        <span className="muted">None</span>
-                      ) : (
-                        <div className="team-activity-breakdown">
-                          {activeStatuses.map((stage) => {
-                            const count = row.owned_by_status[stage] ?? 0;
-                            const href = statusHref(row.account_id, stage);
-                            return (
-                              <span className="team-activity-chip" key={stage}>
-                                {stageLabels[stage]}{' '}
-                                {href ? (
-                                  <a href={href}>{count}</a>
-                                ) : (
-                                  <strong>{count}</strong>
-                                )}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <div className="team-activity-breakdown">
-                        {qualificationLabels.map(({ key, label }) => {
-                          const count = row.qualification[key];
-                          const href = qualificationHref(row.account_id, key);
-                          return (
-                            <span className="team-activity-chip" key={key}>
-                              {label} {renderCount(count, href)}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </td>
-                    <td className="team-activity-num">{row.calls}</td>
-                    <td className="team-activity-num">{row.emails_sent}</td>
-                    <td className="team-activity-num">{row.checked}</td>
-                    <td className="team-activity-num">{row.given_to_sales}</td>
-                    <td className="team-activity-num">{row.status_changes}</td>
-                    <td
-                      title={
-                        row.last_seen_at ? new Date(row.last_seen_at).toLocaleString() : undefined
-                      }
-                    >
-                      {formatLastSeen(row.last_seen_at)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            );
+          })}
+        </DataTable>
       )}
     </section>
   );

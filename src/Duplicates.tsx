@@ -10,8 +10,9 @@ import type {
 } from '../shared/duplicates';
 import type { Role } from '../shared/roles';
 import { api, date, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, PageHeader, Spinner } from './ui';
 import './Duplicates.css';
+import './WorkspaceLists.css';
 
 function CrossProjectWarning({ lead }: { lead: DuplicateLeadSummary }) {
   if (!lead.other_projects.length) return null;
@@ -137,22 +138,13 @@ export function Duplicates({
 
   return (
     <section className="dup-page">
-      <header className="dup-header">
-        <div className="dup-title-group">
-          <span className="dup-icon" aria-hidden="true">
-            <GitMerge size={18} />
-          </span>
-          <div>
-            <p className="dup-eyebrow">Clean data</p>
-            <h2>Possible duplicates</h2>
-            <p className="dup-subtitle">
-              Companies that share a website, name, business email domain, or phone. Nothing merges
-              automatically.
-            </p>
-          </div>
-        </div>
-        <div className="dup-header-actions">
-          {data.later_count > 0 && (
+      <PageHeader
+        icon={<GitMerge size={20} />}
+        object="Companies"
+        title="Possible duplicates"
+        meta="Matches by website, name, business email domain or phone. Each merge needs your approval."
+        actions={
+          data.later_count > 0 && (
             <label className="dup-toggle">
               <input
                 type="checkbox"
@@ -161,9 +153,9 @@ export function Duplicates({
               />
               <span>Show decided later ({data.later_count})</span>
             </label>
-          )}
-        </div>
-      </header>
+          )
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
       {notice && (
@@ -235,51 +227,52 @@ export function Duplicates({
           </div>
 
           <h4>Choose values where both records have one</h4>
-          <table className="dup-table">
-            <thead>
-              <tr>
+          <DataTable
+            label="Merge preview"
+            className="workspace-list dup-table"
+            head={
+              <>
                 <th>Field</th>
                 <th>Surviving ({preview.keep.name})</th>
                 <th>Other ({preview.drop.name})</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.fields
-                .filter((f) => f.keep_display || f.drop_display)
-                .map((f) => (
-                  <tr key={f.field} className={f.conflict ? 'is-conflict' : ''}>
-                    <td data-label="Field">
-                      <strong>{f.label}</strong>
-                      {f.fixed_on_keep && <span className="dup-meta"> (fixed)</span>}
-                    </td>
-                    <td data-label="Surviving">
-                      <label className="dup-radio">
-                        <input
-                          type="radio"
-                          name={`merge-${f.field}`}
-                          checked={(choices[f.field] ?? f.default_choice) === 'keep'}
-                          disabled={f.fixed_on_keep}
-                          onChange={() => setChoices({ ...choices, [f.field]: 'keep' })}
-                        />
-                        <span>{f.keep_display || '—'}</span>
-                      </label>
-                    </td>
-                    <td data-label="Other">
-                      <label className="dup-radio">
-                        <input
-                          type="radio"
-                          name={`merge-${f.field}`}
-                          checked={(choices[f.field] ?? f.default_choice) === 'drop'}
-                          disabled={f.fixed_on_keep || !f.drop_display}
-                          onChange={() => setChoices({ ...choices, [f.field]: 'drop' })}
-                        />
-                        <span>{f.drop_display || '—'}</span>
-                      </label>
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
+              </>
+            }
+          >
+            {preview.fields
+              .filter((f) => f.keep_display || f.drop_display)
+              .map((f) => (
+                <tr key={f.field} className={f.conflict ? 'is-conflict' : ''}>
+                  <td data-label="Field">
+                    <strong>{f.label}</strong>
+                    {f.fixed_on_keep && <span className="dup-meta"> (fixed)</span>}
+                  </td>
+                  <td data-label="Surviving">
+                    <label className="dup-radio">
+                      <input
+                        type="radio"
+                        name={`merge-${f.field}`}
+                        checked={(choices[f.field] ?? f.default_choice) === 'keep'}
+                        disabled={f.fixed_on_keep}
+                        onChange={() => setChoices({ ...choices, [f.field]: 'keep' })}
+                      />
+                      <span>{f.keep_display || '—'}</span>
+                    </label>
+                  </td>
+                  <td data-label="Other">
+                    <label className="dup-radio">
+                      <input
+                        type="radio"
+                        name={`merge-${f.field}`}
+                        checked={(choices[f.field] ?? f.default_choice) === 'drop'}
+                        disabled={f.fixed_on_keep || !f.drop_display}
+                        onChange={() => setChoices({ ...choices, [f.field]: 'drop' })}
+                      />
+                      <span>{f.drop_display || '—'}</span>
+                    </label>
+                  </td>
+                </tr>
+              ))}
+          </DataTable>
 
           <div className="dup-merge-footer">
             <button
@@ -306,82 +299,83 @@ export function Duplicates({
         </div>
       ) : (
         <div className="dup-panel">
-          <table className="dup-table">
-            <thead>
-              <tr>
+          <DataTable
+            label="Possible duplicates"
+            className="workspace-list dup-table"
+            head={
+              <>
                 <th>Older company</th>
                 <th>Newer company</th>
                 <th>Why flagged</th>
                 <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.pairs.map((pair) => (
-                <tr key={`${pair.lead_a.id}-${pair.lead_b.id}`}>
-                  <td data-label="Older company">
-                    <div className="dup-company-cell">
-                      <strong>{pair.lead_a.name}</strong>
-                      <span className="dup-meta">
-                        {[pair.lead_a.website, pair.lead_a.country].filter(Boolean).join(' · ') ||
-                          `Added ${date(pair.lead_a.created_at)}`}
-                      </span>
-                      <CrossProjectWarning lead={pair.lead_a} />
-                    </div>
-                  </td>
-                  <td data-label="Newer company">
-                    <div className="dup-company-cell">
-                      <strong>{pair.lead_b.name}</strong>
-                      <span className="dup-meta">
-                        {[pair.lead_b.website, pair.lead_b.country].filter(Boolean).join(' · ') ||
-                          `Added ${date(pair.lead_b.created_at)}`}
-                      </span>
-                      <CrossProjectWarning lead={pair.lead_b} />
-                    </div>
-                  </td>
-                  <td data-label="Why flagged">
-                    <span className="dup-reason-badge">{pair.reason_label}</span>
-                    {pair.detail && <div className="dup-meta">{pair.detail}</div>}
-                  </td>
-                  <td data-label="Actions">
-                    <div className="dup-actions">
-                      {isManager && !readOnly && (
+              </>
+            }
+          >
+            {data.pairs.map((pair) => (
+              <tr key={`${pair.lead_a.id}-${pair.lead_b.id}`}>
+                <td data-label="Older company">
+                  <div className="dup-company-cell">
+                    <strong>{pair.lead_a.name}</strong>
+                    <span className="dup-meta">
+                      {[pair.lead_a.website, pair.lead_a.country].filter(Boolean).join(' · ') ||
+                        `Added ${date(pair.lead_a.created_at)}`}
+                    </span>
+                    <CrossProjectWarning lead={pair.lead_a} />
+                  </div>
+                </td>
+                <td data-label="Newer company">
+                  <div className="dup-company-cell">
+                    <strong>{pair.lead_b.name}</strong>
+                    <span className="dup-meta">
+                      {[pair.lead_b.website, pair.lead_b.country].filter(Boolean).join(' · ') ||
+                        `Added ${date(pair.lead_b.created_at)}`}
+                    </span>
+                    <CrossProjectWarning lead={pair.lead_b} />
+                  </div>
+                </td>
+                <td data-label="Why flagged">
+                  <span className="dup-reason-badge">{pair.reason_label}</span>
+                  {pair.detail && <div className="dup-meta">{pair.detail}</div>}
+                </td>
+                <td data-label="Actions">
+                  <div className="dup-actions">
+                    {isManager && !readOnly && (
+                      <button
+                        type="button"
+                        className="dup-btn dup-btn-primary"
+                        onClick={() => void openMergePreview(pair.lead_a.id, pair.lead_b.id)}
+                      >
+                        <GitMerge size={14} />
+                        Same company — merge
+                      </button>
+                    )}
+                    {!readOnly && (
+                      <>
                         <button
                           type="button"
-                          className="dup-btn dup-btn-primary"
-                          onClick={() => void openMergePreview(pair.lead_a.id, pair.lead_b.id)}
+                          className="dup-btn"
+                          onClick={() => void decide(pair, 'DIFFERENT')}
                         >
-                          <GitMerge size={14} />
-                          Same company — merge
+                          <XCircle size={14} />
+                          Different companies
                         </button>
-                      )}
-                      {!readOnly && (
-                        <>
+                        {pair.decision !== 'LATER' && (
                           <button
                             type="button"
                             className="dup-btn"
-                            onClick={() => void decide(pair, 'DIFFERENT')}
+                            onClick={() => void decide(pair, 'LATER')}
                           >
-                            <XCircle size={14} />
-                            Different companies
+                            <Clock size={14} />
+                            Decide later
                           </button>
-                          {pair.decision !== 'LATER' && (
-                            <button
-                              type="button"
-                              className="dup-btn"
-                              onClick={() => void decide(pair, 'LATER')}
-                            >
-                              <Clock size={14} />
-                              Decide later
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </DataTable>
         </div>
       )}
     </section>

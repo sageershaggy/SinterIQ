@@ -5,7 +5,7 @@ import { api } from './api';
 import { formatDnaDate } from './CompanyDna';
 import { changeSourceLabel } from './CompanyWhatChanged';
 import { leadLink } from './navigation';
-import { Alert, Spinner } from './ui';
+import { Alert, Badge, DataTable, Spinner } from './ui';
 
 export const TODAY_CHANGES_DAYS = 7;
 
@@ -48,7 +48,7 @@ export function TodayWhatChangedView({
           <h2 id="today-what-changed-heading">What changed</h2>
           <span className="today-changes-scope">{scopeHint}</span>
         </div>
-        {changes.length > 0 && <span className="today-count-chip">{changes.length}</span>}
+        {changes.length > 0 && <Badge>{changes.length}</Badge>}
       </div>
 
       {error && <Alert>{error}</Alert>}
@@ -58,36 +58,49 @@ export function TodayWhatChangedView({
       ) : changes.length === 0 ? (
         <p className="today-empty-line">No website changes in the last 7 days.</p>
       ) : (
-        <ul className="today-changes-list">
+        <DataTable
+          className="workspace-list"
+          label="What changed"
+          head={
+            <>
+              <th>Company</th>
+              <th>Source and date</th>
+              <th>Change</th>
+              <th>Actions</th>
+            </>
+          }
+        >
           {changes.map((item) => {
             const profileHref = leadLink(projectId, item.lead_id, 'profile');
             const source = changeSourceLabel(item);
             const when = formatDnaDate(item.detected_at);
             const meta = when ? `${source} · ${when}` : source;
             return (
-              <li key={item.id} className="today-change-row">
-                <div className="today-change-main">
-                  <div className="today-change-top">
-                    <a className="today-company-link" href={profileHref}>
-                      {item.company_name}
-                    </a>
-                    <span
-                      className="today-change-meta"
-                      tabIndex={item.quote ? 0 : undefined}
-                      title={item.quote || undefined}
-                    >
-                      {meta}
-                    </span>
-                  </div>
-                  <p className="today-change-text">{item.text}</p>
-                </div>
-                <a className="button secondary small" href={profileHref}>
-                  Profile
-                </a>
-              </li>
+              <tr key={item.id}>
+                <td data-label="Company">
+                  <a className="today-company-link" href={profileHref}>
+                    {item.company_name}
+                  </a>
+                </td>
+                <td data-label="Source and date">
+                  <span
+                    className="today-change-meta"
+                    tabIndex={item.quote ? 0 : undefined}
+                    title={item.quote || undefined}
+                  >
+                    {meta}
+                  </span>
+                </td>
+                <td data-label="Change">{item.text}</td>
+                <td data-label="Actions">
+                  <a className="button secondary small" href={profileHref}>
+                    Profile
+                  </a>
+                </td>
+              </tr>
             );
           })}
-        </ul>
+        </DataTable>
       )}
     </section>
   );

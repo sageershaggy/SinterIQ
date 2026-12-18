@@ -22,7 +22,7 @@ import type {
 } from '../shared/mailbox';
 import type { Lead, Project } from '../shared/types';
 import { api, json, label } from './api';
-import { Alert, Badge, Empty, Spinner } from './ui';
+import { Alert, Badge, DataTable, Empty, Menu, PageHeader, Spinner } from './ui';
 import { leadLink } from './navigation';
 import { ReplyForm } from './IncomingReplies';
 import { MailboxSettings } from './MailboxSettings';
@@ -35,6 +35,7 @@ import {
 } from './MailboxesSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
+import './WorkspaceLists.css';
 
 const folders = [
   { id: 'inbox', title: 'Inbox', icon: Inbox },
@@ -149,13 +150,10 @@ export default function Mailbox({
     setTogglingId(mb.id);
     setError('');
     try {
-      const updated = await api<MailboxPublic>(
-        `/projects/${project.id}/mailboxes/${mb.id}`,
-        {
-          method: 'PUT',
-          body: json({ revision: mb.revision, active: !mb.active }),
-        },
-      );
+      const updated = await api<MailboxPublic>(`/projects/${project.id}/mailboxes/${mb.id}`, {
+        method: 'PUT',
+        body: json({ revision: mb.revision, active: !mb.active }),
+      });
       setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       notify(updated.active ? 'Mailbox switched on.' : 'Mailbox switched off.');
       setRefresh((n) => n + 1);
@@ -170,13 +168,10 @@ export default function Mailbox({
     setTogglingId(mb.id);
     setError('');
     try {
-      const updated = await api<MailboxPublic>(
-        `/projects/${project.id}/mailboxes/${mb.id}`,
-        {
-          method: 'PUT',
-          body: json({ revision: mb.revision, daily_cap: nextCap }),
-        },
-      );
+      const updated = await api<MailboxPublic>(`/projects/${project.id}/mailboxes/${mb.id}`, {
+        method: 'PUT',
+        body: json({ revision: mb.revision, daily_cap: nextCap }),
+      });
       setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       notify('Daily cap set to ' + updated.daily_cap + '.');
     } catch (e) {
@@ -190,10 +185,10 @@ export default function Mailbox({
     setTogglingId(mb.id);
     setError('');
     try {
-      const updated = await api<MailboxPublic>(
-        `/projects/${project.id}/mailboxes/${mb.id}/pause`,
-        { method: 'POST', body: json({}) },
-      );
+      const updated = await api<MailboxPublic>(`/projects/${project.id}/mailboxes/${mb.id}/pause`, {
+        method: 'POST',
+        body: json({}),
+      });
       setMailboxes((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       notify('Mailbox paused.');
     } catch (e) {
@@ -258,73 +253,66 @@ export default function Mailbox({
 
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">THIS PROJECT’S CONVERSATIONS</span>
-          <h1>
-            Mailboxes<span className="heading-dot">.</span>
-          </h1>
-          <p>
-            Sending mailboxes, incoming replies, scheduled follow-ups and sent emails for{' '}
-            {project.name}.
-          </p>
-        </div>
-        <div className="mail-heading-actions">
-          {editorMode !== 'closed' ? (
+      <PageHeader
+        icon={<Inbox size={20} />}
+        object={project.name}
+        title={
+          <>
+            Mailboxes <Badge>{mailboxes.length}</Badge>
+          </>
+        }
+        actions={
+          <>
+            {editorMode !== 'closed' ? (
+              <button className="button secondary" onClick={() => setEditorMode('closed')}>
+                <Inbox size={15} />
+                Back to messages
+              </button>
+            ) : (
+              <>
+                <button
+                  className="button secondary"
+                  aria-pressed={showDefaults}
+                  onClick={() => setShowDefaults((current) => !current)}
+                >
+                  <Settings size={15} />
+                  Project defaults
+                </button>
+                <button className="button primary" onClick={() => setEditorMode('add')}>
+                  <Plus size={15} />
+                  Add mailbox
+                </button>
+              </>
+            )}
             <button
               className="button secondary"
-              onClick={() => setEditorMode('closed')}
-            >
-              <Inbox size={15} />
-              Back to messages
-            </button>
-          ) : (
-            <>
-              <button
-                className="button secondary"
-                aria-pressed={showDefaults}
-                onClick={() => setShowDefaults((current) => !current)}
-              >
-                <Settings size={15} />
-                Project defaults
-              </button>
-              <button
-                className="button primary"
-                onClick={() => setEditorMode('add')}
-              >
-                <Plus size={15} />
-                Add mailbox
-              </button>
-            </>
-          )}
-          <button
-            className="button secondary"
-            disabled={busy || syncTargets.length === 0}
-            onClick={async () => {
-              setBusy(true);
-              setError('');
-              try {
-                let totalReceived = 0;
-                for (const target of syncTargets) {
-                  const result = await api<{ received: number }>(
-                    `/projects/${project.id}/mailboxes/${target.id}/sync`,
-                    { method: 'POST' },
-                  );
-                  totalReceived += result.received;
+              disabled={busy || syncTargets.length === 0}
+              onClick={async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  let totalReceived = 0;
+                  for (const target of syncTargets) {
+                    const result = await api<{ received: number }>(
+                      `/projects/${project.id}/mailboxes/${target.id}/sync`,
+                      { method: 'POST' },
+                    );
+                    totalReceived += result.received;
+                  }
+                  notify(`Inbox synced · ${totalReceived} new messages`);
+                  setRefresh((n) => n + 1);
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
                 }
-                notify(`Inbox synced · ${totalReceived} new messages`);
-                setRefresh((n) => n + 1);
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <RefreshCw size={15} /> {busy ? 'Syncing…' : 'Sync inbox'}
-          </button>
-        </div>
-      </div>
+              }}
+            >
+              <RefreshCw size={15} /> {busy ? 'Syncing…' : 'Sync inbox'}
+            </button>
+          </>
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
 
@@ -344,9 +332,7 @@ export default function Mailbox({
               Project email defaults
             </h2>
           </div>
-          <p className="muted">
-            Shared across every mailbox in {project.name}.
-          </p>
+          <p className="muted">Shared across every mailbox in {project.name}.</p>
           <form className="form-stack" onSubmit={saveDefaults}>
             <label>
               Booking link (optional)
@@ -429,115 +415,114 @@ export default function Mailbox({
                 No mailboxes connected to {project.name} yet. Click Add mailbox to connect one.
               </p>
             ) : (
-              <div className="table-scroll">
-                <table className="mailboxes-table">
-                  <thead>
-                    <tr>
-                      <th>Mailbox</th>
-                      <th>Owner</th>
-                      <th>DNS health</th>
-                      <th>Status</th>
-                      <th>Warm-up</th>
-                      <th>Daily cap</th>
-                      <th>Sent today</th>
-                      <th>Bounce rate</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {mailboxes.map((mb) => {
-                      const status = mailboxStatusBadge(mb);
-                      return (
-                        <tr key={mb.id}>
-                          <td>
-                            <div className="mailboxes-address-cell">
-                              <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
-                              <div className="mailboxes-sub">
-                                <span
-                                  className="brand-chip"
-                                  style={
-                                    {
-                                      '--brand-colour': mb.brand_colour || '#2f6f4e',
-                                    } as CSSProperties
-                                  }
-                                >
-                                  <span className="brand-chip-dot" aria-hidden="true" />
-                                  {mb.brand_name}
-                                </span>
-                                {mb.incoming.enabled && <span>Inbox connected</span>}
-                              </div>
-                              <MailboxPausedNotice
-                                mailbox={mb}
-                                busy={togglingId === mb.id}
-                                onResume={() => void resumeMailbox(mb)}
-                              />
-                            </div>
-                          </td>
-                          <td>
-                            {mb.owner ? mb.owner.name : <span className="muted">Shared</span>}
-                          </td>
-                          <td>
-                            <MailboxDnsPills dns={mb.dns} />
-                          </td>
-                          <td>
-                            <Badge value={status.value}>{status.label}</Badge>
-                          </td>
-                          <td className="mailboxes-nowrap">
-                            <Badge value={mb.warmup.state === 'ready' ? 'ready' : 'draft'}>
-                              {mb.warmup.label}
-                            </Badge>
-                          </td>
-                          <td>
-                            <MailboxCapStepper
-                              mailbox={mb}
+              <DataTable
+                label="Mailboxes"
+                className="workspace-list mailboxes-table"
+                head={
+                  <>
+                    <th>Mailbox</th>
+                    <th>Owner</th>
+                    <th>DNS health</th>
+                    <th>Status</th>
+                    <th>Warm-up</th>
+                    <th>Daily cap</th>
+                    <th>Sent today</th>
+                    <th>Bounce rate</th>
+                    <th>Actions</th>
+                  </>
+                }
+              >
+                {mailboxes.map((mb) => {
+                  const status = mailboxStatusBadge(mb);
+                  return (
+                    <tr key={mb.id}>
+                      <td data-label="Mailbox">
+                        <div className="mailboxes-address-cell">
+                          <strong>{mb.from_email || `Mailbox #${mb.id}`}</strong>
+                          <div className="mailboxes-sub">
+                            <span
+                              className="brand-chip"
+                              style={
+                                {
+                                  '--brand-colour': mb.brand_colour || '#2f6f4e',
+                                } as CSSProperties
+                              }
+                            >
+                              <span className="brand-chip-dot" aria-hidden="true" />
+                              {mb.brand_name}
+                            </span>
+                            {mb.incoming.enabled && <span>Inbox connected</span>}
+                          </div>
+                          <MailboxPausedNotice
+                            mailbox={mb}
+                            busy={togglingId === mb.id}
+                            onResume={() => void resumeMailbox(mb)}
+                          />
+                        </div>
+                      </td>
+                      <td data-label="Owner">
+                        {mb.owner ? mb.owner.name : <span className="muted">Shared</span>}
+                      </td>
+                      <td data-label="DNS health">
+                        <MailboxDnsPills dns={mb.dns} />
+                      </td>
+                      <td data-label="Status">
+                        <Badge value={status.value}>{status.label}</Badge>
+                      </td>
+                      <td data-label="Warm-up" className="mailboxes-nowrap">
+                        <Badge value={mb.warmup.state === 'ready' ? 'ready' : 'draft'}>
+                          {mb.warmup.label}
+                        </Badge>
+                      </td>
+                      <td data-label="Daily cap">
+                        <MailboxCapStepper
+                          mailbox={mb}
+                          disabled={togglingId === mb.id}
+                          onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
+                        />
+                      </td>
+                      <td data-label="Sent today" className="mailboxes-sent-today">
+                        sent today {mb.sent_today} of {mb.effective_cap}
+                      </td>
+                      <td data-label="Bounce rate" className="mailboxes-nowrap">
+                        <MailboxBounceCell bounce={mb.bounce} />
+                      </td>
+                      <td data-label="Actions">
+                        <Menu label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}>
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setEditorMode(mb.id)}
+                          >
+                            <Pencil size={14} />
+                            Edit
+                          </button>
+                          {!mb.paused && (
+                            <button
+                              type="button"
+                              className="text-button"
                               disabled={togglingId === mb.id}
-                              onStep={(nextCap) => void updateDailyCap(mb, nextCap)}
-                            />
-                          </td>
-                          <td className="mailboxes-sent-today">
-                            sent today {mb.sent_today} of {mb.effective_cap}
-                          </td>
-                          <td className="mailboxes-nowrap">
-                            <MailboxBounceCell bounce={mb.bounce} />
-                          </td>
-                          <td>
-                            <div className="mailboxes-actions">
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => setEditorMode(mb.id)}
-                              >
-                                <Pencil size={14} />
-                                Edit
-                              </button>
-                              {!mb.paused && (
-                                <button
-                                  type="button"
-                                  className="text-button"
-                                  disabled={togglingId === mb.id}
-                                  onClick={() => void pauseMailbox(mb)}
-                                >
-                                  <Pause size={14} />
-                                  Pause
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="text-button"
-                                disabled={togglingId === mb.id}
-                                onClick={() => void toggleMailbox(mb)}
-                              >
-                                <Power size={14} />
-                                {mb.active ? 'Switch off' : 'Switch on'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                              onClick={() => void pauseMailbox(mb)}
+                            >
+                              <Pause size={14} />
+                              Pause
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={togglingId === mb.id}
+                            onClick={() => void toggleMailbox(mb)}
+                          >
+                            <Power size={14} />
+                            {mb.active ? 'Switch off' : 'Switch on'}
+                          </button>
+                        </Menu>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </DataTable>
             )}
           </section>
 
@@ -660,12 +645,9 @@ export default function Mailbox({
                         !query && folder === 'inbox' && enabledMailboxes.length === 0 ? (
                           <button
                             className="button secondary"
-                            onClick={() =>
-                              setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')
-                            }
+                            onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
                           >
-                            <Settings size={15} />{' '}
-                            {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
+                            <Settings size={15} /> {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
                           </button>
                         ) : undefined
                       }

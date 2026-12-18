@@ -3,8 +3,9 @@ import { Copy, FileCheck2, LoaderCircle } from 'lucide-react';
 import { refusedAsCopy } from '../shared/research';
 import type { SourceDuplicate, SourceUpload } from '../shared/research';
 import { date } from './api';
-import { Alert, Modal, Spinner } from './ui';
+import { Alert, DataTable, Modal, Spinner } from './ui';
 import './TrainingLibraryStatus.css';
+import './WorkspaceLists.css';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -59,11 +60,23 @@ export function NotAddedAgain({ uploads }: { uploads: SourceUpload[] }) {
           ? 'One upload was not added again: the library already has it'
           : copies.length + ' uploads were not added again: the library already has them'}
       </summary>
-      <ul>
+      <DataTable
+        className="workspace-list"
+        label="Duplicate uploads"
+        head={
+          <>
+            <th>File</th>
+            <th>In the library</th>
+            <th>Uploaded</th>
+          </>
+        }
+      >
         {copies.map((item) => (
-          <li key={item.id}>
-            <span className="library-copy-name">{item.filename}</span>
-            <span>
+          <tr key={item.id}>
+            <td data-label="File">
+              <span className="library-copy-name">{item.filename}</span>
+            </td>
+            <td data-label="In the library">
               {item.in_library ? (
                 <>
                   In the library as <strong>{item.in_library.title}</strong>
@@ -71,13 +84,15 @@ export function NotAddedAgain({ uploads }: { uploads: SourceUpload[] }) {
               ) : (
                 'Already in the library; this upload was read and recognised as the same content'
               )}
-            </span>
-            <small>
-              {date(item.created_at)} · {item.created_by}
-            </small>
-          </li>
+            </td>
+            <td data-label="Uploaded">
+              <small>
+                {date(item.created_at)} · {item.created_by}
+              </small>
+            </td>
+          </tr>
         ))}
-      </ul>
+      </DataTable>
     </details>
   );
 }
@@ -89,8 +104,8 @@ export function DuplicateFlag({ duplicate }: { duplicate?: SourceDuplicate }) {
     <span className="library-duplicate-flag is-content">
       <Copy size={11} aria-hidden="true" />
       <span>
-        Duplicate of {duplicate.duplicate_of.title} (added{' '}
-        {when(duplicate.duplicate_of.created_at)})
+        Duplicate of {duplicate.duplicate_of.title} (added {when(duplicate.duplicate_of.created_at)}
+        )
       </span>
     </span>
   ) : (
@@ -133,8 +148,8 @@ export function DuplicateSources({
             : copies.length + ' sources are copies of others'}
         </strong>
         <small>
-          Train AI would read the same text more than once. Removing them keeps the oldest copy
-          of each.
+          Train AI would read the same text more than once. Removing them keeps the oldest copy of
+          each.
         </small>
       </span>
       <button
@@ -153,8 +168,8 @@ export function DuplicateSources({
           <div className="form-stack">
             <p>
               {copies.length === 1 ? 'This copy is' : 'These ' + copies.length + ' copies are'}{' '}
-              removed from the current library. Published versions keep their original source
-              text. This changes the training draft.
+              removed from the current library. Published versions keep their original source text.
+              This changes the training draft.
             </p>
             <ul className="library-duplicates-list">
               {copies.map((item) => (

@@ -3,8 +3,9 @@ import { Check, Code2, Copy, Edit3, Globe, Plus, RefreshCw, Trash2 } from 'lucid
 import type { Campaign } from '../shared/campaigns';
 import type { WebsiteForm, WebsiteFormSnippet } from '../shared/website-forms';
 import { api, date, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, DataTable, Menu, PageHeader, Spinner } from './ui';
 import './WebsiteForms.css';
+import './WorkspaceLists.css';
 
 interface FormDraft {
   id: number | null;
@@ -175,37 +176,30 @@ export function WebsiteForms({
 
   return (
     <section className="wf-page">
-      <header className="wf-header">
-        <div className="wf-title-group">
-          <span className="wf-icon" aria-hidden="true">
-            <Globe size={18} />
-          </span>
-          <div>
-            <p className="wf-eyebrow">Inbound leads</p>
-            <h2>Website forms</h2>
-            <p className="wf-subtitle">
-              Create signed form endpoints for your own website. Submissions land in "They came to
-              us" with ad source and UTM fields saved.
-            </p>
-          </div>
-        </div>
-        {!readOnly && (
-          <button
-            type="button"
-            className="wf-btn wf-btn-primary"
-            disabled={campaigns.length === 0}
-            onClick={() =>
-              setDraft({
-                ...emptyDraft,
-                campaign_id: campaigns[0] ? String(campaigns[0].id) : '',
-              })
-            }
-          >
-            <Plus size={15} />
-            New website form
-          </button>
-        )}
-      </header>
+      <PageHeader
+        icon={<Globe size={20} />}
+        object="Inbound leads"
+        title="Website forms"
+        meta="Signed forms send inquiries to “They came to us” with the ad source and UTM fields."
+        actions={
+          !readOnly && (
+            <button
+              type="button"
+              className="wf-btn wf-btn-primary"
+              disabled={campaigns.length === 0}
+              onClick={() =>
+                setDraft({
+                  ...emptyDraft,
+                  campaign_id: campaigns[0] ? String(campaigns[0].id) : '',
+                })
+              }
+            >
+              <Plus size={15} />
+              New website form
+            </button>
+          )
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
       {notice && (
@@ -276,9 +270,7 @@ export function WebsiteForms({
                   <textarea
                     rows={2}
                     value={draft.allowed_origins_text}
-                    onChange={(e) =>
-                      setDraft({ ...draft, allowed_origins_text: e.target.value })
-                    }
+                    onChange={(e) => setDraft({ ...draft, allowed_origins_text: e.target.value })}
                     placeholder="https://www.yourcompany.com"
                   />
                 </label>
@@ -310,9 +302,11 @@ export function WebsiteForms({
             {forms.length === 0 ? (
               <p className="wf-muted">No website form endpoints yet.</p>
             ) : (
-              <table className="wf-table">
-                <thead>
-                  <tr>
+              <DataTable
+                label="Website forms"
+                className="workspace-list wf-table"
+                head={
+                  <>
                     <th>Form</th>
                     <th>Campaign</th>
                     <th>Status</th>
@@ -320,82 +314,81 @@ export function WebsiteForms({
                     <th>Submissions</th>
                     <th>Created</th>
                     <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {forms.map((form) => (
-                    <tr key={form.id}>
-                      <td data-label="Form">
-                        <strong>{form.name}</strong>
-                        {form.allowed_origins.length > 0 && (
-                          <div className="wf-meta">{form.allowed_origins.join(', ')}</div>
+                  </>
+                }
+              >
+                {forms.map((form) => (
+                  <tr key={form.id}>
+                    <td data-label="Form">
+                      <strong>{form.name}</strong>
+                      {form.allowed_origins.length > 0 && (
+                        <div className="wf-meta">{form.allowed_origins.join(', ')}</div>
+                      )}
+                    </td>
+                    <td data-label="Campaign">
+                      {form.campaign_name}
+                      <span className="wf-meta"> ({form.campaign_status})</span>
+                    </td>
+                    <td data-label="Status">
+                      <span className={`wf-pill ${form.active ? 'is-ok' : 'is-off'}`}>
+                        {form.active ? 'Active' : 'Paused'}
+                      </span>
+                    </td>
+                    <td data-label="Daily cap">{form.daily_cap}/day</td>
+                    <td data-label="Submissions">{form.submissions}</td>
+                    <td data-label="Created">{date(form.created_at)}</td>
+                    <td data-label="Actions">
+                      <div className="wf-actions">
+                        <button
+                          type="button"
+                          className="wf-btn"
+                          onClick={() => void openSnippet(form.id)}
+                        >
+                          <Code2 size={14} />
+                          HTML snippet
+                        </button>
+                        {!readOnly && (
+                          <Menu label={'More actions for ' + form.name}>
+                            <button
+                              type="button"
+
+                              aria-label={`Edit ${form.name}`}
+                              onClick={() =>
+                                setDraft({
+                                  id: form.id,
+                                  campaign_id: String(form.campaign_id),
+                                  name: form.name,
+                                  daily_cap: form.daily_cap,
+                                  allowed_origins_text: form.allowed_origins.join('\n'),
+                                  active: form.active,
+                                })
+                              }
+                            >
+                              <Edit3 size={14} /> Edit
+                            </button>
+                            <button
+                              type="button"
+
+                              aria-label={`Rotate link for ${form.name}`}
+                              onClick={() => void rotateLink(form)}
+                            >
+                              <RefreshCw size={14} /> Rotate link
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              aria-label={`Delete ${form.name}`}
+                              onClick={() => void deleteForm(form)}
+                            >
+                              <Trash2 size={14} /> Delete
+                            </button>
+                          </Menu>
                         )}
-                      </td>
-                      <td data-label="Campaign">
-                        {form.campaign_name}
-                        <span className="wf-meta"> ({form.campaign_status})</span>
-                      </td>
-                      <td data-label="Status">
-                        <span className={`wf-pill ${form.active ? 'is-ok' : 'is-off'}`}>
-                          {form.active ? 'Active' : 'Paused'}
-                        </span>
-                      </td>
-                      <td data-label="Daily cap">{form.daily_cap}/day</td>
-                      <td data-label="Submissions">{form.submissions}</td>
-                      <td data-label="Created">{date(form.created_at)}</td>
-                      <td data-label="Actions">
-                        <div className="wf-actions">
-                          <button
-                            type="button"
-                            className="wf-btn"
-                            onClick={() => void openSnippet(form.id)}
-                          >
-                            <Code2 size={14} />
-                            HTML snippet
-                          </button>
-                          {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                className="wf-icon-btn"
-                                aria-label={`Edit ${form.name}`}
-                                onClick={() =>
-                                  setDraft({
-                                    id: form.id,
-                                    campaign_id: String(form.campaign_id),
-                                    name: form.name,
-                                    daily_cap: form.daily_cap,
-                                    allowed_origins_text: form.allowed_origins.join('\n'),
-                                    active: form.active,
-                                  })
-                                }
-                              >
-                                <Edit3 size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="wf-icon-btn"
-                                aria-label={`Rotate link for ${form.name}`}
-                                onClick={() => void rotateLink(form)}
-                              >
-                                <RefreshCw size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="wf-icon-btn wf-icon-danger"
-                                aria-label={`Delete ${form.name}`}
-                                onClick={() => void deleteForm(form)}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
             )}
           </div>
 

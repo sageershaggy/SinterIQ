@@ -25,24 +25,6 @@
   min-width: 0;
   width: 100%;
 }
-.signals-list {
-  list-style: none;
-  padding: 0;
-  margin: 1rem 0 0;
-}
-.signals-list li {
-  display: flex;
-  gap: 1rem;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  padding: 1rem 0;
-  border-top: 1px solid var(--line, #ddd);
-}
-.signals-list li > div:first-child {
-  flex: 1 1 18rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .signals-list h3,
 .signals-list p {
   margin: 0 0 0.35rem;
@@ -226,5 +208,31 @@
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+}
+
+.signals-list {
+  margin-top: 12px;
+}
+.signals-list td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.signals-list .signals-actions {
+  gap: 6px;
+}
+.signals-layout .signals-form {
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.signals-form > :nth-child(n + 3) {
+  grid-column: 1/-1;
+}
+.signals-list h3 {
+  font-size: 14px;
+}
+@media (max-width: 650px) {
+  .signals-layout .signals-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

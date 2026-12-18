@@ -126,23 +126,8 @@
   cursor: pointer;
   font-weight: 600;
 }
-.library-copies ul {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 8px;
-}
-.library-copies li {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
 .library-copy-name {
   font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.library-copies li > span {
   overflow-wrap: anywhere;
 }
 .library-copies small {

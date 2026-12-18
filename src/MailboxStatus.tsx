@@ -4,7 +4,7 @@ import type { IncomingSettings } from '../shared/mailbox';
 import { sendingGaps } from '../shared/mailbox-status';
 import type { EmailSettings, Project } from '../shared/types';
 import { api } from './api';
-import { Badge } from './ui';
+import { Badge, Spinner } from './ui';
 import './MailboxStatus.css';
 
 /** What the incoming half still lacks. The server enables sync only once all of it is there. */
@@ -66,7 +66,7 @@ export function MailboxStatus({
         <div className="mailbox-status-text">
           <span className="mailbox-status-label">Sends from</span>
           {!sending ? (
-            <p>{error || 'Loading…'}</p>
+            <p>{error || <Spinner />}</p>
           ) : (
             <>
               <strong>
@@ -114,7 +114,7 @@ export function MailboxStatus({
         <div className="mailbox-status-text">
           <span className="mailbox-status-label">Receives replies at</span>
           {!incoming ? (
-            <p>Loading…</p>
+            <Spinner />
           ) : (
             <>
               <strong>{incoming.username || 'No inbox connected'}</strong>

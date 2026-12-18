@@ -1,49 +1,9 @@
 .wf-page {
-  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   color: var(--ink);
   font-size: var(--fs-14);
-}
-
-.wf-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.wf-title-group {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-
-.wf-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-  background: var(--action-soft);
-  color: var(--action);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.wf-eyebrow {
-  margin: 0;
-  font-size: var(--fs-12);
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.wf-header h2 {
-  margin: 2px 0 4px;
-  font-size: 20px;
 }
 
 .wf-subtitle,
@@ -185,27 +145,6 @@
   align-items: center;
 }
 
-.wf-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-13);
-}
-
-.wf-table th {
-  text-align: left;
-  padding: 8px 10px;
-  font-size: var(--fs-12);
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
-}
-
-.wf-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line-soft);
-  vertical-align: middle;
-}
-
 .wf-pill {
   display: inline-block;
   padding: 2px 8px;
@@ -253,30 +192,4 @@
   font-size: 12px;
   overflow-x: auto;
   white-space: pre;
-}
-
-@media (max-width: 720px) {
-  .wf-table thead {
-    display: none;
-  }
-  .wf-table tr {
-    display: block;
-    border: 1px solid var(--line-soft);
-    border-radius: 6px;
-    margin-bottom: 10px;
-    padding: 8px;
-  }
-  .wf-table td {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    border: 0;
-    padding: 4px 0;
-  }
-  .wf-table td::before {
-    content: attr(data-label);
-    font-size: var(--fs-12);
-    color: var(--muted);
-    font-weight: 500;
-  }
 }

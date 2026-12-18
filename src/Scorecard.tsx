@@ -10,7 +10,7 @@ import {
 } from '../shared/scorecard';
 import type { Role } from '../shared/roles';
 import { api, json } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, FormField, Spinner } from './ui';
 import {
   RevenueDealsDrawerView,
   ScorecardStrip,
@@ -20,6 +20,7 @@ import {
   type RevenueDrawerRequest,
 } from './ScorecardView';
 import './Scorecard.css';
+import './WorkspaceLists.css';
 
 export {
   RevenueDealsDrawerView,
@@ -313,8 +314,7 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
       ) : (
         <form className="form-stack" onSubmit={(e) => void save(e)}>
           <div className="scorecard-targets-grid">
-            <label>
-              New contacts
+            <FormField label="New contacts">
               <input
                 type="number"
                 min={0}
@@ -325,9 +325,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.contacts}
                 onChange={(e) => updateCount('contacts', e.target.value)}
               />
-            </label>
-            <label>
-              Reply rate (%)
+            </FormField>
+            <FormField label="Reply rate (%)">
               <input
                 type="number"
                 min={0}
@@ -338,9 +337,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.reply_rate}
                 onChange={(e) => updateCount('reply_rate', e.target.value)}
               />
-            </label>
-            <label>
-              Positive replies
+            </FormField>
+            <FormField label="Positive replies">
               <input
                 type="number"
                 min={0}
@@ -351,9 +349,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.positive}
                 onChange={(e) => updateCount('positive', e.target.value)}
               />
-            </label>
-            <label>
-              Audits sent
+            </FormField>
+            <FormField label="Audits sent">
               <input
                 type="number"
                 min={0}
@@ -364,9 +361,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.audits}
                 onChange={(e) => updateCount('audits', e.target.value)}
               />
-            </label>
-            <label>
-              Calls booked
+            </FormField>
+            <FormField label="Calls booked">
               <input
                 type="number"
                 min={0}
@@ -377,9 +373,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.calls_booked}
                 onChange={(e) => updateCount('calls_booked', e.target.value)}
               />
-            </label>
-            <label>
-              Proposals
+            </FormField>
+            <FormField label="Proposals">
               <input
                 type="number"
                 min={0}
@@ -390,9 +385,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.proposals}
                 onChange={(e) => updateCount('proposals', e.target.value)}
               />
-            </label>
-            <label>
-              Wins
+            </FormField>
+            <FormField label="Wins">
               <input
                 type="number"
                 min={0}
@@ -403,9 +397,8 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.wins}
                 onChange={(e) => updateCount('wins', e.target.value)}
               />
-            </label>
-            <label>
-              Bounce rate max (%)
+            </FormField>
+            <FormField label="Bounce rate max (%)">
               <input
                 type="number"
                 min={0}
@@ -416,7 +409,7 @@ export function ScorecardTargetsSettings({ notify }: { notify: (message: string)
                 value={targets.bounce_rate}
                 onChange={(e) => updateCount('bounce_rate', e.target.value)}
               />
-            </label>
+            </FormField>
           </div>
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={busy}>
