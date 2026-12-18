@@ -9,6 +9,7 @@ export { Kanban } from './Kanban';
 export { ActivityTimeline } from './ActivityTimeline';
 export { UtilityBar } from './UtilityBar';
 export { Modal } from './Modal';
+export { Drawer } from './Drawer';
 export { Menu } from './Menu';
 export { Tabs } from './Tabs';
 export { Badge } from './Badge';

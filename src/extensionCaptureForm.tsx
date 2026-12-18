@@ -170,7 +170,7 @@ export function Capture({
         <p>
           {post
             ? 'You have no projects available for this capture.'
-            : 'This capture is missing or expired. Use Send to Innovista on the page again.'}
+            : 'This capture is missing or expired. Use Send to IMT on the page again.'}
         </p>
         <a className="button" href="#projects">
           Open workspace

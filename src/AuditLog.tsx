@@ -199,6 +199,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
             {projects.map((p) => (
               <option key={p.id} value={String(p.id)}>
                 {p.name}
+                {p.archived_at ? ' (Archived)' : ''}
               </option>
             ))}
           </select>

@@ -4,6 +4,7 @@ import type { ImtLists } from '../shared/campaigns';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { laneToneClass } from './theme';
+import { useViewAs } from './ViewAs';
 import './LaneChannelChips.css';
 
 /**
@@ -23,8 +24,10 @@ export function LaneChannelChips({
   onSaved: (lead: Lead) => void;
   notify?: (text: string) => void;
 }) {
+  const { readOnly } = useViewAs();
   const canEdit =
-    user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id);
+    !readOnly &&
+    (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id));
 
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<ImtLists | null>(null);
@@ -80,6 +83,7 @@ export function LaneChannelChips({
       : [];
 
   async function save() {
+    if (readOnly) return;
     setBusy(true);
     setError('');
     try {

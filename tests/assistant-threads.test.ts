@@ -267,3 +267,34 @@ test('a busy assistant blocks deletion only in that project', async (t) => {
   });
   await remove('/api/projects/2').send({ confirm_name: 'Project 2' }).expect(200);
 });
+
+test('reloading a thread returns the caller’s saved thumbs feedback per message', async (t) => {
+  const { db, client, thread, message } = fixture(t);
+  const id = thread('admin');
+  message(id, 'How many leads?', 'person');
+  message(id, 'First answer', 'assistant');
+  message(id, 'Second answer', 'assistant');
+  message(id, 'Unrated answer', 'assistant');
+  const ids = db
+    .prepare('SELECT id FROM assistant_messages WHERE thread_id=? ORDER BY id')
+    .pluck()
+    .all(id) as number[];
+  db.prepare(
+    `INSERT INTO assistant_feedback(project_id,message_id,account_id,skill,rating,reason,created_at,updated_at)
+     VALUES(1,?,1,'start-my-day','up',NULL,?,?)`,
+  ).run(ids[1], at, at);
+  db.prepare(
+    `INSERT INTO assistant_feedback(project_id,message_id,account_id,skill,rating,reason,created_at,updated_at)
+     VALUES(1,?,1,'start-my-day','down','Wrong facts',?,?)`,
+  ).run(ids[2], at, at);
+  // Another account's rating on a message must never leak to the thread owner.
+  db.prepare(
+    `INSERT INTO assistant_feedback(project_id,message_id,account_id,skill,rating,reason,created_at,updated_at)
+     VALUES(1,?,2,'start-my-day','up',NULL,?,?)`,
+  ).run(ids[3], at, at);
+  const body = (await client('admin').get('/threads/' + id).expect(200)).body;
+  assert.deepEqual(
+    body.messages.map((m: { feedback: unknown }) => m.feedback),
+    [null, { rating: 'up', reason: null }, { rating: 'down', reason: 'Wrong facts' }, null],
+  );
+});

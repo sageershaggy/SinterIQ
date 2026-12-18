@@ -8,6 +8,7 @@ import { callOutcomeLabels } from '../shared/calls';
 import { api, json, label } from './api';
 import { ActivityTimeline, Tabs, Alert, RelatedList, Modal, DataTable } from './ui';
 import { completeTask, TaskForm, useTaskVersion } from './MyTasks';
+import { useViewAs } from './viewAsContext';
 
 export function useRecordActivity(base: string, refresh: number, locked: boolean) {
   const [tasks, setTasks] = useState<TaskItem[]>([]),
@@ -140,6 +141,8 @@ export function RecordActivity({
   onCall: () => void;
   onChanged: () => void;
 }) {
+  const { effectiveUser } = useViewAs();
+  const showEmailTab = Boolean(onEmail) && effectiveUser.role !== 'sales';
   const [tab, setTab] = useState('task'),
     [body, setBody] = useState(''),
     [message, setMessage] = useState(''),
@@ -280,7 +283,7 @@ export function RecordActivity({
                 </form>
               ),
             },
-            ...(onEmail ? [{ id: 'email', label: 'Email', content: null }] : []),
+            ...(showEmailTab ? [{ id: 'email', label: 'Email', content: null }] : []),
             { id: 'call', label: 'Call', content: null },
           ]}
         />

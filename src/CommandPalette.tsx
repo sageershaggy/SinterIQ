@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Building2, CornerDownLeft, FolderOpen, Search, X } from 'lucide-react';
 import { filterNavItems, filterProjects, type View } from '../shared/project-nav';
@@ -7,6 +7,8 @@ import { stageLabels } from '../shared/stages';
 import type { Lead, Project } from '../shared/types';
 import { api } from './api';
 import { parsePlainFilters } from '../shared/plain-filters';
+import { visibleFocusable } from './ui/Drawer';
+import { trapFocus } from './ui/keyboard';
 import './CommandPalette.css';
 
 interface PaletteEntry {
@@ -49,7 +51,9 @@ export function CommandPalette({
   const [searching, setSearching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const listboxId = useId();
 
   useEffect(() => {
     if (!open) {
@@ -195,14 +199,22 @@ export function CommandPalette({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
+      } else if (event.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const controls = visibleFocusable(dialog);
+        if (trapFocus(controls, document.activeElement, event.shiftKey)) {
+          event.preventDefault();
+        }
       } else if (event.key === 'ArrowDown') {
         event.preventDefault();
         setActiveIndex((cur) => (entries.length ? (cur + 1) % entries.length : 0));
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
         setActiveIndex((cur) => (entries.length ? (cur - 1 + entries.length) % entries.length : 0));
-      } else if (event.key === 'Enter') {
+      } else if (event.key === 'Enter' && document.activeElement === inputRef.current) {
         if (entries[activeIndex]) {
           event.preventDefault();
           const chosen = entries[activeIndex];
@@ -239,6 +251,7 @@ export function CommandPalette({
       }}
     >
       <div
+        ref={dialogRef}
         className="palette-dialog"
         role="dialog"
         aria-modal="true"
@@ -249,6 +262,13 @@ export function CommandPalette({
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-expanded={true}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              entries[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined
+            }
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={
@@ -264,7 +284,10 @@ export function CommandPalette({
               className="icon-button"
               data-readonly-allow="1"
               aria-label="Clear search"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
             >
               <X size={15} />
             </button>
@@ -272,7 +295,7 @@ export function CommandPalette({
           <kbd className="palette-kbd">Esc</kbd>
         </div>
 
-        <div className="palette-results" role="listbox" aria-label="Search results">
+        <div id={listboxId} className="palette-results" role="listbox" aria-label="Search results">
           {searching && (
             <div className="palette-status" role="status">
               Searching companies…
@@ -281,51 +304,62 @@ export function CommandPalette({
           {groups.length === 0 && !searching ? (
             <div className="palette-empty">No matching companies, pages or projects.</div>
           ) : (
-            groups.map((group) => (
-              <div key={group.label} className="palette-group">
-                <div className="palette-group-label">{group.label}</div>
-                {group.items.map(({ entry, index }) => {
-                  const selected = index === activeIndex;
-                  return (
-                    <button
-                      key={entry.key}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      data-readonly-allow="1"
-                      className={'palette-item' + (selected ? ' is-active' : '')}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => {
-                        onClose();
-                        entry.run();
-                      }}
-                    >
-                      <span className="palette-item-icon" aria-hidden="true">
-                        {entry.group === 'Companies' ? (
-                          <Building2 size={15} />
-                        ) : entry.group === 'Projects' ? (
-                          <FolderOpen size={15} />
-                        ) : (
-                          <CornerDownLeft size={14} />
-                        )}
-                      </span>
-                      <span className="palette-item-text">
-                        <strong>{entry.label}</strong>
-                        {entry.chips && (
-                          <span className="palette-filters">
-                            {entry.chips.map((chip) => (
-                              <span key={chip}>{chip}</span>
-                            ))}
-                          </span>
-                        )}
-                        {entry.sub && <small>{entry.sub}</small>}
-                      </span>
-                      {entry.badge && <span className="palette-item-badge">{entry.badge}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))
+            groups.map((group) => {
+              const groupLabelId = `${listboxId}-grp-${group.label}`;
+              return (
+                <div
+                  key={group.label}
+                  className="palette-group"
+                  role="group"
+                  aria-labelledby={groupLabelId}
+                >
+                  <div id={groupLabelId} className="palette-group-label">
+                    {group.label}
+                  </div>
+                  {group.items.map(({ entry, index }) => {
+                    const selected = index === activeIndex;
+                    return (
+                      <button
+                        key={entry.key}
+                        id={`${listboxId}-opt-${index}`}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        data-readonly-allow="1"
+                        className={'palette-item' + (selected ? ' is-active' : '')}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => {
+                          onClose();
+                          entry.run();
+                        }}
+                      >
+                        <span className="palette-item-icon" aria-hidden="true">
+                          {entry.group === 'Companies' ? (
+                            <Building2 size={15} />
+                          ) : entry.group === 'Projects' ? (
+                            <FolderOpen size={15} />
+                          ) : (
+                            <CornerDownLeft size={14} />
+                          )}
+                        </span>
+                        <span className="palette-item-text">
+                          <strong>{entry.label}</strong>
+                          {entry.chips && (
+                            <span className="palette-filters">
+                              {entry.chips.map((chip) => (
+                                <span key={chip}>{chip}</span>
+                              ))}
+                            </span>
+                          )}
+                          {entry.sub && <small>{entry.sub}</small>}
+                        </span>
+                        {entry.badge && <span className="palette-item-badge">{entry.badge}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })
           )}
         </div>
 
@@ -337,5 +371,5 @@ export function CommandPalette({
     </div>
   );
 
-  return createPortal(modal, document.body);
+  return typeof document === 'undefined' ? modal : createPortal(modal, document.body);
 }

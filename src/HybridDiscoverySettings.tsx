@@ -203,6 +203,7 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
         <form className="hybrid-key-form" onSubmit={saveTavily}>
           <input
             type="password"
+            aria-label="Tavily API key"
             placeholder="tvly-..."
             value={tavilyInput}
             onChange={(e) => setTavilyInput(e.target.value)}
@@ -275,7 +276,14 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                     </span>
                   </div>
                   {p.monthly_cap > 0 && (
-                    <div className="usage-bar" role="progressbar" aria-valuenow={p.percent} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className="usage-bar"
+                      role="progressbar"
+                      aria-label={`${p.label} monthly usage`}
+                      aria-valuenow={p.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
                       <span
                         className={p.capped ? 'is-capped' : p.percent >= 80 ? 'is-warn' : ''}
                         style={{ width: `${p.percent}%` }}
@@ -360,15 +368,21 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
                     </tr>
                   </thead>
                   <tbody>
-                    {usage.breakdown.map((row, idx) => (
-                      <tr key={idx}>
-                        <td>{row.provider}</td>
-                        <td>{row.project_name}</td>
-                        <td>{row.action.replace('_', ' ')}</td>
-                        <td>{row.units.toLocaleString('en-US')}</td>
-                        <td>{row.calls.toLocaleString('en-US')}</td>
-                      </tr>
-                    ))}
+                    {usage.breakdown.map((row, idx) => {
+                      const providerLabel =
+                        usage.providers.find((p) => p.provider === row.provider)?.label ??
+                        row.provider.replaceAll('_', ' ');
+                      const actionText = row.action.replaceAll('_', ' ');
+                      return (
+                        <tr key={idx}>
+                          <td>{providerLabel}</td>
+                          <td>{row.project_name}</td>
+                          <td>{actionText.charAt(0).toUpperCase() + actionText.slice(1)}</td>
+                          <td>{row.units.toLocaleString('en-US')}</td>
+                          <td>{row.calls.toLocaleString('en-US')}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -377,20 +391,20 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
         )}
       </section>
 
-      {/* 3. Workspace Local Apollo Contact Auto-Matcher */}
+      {/* 3. Workspace Local Contact Directory Auto-Matcher */}
       <section className="panel">
         <div className="section-title">
           <h2>
             <Database size={19} />
-            Local Apollo Contact Database (Zero-Cost Auto-Matcher)
+            Local Contact Directory (Auto-Matcher)
           </h2>
         </div>
         <p className="muted">
-          Upload your purchased offline Apollo UAE / NY CSVs once here. Whenever any team member
-          discovers companies via Tavily or Google Places — or imports a directory — Innovista
-          automatically matches by website domain or company name and attaches decision-makers
-          (Name, Designation, Email, Mobile, LinkedIn URL) locally at <strong>$0 API cost</strong>.
-          Data stays strictly in your SQLite database and is never sent to AI models.
+          Upload your offline contact CSV or Excel files once here. Whenever a team member discovers
+          companies or imports a directory, IMT matches by website domain or company name and
+          attaches decision-makers (Name, Job title, Email, Mobile, LinkedIn URL) locally without
+          extra lookup fees. Uploaded contacts stay in your workspace database and are never sent to
+          AI models.
         </p>
         {apolloErr && <Alert>{apolloErr}</Alert>}
 
@@ -412,7 +426,7 @@ export function HybridDiscoverySettings({ notify }: { notify: (text: string) => 
         <div className="apollo-upload-row">
           <label className="button primary apollo-upload-btn">
             <Upload size={15} />
-            {apolloBusy ? apolloBusy : 'Upload Apollo CSV / XLSX (up to 50 MB)'}
+            {apolloBusy ? apolloBusy : 'Upload contact CSV / XLSX (up to 50 MB)'}
             <input
               type="file"
               accept=".csv,.tsv,.txt,.xlsx,text/csv"

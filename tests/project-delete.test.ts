@@ -427,6 +427,8 @@ test('an administrator deletes a project and every row it owned, and nothing els
     assert.equal(counts.archived_leads, 1);
     assert.equal(counts.runs, 1);
     assert.equal(counts.emails, 2);
+    assert.equal(counts.campaigns, 0);
+    assert.equal(counts.sequences, 1);
     assert.equal(counts.queued_sequences, 1);
     assert.equal(counts.members, 1);
     assert.equal(counts.incoming_messages, 2);

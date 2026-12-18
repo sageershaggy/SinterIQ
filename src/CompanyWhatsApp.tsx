@@ -13,6 +13,7 @@ import {
 } from '../shared/whatsapp';
 import { api, date, json } from './api';
 import { Alert, Modal, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './CompanyWhatsApp.css';
 
 function shortDayMonth(value: string | null): string {
@@ -47,6 +48,7 @@ export function CompanyWhatsApp({
   refresh: number;
   notify: (message: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [state, setState] = useState<WhatsAppLeadState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -101,6 +103,7 @@ export function CompanyWhatsApp({
 
   async function submitOptIn(e: FormEvent) {
     e.preventDefault();
+    if (readOnly) return;
     setBusy('opt-in');
     setError('');
     try {
@@ -126,7 +129,7 @@ export function CompanyWhatsApp({
 
   async function confirmOptOut(e: FormEvent) {
     e.preventDefault();
-    if (!optOutTarget?.phone) return;
+    if (readOnly || !optOutTarget?.phone) return;
     setBusy('opt-out');
     setError('');
     try {
@@ -151,7 +154,7 @@ export function CompanyWhatsApp({
   }
 
   async function writeDraft() {
-    if (!selected?.phone) return;
+    if (readOnly || !selected?.phone) return;
     setBusy('draft');
     setError('');
     try {
@@ -168,7 +171,7 @@ export function CompanyWhatsApp({
   }
 
   async function openInWhatsApp() {
-    if (!selected?.phone) return;
+    if (readOnly || !selected?.phone) return;
     setBusy('link');
     setError('');
     try {
@@ -188,6 +191,7 @@ export function CompanyWhatsApp({
   }
 
   async function eraseRecords() {
+    if (readOnly) return;
     setBusy('erase');
     setError('');
     try {
@@ -228,7 +232,8 @@ export function CompanyWhatsApp({
           <button
             type="button"
             className="button secondary"
-            disabled={!!busy}
+            disabled={readOnly || !!busy}
+            title={readOnly ? readOnlyTip : undefined}
             onClick={() => openOptInForm(selected && !selected.opted_in ? selected : null)}
           >
             <Plus size={15} />
@@ -238,7 +243,8 @@ export function CompanyWhatsApp({
             <button
               type="button"
               className="text-button danger"
-              disabled={!!busy}
+              disabled={readOnly || !!busy}
+              title={readOnly ? readOnlyTip : undefined}
               onClick={() => setConfirmErase(true)}
             >
               <Trash2 size={14} />
@@ -271,30 +277,35 @@ export function CompanyWhatsApp({
                 className={
                   'whatsapp-number-row' + (idx === selectedIndex ? ' selected' : '')
                 }
-                onClick={() => setSelectedIndex(idx)}
               >
-                <div className="whatsapp-number-main">
-                  <div className="whatsapp-number-top">
+                <button
+                  type="button"
+                  className="whatsapp-number-main"
+                  aria-pressed={idx === selectedIndex}
+                  data-readonly-allow="1"
+                  onClick={() => setSelectedIndex(idx)}
+                >
+                  <span className="whatsapp-number-top">
                     <span className="whatsapp-number-phone">
                       {item.phone ?? item.phone_masked}
                     </span>
                     {item.label && <span className="whatsapp-number-label">{item.label}</span>}
                     <span className={chipClass}>{chipText}</span>
-                  </div>
-                  {item.wording && <p className="whatsapp-wording">{item.wording}</p>}
+                  </span>
+                  {item.wording && <span className="whatsapp-wording">{item.wording}</span>}
                   {item.recorded_by && item.recorded_at && (
                     <span className="whatsapp-meta">
                       Recorded by {item.recorded_by} on {date(item.recorded_at)}
                     </span>
                   )}
-                </div>
+                </button>
                 {item.opted_in && item.phone && (
                   <button
                     type="button"
                     className="text-button danger"
-                    disabled={!!busy}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => {
                       setOptOutTarget(item);
                       setOptOutWording('Contact asked not to be contacted on WhatsApp.');
                     }}
@@ -310,7 +321,7 @@ export function CompanyWhatsApp({
         <p className="muted">No WhatsApp numbers or opt-ins recorded for this company yet.</p>
       )}
 
-      {showOptIn && (
+      {showOptIn && !readOnly && (
         <form className="whatsapp-form" onSubmit={submitOptIn}>
           <strong>Record opt-in</strong>
           <div className="whatsapp-form-grid">
@@ -411,7 +422,8 @@ export function CompanyWhatsApp({
                   maxLength={1000}
                   placeholder="Write a short message or generate a draft…"
                   value={message}
-                  disabled={!!busy}
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
                   onChange={(e) => setMessage(e.target.value)}
                 />
               </label>
@@ -420,7 +432,8 @@ export function CompanyWhatsApp({
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={!!busy}
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => void writeDraft()}
                   >
                     <Sparkles size={15} />
@@ -429,7 +442,8 @@ export function CompanyWhatsApp({
                   <button
                     type="button"
                     className="button primary"
-                    disabled={!!busy || !message.trim()}
+                    disabled={readOnly || !!busy || !message.trim()}
+                    title={readOnly ? readOnlyTip : undefined}
                     onClick={() => void openInWhatsApp()}
                   >
                     <ExternalLink size={15} />
@@ -459,7 +473,7 @@ export function CompanyWhatsApp({
         </div>
       )}
 
-      {optOutTarget && (
+      {optOutTarget && !readOnly && (
         <Modal
           title="They asked us to stop"
           onClose={() => {
@@ -504,7 +518,7 @@ export function CompanyWhatsApp({
         </Modal>
       )}
 
-      {confirmErase && (
+      {confirmErase && !readOnly && (
         <Modal
           title="Erase WhatsApp records"
           onClose={() => {

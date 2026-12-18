@@ -68,12 +68,16 @@ export function DealFields({
                       });
                       setEditing(undefined);
                     } catch (e) {
-                      const stale = e instanceof ApiError && e.status === 409;
-                      setConflict(stale);
+                      const is409 = e instanceof ApiError && e.status === 409;
+                      const message = (e as Error).message || '';
+                      const isConflict =
+                        is409 && (!message || /someone else|refresh|reload|changed/i.test(message));
+                      setConflict(isConflict);
                       setError(
-                        stale
-                          ? 'Changed by someone else. Reload before editing again.'
-                          : (e as Error).message,
+                        message ||
+                          (isConflict
+                            ? 'Changed by someone else. Reload before editing again.'
+                            : 'Could not save.'),
                       );
                     } finally {
                       setBusy(false);

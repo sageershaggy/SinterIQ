@@ -13,7 +13,7 @@ import {
 import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
-import { Alert, Spinner } from './ui';
+import { Alert, Drawer, Spinner } from './ui';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -138,13 +138,8 @@ export function DnaSourcesDrawer({
 }) {
   const titleId = useId();
   return (
-    <div
-      className="dna-drawer-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose?.();
-      }}
-    >
-      <aside className="dna-drawer" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <Drawer ariaLabelledBy={titleId} onClose={onClose}>
+      <aside className="dna-drawer">
         <header className="dna-drawer-head">
           <div className="dna-drawer-title">
             <FileText size={17} aria-hidden="true" />
@@ -197,7 +192,7 @@ export function DnaSourcesDrawer({
           )}
         </div>
       </aside>
-    </div>
+    </Drawer>
   );
 }
 

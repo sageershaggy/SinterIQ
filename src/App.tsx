@@ -36,6 +36,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Account, Project, User } from '../shared/types';
+import { auditActionLabel } from '../shared/audit-labels';
 import { shortBuild, type BuildInfo } from '../shared/build';
 import {
   defaultNavGroupState,
@@ -1145,6 +1146,8 @@ export default function App({
                   project={activeProject}
                   refresh={refresh}
                   owner={viewAs?.id}
+                  isManager={effectiveUser.role === 'admin' && !readOnly}
+                  currentUserId={effectiveUser.id}
                   readOnly={readOnly}
                 />
               )}
@@ -1350,6 +1353,8 @@ export default function App({
                 project={activeProject}
                 refresh={refresh}
                 owner={viewAs?.id}
+                isManager={effectiveUser.role === 'admin' && !readOnly}
+                currentUserId={effectiveUser.id}
                 readOnly={readOnly}
               />
             )}
@@ -1673,7 +1678,7 @@ function ProjectForm({
           <div className="project-danger-zone">
             <div>
               <strong>Delete this project</strong>
-              <p>Removes its leads, training, history, campaigns and mailbox settings.</p>
+              <p>Removes its companies, training, history, campaigns, sequences and mailbox settings.</p>
             </div>
             <button type="button" className="button secondary" onClick={onDelete}>
               <Trash2 size={15} aria-hidden="true" />
@@ -1685,50 +1690,8 @@ function ProjectForm({
     </Modal>
   );
 }
-/** Plain words for the audit actions a project log actually contains. */
-const activityLabels: Record<string, string> = {
-  'training.published': 'Training published',
-  'training.rubric_saved': 'Draft rules saved',
-  'training.analyzed': 'Training sources analyzed',
-  'training.feedback_added': 'Training feedback added',
-  'training.suggestions_refreshed': 'Rule suggestions refreshed',
-  'training.suggestion_dismissed': 'Rule suggestion dismissed',
-  'source.added': 'Source added',
-  'source.removed': 'Source removed',
-  'source.capture_pending': 'Website capture queued',
-  'project.created': 'Project created',
-  'project.updated': 'Project settings changed',
-  'project.archived': 'Project archived',
-  'project.restored': 'Project restored',
-  'lead.created': 'Lead added',
-  'lead.updated': 'Lead edited',
-  'lead.qualified': 'Lead analyzed',
-  'lead.reviewed': 'Lead reviewed',
-  'lead.researched': 'Missing details researched',
-  'lead.email_sent': 'Email sent',
-  'lead.call_logged': 'Call logged',
-  'lead.status_changed': 'Lead status changed',
-  'lead.comment_added': 'Comment added',
-  'lead.comment_edited': 'Comment edited',
-  'lead.comment_deleted': 'Comment deleted',
-  'lead.contact_removed': 'Contact removed',
-  'leads.imported': 'Leads imported',
-  'leads.deleted': 'Leads deleted',
-  'leads.assigned': 'Leads assigned for calling',
-  'leads.unassigned': 'Leads returned to the pool',
-  'leads.assignments_released': 'Calling assignments released',
-  'funnel.created': 'Campaign created',
-  'funnel.enrolled': 'Leads added to a campaign',
-  'email.template_created': 'Email template saved',
-  'settings.email_updated': 'Mailbox settings changed',
-  'settings.email_tested': 'Mailbox test sent',
-  'mailbox.incoming_settings': 'Incoming mail settings changed',
-  'view_as.started': 'Started viewing as another person',
-  'view_as.ended': 'Stopped viewing as another person',
-};
 function activityLabel(action: string) {
-  const words = action.replaceAll('.', ' ').replaceAll('_', ' ');
-  return activityLabels[action] || words.charAt(0).toUpperCase() + words.slice(1);
+  return auditActionLabel(action);
 }
 function activityIcon(action: string) {
   if (action.startsWith('training') || action.startsWith('source')) return <BookOpen size={15} />;

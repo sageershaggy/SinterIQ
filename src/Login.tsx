@@ -17,7 +17,7 @@ const HEADINGS: Record<Mode, { title: string; lead: string }> = {
   },
 };
 /** Signup and forgot never say whether an address has an account, so both end the same way. */
-const SENT = 'Check your inbox. If that address can sign up, a link is on its way.';
+const SENT = 'Check your inbox. If that email address is eligible, a link is on its way.';
 
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [product, setProduct] = useState('IMT');

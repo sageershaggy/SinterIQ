@@ -185,7 +185,7 @@ export function CompanyOutreach({
           Add to sequence
         </button>
       </div>
-      {pauseError && <Alert>{pauseError}</Alert>}
+      {pauseError && !pauseTarget && <Alert>{pauseError}</Alert>}
       {locked ? (
         <GateLock
           message={lockMessageFor(lead)}
@@ -298,6 +298,7 @@ export function CompanyOutreach({
                 onChange={(e) => setPauseReason(e.target.value)}
               />
             </label>
+            {pauseError && <Alert>{pauseError}</Alert>}
             <div className="form-actions">
               <button
                 type="button"

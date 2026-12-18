@@ -87,7 +87,7 @@ export function MailboxStatus({
               <small>
                 {sending.copy_to
                   ? `A copy of each outreach email goes to ${sending.copy_to}.`
-                  : 'No copy address — needed before an email funnel can start.'}
+                  : 'No copy address — needed before a sequence can start.'}
               </small>
               {sending.warning && (
                 <p className="mailbox-status-warning" role="status">

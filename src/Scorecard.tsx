@@ -116,15 +116,6 @@ export function ProjectScorecard({
     };
   }, [projectId, drawerReq, data?.tz]);
 
-  useEffect(() => {
-    if (!drawerReq) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawerReq(null);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [drawerReq]);
-
   const handleOpenDeals = (req: RevenueDrawerRequest) => setDrawerReq(req);
 
   return (

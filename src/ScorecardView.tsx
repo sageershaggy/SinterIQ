@@ -1,4 +1,4 @@
-import { DataTable } from './ui';
+import { DataTable, Drawer } from './ui';
 import { Fragment, useState } from 'react';
 import { BarChart3, Check, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { UTC_TIME_ZONE, calendarDayInTimeZone, parseTimeZone } from '../shared/lead-filters';
@@ -511,14 +511,8 @@ export function RevenueDealsDrawerView({
   onClose: () => void;
 }) {
   return (
-    <div className="revenue-drawer-backdrop" onClick={onClose}>
-      <aside
-        className="revenue-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Drawer ariaLabel={title} onClose={onClose}>
+      <aside className="revenue-drawer">
         <header className="revenue-drawer-head">
           <div>
             <h3>{title}</h3>
@@ -620,7 +614,7 @@ export function RevenueDealsDrawerView({
           ) : null}
         </div>
       </aside>
-    </div>
+    </Drawer>
   );
 }
 

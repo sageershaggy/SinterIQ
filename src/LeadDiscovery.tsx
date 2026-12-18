@@ -279,7 +279,7 @@ export function LeadDiscovery({
         `Imported ${count} ${count === 1 ? 'company' : 'companies'}` +
           (res.skipped_count ? ` (${res.skipped_count} already in project)` : '') +
           (res.apollo_matched_contacts
-            ? ` · ${res.apollo_matched_contacts} decision-maker(s) auto-matched from Apollo DB`
+            ? ` · ${res.apollo_matched_contacts} decision-maker(s) matched from your contact directory`
             : '') +
           '.',
       ];
@@ -308,7 +308,7 @@ export function LeadDiscovery({
   return (
     <Modal title="Discover companies" onClose={onClose}>
       <div className="discovery-modal">
-        <div className="discovery-modes" role="tablist" aria-label="Discovery routing mode">
+        <div className="discovery-modes" role="tablist" aria-label="Discovery mode">
           <button
             type="button"
             role="tab"
@@ -322,13 +322,13 @@ export function LeadDiscovery({
             }}
           >
             <span className="discovery-mode-head">
-              <strong>Find service buyers (Tavily)</strong>
+              <strong>Find service buyers</strong>
               <span className="discovery-mode-indicator" aria-hidden="true" />
             </span>
             <span className="discovery-mode-desc">Find active companies with websites</span>
             {caps && (
               <span className="discovery-mode-quota">
-                {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} credits this month
+                {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} web searches this month
               </span>
             )}
           </button>
@@ -345,16 +345,16 @@ export function LeadDiscovery({
             }}
           >
             <span className="discovery-mode-head">
-              <strong>Website Design — No Website Only (Google Places)</strong>
+              <strong>Website Design — Businesses without a website</strong>
               <span className="discovery-mode-indicator" aria-hidden="true" />
             </span>
             <span className="discovery-mode-desc">
-              Shows only businesses with NO website presence
+              Shows only businesses with no website listed
             </span>
             {caps && (
               <span className="discovery-mode-quota">
-                {caps.google_places.usage.used}/{caps.google_places.usage.cap || '∞'} requests this
-                month
+                {caps.google_places.usage.used}/{caps.google_places.usage.cap || '∞'} business
+                lookups this month
               </span>
             )}
           </button>
@@ -364,9 +364,9 @@ export function LeadDiscovery({
           <div className="discovery-apollo-banner">
             <Database size={14} />
             <span>
-              <strong>Local Apollo Auto-Match active:</strong>{' '}
+              <strong>Local contact directory match active:</strong>{' '}
               {caps.apollo_index_contacts.toLocaleString('en-US')} indexed decision-makers will be
-              cross-matched automatically on import ($0 API cost).
+              matched automatically on import at no extra search cost.
             </span>
           </div>
         )}
@@ -579,7 +579,7 @@ export function LeadDiscovery({
                   {caps?.templates_ready
                     ? 'Preview different locations and niches at no extra AI cost.'
                     : 'Creating missing templates takes one paid AI call for the whole project version.'}{' '}
-                  Review searches before spending Tavily credits.
+                  Review searches before using search credits.
                 </span>
               </label>
             )}
@@ -604,7 +604,7 @@ export function LeadDiscovery({
                       onChange={(e) => setSeparate(e.target.checked)}
                     />
                     <span>
-                      Search each service separately in every zone. Each query costs one Tavily
+                      Search each service separately in every zone. Each query uses one search
                       credit.
                     </span>
                   </label>
@@ -641,7 +641,7 @@ export function LeadDiscovery({
             <div className="discovery-plan" aria-live="polite">
               <strong>AI search preview</strong>
               <span>
-                {units} Tavily {units === 1 ? 'credit' : 'credits'} selected
+                {units} search {units === 1 ? 'credit' : 'credits'} selected
               </span>
               <small>
                 Choose the searches to run. The limit per zone applies across the selected searches.
@@ -700,8 +700,8 @@ export function LeadDiscovery({
                 <strong>Search preview</strong>
                 <span>
                   {web
-                    ? units + (units === 1 ? ' Tavily credit' : ' Tavily credits')
-                    : 'Up to ' + units + (units === 1 ? ' Places request' : ' Places requests')}
+                    ? units + (units === 1 ? ' search credit' : ' search credits')
+                    : 'Up to ' + units + (units === 1 ? ' business lookup' : ' business lookups')}
                 </span>
                 {queries.map((q) => (
                   <div key={q}>{q}</div>
@@ -753,14 +753,14 @@ export function LeadDiscovery({
         {preview && (
           <div className="discovery-results">
             <p className="discovery-summary">
-              Provider:{' '}
+              Source:{' '}
               <strong>
                 {preview.provider === 'tavily'
-                  ? 'Tavily Web Search'
-                  : 'Google Places (No-Website Mode)'}
+                  ? 'Web Search'
+                  : 'Business Directory (No-Website Mode)'}
               </strong>
               {preview.credits_used
-                ? ` · ${preview.credits_used} ${preview.provider === 'tavily' ? 'credit(s)' : 'request(s)'} used`
+                ? ` · ${preview.credits_used} ${preview.provider === 'tavily' ? (preview.credits_used === 1 ? 'search credit' : 'search credits') : (preview.credits_used === 1 ? 'lookup' : 'lookups')} used`
                 : ''}
               {preview.usage && preview.usage.cap > 0
                 ? ` (${preview.usage.used}/${preview.usage.cap} this month)`

@@ -186,6 +186,8 @@ export default function Settings({
     }
   }
 
+  const allProjects = [...projects, ...archivedProjects];
+
   return (
     <>
       <div className="page-heading">
@@ -195,7 +197,7 @@ export default function Settings({
           <p>
             {user.role === 'admin'
               ? 'Manage your research projects, AI provider, account and team.'
-              : 'Manage your account security.'}
+              : 'Manage your account security, email summary, calendar, Slack, and Chrome extension preferences.'}
           </p>
         </div>
         <Badge value="ready">{roleLabels[user.role]}</Badge>
@@ -662,8 +664,8 @@ export default function Settings({
           )}
           {user.role === 'admin' && <AssistantQuality />}
           {user.role === 'admin' && <AiCostSettings notify={notify} />}
-          {user.role === 'admin' && !readOnly && <RequestHistory projects={projects} />}
-          {user.role === 'admin' && !readOnly && <AuditLog projects={projects} />}
+          {user.role === 'admin' && !readOnly && <RequestHistory projects={allProjects} />}
+          {user.role === 'admin' && !readOnly && <AuditLog projects={allProjects} />}
           {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
           {user.role === 'admin' && <ImtListsSettings notify={notify} />}
           {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}
@@ -714,65 +716,69 @@ export default function Settings({
                 </small>
               </div>
             </div>
-            <form
-              className="form-stack"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                const data = Object.fromEntries(new FormData(form));
-                setBusy('password');
-                setError('');
-                try {
-                  const session = await api<Session>('/auth/password', {
-                    method: 'POST',
-                    body: json(data),
-                  });
-                  setSession(session);
-                  form.reset();
-                  notify('Password updated. Other sessions have been signed out.');
-                } catch (e) {
-                  setError((e as Error).message);
-                } finally {
-                  setBusy('');
-                }
-              }}
-            >
-              <label>
-                Current password
-                <input
-                  type="password"
-                  name="current_password"
-                  required
-                  maxLength={128}
-                  autoComplete="current-password"
-                />
-              </label>
-              <label>
-                New password
-                <input
-                  type="password"
-                  name="password"
-                  required
-                  minLength={15}
-                  maxLength={128}
-                  autoComplete="new-password"
-                />
-                <small>At least 15 characters. Other sessions will be signed out.</small>
-              </label>
-              <div className="form-actions">
-                <button
-                  className="button secondary"
-                  disabled={readOnly || !!busy}
-                  title={readOnly ? readOnlyTip : undefined}
-                >
-                  {busy === 'password' ? <Spinner /> : 'Update password'}
-                </button>
-              </div>
-            </form>
+            {readOnly ? (
+              <p className="muted">{readOnlyTip}</p>
+            ) : (
+              <form
+                className="form-stack"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const data = Object.fromEntries(new FormData(form));
+                  setBusy('password');
+                  setError('');
+                  try {
+                    const session = await api<Session>('/auth/password', {
+                      method: 'POST',
+                      body: json(data),
+                    });
+                    setSession(session);
+                    form.reset();
+                    notify('Password updated. Other sessions have been signed out.');
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setBusy('');
+                  }
+                }}
+              >
+                <label>
+                  Current password
+                  <input
+                    type="password"
+                    name="current_password"
+                    required
+                    maxLength={128}
+                    autoComplete="current-password"
+                  />
+                </label>
+                <label>
+                  New password
+                  <input
+                    type="password"
+                    name="password"
+                    required
+                    minLength={15}
+                    maxLength={128}
+                    autoComplete="new-password"
+                  />
+                  <small>At least 15 characters. Other sessions will be signed out.</small>
+                </label>
+                <div className="form-actions">
+                  <button
+                    className="button secondary"
+                    disabled={readOnly || !!busy}
+                    title={readOnly ? readOnlyTip : undefined}
+                  >
+                    {busy === 'password' ? <Spinner /> : 'Update password'}
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
         <div>
-          {user.role === 'admin' && <ExtensionUsage projects={projects} />}
+          {user.role === 'admin' && <ExtensionUsage projects={allProjects} />}
           <section className="panel security-panel">
             <ShieldCheck size={26} />
             <h3>Research with accountability.</h3>

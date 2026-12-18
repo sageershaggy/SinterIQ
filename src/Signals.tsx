@@ -172,6 +172,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
 
   function saveCompany(signal: Signal, event: FormEvent) {
     event.preventDefault();
+    if (readOnly) return;
     void act(async () => {
       await api(`${base}/${signal.id}/company`, {
         method: 'PATCH',
@@ -459,7 +460,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                           .filter(Boolean)
                           .join(' · ')}
                       </p>
-                      {isEditingCompany && (
+                      {isEditingCompany && !readOnly && (
                         <form
                           className="signal-company-edit"
                           onSubmit={(e) => saveCompany(signal, e)}
@@ -471,6 +472,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                               onChange={(e) => setCompanyNameInput(e.target.value)}
                               required
                               maxLength={160}
+                              disabled={readOnly || busy}
                               placeholder="e.g. Kestrel Robotics"
                             />
                           </label>
@@ -480,11 +482,17 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                               value={companyWebsiteInput}
                               onChange={(e) => setCompanyWebsiteInput(e.target.value)}
                               maxLength={300}
+                              disabled={readOnly || busy}
                               placeholder="https://example.com"
                             />
                           </label>
                           <div className="signals-actions">
-                            <button type="submit" className="button primary" disabled={busy}>
+                            <button
+                              type="submit"
+                              className="button primary"
+                              disabled={readOnly || busy}
+                              title={readOnly ? readOnlyTip : undefined}
+                            >
                               Save company
                             </button>
                             <button

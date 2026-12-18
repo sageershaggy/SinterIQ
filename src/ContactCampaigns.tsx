@@ -34,7 +34,7 @@ export function ResearchedContactsPrompt({
           enroll.
         </strong>{' '}
         This company’s primary contact email is blank, so you can enroll verified website contacts
-        directly into an email campaign below.
+        directly into an email sequence below.
       </span>
     </div>
   );
@@ -57,7 +57,7 @@ function progressText(enrollment: Enrollment) {
         steps +
         (enrollment.funnel_status === 'ACTIVE'
           ? ' on ' + when(enrollment.next_send_at)
-          : ' · waits until the campaign is started again')
+          : ' · waits until the sequence is started again')
       );
     case 'COMPLETED':
       return 'all ' + steps + ' messages sent';
@@ -133,7 +133,7 @@ export function ContactCampaigns({
   return (
     <div className="contact-campaigns">
       {!!enrollments.length && (
-        <ul className="contact-campaign-status" aria-label={'Campaigns for ' + contact.name}>
+        <ul className="contact-campaign-status" aria-label={'Sequences for ' + contact.name}>
           {enrollments.map((item) => (
             <li
               key={item.id}
@@ -151,7 +151,7 @@ export function ContactCampaigns({
         <GateLock compact message={lockMessageFor(lead)} onOpenCheck={onOpenCheck} />
       ) : !contact.email ? (
         <small className="contact-campaign-none">
-          No email address is published for this person, so they cannot join a campaign.
+          No email address is published for this person, so they cannot join a sequence.
         </small>
       ) : (
         // A person is in one running sequence at a time, so there is nothing to add them to yet.
@@ -166,7 +166,7 @@ export function ContactCampaigns({
               onClick={() => void show()}
             >
               <GitBranch size={13} />
-              Add to campaign
+              Add to sequence
             </button>
             {!lead.contact_email?.trim() && (
               <span className="contact-campaign-ready">Ready to enroll</span>
@@ -175,10 +175,14 @@ export function ContactCampaigns({
         )
       )}
       {open && (
-        <div className="contact-campaign-panel" role="group" aria-label={'Add ' + contact.name + ' to a campaign'}>
+        <div
+          className="contact-campaign-panel"
+          role="group"
+          aria-label={'Add ' + contact.name + ' to a sequence'}
+        >
           <div className="contact-campaign-panel-head">
             <strong>
-              {joined ? 'Added to ' + joined.funnel_name : 'Add ' + contact.name + ' to a campaign'}
+              {joined ? 'Added to ' + joined.funnel_name : 'Add ' + contact.name + ' to a sequence'}
             </strong>
             <button
               type="button"
@@ -217,10 +221,10 @@ export function ContactCampaigns({
               </div>
             </div>
           ) : !offer ? (
-            error ? null : <Spinner text="Loading campaigns…" />
+            error ? null : <Spinner text="Loading sequences…" />
           ) : !offer.campaigns.length ? (
             <p className="muted">
-              This project has no campaigns yet. An administrator creates them under Email funnels.
+              This project has no sequences yet. A Manager creates them under Sequences.
             </p>
           ) : (
             <>
@@ -228,7 +232,7 @@ export function ContactCampaigns({
                 Messages go to {contact.email} with {contact.name}’s name and role in the merge
                 fields, never the primary contact’s.
               </p>
-              <div className="contact-campaign-options" role="radiogroup" aria-label="Campaign">
+              <div className="contact-campaign-options" role="radiogroup" aria-label="Sequence">
                 {offer.campaigns.map((campaign) => (
                   <label
                     key={campaign.id}
@@ -273,7 +277,7 @@ export function ContactCampaigns({
                   disabled={selected === null || saving}
                   onClick={() => void add()}
                 >
-                  {saving ? <Spinner text="Adding…" /> : 'Add to campaign'}
+                  {saving ? <Spinner text="Adding…" /> : 'Add to sequence'}
                 </button>
                 <button type="button" className="button secondary" onClick={() => setOpen(false)}>
                   Cancel

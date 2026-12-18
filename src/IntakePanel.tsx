@@ -10,6 +10,7 @@ import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { intakeLabel } from './CompanyFacts';
 import { Alert, CameToUsChip, Spinner } from './ui';
+import { useViewAs } from './ViewAs';
 import './IntakePanel.css';
 
 const UTM_LABELS: ReadonlyArray<readonly [keyof Pick<LeadIntakeRow, 'utm_source' | 'utm_medium' | 'utm_campaign' | 'utm_content' | 'utm_term'>, string]> = [
@@ -64,8 +65,10 @@ export function IntakePanel({
   const [saving, setSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const { readOnly } = useViewAs();
   const stage = lead.stage ?? 'NEW';
   const canToggle =
+    !readOnly &&
     Boolean(user) &&
     isStageBeforeContact(stage) &&
     (user!.role === 'admin' || (user!.role === 'researcher' && lead.assigned_to === user!.id));
@@ -107,6 +110,7 @@ export function IntakePanel({
   }, [menuOpen]);
 
   async function toggleCameToUs() {
+    if (readOnly) return;
     const next = !lead.came_to_us_at;
     setSaving(true);
     setError('');

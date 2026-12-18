@@ -399,6 +399,7 @@ export function BrandSettings({
                             {kit.tone_rules.map((rule, rIdx) => (
                               <div className="brand-voice-row" key={rIdx}>
                                 <input
+                                  aria-label={`Tone rule ${rIdx + 1}`}
                                   value={rule}
                                   maxLength={200}
                                   placeholder="e.g. Plain, direct English; max 3 short paragraphs"
@@ -449,6 +450,7 @@ export function BrandSettings({
                             {kit.proof_points.map((pt, pIdx) => (
                               <div className="brand-proof-row" key={pIdx}>
                                 <input
+                                  aria-label={`Approved claim ${pIdx + 1}`}
                                   value={pt.claim}
                                   maxLength={300}
                                   placeholder="Approved claim (e.g. Cut quote turnaround by 30%)"
@@ -460,6 +462,7 @@ export function BrandSettings({
                                   }}
                                 />
                                 <input
+                                  aria-label={`Proof point ${pIdx + 1} source note`}
                                   value={pt.source_note}
                                   maxLength={200}
                                   placeholder="Source note (required, e.g. 2026 client log)"
@@ -538,6 +541,7 @@ export function BrandSettings({
                             {kit.banned_phrases.length < MAX_BANNED_PHRASES && (
                               <div className="brand-add-service">
                                 <input
+                                  aria-label="Banned phrase to add"
                                   value={bannedDraft}
                                   maxLength={100}
                                   placeholder="Add phrase to ban (e.g. synergy, game-changing)"

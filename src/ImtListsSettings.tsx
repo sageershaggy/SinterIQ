@@ -134,6 +134,7 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
             <form className="imt-lists-add" onSubmit={addLane}>
               <input
                 type="text"
+                aria-label="New lane name"
                 maxLength={40}
                 value={laneDraft}
                 disabled={busy || lists.lanes.length >= 20}
@@ -174,6 +175,7 @@ export function ImtListsSettings({ notify }: { notify: (text: string) => void })
             <form className="imt-lists-add" onSubmit={addChannel}>
               <input
                 type="text"
+                aria-label="New channel name"
                 maxLength={40}
                 value={channelDraft}
                 disabled={busy || lists.channels.length >= 20}

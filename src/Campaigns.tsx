@@ -203,7 +203,8 @@ export default function Campaigns({
                     <button
                       type="button"
                       className="button primary"
-                      disabled={brands.length === 0 || !lists}
+                      disabled={readOnly || brands.length === 0 || !lists}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => setDialogMode('new')}
                     >
                       <Plus size={16} />
@@ -490,6 +491,7 @@ function CampaignSubmissionsModal({
   onErased: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [submissions, setSubmissions] = useState<CampaignSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [erasingId, setErasingId] = useState<number | null>(null);
@@ -515,6 +517,7 @@ function CampaignSubmissionsModal({
   }, [base, campaign.id]);
 
   async function erasePersonalData(submission: CampaignSubmission) {
+    if (readOnly) return;
     setErasingId(submission.id);
     setError('');
     try {
@@ -573,7 +576,8 @@ function CampaignSubmissionsModal({
                     <button
                       type="button"
                       className="button secondary small"
-                      disabled={erasingId === sub.id}
+                      disabled={readOnly || erasingId === sub.id}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => void erasePersonalData(sub)}
                     >
                       {erasingId === sub.id ? 'Erasing…' : "Erase this person's details"}
@@ -950,6 +954,8 @@ function CampaignDetail({
               its first-touch source.
             </p>
             <input
+              type="search"
+              aria-label="Search companies in this project"
               placeholder="Search companies in this project…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}

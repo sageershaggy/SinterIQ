@@ -14,6 +14,14 @@ import { RichEmailEditor } from './RichEmailEditor';
 import { useViewAs } from './ViewAs';
 import './C4EmailTools.css';
 
+const outboxStatusLabels: Record<string, string> = {
+  SCHEDULED: 'Scheduled',
+  SENDING: 'Sending',
+  SENT: 'Sent',
+  BLOCKED: 'Blocked',
+  CANCELLED: 'Cancelled',
+};
+
 const STATUS_TABS: Array<{ id: ScheduledEmailStatus; label: string }> = [
   { id: 'SCHEDULED', label: 'Scheduled' },
   { id: 'SENDING', label: 'Sending / unconfirmed' },
@@ -231,7 +239,7 @@ export function OutboxPanel({
                   <small className="muted">{item.recipient_tz_label}</small>
                 </td>
                 <td data-label="Status">
-                  <Badge tone={tone}>{item.status}</Badge>
+                  <Badge tone={tone}>{outboxStatusLabels[item.status] ?? item.status}</Badge>
                 </td>
                 <td data-label="Sender">{item.created_by}</td>
                 <td data-label="Actions">
@@ -322,6 +330,8 @@ export function OutboxPanel({
                   onChange={setEditHtml}
                   projectId={projectId}
                   mergeFields={[]}
+                  readOnly={readOnly}
+                  readOnlyTip={readOnlyTip}
                   onError={setError}
                 />
               </>

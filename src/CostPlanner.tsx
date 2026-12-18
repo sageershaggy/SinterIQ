@@ -451,11 +451,11 @@ export function CostPlanner() {
                 one million and multiply by monthly uses.
               </p>
               <p>
-                Measured samples come from Sandbox. One published version (v40) generated reusable
-                search templates. Budget one use per publication. Extra daily generation is a
-                proposed alternative and starts at zero. DNA averages two runs on one company.
-                Research is already included in qualification. Only budget extra research and repeat
-                checks for separate calls.
+                Baseline samples come from reference testing. One published training version
+                generates reusable search templates. Budget one use per publication. Extra daily
+                generation is a proposed alternative and starts at zero. DNA averages two runs on
+                one company. Research is already included in qualification. Only budget extra
+                research and repeat checks for separate calls.
               </p>
               <p>
                 Other volumes and token counts are assumptions. Local images use no model tokens.

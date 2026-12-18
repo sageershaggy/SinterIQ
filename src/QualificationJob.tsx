@@ -322,13 +322,19 @@ export function QualificationJob({
           ) : (
             // Rules can change outside a new version (a release changes how they are applied),
             // so an administrator can still redo every lead once.
-            <button type="button" className="text-button" onClick={() => setStarting('all')}>
+            <button
+              type="button"
+              className="text-button"
+              disabled={readOnly}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => setStarting('all')}
+            >
               Requalify every lead…
             </button>
           )}
         </div>
       )}
-      {starting && (
+      {starting && !readOnly && (
         <StartJob
           base={base}
           state={state}

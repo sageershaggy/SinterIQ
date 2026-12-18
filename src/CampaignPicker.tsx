@@ -1,10 +1,16 @@
 import { isNonEmailStep } from '../shared/funnels';
 import { ArrowRight, GitBranch, Mail, Sparkles } from 'lucide-react';
 import type { CampaignOption, CampaignSuggestion } from '../shared/email';
-import { fitBandLabels } from '../shared/funnels';
+import type { FitBand } from '../shared/funnels';
 import { label } from './api';
 import { Badge } from './ui';
 import './CampaignPicker.css';
+
+const sequenceBandLabels: Record<FitBand, string> = {
+  ANY: 'Any fit score',
+  HIGH: 'Fit 80–100 · high-priority sequence',
+  EMAIL: 'Fit 50–79 · email sequence',
+};
 
 /**
  * The first question when someone emails a lead: which campaign is this email for? Every
@@ -17,6 +23,7 @@ export function CampaignPicker({
   suggested,
   selected,
   score,
+  readOnly = false,
   onSelect,
   onContinue,
 }: {
@@ -24,6 +31,7 @@ export function CampaignPicker({
   suggested: CampaignSuggestion;
   selected: number | null;
   score: number | null;
+  readOnly?: boolean;
   onSelect: (id: number | null) => void;
   onContinue: () => void;
 }) {
@@ -31,7 +39,7 @@ export function CampaignPicker({
     <section className="campaign-picker" aria-labelledby="campaign-picker-title">
       <div className="campaign-picker-head">
         <span className="eyebrow">STEP 1 OF 2</span>
-        <h3 id="campaign-picker-title">Which campaign is this email for?</h3>
+        <h3 id="campaign-picker-title">Which sequence is this email for?</h3>
         <p className="muted">
           {suggested.reason}
           {score !== null && !suggested.reason.includes(String(score))
@@ -39,7 +47,7 @@ export function CampaignPicker({
             : ''}
         </p>
       </div>
-      <div className="campaign-options" role="radiogroup" aria-label="Campaign">
+      <div className="campaign-options" role="radiogroup" aria-label="Sequence">
         {campaigns.map((campaign) => {
           const blocked = Boolean(campaign.blocked);
           return (
@@ -55,7 +63,7 @@ export function CampaignPicker({
                 type="radio"
                 name="campaign"
                 checked={selected === campaign.id}
-                disabled={blocked}
+                disabled={readOnly || blocked}
                 onChange={() => onSelect(campaign.id)}
               />
               <GitBranch size={18} aria-hidden="true" />
@@ -77,7 +85,7 @@ export function CampaignPicker({
                     : campaign.steps.length === 1
                       ? 'message'
                       : 'messages'}{' '}
-                  · {fitBandLabels[campaign.fit_band]}
+                  · {sequenceBandLabels[campaign.fit_band]}
                   {campaign.audience ? ' · ' + campaign.audience : ''}
                 </small>
                 <small className="campaign-first">First: {campaign.steps[0]?.subject}</small>
@@ -92,6 +100,7 @@ export function CampaignPicker({
             type="radio"
             name="campaign"
             checked={selected === null}
+            disabled={readOnly}
             onChange={() => onSelect(null)}
           />
           <Mail size={18} aria-hidden="true" />
@@ -110,7 +119,7 @@ export function CampaignPicker({
       </div>
       {!campaigns.length && (
         <p className="muted">
-          This project has no campaigns yet. An administrator creates them under Email funnels.
+          This project has no sequences yet. A Manager creates them under Sequences.
         </p>
       )}
       <div className="campaign-picker-actions">
