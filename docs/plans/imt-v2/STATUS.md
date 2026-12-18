@@ -1,21 +1,29 @@
 # IMT v2 build status (handoff file)
 
 **Read this first if you are taking over orchestration** (Claude, Codex or a person).
-Updated after every merge. Last update: 17 Dec 2026.
+Updated after every merge. Last update: 18 Dec 2026.
 
 > **Who is orchestrating now: CLAUDE (since 17 Dec 2026), with Codex as second coder and reviewer, and agy as assistant.**
 
 ## Salesforce-parity programme (started 18 Dec 2026): start here
 Plan: [salesforce-parity/README.md](salesforce-parity/README.md). The user approved everything and asked for no back-and-forth.
-Running (each in its own worktree; reports go to the session scratchpad `briefs/report-<stream>.md`):
-- W1-A UX foundation: Codex in `SinterIQ-assistant-a`.
-- W1-B safety, alerts, audit: agy in `-b`.
-- W1-C assistant numbers: Codex in `-c`.
-- W1-D deal data, contacts, tasks: agy in `-e`.
-- W2-B lead flow (started early): agy in `-f` (new worktree, `node_modules` is a junction to the integration copy).
-- Codex review of the programme plan (read only).
-Local test IMT now runs from `SinterIQ-assistant-d` (frozen at the tested build, port 3100). Do not merge into `-d`.
-Next: review each stream's diff, merge into `feat/imt-assistant`, full suite, then write and start Wave 2 (W2-A screens, W2-C prepare me).
+Rule from the user: no coder is ever idle until everything is finished; reassign the moment one finishes.
+Reports go to the session scratchpad as `report-<stream>.md`; launch notes are `launch-<stream>.md` beside them.
+
+Merged into `feat/imt-assistant`: W1-A, W1-B, W1-C, W1-D, W2-B, W2-C (18 Dec, about 07:00 IST).
+Last full suite (after W1-B): 1472 / 1474 pass; the 2 failures are W2-B tests written against guessed W1-D columns.
+
+Running (18 Dec, about 07:15 IST):
+- W2-A CRM screens: Codex in `-a` (resumed session `01a286a6-9cca-7802-81f8-7343bc7f3b0a` after the terminal closed).
+- W3-A campaigns and email: agy in `-g` (branch `feat/imt-assistant-w3a`).
+- W3-B assistant Confirm cards and email help (+ Start my day due tasks): Codex in `-c` (branch `feat/imt-assistant-w3b`).
+- W4-A2 calendar, Slack, extension: Codex in `-h`. W4-D assistant quality: agy in `-i`.
+- `fix/c3-tests` in `-b`: agy fixed the two tests and found two real merge bugs (sales_next_step and hand-off forecast fields
+  are lost when two companies merge); agy is now fixing `server/duplicates.ts`.
+
+Next, as each finishes: Claude reviews the diff, merges, runs the full suite, then starts W4-A1 (after W2-A), W4-B and W4-C
+(after W3-B). Then Wave 5 (finish) and the final independent QA by Claude, Codex and agy after the sandbox merge.
+Local test IMT runs from `SinterIQ-assistant-d` (frozen at the tested build, port 3100). Do not merge into `-d`.
 
 ## Assistant Release 2 (17 Dec 2026)
 

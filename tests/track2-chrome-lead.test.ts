@@ -48,7 +48,7 @@ test('GET /leads/check-duplicate finds duplicates by domain or name, respects pr
     `/projects/${p1.id}/leads/check-duplicate?name=Kestrel%20Labs&website=https://kestrel.example`,
   );
   assert.equal(fresh.status, 200, fresh.text);
-  assert.deepEqual(fresh.body, { duplicate: false, lead: null });
+  assert.deepEqual(fresh.body, { duplicate: false, lead: null, other_projects: [] });
 
   // Save as Lead with Chrome capture header -> 201 and increments usage saved count
   const created = await admin('post', `/projects/${p1.id}/leads`)
