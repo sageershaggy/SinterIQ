@@ -72,12 +72,25 @@ const measuredUnits: Partial<Record<AiTaskId, string>> = {
   dna: 'DNA requests including website refreshes',
 };
 
+type TokenUsage = {
+  model: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_micros?: number | null;
+};
+
 function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimatesResponse {
   const prices = getAiPriceTable(db);
   const month = currentUsageMonth();
   const totals = new Map<AiTaskId, number | null>();
   const samples = new Map<AiTaskId, { count: number; input: number; output: number }>();
-  function add(task: AiTaskId, cost: number | null) {
+  function add(task: AiTaskId, row: TokenUsage) {
+    const input = row.input_tokens ?? 0;
+    const output = row.output_tokens ?? 0;
+    // Preserve recorded charges. Only unpriced usage needs today's model price.
+    const cost =
+      row.cost_micros ??
+      (input === 0 && output === 0 ? 0 : computeCostMicros(input, output, row.model, prices));
     const previous = totals.get(task);
     totals.set(task, previous === null || cost === null ? null : (previous ?? 0) + cost);
   }
@@ -96,36 +109,43 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
         WHEN ${assistantUsageSql} THEN 'assistant' END) AS category
       FROM ai_usage_events u WHERE month=?
     )
-    SELECT category, SUM(cost_micros) AS cost, COUNT(*)-COUNT(cost_micros) AS missing,
-      SUM(input_tokens) AS input, SUM(output_tokens) AS output,
-      COUNT(*)=COUNT(input_tokens) AND COUNT(*)=COUNT(output_tokens) AS complete,
-      category='assistant' AND EXISTS (
+    SELECT category, model, input_tokens, output_tokens, cost_micros, feature,
+      CASE WHEN category='assistant' AND EXISTS (
         SELECT 1 FROM assistant_turn_metrics m WHERE m.trace_id=c.trace_id AND m.ok=1
-      ) AS completed_turn, feature
+      ) THEN trace_id END AS completed_turn
     FROM classified c WHERE category IS NOT NULL
-    GROUP BY category, CASE WHEN category='assistant' THEN trace_id ELSE id END
   `,
     )
-    .iterate(month) as Iterable<{
-    category: AiTaskId;
-    cost: number | null;
-    missing: number;
-    input: number;
-    output: number;
-    complete: number;
-    completed_turn: number;
-    feature: string;
-  }>;
+    .iterate(month) as Iterable<
+    TokenUsage & {
+      category: AiTaskId;
+      completed_turn: string | null;
+      feature: string;
+    }
+  >;
+  // Price each call separately, but sample only complete turns for the chat average.
+  const turns = new Map<string, { input: number; output: number } | null>();
   for (const row of usage) {
-    add(row.category, row.missing ? null : row.cost);
-    if (
-      row.complete &&
-      (row.completed_turn ||
-        row.feature === 'drafts' ||
-        row.feature === 'dna' ||
-        row.feature === 'reply_classification')
-    )
-      sample(row.category, row.input, row.output);
+    add(row.category, row);
+    const { input_tokens: input, output_tokens: output, completed_turn: trace } = row;
+    if (trace !== null) {
+      const turn = turns.get(trace);
+      if (input === null || output === null) turns.set(trace, null);
+      else if (turn !== null)
+        turns.set(trace, {
+          input: (turn?.input ?? 0) + input,
+          output: (turn?.output ?? 0) + output,
+        });
+    } else if (
+      input !== null &&
+      output !== null &&
+      (row.feature === 'drafts' || row.feature === 'dna' || row.feature === 'reply_classification')
+    ) {
+      sample(row.category, input, output);
+    }
+  }
+  for (const turn of turns.values()) {
+    if (turn) sample('assistant', turn.input, turn.output);
   }
 
   function sample(task: AiTaskId, input: number, output: number) {
@@ -141,13 +161,9 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
       `SELECT model,input_tokens,output_tokens FROM qualification_runs
     WHERE substr(created_at,1,7)=?`,
     )
-    .iterate(month) as Iterable<{
-    model: string;
-    input_tokens: number | null;
-    output_tokens: number | null;
-  }>;
+    .iterate(month) as Iterable<TokenUsage>;
   for (const run of runs) {
-    add('qualification', computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices));
+    add('qualification', run);
     if (run.input_tokens !== null && run.output_tokens !== null)
       sample('qualification', run.input_tokens, run.output_tokens);
   }

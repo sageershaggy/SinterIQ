@@ -221,6 +221,67 @@ test('estimates use actual monthly charges across models, legacy features and ex
   );
 });
 
+test('failed calls without token usage leave monthly spend intact', async (t) => {
+  const { admin, put, db } = await fixture(t);
+  await put({ revision: 1, tasks }).expect(200);
+  const price = { in_per_m: 2, out_per_m: 4 };
+  saveAiPriceTable(db, { [tasks.writing]: price, [tasks.assistant]: price });
+  const draft = {
+    projectId: null,
+    feature: 'drafts',
+    task: 'writing',
+    model: tasks.writing,
+  } as const;
+  recordAiUsage(db, { ...draft, inputTokens: 100, outputTokens: 20 });
+  recordAiUsage(db, draft);
+  recordAiUsage(db, { ...draft, model: 'unknown', inputTokens: 0, outputTokens: 0 });
+  const chat = {
+    projectId: null,
+    feature: 'other',
+    task: 'assistant',
+    model: tasks.assistant,
+  } as const;
+  recordAiUsage(db, { ...chat, inputTokens: 30, outputTokens: 5 });
+  recordAiUsage(db, chat);
+  db.prepare("UPDATE ai_usage_events SET trace_id='turn' WHERE task='assistant'").run();
+
+  const { estimates } = (await admin.get(url + '/estimates').expect(200))
+    .body as AiTaskEstimatesResponse;
+  assert.equal(estimates.find((e) => e.task === 'writing')!.month_micros, 280);
+  assert.equal(estimates.find((e) => e.task === 'assistant')!.month_micros, 80);
+});
+
+test('saving a price recovers earlier usage at read time and preserves stored charges', async (t) => {
+  const { admin, put, db } = await fixture(t);
+  await put({ revision: 1, tasks }).expect(200);
+  const draft = {
+    projectId: null,
+    feature: 'drafts',
+    model: tasks.writing,
+    inputTokens: 3000,
+    outputTokens: 250,
+  } as const;
+  recordAiUsage(db, draft);
+  recordAiUsage(db, { ...draft, model: 'unknown', month: '2000-01' });
+  recordAiUsage(db, { ...draft, costMicros: 22 });
+  const writing = async () => {
+    const { estimates } = (await admin.get(url + '/estimates').expect(200))
+      .body as AiTaskEstimatesResponse;
+    return estimates.find((e) => e.task === 'writing')!;
+  };
+  const before = await writing();
+  assert.equal(before.month_micros, null);
+  assert.equal(before.missing_price, true);
+
+  saveAiPriceTable(db, { [tasks.writing]: { in_per_m: 2, out_per_m: 4 } });
+  const after = await writing();
+  assert.equal(after.month_micros, 7022);
+  assert.equal(after.missing_price, false);
+  recordAiUsage(db, draft);
+  saveAiPriceTable(db, { [tasks.writing]: { in_per_m: 1, out_per_m: 2 } });
+  assert.equal((await writing()).month_micros, 3500 + 22 + 7000);
+});
+
 test('environment endpoint changes ignore incompatible models and measured samples use the selected price', async (t) => {
   const { admin, put, db, secrets } = await fixture(t);
   db.prepare("INSERT INTO settings(key,value) VALUES('provider','openai_compatible')").run();
@@ -289,6 +350,43 @@ test('DNA monthly samples describe mixed operations including short refreshes', 
   const dna = estimates.find((e) => e.task === 'dna')!;
   assert.equal(dna.unit_micros, 2500);
   assert.match(dna.unit_label, /DNA requests including website refreshes.*monthly average/);
+});
+
+test('Assistant prices each model separately but averages complete turns', async (t) => {
+  const { admin, post, put, db } = await fixture(t);
+  await put({ revision: 1, tasks }).expect(200);
+  const projectId = (await post('/api/projects', { name: 'Chat costs' }).expect(201)).body.id;
+  const event = { projectId, feature: 'other', model: tasks.assistant } as const;
+  for (let i = 0; i < 6; i++) {
+    const trace = `turn-${i}`;
+    const first = recordAiUsage(db, {
+      ...event,
+      task: 'assistant',
+      inputTokens: 10,
+      outputTokens: 2,
+    });
+    const second = recordAiUsage(db, {
+      ...event,
+      model: 'legacy',
+      inputTokens: i === 5 ? null : 20,
+      outputTokens: i === 5 ? null : 3,
+    });
+    db.prepare('UPDATE ai_usage_events SET trace_id=? WHERE id IN (?,?)').run(trace, first, second);
+    db.prepare(
+      `INSERT INTO assistant_turn_metrics(project_id,skill,duration_ms,ok,trace_id,created_at)
+      VALUES (?,'start-my-day',10,1,?,?)`,
+    ).run(projectId, trace, new Date().toISOString());
+  }
+  saveAiPriceTable(db, {
+    [tasks.assistant]: { in_per_m: 1, out_per_m: 2 },
+    legacy: { in_per_m: 2, out_per_m: 4 },
+  });
+  const { estimates } = (await admin.get(url + '/estimates').expect(200))
+    .body as AiTaskEstimatesResponse;
+  const chat = estimates.find((e) => e.task === 'assistant')!;
+  assert.equal(chat.month_micros, 6 * 14 + 5 * 52);
+  assert.equal(chat.unit_micros, 4000);
+  assert.match(chat.unit_label, /100 chat turns .*monthly average/);
 });
 
 test('both reports honor Assistant tags without telemetry and use traces only for historical rows', async (t) => {
