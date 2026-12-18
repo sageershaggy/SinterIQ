@@ -7,7 +7,8 @@ const validFloor = (id: number) => Number.isSafeInteger(id) && id >= 0 && id <= 
 
 // Capture only the fixed ID positions written by each action. Company names
 // and unrelated audit details can themselves contain arbitrary "#123" text.
-const merge = /^Merged "[^"]*" \(#(\d+)\) into "[^"]*" \(#(\d+)\)\.$/;
+// Quotes in legacy names were not escaped. Reject ambiguous embedded ID markers.
+const merge = /^Merged "(?:(?!\(#\d+\))[\s\S])*" \(#(\d+)\) into "(?:(?!\(#\d+\))[\s\S])*" \(#(\d+)\)\.$/;
 const pair = /^Pair #(\d+) and #(\d+)$/;
 const deal = /^Company #(\d+), deal #\d+, [a-z_]+(?:, [a-z_]+)*$/;
 const auditReferences = new Map([
@@ -17,7 +18,6 @@ const auditReferences = new Map([
   ['sales.opportunity_closed', /^Company #(\d+), deal #\d+, (?:WON|LOST)$/],
   ['sales.deal_fields_updated', deal],
   ['sales.opportunity_created', deal],
-  ['lead.sales_next_step_updated', /^Company #(\d+)$/],
   ['mailbox.reply_classified', /^Lead #(\d+), message #\d+: [A-Z_]+$/],
   ['mailbox.reply_handled', /^Lead #(\d+), message #\d+$/],
   [
@@ -52,11 +52,15 @@ function seedLeadSequence(db: DB, rebuilt = false) {
   const hasMeta = db
     .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='meta'")
     .get();
-  const marker =
-    hasMeta && db.prepare("SELECT value FROM meta WHERE key='lead_id_floor_v1'").pluck().get();
+  // Recheck v1 installations once for missed quoted names. Preserve their
+  // reserved gap and never lower a sequence that may have issued IDs.
+  const readFloor = (key: string) =>
+    hasMeta && db.prepare('SELECT value FROM meta WHERE key=?').pluck().get(key);
+  const checked = readFloor('lead_id_floor_v2');
+  const marker = checked ?? readFloor('lead_id_floor_v1');
   const floor = Number(marker || 0);
   if (!validFloor(sequence) || !validFloor(floor)) return;
-  if (!rebuilt && floor > 0 && sequence >= floor) return;
+  if (!rebuilt && checked && sequence >= floor) return;
   const live = Number(db.prepare('SELECT max(id) FROM leads').pluck().get());
   let high = Math.max(sequence, live, floor);
   const columns = db
@@ -143,7 +147,7 @@ function seedLeadSequence(db: DB, rebuilt = false) {
       db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('leads',?)").run(high);
   }
   if (hasMeta)
-    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('lead_id_floor_v1',?)").run(
+    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('lead_id_floor_v2',?)").run(
       String(high),
     );
 }

@@ -264,6 +264,34 @@ test('incoming credentials are encrypted, disabled by default, revision protecte
   }
 });
 
+test('manual reply linking respects archive and qualification locks', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  await f.connect();
+  f.setBatch({ uid_validity: '1', last_uid: 1, messages: [response(1)] });
+  assert.equal((await f.sync()).status, 200);
+  const message = (await f.list()).body.items[0];
+  const base = '/projects/' + f.project.id + '/leads';
+  const added = await f.req('post', base, { name: 'Unchecked', contact_email: 'new@example.net' });
+  assert.equal(added.status, 201);
+  const lead_id = added.body.id;
+  const link = () => f.req('post', f.mail + '/incoming/' + message.id + '/link', { lead_id });
+  const archive = (value: string | null) =>
+    f.db.prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?').run(value, f.project.id, lead_id);
+  archive('2026-12-18');
+  assert.equal((await link()).status, 409);
+  archive(null);
+  assert.equal((await link()).status, 200);
+  const company = base + '/' + lead_id;
+  assert.equal((await f.req('get', company)).body.contact_locked, true);
+  archive('2026-12-18');
+  // An opt-out is always honored, even on an archived company.
+  const changed = await f.req('patch', company + '/incoming/' + message.id, { reply_category: 'UNSUBSCRIBE' });
+  assert.equal(changed.status, 200, changed.text);
+  assert.ok(Number(f.db.prepare('SELECT count(*) FROM email_suppressions').pluck().get()) >= 1);
+  assert.equal((await f.req('get', company)).body.contact_locked, true);
+});
+
 test('matched replies are idempotent, stop applicable follow-ups and preserve qualification and terminal outcomes', async () => {
   const f = await fixture();
   try {

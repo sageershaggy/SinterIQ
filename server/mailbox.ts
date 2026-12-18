@@ -27,7 +27,7 @@ import {
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { applyIncomingBounce } from './bounces';
-import { applyReplyUnsubscribe, isHistoricalUnsubscribe } from './outreach';
+import { applyReplyUnsubscribe, isHistoricalUnsubscribe, outreachEventLead } from './outreach';
 import { leadEffectiveBrandId } from './brands';
 import { readBrandVoiceKit, verifiedFactsForLead } from './brand-voice';
 import { stripPersonal } from './signals';
@@ -801,7 +801,10 @@ export function createMailbox(options: {
         | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');
       if (mail.project_id !== null) throw new HttpError(409, 'This message is already linked.');
-      const alert = db.transaction(() => linkedReply(id, project.id, input.lead_id, mail))();
+      const alert = db.transaction(() => {
+        outreachEventLead(db, project.id, input.lead_id);
+        return linkedReply(id, project.id, input.lead_id, mail);
+      })();
       if (alert) options.onReplyAlert?.(alert);
       res.json({ ok: true });
     });

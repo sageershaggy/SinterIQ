@@ -338,6 +338,11 @@ test('2. sales_next_step before hand-off: owning BDA edits with concurrency; non
       updated_at: null,
     });
     assert.equal(okNext.status, 200, okNext.text);
+    assert.equal(
+      f.db.prepare("SELECT detail FROM audit_events WHERE project_id=? AND action='lead.sales_next_step_updated'")
+        .pluck().get(f.p1.id),
+      'Company #' + preHandoff.id,
+    );
     assert.equal('next_step' in okNext.body, false);
     const nsBody = okNext.body as SalesNextStepResponse;
     assert.equal(nsBody.sales_next_step, 'Call procurement tomorrow');

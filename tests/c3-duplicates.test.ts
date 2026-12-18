@@ -526,6 +526,21 @@ test('duplicates & merge: role access (Manager only merge, BDA/Sales 403), View 
   );
 });
 
+test('merging a later stage cannot unlock an unchecked survivor', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const keep = fx.insertRawLead(fx.proj1, { name: 'Unchecked' });
+  const drop = fx.insertRawLead(fx.proj1, { name: 'Answered' });
+  fx.db.prepare(`INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)
+    VALUES (?,?,'CONTACTED','REPLIED',NULL,'IMT',?,'system','')`).run(fx.proj1, drop, now());
+  const res = await fx.admin.call('post', '/projects/' + fx.proj1 + '/duplicates/merge', {
+    keep_id: keep, drop_id: drop, confirm: true, field_choices: {},
+  });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(currentStage(fx.db, fx.proj1, keep), 'NEW');
+});
+
 test('merge preserves the earliest fixed brand and rejects conflicting locks', async (t) => {
   const fx = await createFixture();
   t.after(() => fx.cleanup());
@@ -571,6 +586,9 @@ test('lead ID floor ignores embedded IDs, free text, untrusted JSON and text col
     CREATE TABLE audit_events(action TEXT, detail TEXT);
     INSERT INTO audit_events VALUES
       ('lead.created','Company #9007199254740991'),
+      ('lead.sales_next_step_updated','Company #9007199254740991'),
+      ('lead.sales_next_step_updated','Company #9007199253740990'),
+      ('leads.merged','Merged "Bad" (#9999) into "Name" (#42) into "Other" (#1).'),
       ('lead.created','{"lead_id":8000}'),
       ('lead.created','Merged "Fake" (#8888) into "Other" (#1).'),
       ('leads.merged','Merged "Company #9007199254740991" (#31) into "Lead #800" (#1).'),
@@ -592,6 +610,24 @@ test('lead ID floor ignores embedded IDs, free text, untrusted JSON and text col
   preventLeadIdReuse(db, '.');
   assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 32);
   assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 33);
+});
+
+test('recheck quoted merge names on v1 installations without reserving another gap', (t) => {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE leads(id INTEGER PRIMARY KEY AUTOINCREMENT);
+    INSERT INTO leads VALUES(12);
+    CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);
+    INSERT INTO meta VALUES('initialized','1'),('lead_id_floor_v1','12');
+    CREATE TABLE audit_events(action TEXT,detail TEXT);
+    INSERT INTO audit_events VALUES
+      ('lead.sales_next_step_updated','Company #9007199254740991'),
+      ('leads.merged','Merged "Acme "Pro" Pumps" (#50) into "Acme "Ltd"" (#12).');
+  `);
+  preventLeadIdReuse(db, '.');
+  preventLeadIdReuse(db, '.');
+  assert.equal(db.prepare('INSERT INTO leads DEFAULT VALUES').run().lastInsertRowid, 51);
 });
 
 test('unsafe reference leaves the installed sequence unchanged, including on restart', (t) => {

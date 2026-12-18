@@ -7,7 +7,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { getEmailConfig, type Send } from '../server/email';
 import { createOutreach } from '../server/outreach';
-import { currentStage } from '../server/stages';
+import { advanceStage, currentStage, moveSalesStage } from '../server/stages';
 import type { Generate } from '../server/ai';
 import type { Stage } from '../shared/stages';
 import type { FunnelStep } from '../shared/funnels';
@@ -364,6 +364,56 @@ async function createFixture(options?: {
 // ---------------------------------------------------------------------------
 // Sends (Tests 1-10)
 // ---------------------------------------------------------------------------
+
+test('manual and automatic replies cannot unlock a company, even with a current check', async (t) => {
+  const f = await createFixture();
+  t.after(f.dispose);
+  const projectId = f.project.id;
+  for (const stage of ['NEW', 'ASSIGNED', 'NOT_A_FIT'] as const) {
+    const { id: leadId } = await f.seedLead(stage, { qualifyRow: stage === 'ASSIGNED' });
+    const base = '/projects/' + projectId + '/leads/' + leadId;
+    for (const outcome of ['REPLIED', 'INTERESTED']) {
+      const res = await f.bda('post', base + '/outreach-events', { outcome, notes: 'Asked for details' });
+      assert.equal(res.status, 201, res.text);
+    }
+    for (const to of ['QUALIFIED', 'CONTACTED', 'REPLIED', 'AUDIT_SENT'] as const)
+      assert.equal(advanceStage(f.db, { projectId, leadId, to }), false);
+    assert.throws(() => moveSalesStage(f.db, {
+      projectId, leadId, from: stage, to: 'PROPOSAL', user: { id: f.adminId, name: 'Manager' },
+    }), { status: 409 });
+    const { body } = await f.bda('get', base);
+    assert.equal(body.stage, stage);
+    assert.equal(body.contact_locked, true);
+    assert.equal(body.contact_email, '');
+    assert.equal(body.contact_phone, '');
+    assert.equal((await f.bda('get', base + '/email/draft')).status, 409);
+    assert.equal((await f.bda('post', base + '/calls', { outcome: 'CONNECTED', notes: 'Spoke.' })).status, 409);
+  }
+});
+
+test('archived companies and projects refuse every outreach outcome without side effects', async (t) => {
+  const f = await createFixture();
+  t.after(f.dispose);
+  const { id } = await f.seedLead('QUALIFIED');
+  const path = '/projects/' + f.project.id + '/leads/' + id + '/outreach-events';
+  const state = () => ({
+    lead: f.db.prepare('SELECT outreach_status FROM leads WHERE project_id=? AND id=?').get(f.project.id, id),
+    stage: currentStage(f.db, f.project.id, id),
+    events: f.db.prepare('SELECT count(*) FROM outreach_events').pluck().get(),
+    audits: f.db.prepare('SELECT count(*) FROM audit_events').pluck().get(),
+  });
+  for (const project of [false, true]) {
+    f.db.prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?')
+      .run(project ? null : '2026-12-18', f.project.id, id);
+    if (project) f.db.prepare("UPDATE projects SET archived_at='2026-12-18' WHERE id=?").run(f.project.id);
+    const before = state();
+    for (const outcome of ['REPLIED', 'INTERESTED', 'STOPPED', 'CONVERTED', 'UNSUBSCRIBED']) {
+      const res = await f.admin('post', path, { outcome, notes: 'QA response' });
+      assert.equal(res.status, 409, res.text);
+      assert.deepEqual(state(), before);
+    }
+  }
+});
 
 test('1. POST .../leads/:id/email refuses NEW, ASSIGNED, NOT_A_FIT with exact 409 messages and sends nothing', async () => {
   const f = await createFixture();

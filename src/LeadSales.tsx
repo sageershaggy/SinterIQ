@@ -142,6 +142,7 @@ export function LeadSales({
     archived || Boolean(lead.archived_at),
     sales.later_on,
     sales.today,
+    sales.stage,
   );
 
   async function takeLead() {
@@ -510,7 +511,7 @@ export function LeadSales({
 
       {canAct && <div className="lead-sales-actions">{renderActions()}</div>}
 
-      {dialog?.kind === 'schedule' && !readOnly && !scheduleTip && (
+      {dialog?.kind === 'schedule' && !readOnly && !ownedByOther && !scheduleTip && (
         <ScheduleCallDialog
           projectId={projectId}
           target={target}

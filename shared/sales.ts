@@ -3,6 +3,13 @@ import type { HandoffPerson, HandoffSource } from './handoff';
 import { calendarDayInTimeZone, parseTimeZone } from './lead-filters';
 import type { Stage } from './stages';
 
+export const scheduleAllowedStages: ReadonlySet<Stage> = new Set([
+  'REPLIED',
+  'AUDIT_SENT',
+  'CALL_BOOKED',
+  'LATER',
+]);
+
 export const salesSteps = ['new', 'schedule', 'call', 'offer', 'later', 'closed'] as const;
 export type SalesStep = (typeof salesSteps)[number];
 

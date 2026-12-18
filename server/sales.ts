@@ -31,6 +31,7 @@ import {
   salesCallResults,
   salesStep,
   salesSteps,
+  scheduleAllowedStages,
   waitState,
   WON_REASON_OPTIONS,
   workingMinutesBetween,
@@ -57,13 +58,6 @@ type GetProject = (db: DB, id: number, user: User) => Project;
 
 const WORKING_HOURS_KEY = 'sales_working_hours';
 const DEAL_CURRENCIES_KEY = 'deal_currencies';
-
-const scheduleAllowedStages: ReadonlySet<Stage> = new Set([
-  'REPLIED',
-  'AUDIT_SENT',
-  'CALL_BOOKED',
-  'LATER',
-]);
 
 const dealAllowedStages: ReadonlySet<Stage> = new Set(['PROPOSAL', 'WON', 'LOST']);
 

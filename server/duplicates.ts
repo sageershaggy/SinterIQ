@@ -4,7 +4,7 @@ import { parseContactFieldSources, type ContactProvenanceField, type ContactSour
 import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { recordFieldChanges } from './field-history';
-import { redactContact } from './gate';
+import { redactContact, stageOpen } from './gate';
 import { listData, storedListData } from './import';
 import { currentStage, stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
@@ -943,7 +943,13 @@ export function executeMerge(
     let targetStage: Stage = keepStage;
     const keepRank = stageRank[keepStage];
     const dropRank = stageRank[dropStage];
-    if (keepRank !== undefined && dropRank !== undefined && dropRank > keepRank) {
+    // Moving the duplicate's history must never qualify a locked survivor.
+    if (
+      keepRank !== undefined &&
+      dropRank !== undefined &&
+      dropRank > keepRank &&
+      (stageOpen(keepStage) || !stageOpen(dropStage))
+    ) {
       targetStage = dropStage;
     }
 

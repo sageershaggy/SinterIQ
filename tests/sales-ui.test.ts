@@ -48,6 +48,7 @@ test('Sales actions follow the workspace date and archive state', () => {
         notify() {},
         refreshKey: 1,
         initialSales: {
+          stage: later_on ? 'LATER' : 'REPLIED',
           step: later_on && later_on > today ? 'later' : 'schedule',
           later_on,
           today,
@@ -61,7 +62,27 @@ test('Sales actions follow the workspace date and archive state', () => {
     assert.equal(button.includes('disabled=""'), !!reason);
     if (reason) {
       assert.match(button, reason);
-      assert.match(scheduleCallTip(company || project, later_on, today)!, reason);
-    } else assert.equal(scheduleCallTip(false, later_on, today), undefined);
+      assert.match(scheduleCallTip(company || project, later_on, today, 'LATER')!, reason);
+    } else assert.equal(scheduleCallTip(false, later_on, today, 'LATER'), undefined);
+  }
+});
+
+test('a Sales queue step cannot override the actual booking stage', () => {
+  for (const [stage, step] of [
+    ['PROPOSAL', 'new'], ['CONTACTED', 'schedule'], ['QUALIFIED', 'call'],
+    ['NOT_A_FIT', 'call'], ['AUDIT_SENT', 'schedule'], ['CALL_BOOKED', 'call'],
+  ] as const) {
+    const html = renderToStaticMarkup(h(LeadSales, {
+      projectId: 1,
+      lead: { id: 1, name: 'Acme' } as Lead,
+      user: { id: 1, role: 'admin' } as User,
+      brands: [], onChanged() {}, notify() {}, refreshKey: 1,
+      initialSales: { stage, step, given_at: '2026-12-18', owner: null } as Sales,
+    }));
+    const button = html.match(/<button[^>]*>(Schedule|Move) call<\/button>/)?.[0];
+    assert.ok(button, stage);
+    const blocked = stage !== 'AUDIT_SENT' && stage !== 'CALL_BOOKED';
+    assert.equal(button.includes('disabled=""'), blocked, stage);
+    assert.equal(button.includes('A call cannot be booked at this stage.'), blocked, stage);
   }
 });

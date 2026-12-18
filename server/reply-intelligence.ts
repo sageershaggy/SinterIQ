@@ -542,6 +542,10 @@ const mobileFooter = /^(?:sent from (?:my |mail for )|get outlook for |von meine
 
 export function replyBodyForAi(body: string) {
   const lines = extractNewReplyText(body).split('\n');
+  // Footer boilerplate often contains imperatives such as "please notify".
+  const disclaimer = /^(?:please (?:consider (?:the )?environment|think before (?:you )?print(?:ing)?)|confidentiality (?:notice|disclaimer)|this (?:e-?mail|message) (?:and .{0,80} )?(?:is confidential|may contain confidential|is intended (?:only |solely )?for)|if you (?:are not the intended recipient|have received this .{0,30}in error))\b/i;
+  const footer = lines.findIndex((line, i) => i > 0 && disclaimer.test(line));
+  if (footer >= 0) lines.splice(footer);
   const looksLikeName = (s: string) =>
     /^\p{Lu}[\p{L}\p{M}.'’-]*(?: +\p{Lu}[\p{L}\p{M}.'’-]*){0,4}$/u.test(s);
   const contact = /@|https?:|www\.|\d{3}|^--/i;
@@ -559,10 +563,17 @@ export function replyBodyForAi(body: string) {
     }
     const suffix = line.slice(closing[0].length).replace(/^[\s,!.:-]+/, '');
     if (suffix && (!looksLikeName(suffix) || request.test(suffix))) return false;
-    // Keep conversational thanks followed by a request. Company suffixes,
-    // initials and street abbreviations often end in periods in a signature.
-    if (/^thank/i.test(closing[0]) && !suffix && tail.length &&
-        !looksLikeName(tail[0]) && !contact.test(tail[0]) && !title.test(tail[0])) return false;
+    // A conversational "Thanks" can precede an answer with no request words.
+    // A number in the middle of a sentence alone is not a phone or address.
+    if (/^thank/i.test(closing[0])) {
+      const signatureLine = (s: string) =>
+        looksLikeName(s) ||
+        mobileFooter.test(s) ||
+        /^(?:(?:phone|tel|mobile|email|web)\s*[:.]\s*)?(?:\S+@\S+|https?:\/\/\S+|www\.\S+|[+\d(). -]{5,})$/i.test(s) ||
+        /^\d+\s+\p{Lu}[\p{L}\d .,'-]{1,65}$/u.test(s) ||
+        (title.test(s) && /^(?:\p{Lu}[\p{L}-]*|of|and)(?: (?:\p{Lu}[\p{L}-]*|of|and)){0,5}$/u.test(s));
+      if (tail.length > 12 || !tail.every(signatureLine)) return false;
+    }
     return !tail.some((s) => !mobileFooter.test(s) && !contact.test(s) && request.test(s));
   });
   return (end < 0 ? lines : lines.slice(0, end)).join('\n').trimEnd();

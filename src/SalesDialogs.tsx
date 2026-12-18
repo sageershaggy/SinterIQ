@@ -9,6 +9,7 @@ import {
   nextWorkingSlots,
   salesCallResultLabels,
   salesCallResults,
+  scheduleAllowedStages,
   zonedWallClockToUtcMs,
   zoneShortLabel,
   type Deal,
@@ -129,8 +130,14 @@ function uniqueBrandServices(brands: readonly Brand[]): string[] {
   return list;
 }
 
-export function scheduleCallTip(archived: boolean, laterOn: string | null, today: string) {
+export function scheduleCallTip(
+  archived: boolean,
+  laterOn: string | null,
+  today: string,
+  stage: LeadSales['stage'],
+) {
   if (archived) return 'Scheduling is unavailable while archived.';
+  if (!scheduleAllowedStages.has(stage)) return 'A call cannot be booked at this stage.';
   if (laterOn && laterOn > today) return 'Schedule a call on or after ' + formatShortDay(laterOn) + '.';
 }
 

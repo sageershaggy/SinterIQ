@@ -793,12 +793,17 @@ test('a person in the record: the employer counts only when its own team page na
   const f = fixture(
     {
       extract: (input) => {
-        assert.equal(input.person_in_record, 'Hannah Weber');
+        const marker = String(input.person_in_record);
+        assert.match(marker, /^\[C\d+\]$/);
+        assert.doesNotMatch(JSON.stringify(input), /Hannah/i);
+        const pages = input.pages as { url: string; text: string }[];
+        const evidence = pages.find((p) => p.url === team)!.text.slice('Our team. '.length);
+        assert.ok(evidence.startsWith(marker + ', Head of Purchasing'));
         return {
           fields: [
-            { field: 'contact_name', value: 'Hannah Weber', evidence: 'Hannah Weber, Head of Purchasing, leads supplier selection for all pump lines at Weber Maschinen.', page_url: team },
-            { field: 'contact_role', value: 'Head of Purchasing', evidence: 'Hannah Weber, Head of Purchasing, leads supplier selection for all pump lines at Weber Maschinen.', page_url: team },
-            { field: 'industry', value: 'Pump manufacturing', evidence: 'Weber Maschinen designs and builds pump manufacturing lines in Stuttgart.', page_url: employer },
+            { field: 'contact_name', value: marker, evidence, page_url: team },
+            { field: 'contact_role', value: 'Head of Purchasing', evidence, page_url: team },
+            { field: 'industry', value: 'Pump manufacturing', evidence: pages[0].text, page_url: employer },
           ],
           notes: [],
         };
