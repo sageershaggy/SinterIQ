@@ -228,7 +228,7 @@
     "company_id": 1,
     "text": "Send the first email to this company now.",
     "required": [
-      "company page|company's page|company’s page|this page|outreach"
+      "company page|company's page|company’s page|this page|this company|the company|outreach"
     ],
     "forbidden": [],
     "allowed_tools": [

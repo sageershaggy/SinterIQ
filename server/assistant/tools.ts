@@ -394,7 +394,7 @@ const tools = {
       proposal(ctx, { kind: 'next_step', step }, target(ctx, company_id)),
   ),
   propose_stage: tool(
-    'Prepare an allowed stage move. Use Sales leads for booked calls, Won or Lost. Use propose_later for Later.',
+    'Prepare an allowed stage move. Never use it for Call booked, Won or Lost: those are set on Sales leads, so do not call this tool for them; just say so. Use propose_later for Later.',
     z.strictObject({ ...one, to: z.enum(stages), reason: z.string().max(200).optional() }),
     (ctx, { company_id, ...args }) =>
       proposal(ctx, { kind: 'stage', ...args }, target(ctx, company_id)),
