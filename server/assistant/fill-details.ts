@@ -43,20 +43,25 @@ const stale = () => new HttpError(409, 'A company changed or is unavailable. Ask
 function target({ db, project }: CompanyContext, id: number): Target {
   const lead = getInternalLead(db, project, id);
   if (lead.archived_at || privacy(db, lead).person) throw stale();
-  const wanted = fields.filter((field) => {
-    if (field === 'services')
-      return (
-        !Object.keys(lead.list_data ?? {}).some((k) => /^services?$/i.test(k)) &&
-        !db
-          .prepare(
-            "SELECT 1 FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field='services'",
-          )
-          .get(project.id, id)
-      );
-    const value = lead[field] ?? '';
-    const origin = currentOrigin(db, project.id, id, field, value);
-    return origin !== 'person' && (!value.trim() || (field !== 'website' && origin === 'import'));
-  });
+  const website = (lead.website ?? '').trim();
+  const skipWebsite =
+    !website && currentOrigin(db, project.id, id, 'website', lead.website ?? '') === 'person';
+  const wanted = skipWebsite
+    ? []
+    : fields.filter((field) => {
+        if (field === 'services')
+          return (
+            !Object.keys(lead.list_data ?? {}).some((k) => /^services?$/i.test(k)) &&
+            !db
+              .prepare(
+                "SELECT 1 FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field='services'",
+              )
+              .get(project.id, id)
+          );
+        const value = lead[field] ?? '';
+        const origin = currentOrigin(db, project.id, id, field, value);
+        return origin !== 'person' && (!value.trim() || (field !== 'website' && origin === 'import'));
+      });
   return {
     id,
     name: lead.name,
@@ -138,6 +143,7 @@ export async function research(
     check();
     checkTarget(ctx, item);
     const lead = getInternalLead(db, project, item.id);
+    if (!lead.website.trim() && !item.wanted.includes('website')) continue;
     const original = privacy(db, lead);
     let calls = 0;
     const wanted = item.wanted.filter((f) => f !== 'website');
@@ -172,6 +178,7 @@ export async function research(
         try {
           check();
           const reading = !!(raw as { pages?: unknown }).pages;
+          if (!reading && !item.wanted.includes('website')) return { domains: [] };
           if (reading && !wanted.length) return { fields: [] };
           const request: ConverseRequest = {
             system: reading ? extract : domains,
@@ -180,6 +187,7 @@ export async function research(
             max_tokens: researchCall.output,
             deadline,
           };
+          let callPrice = 0;
           const reply = await send(config, request, () => {
             checkTarget(ctx, item);
             const fresh = getInternalLead(db, project, item.id);
@@ -221,8 +229,9 @@ export async function research(
                 Math.floor(excerpts[longest].length * 0.8),
               );
             }
+            callPrice = price ?? 0;
             spent += unit;
-            authorizedCost += price ?? 0;
+            authorizedCost += callPrice;
             return request;
           });
           check();
@@ -238,7 +247,7 @@ export async function research(
             cost === null || plan.actual_micros == null ? null : plan.actual_micros + cost;
           if (reply.usage)
             spent += Math.max(0, reply.usage.input_tokens + reply.usage.output_tokens - unit);
-          if (cost !== null) authorizedCost = Math.max(authorizedCost, plan.actual_micros ?? 0);
+          if (cost !== null) authorizedCost += Math.max(0, cost - callPrice);
           checkTarget(ctx, item);
           const { clean } = privacy(db, getInternalLead(db, project, item.id));
           if (reply.tool_calls.length) throw new AiFailure('reply');

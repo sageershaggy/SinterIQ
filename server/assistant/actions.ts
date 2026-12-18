@@ -310,6 +310,32 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
   });
   return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
 }
+
+export function readAction(
+  db: DB,
+  projectId: number,
+  user: User,
+  id: string,
+  now: number,
+): Action {
+  const row = db
+    .prepare(
+      `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
+    FROM assistant_actions a JOIN assistant_threads t
+      ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
+    WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
+    )
+    .get(projectId, user.id, user.role, id) as (Saved & { kind: Plan['kind'] }) | undefined;
+  if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
+  return card(
+    db,
+    projectId,
+    user,
+    row,
+    now,
+    row.kind === 'sales' || row.kind === 'bda' ? eligiblePeople(db, projectId, row.kind) : [],
+  );
+}
 const confirmBody = z.strictObject({ account_id: z.int().positive().optional() });
 
 function confirm(
@@ -390,7 +416,6 @@ export function settleAction(
   const now = clock();
   const status = statusOf(row, now);
   if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
-  if (status === 'processing' && verb === 'cancel') throw new HttpError(409, 'Already processing.');
   if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
   if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
     if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');
@@ -401,7 +426,7 @@ export function settleAction(
       ops,
     );
   }
-  if (status === 'waiting') {
+  if (status === 'waiting' || (status === 'processing' && verb === 'cancel')) {
     if (verb === 'confirm') {
       const plan = JSON.parse(row.plan_json) as Plan;
       if ('company' in plan) return card(db, project.id, user, row, now, []);
