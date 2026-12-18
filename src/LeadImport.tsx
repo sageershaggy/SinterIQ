@@ -759,6 +759,11 @@ export function ImportModal({
                               {[row.lead.industry, row.lead.city].filter(Boolean).join(' · ')}
                             </small>
                           )}
+                          {row.other_projects && row.other_projects.length > 0 && (
+                            <small className="import-preview-sub">
+                              Also in {row.other_projects.join(', ')}
+                            </small>
+                          )}
                         </td>
                         <td data-label="Person">
                           {row.lead.contact_name ? (
@@ -1190,6 +1195,9 @@ function ImportGroup({
                     )}
                   </span>
                   {reason && <span className="import-row-reason">{reason}</span>}
+                  {row.other_projects && row.other_projects.length > 0 && (
+                    <small>Also in {row.other_projects.join(', ')}</small>
+                  )}
                   {rule && !reason.includes(rule) && <small>Rule: {rule}</small>}
                 </li>
               );

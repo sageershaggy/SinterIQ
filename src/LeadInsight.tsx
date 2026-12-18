@@ -42,7 +42,15 @@ import {
 import { label, safeHref } from './api';
 import { ContactLockedInfo } from './CompanyFacts';
 import { isLeadLocked, lockMessageFor } from './GateLock';
-import { Badge, CameToUsChip, ExternalLink, Spinner, Menu, RecordHeader } from './ui';
+import {
+  Badge,
+  CameToUsChip,
+  ContactedAgainBadge,
+  ExternalLink,
+  Spinner,
+  Menu,
+  RecordHeader,
+} from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import { FlowLine } from './FlowLine';
 import { LeadStatus } from './LeadStatus';
@@ -285,6 +293,7 @@ export function LeadHeader({
   owner,
   brand,
   lane,
+  brief,
   children,
 }: {
   project: Project;
@@ -312,6 +321,7 @@ export function LeadHeader({
   owner: ReactNode;
   brand: ReactNode;
   lane: ReactNode;
+  brief?: ReactNode;
   children?: ReactNode;
 }) {
   const location = lead ? [lead.city, lead.country].filter(Boolean).join(', ') : '';
@@ -374,7 +384,8 @@ export function LeadHeader({
                   label: 'Stage',
                   value: (
                     <>
-                      <Badge>{stageLabel(stage)}</Badge> <CameToUsChip lead={lead} />
+                      <Badge>{stageLabel(stage)}</Badge> <CameToUsChip lead={lead} />{' '}
+                      <ContactedAgainBadge lead={lead} />
                     </>
                   ),
                 },
@@ -481,6 +492,7 @@ export function LeadHeader({
               </button>
             )}
 
+            {brief}
             {lead &&
               status.userRole !== 'sales' &&
               (canExport || onResearch || onEdit || children) && (

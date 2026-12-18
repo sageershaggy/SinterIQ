@@ -102,16 +102,27 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
   const adminMore = adminGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
     adminMore.items.map((item) => item.id),
-    ['overview', 'review', 'mailbox', 'activity'],
+    [
+      'overview',
+      'review',
+      'mailbox',
+      'activity',
+      'inquiries',
+      'duplicates',
+      'assign-rules',
+      'website-forms',
+      'check-outcomes',
+    ],
   );
 
   const researcherMore = researcherGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
     researcherMore.items.map((item) => item.id),
-    ['overview', 'review', 'activity'],
+    ['overview', 'review', 'activity', 'inquiries', 'duplicates'],
   );
-  assert.ok(!researcherMore.items.some((item) => item.id === 'mailbox'));
-  assert.ok(!researcherMore.items.some((item) => item.id === 'sales'));
+  for (const forbidden of ['mailbox', 'sales', 'assign-rules', 'website-forms', 'check-outcomes'] as const) {
+    assert.ok(!researcherMore.items.some((item) => item.id === forbidden));
+  }
 
   const salesMore = salesGroups.find((g) => g.id === 'more')!;
   assert.deepEqual(
@@ -126,6 +137,11 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
     'mailbox',
     'training',
     'activity',
+    'inquiries',
+    'duplicates',
+    'assign-rules',
+    'website-forms',
+    'check-outcomes',
   ] as const) {
     assert.ok(!salesProject.items.some((item) => item.id === forbidden));
     assert.ok(!salesMore.items.some((item) => item.id === forbidden));

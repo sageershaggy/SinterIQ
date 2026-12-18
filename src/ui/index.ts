@@ -19,7 +19,12 @@ export { Spinner } from './Spinner';
 export { Toast } from './Toast';
 export { Alert } from './Alert';
 export { Brand } from './Brand';
-export { CameToUsChip, CameToUsRowMeta, type CameToUsLeadLike } from './CameToUsChip';
+export {
+  CameToUsChip,
+  CameToUsRowMeta,
+  ContactedAgainBadge,
+  type CameToUsLeadLike,
+} from './CameToUsChip';
 export { EmptyState as Empty } from './EmptyState';
 export { ExternalLink } from './ExternalLink';
 export { GrowingTextarea } from './GrowingTextarea';

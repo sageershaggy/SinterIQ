@@ -19,6 +19,7 @@ import { Alert, Badge, DataTable, Empty, Modal, PageHeader, Spinner } from './ui
 import { CallStatusBadge, CallStatusForm, formatDay, today } from './CallStatus';
 import { useViewAs } from './ViewAs';
 import { BriefButton } from './assistant/CompanyBrief';
+import { CallInviteButton } from './CallInviteButton';
 import './Calls.css';
 import './WorkspaceLists.css';
 
@@ -637,6 +638,16 @@ export default function Calls({
                 <td data-label="Next action">
                   <span className="calls-next">{row.next_action}</span>
                   {row.stage === 'CALL_BOOKED' && <BriefButton id={row.lead_id} booked />}
+                  <CallInviteButton
+                    projectId={project.id}
+                    callId={row.open_call?.id}
+                    user={user}
+                    callerId={row.open_call?.caller_id}
+                    leadOwnerId={row.assigned_to}
+                    salesOwnerId={row.sales_owner_id}
+                    readOnly={readOnly}
+                    archived={Boolean(project.archived_at)}
+                  />
                   {row.next_action_at && (
                     <span
                       className={

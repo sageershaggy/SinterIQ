@@ -1,4 +1,5 @@
 import { callOutcomeLabels } from '../../shared/calls';
+import { dealConfidenceLabels, type DealConfidence } from '../../shared/deal-fields';
 import { salesCallResultLabels, type Deal, type SalesCallResult } from '../../shared/sales';
 import { stageLabel } from '../../shared/stages';
 import type { CallOutcome, Lead, Project, User } from '../../shared/types';
@@ -6,7 +7,7 @@ import type { DB } from '../database';
 import { quoteMatchesSource } from '../dna';
 import { getInternalLead } from '../lead-query';
 import { HttpError } from '../validation';
-import { privacy, safeCompany } from './projections';
+import { omitPrivateText, privacy, safeCompany } from './projections';
 
 export type BriefKind = 'prepare-call' | 'why-now';
 export interface Fact {
@@ -46,6 +47,18 @@ export function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): 
   }
   return facts;
 }
+
+type ClosedTerms = Pick<
+  Deal,
+  | 'plan'
+  | 'setup_fee'
+  | 'monthly_value'
+  | 'minimum_term_months'
+  | 'currency'
+  | 'lost_reason'
+  | 'reason_code'
+  | 'competitor_name'
+>;
 
 function callHistory(db: DB, lead: Lead, field: (value: string, max?: number) => string) {
   const ids = [lead.project_id, lead.id];
@@ -93,14 +106,14 @@ function callHistory(db: DB, lead: Lead, field: (value: string, max?: number) =>
     .get(...ids) as
     | { outcome: CallOutcome; notes: string; created_at: string; result: SalesCallResult | null }
     | undefined;
-  const note = (value: string) => (/\bprivate\b/i.test(value) ? '' : field(value, 600));
+  const shareable = (value: string, max = 300) => field(omitPrivateText(value), max);
   if (last)
     history.push({
       source: 'Last call',
       text: [
         day(last.created_at),
         last.result ? salesCallResultLabels[last.result] : callOutcomeLabels[last.outcome],
-        note(last.notes),
+        shareable(last.notes, 600),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -121,27 +134,84 @@ function callHistory(db: DB, lead: Lead, field: (value: string, max?: number) =>
     .prepare('SELECT note FROM sales_handoffs WHERE project_id=? AND lead_id=?')
     .pluck()
     .get(...ids);
-  const deal = db
+  const opportunities = db
     .prepare(
-      `SELECT outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason
-    FROM deals WHERE project_id=? AND lead_id=?`,
+      `SELECT id, name, stage, expected_value, expected_currency, expected_close_date, confidence,
+              sales_next_step, plan, setup_fee, monthly_value, minimum_term_months, currency,
+              lost_reason, reason_code, competitor_name
+       FROM opportunities
+       WHERE project_id=? AND lead_id=?
+       ORDER BY CASE WHEN stage='OPEN' THEN 0 ELSE 1 END, id ASC
+       LIMIT 10`,
     )
-    .get(...ids) as Deal | undefined;
-  const terms =
-    deal &&
-    [
-      stageLabel(deal.outcome),
-      field(deal.plan),
-      deal.setup_fee !== null && 'Setup ' + deal.setup_fee + ' ' + field(deal.currency),
-      deal.monthly_value !== null && 'Monthly ' + deal.monthly_value + ' ' + field(deal.currency),
+    .all(...ids) as Array<
+    ClosedTerms & {
+      id: number;
+      name: string;
+      stage: 'OPEN' | 'WON' | 'LOST';
+      expected_value: number | null;
+      expected_currency: string | null;
+      expected_close_date: string | null;
+      confidence: DealConfidence | null;
+      sales_next_step: string;
+    }
+  >;
+  function closedTerms(outcome: Deal['outcome'], deal: ClosedTerms) {
+    const reason = shareable(deal.reason_code ?? '', 120);
+    const competitor = shareable(deal.competitor_name ?? '', 80);
+    const currency = field(deal.currency, 10);
+    return [
+      stageLabel(outcome),
+      shareable(deal.plan),
+      deal.setup_fee !== null && 'Setup ' + deal.setup_fee + ' ' + currency,
+      deal.monthly_value !== null && 'Monthly ' + deal.monthly_value + ' ' + currency,
       deal.minimum_term_months !== null && 'Minimum term ' + deal.minimum_term_months + ' months',
-      note(deal.lost_reason).slice(0, 300),
+      reason && 'Reason ' + reason,
+      competitor && 'Competitor ' + competitor,
+      shareable(deal.lost_reason),
     ]
       .filter(Boolean)
       .join(' · ');
-  const dealFields = [{ source: 'Deal fields', text: terms || 'No deal recorded.' }];
+  }
+  const dealFields: Fact[] = [];
+  if (opportunities.length) {
+    for (const [index, opp] of opportunities.entries()) {
+      const source = index === 0 ? 'Deal fields' : 'Deal #' + opp.id;
+      if (opp.stage === 'OPEN') {
+        const oppStep = shareable(opp.sales_next_step, 200);
+        const text = [
+          'Open',
+          shareable(opp.name, 120),
+          opp.expected_value !== null &&
+            'Expected ' +
+              opp.expected_value +
+              (opp.expected_currency ? ' ' + field(opp.expected_currency, 10) : '') +
+              '/mo',
+          opp.expected_close_date && 'Close ' + day(opp.expected_close_date),
+          opp.confidence && 'Confidence ' + dealConfidenceLabels[opp.confidence],
+          oppStep && 'Next step ' + oppStep,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        dealFields.push({ source, text: text || 'Open deal.' });
+      } else {
+        dealFields.push({ source, text: closedTerms(opp.stage, opp) });
+      }
+    }
+  } else {
+    const deal = db
+      .prepare(
+        `SELECT outcome,plan,setup_fee,monthly_value,minimum_term_months,currency,lost_reason,reason_code,competitor_name
+      FROM deals WHERE project_id=? AND lead_id=?`,
+      )
+      .get(...ids) as Deal | undefined;
+    dealFields.push({
+      source: 'Deal fields',
+      text: deal ? closedTerms(deal.outcome, deal) : 'No deal recorded.',
+    });
+  }
   if ('sales_next_step' in lead && typeof lead.sales_next_step === 'string') {
-    const step = note(lead.sales_next_step).slice(0, 200);
+    const step = shareable(lead.sales_next_step, 200);
     if (step) dealFields.push({ source: 'Sales next step', text: step });
   }
   return {
@@ -151,7 +221,7 @@ function callHistory(db: DB, lead: Lead, field: (value: string, max?: number) =>
         source: 'Hand-off',
         text:
           typeof handoff === 'string'
-            ? note(handoff) || 'No shareable note.'
+            ? shareable(handoff, 600) || 'No shareable note.'
             : 'No hand-off recorded.',
       },
     ],

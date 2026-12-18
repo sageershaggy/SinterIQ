@@ -42,11 +42,19 @@ export interface SafeCompany {
 
 const mask = '[redacted]';
 
+function normalizeText(value: string) {
+  return value.normalize('NFKC').replace(/\p{Cf}/gu, '');
+}
+
+// Check the whole field before masking or clipping could hide a privacy marker.
+export function omitPrivateText(value: string) {
+  const text = normalizeText(value);
+  return /\bprivate\b/i.test(text.replace(/\p{Default_Ignorable_Code_Point}/gu, '')) ? '' : text;
+}
+
 // Free text (including previous answers) needs no links. Only verified citations get a URL.
 export function safeText(value: string): string {
-  const text = value
-    .normalize('NFKC')
-    .replace(/\p{Cf}/gu, '')
+  const text = normalizeText(value)
     .replace(/\s*@\s*/g, '@')
     .replace(/\S+/gu, (word) =>
       /@|^\P{L}*www\.|&(?:#\d+|#x[\da-f]+|commat);|%[\da-f]{2}|https?:\/\/|mailto:|tel:|\.\p{L}+[/?#]/iu.test(

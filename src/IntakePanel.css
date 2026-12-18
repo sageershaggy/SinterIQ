@@ -94,3 +94,26 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.intake-utm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.intake-utm-tag {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 2px 7px;
+  border-radius: var(--r-tag, 999px);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+}
+
+.intake-utm-tag span {
+  color: var(--muted);
+}

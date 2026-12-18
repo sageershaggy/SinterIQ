@@ -166,6 +166,9 @@ export function installCallInvite(
       throw new HttpError(403, 'Calendar invites are not available while viewing as someone else.');
     }
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (project.archived_at) {
+      throw new HttpError(409, 'This project is archived. Restore it first.');
+    }
     const callId = positiveId(req.params.callId);
 
     const row = db

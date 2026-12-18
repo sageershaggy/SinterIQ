@@ -21,6 +21,7 @@ import {
   ScheduleCallDialog,
   type SalesDialogTarget,
 } from './SalesDialogs';
+import { CallInviteButton } from './CallInviteButton';
 import { Alert, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './SalesLeads.css';
@@ -47,6 +48,8 @@ export function LeadSales({
   onOpenReply,
   onOpenCall,
   refreshKey,
+  archived = false,
+  initialSales,
 }: {
   projectId: number;
   lead: Lead;
@@ -57,11 +60,13 @@ export function LeadSales({
   onOpenReply?: (messageId: number) => void;
   onOpenCall?: (callLogId: number) => void;
   refreshKey: number;
+  archived?: boolean;
+  initialSales?: LeadSalesData | null;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [sales, setSales] = useState<LeadSalesData | null>(null);
+  const [sales, setSales] = useState<LeadSalesData | null>(initialSales ?? null);
   const [salesPeople, setSalesPeople] = useState<SalesPerson[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialSales === undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -394,6 +399,16 @@ export function LeadSales({
             ({sales.open_call.channel === 'VIDEO' ? 'Video meeting' : 'Phone'}
             {sales.open_call.caller_name ? ' · ' + sales.open_call.caller_name : ''})
           </span>
+          <CallInviteButton
+            projectId={projectId}
+            callId={sales.open_call.id}
+            user={user}
+            callerId={sales.open_call.caller_id}
+            leadOwnerId={lead.assigned_to}
+            salesOwnerId={sales.owner?.id ?? null}
+            readOnly={readOnly}
+            archived={archived}
+          />
         </div>
       )}
 

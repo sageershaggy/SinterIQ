@@ -173,16 +173,35 @@ const queueColumns = `l.id lead_id,l.name,l.contact_name,l.contact_role,l.contac
   (${stageSql}) stage,
   c.id last_call_id,c.outcome call_status,c.created_at last_call_at,c.created_by last_call_by,
   COALESCE(c.notes,'') last_call_notes,c.next_action_at,
-  (SELECT COUNT(*) FROM call_logs n WHERE n.lead_id=l.id AND n.project_id=l.project_id) call_count
+  (SELECT COUNT(*) FROM call_logs n WHERE n.lead_id=l.id AND n.project_id=l.project_id) call_count,
+  sc.id open_call_id,sc.scheduled_at open_call_at,sc.channel open_call_channel,sc.caller_id open_call_caller_id,
+  sh.owner_id sales_owner_id
   FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
-  LEFT JOIN call_logs c ON c.id=${latestCallSql}`;
+  LEFT JOIN call_logs c ON c.id=${latestCallSql}
+  LEFT JOIN sales_calls sc ON sc.project_id=l.project_id AND sc.lead_id=l.id AND sc.status='SCHEDULED'
+  LEFT JOIN sales_handoffs sh ON sh.project_id=l.project_id AND sh.lead_id=l.id`;
 
 type RawCallQueueRow = Omit<
   CallQueueRow,
-  'call_stage' | 'next_action' | 'stage' | 'locked' | 'has_contact_email' | 'has_contact_phone'
-> & { stage: string };
+  | 'call_stage'
+  | 'next_action'
+  | 'stage'
+  | 'locked'
+  | 'has_contact_email'
+  | 'has_contact_phone'
+  | 'open_call'
+> & {
+  stage: string;
+  open_call_id: number | null;
+  open_call_at: string | null;
+  open_call_channel: string | null;
+  open_call_caller_id: number | null;
+  sales_owner_id: number | null;
+};
 
-function toRow(row: RawCallQueueRow): CallQueueRow {
+function toRow(raw: RawCallQueueRow): CallQueueRow {
+  const { open_call_id, open_call_at, open_call_channel, open_call_caller_id, sales_owner_id, ...row } =
+    raw;
   const stage: Stage = normalizeStageParam(row.stage) ?? defaultStage;
   const locked = !stageOpen(stage);
   const has_contact_email = Boolean(row.contact_email?.trim());
@@ -197,6 +216,15 @@ function toRow(row: RawCallQueueRow): CallQueueRow {
     has_contact_phone,
     call_stage: callStage(row.call_status),
     next_action: nextCallAction(row.call_status),
+    open_call: open_call_id
+      ? {
+          id: open_call_id,
+          scheduled_at: open_call_at ?? '',
+          channel: open_call_channel === 'VIDEO' ? 'VIDEO' : 'PHONE',
+          caller_id: open_call_caller_id ?? 0,
+        }
+      : null,
+    sales_owner_id: sales_owner_id ?? null,
   };
 }
 

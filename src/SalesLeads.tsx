@@ -279,7 +279,7 @@ export default function SalesLeads({
       case 'call':
         return (
           <>
-            {row.open_call && !readOnly && (
+            {row.open_call && !readOnly && !project.archived_at && (
               <a
                 className="button secondary small"
                 href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
