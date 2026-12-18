@@ -86,6 +86,8 @@ export const actionHelp = {
 
   // Pipeline & Scorecard
   'pipeline.open_companies': 'Open this exact filtered set of companies in the Companies list.',
+  'pipeline.full_screen': 'Fill the window with this Kanban board and keep your current filters.',
+  'pipeline.exit_full_screen': 'Return to Pipeline with the same filters. You can also press Escape.',
   'pipeline.move_confirm': 'Confirm moving this company to the chosen stage and log it in history.',
   'pipeline.load_more': 'Load more company cards into this stage column.',
   'pipeline.show_all_stages': 'Clear the single-stage filter and show companies from every stage.',

@@ -6,8 +6,8 @@ import { useViewAs } from './ViewAs';
 import { Modal } from './ui';
 import { isBackwardMove } from '../shared/stages';
 import type { BoardCard, BoardColumn } from '../server/pipeline-board';
-import { useEffect, useMemo, useState, useRef } from 'react';
-import { ArrowRight, Columns3 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useState, useRef, type ReactNode } from 'react';
+import { ArrowRight, Columns3, Maximize2, Minimize2 } from 'lucide-react';
 import {
   emptyFacets,
   leadSorts,
@@ -278,6 +278,64 @@ export default function Pipeline({
   const assigneeOptions = (facets?.assignee ?? []).filter(
     (opt) => opt.value !== UNASSIGNED && opt.value !== '',
   );
+  const boardFilters = (
+    <>
+      <label className="pipeline-owner-filter">
+        <span className="visually-hidden">Filter by owner</span>
+        <select
+          aria-label="Filter by owner"
+          value={assignee}
+          onChange={(e) =>
+            update({ ...filters, assignee: e.target.value ? [e.target.value] : [] })
+          }
+        >
+          <option value="">All owners</option>
+          <option value="me">Mine</option>
+          <option value={UNASSIGNED}>No person</option>
+          {assigneeOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label} ({opt.count})
+            </option>
+          ))}
+        </select>
+      </label>
+      <select
+        aria-label="No activity for"
+        value={filters.inactive[0] ?? ''}
+        onChange={(e) =>
+          update({
+            ...filters,
+            inactive: e.target.value ? [e.target.value as '7' | '14' | '30'] : [],
+          })
+        }
+      >
+        <option value="">Any activity</option>
+        {inactiveDays.map((d) => (
+          <option key={d} value={d}>
+            No activity for {d} days
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Sort companies"
+        value={filters.sort}
+        onChange={(e) => update({ ...filters, sort: e.target.value as LeadFacets['sort'] })}
+      >
+        {leadSorts.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+  const boardAlerts = (
+    <>
+      {moveError && <Alert>{moveError}</Alert>}
+      {boardError && <Alert>{boardError}</Alert>}
+      {facetError && <Alert>{facetError}</Alert>}
+    </>
+  );
 
   return (
     <div className="pipeline-page">
@@ -334,54 +392,7 @@ export default function Pipeline({
         }
         actions={
           <div className="pipeline-controls">
-            <label className="pipeline-owner-filter">
-              <span className="visually-hidden">Filter by owner</span>
-              <select
-                aria-label="Filter by owner"
-                value={assignee}
-                onChange={(e) => {
-                  setPage(1);
-                  update({ ...filters, assignee: e.target.value ? [e.target.value] : [] });
-                }}
-              >
-                <option value="">All owners</option>
-                <option value="me">Mine</option>
-                <option value={UNASSIGNED}>No person</option>
-                {assigneeOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label} ({opt.count})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <select
-              aria-label="No activity for"
-              value={filters.inactive[0] ?? ''}
-              onChange={(e) =>
-                update({
-                  ...filters,
-                  inactive: e.target.value ? [e.target.value as '7' | '14' | '30'] : [],
-                })
-              }
-            >
-              <option value="">Any activity</option>
-              {inactiveDays.map((d) => (
-                <option key={d} value={d}>
-                  No activity for {d} days
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Sort companies"
-              value={filters.sort}
-              onChange={(e) => update({ ...filters, sort: e.target.value as LeadFacets['sort'] })}
-            >
-              {leadSorts.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+            {boardFilters}
             <ActionWithTip id="pipeline.open_companies">
               <a className="button secondary" href={drilldownHref}>
                 Open in Companies
@@ -466,9 +477,7 @@ export default function Pipeline({
           </form>
         </Modal>
       )}
-      {moveError && <Alert>{moveError}</Alert>}
-      {boardError && <Alert>{boardError}</Alert>}
-      {facetError && <Alert>{facetError}</Alert>}
+      {mode === 'table' && boardAlerts}
       {mode === 'table' && error && <Alert>{error}</Alert>}
 
       <Tabs
@@ -481,70 +490,70 @@ export default function Pipeline({
             label: 'Kanban',
             hint: pageHelp['pipeline:kanban'].short,
             content: (
-              <>
-                <PageHelp id="pipeline:kanban" role={user.role} compact />
+              <PipelineBoard project={project} role={user.role} filters={boardFilters}>
+                {boardAlerts}
                 {boardError ? null : !columns ? (
                   <Spinner text="Loading stages…" />
                 ) : (
                   <Kanban
-                columns={visibleStages.map((stage) => {
-                  const column = columns.find((c) => c.stage === stage)!;
-                  return {
-                    id: stage,
-                    label: stageLabels[stage],
-                    count: column.count,
-                    canDrop: drag?.allowed.includes(stage),
-                    drop: () => {
-                      if (drag) void changed(drag, stage);
-                    },
-                    summary: column.totals.length ? (
-                      <small
-                        title={
-                          'Weighted · ' +
-                          column.totals
-                            .map((t) => t.currency + ' ' + t.weighted.toLocaleString())
-                            .join(' · ')
-                        }
-                      >
-                        {column.totals
-                          .map((t) => t.currency + ' ' + t.amount.toLocaleString())
-                          .join(' · ')}
-                      </small>
-                    ) : null,
-                    children: (
-                      <ColumnCards
-                        column={column}
-                        today={today}
-                        actions={(card) => {
-                          const allowed =
-                            card.move && !readOnly && !project.archived_at && !moving
-                              ? boardMoves(card.move, stage, user.role).filter((s) =>
-                                  visibleStages.includes(s),
-                                )
-                              : [];
-                          const move = { card, from: stage, allowed };
-                          return allowed.length
-                            ? {
-                                start: () => setDrag(move),
-                                end: () => setDrag(null),
-                                menu: () => setMenu(move),
-                              }
-                            : undefined;
-                        }}
-                        projectId={project.id}
-                        loadMore={loadMore}
-                        onStage={(stage) => {
-                          setPage(1);
-                          setSelectedStage(stage);
-                          setMode('table');
-                        }}
-                      />
-                    ),
-                  };
-                })}
-              />
+                    columns={visibleStages.map((stage) => {
+                      const column = columns.find((c) => c.stage === stage)!;
+                      return {
+                        id: stage,
+                        label: stageLabels[stage],
+                        count: column.count,
+                        canDrop: drag?.allowed.includes(stage),
+                        drop: () => {
+                          if (drag) void changed(drag, stage);
+                        },
+                        summary: column.totals.length ? (
+                          <small
+                            title={
+                              'Weighted · ' +
+                              column.totals
+                                .map((t) => t.currency + ' ' + t.weighted.toLocaleString())
+                                .join(' · ')
+                            }
+                          >
+                            {column.totals
+                              .map((t) => t.currency + ' ' + t.amount.toLocaleString())
+                              .join(' · ')}
+                          </small>
+                        ) : null,
+                        children: (
+                          <ColumnCards
+                            column={column}
+                            today={today}
+                            actions={(card) => {
+                              const allowed =
+                                card.move && !readOnly && !project.archived_at && !moving
+                                  ? boardMoves(card.move, stage, user.role).filter((s) =>
+                                      visibleStages.includes(s),
+                                    )
+                                  : [];
+                              const move = { card, from: stage, allowed };
+                              return allowed.length
+                                ? {
+                                    start: () => setDrag(move),
+                                    end: () => setDrag(null),
+                                    menu: () => setMenu(move),
+                                  }
+                                : undefined;
+                            }}
+                            projectId={project.id}
+                            loadMore={loadMore}
+                            onStage={(stage) => {
+                              setPage(1);
+                              setSelectedStage(stage);
+                              setMode('table');
+                            }}
+                          />
+                        ),
+                      };
+                    })}
+                  />
                 )}
-              </>
+              </PipelineBoard>
             ),
           },
           {
@@ -709,6 +718,128 @@ export default function Pipeline({
         ]}
       />
     </div>
+  );
+}
+
+function PipelineBoard({
+  project,
+  role,
+  filters,
+  children,
+}: {
+  project: Project;
+  role: User['role'];
+  filters: ReactNode;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const overlay = useRef<HTMLDialogElement>(null);
+  const fullScreen = expanded && !project.archived_at;
+
+  useLayoutEffect(() => {
+    const dialog = overlay.current;
+    if (!fullScreen || !dialog) return;
+    const button = trigger.current;
+    // Native modal stacking keeps the shell inert and gives later dialogs Escape first.
+    dialog.showModal();
+    dialog.focus({ preventScroll: true });
+
+    const root = document.documentElement;
+    const onFullScreenChange = () => {
+      if (!document.fullscreenElement) setExpanded(false);
+    };
+    document.addEventListener('fullscreenchange', onFullScreenChange);
+    // Only unwind a request made by this board, even if it finishes after navigation.
+    const request = (async () => {
+      if (document.fullscreenElement || !root.requestFullscreen) return false;
+      try {
+        await root.requestFullscreen();
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullScreenChange);
+      dialog.close();
+      void request.then((entered) => {
+        if (entered && document.fullscreenElement === root)
+          void document.exitFullscreen().catch(() => {});
+      });
+      button?.focus({ preventScroll: true });
+    };
+  }, [fullScreen]);
+
+  return (
+    <>
+      <div className="pipeline-board-toolbar ui-actions">
+        <PageHelp id="pipeline:kanban" role={role} compact />
+        {!project.archived_at && (
+          <ActionWithTip id="pipeline.full_screen">
+            <button
+              ref={trigger}
+              type="button"
+              className="button secondary"
+              data-readonly-allow="1"
+              aria-haspopup="dialog"
+              onClick={() => setExpanded(true)}
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+              Full screen
+            </button>
+          </ActionWithTip>
+        )}
+      </div>
+      {fullScreen ? (
+        <dialog
+          ref={overlay}
+          className="pipeline-fullscreen"
+          role="dialog"
+          aria-modal="true"
+          aria-label={project.name + ' Kanban board'}
+          onCancel={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.currentTarget.querySelector('[role="menu"]')) setExpanded(false);
+          }}
+          onClick={(event) => {
+            if (
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              !event.altKey &&
+              (event.target as Element).closest('a[href]:not([target])')
+            )
+              setExpanded(false);
+          }}
+        >
+          <header className="ui-actions">
+            <div className="pipeline-board-title">
+              <span title={project.name}>{project.name}</span>
+              <h2>Kanban board</h2>
+            </div>
+            <div className="pipeline-controls">{filters}</div>
+            <ActionWithTip id="pipeline.exit_full_screen">
+              <button
+                type="button"
+                className="button secondary"
+                data-readonly-allow="1"
+                onClick={() => setExpanded(false)}
+              >
+                <Minimize2 size={15} aria-hidden="true" />
+                Exit full screen
+              </button>
+            </ActionWithTip>
+          </header>
+          {children}
+        </dialog>
+      ) : (
+        children
+      )}
+    </>
   );
 }
 
