@@ -1357,7 +1357,7 @@ test('funnel step To is checked at enrollment and used as the delivery recipient
     await f.mailbox();
     const lead = await f.lead('contact@pumps.example');
     f.db
-      .prepare('INSERT INTO email_suppressions VALUES (?,?,?)')
+      .prepare('INSERT INTO email_suppressions (recipient,reason,created_at) VALUES (?,?,?)')
       .run('alt@pumps.example', 'Prior opt-out', new Date().toISOString());
     const blocked = await f.funnel([
       { ...steps[0], to: 'alt@pumps.example' },

@@ -6,8 +6,11 @@ import { Alert, Spinner } from './ui';
 import './AuditLog.css';
 
 interface AuditRow {
+  uid: string;
+  source: 'audit' | 'auth';
   id: number;
   created_at: string;
+  account_id: number | null;
   actor: string;
   project_id: number | null;
   project_name: string | null;
@@ -21,18 +24,27 @@ interface AuditActionOption {
   label: string;
 }
 
+interface AuditAccountOption {
+  id: number;
+  name: string;
+  username: string;
+  removed: boolean;
+}
+
 interface AuditPage {
   items: AuditRow[];
   total: number;
   page: number;
   page_size: number;
   has_more: boolean;
+  next_cursor: string | null;
   actions: AuditActionOption[];
+  accounts: AuditAccountOption[];
   people: string[];
 }
 
 interface AuditFilters {
-  person: string;
+  account_id: string;
   project: string;
   action: string;
   from: string;
@@ -40,16 +52,16 @@ interface AuditFilters {
 }
 
 const emptyFilters: AuditFilters = {
-  person: '',
+  account_id: '',
   project: '',
   action: '',
   from: '',
   to: '',
 };
 
-function buildQuery(filters: AuditFilters, page: number, format?: 'csv') {
+function buildQuery(filters: AuditFilters, cursor: string | null, format?: 'csv') {
   const params = new URLSearchParams();
-  if (filters.person.trim()) params.set('person', filters.person.trim());
+  if (filters.account_id) params.set('account_id', filters.account_id);
   if (filters.project) params.set('project', filters.project);
   if (filters.action) params.set('action', filters.action);
   if (filters.from) params.set('from', filters.from);
@@ -57,29 +69,33 @@ function buildQuery(filters: AuditFilters, page: number, format?: 'csv') {
   if (format === 'csv') {
     params.set('format', 'csv');
   } else {
-    params.set('page', String(page));
     params.set('page_size', '50');
+    if (cursor) params.set('cursor', cursor);
   }
   return params.toString();
 }
 
 /**
  * Manager-only Settings -> Audit history (unavailable in View as).
- * Shows workspace and project audit events plus sign-in history with filters, paging, and CSV export.
+ * Shows workspace and project audit events plus sign-in history with stable account filtering,
+ * keyset cursor paging, and CSV export.
  */
 export function AuditLog({ projects }: { projects: Project[] }) {
   const [draft, setDraft] = useState<AuditFilters>(emptyFilters);
   const [applied, setApplied] = useState<AuditFilters>(emptyFilters);
-  const [page, setPage] = useState(1);
+  const [cursorStack, setCursorStack] = useState<Array<string | null>>([null]);
   const [data, setData] = useState<AuditPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const pageIndex = cursorStack.length - 1;
+  const activeCursor = cursorStack[pageIndex] ?? null;
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
-    api<AuditPage>('/admin/audit?' + buildQuery(applied, page))
+    api<AuditPage>('/admin/audit?' + buildQuery(applied, activeCursor))
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -92,23 +108,40 @@ export function AuditLog({ projects }: { projects: Project[] }) {
     return () => {
       cancelled = true;
     };
-  }, [applied, page]);
+  }, [applied, activeCursor]);
 
   function applyFilters(e: FormEvent) {
     e.preventDefault();
-    setPage(1);
+    setCursorStack([null]);
     setApplied({ ...draft });
   }
 
   function resetFilters() {
     setDraft(emptyFilters);
     setApplied(emptyFilters);
-    setPage(1);
+    setCursorStack([null]);
   }
 
-  const csvHref = '/api/admin/audit?' + buildQuery(applied, 1, 'csv');
-  const startRow = data && data.total > 0 ? (data.page - 1) * data.page_size + 1 : 0;
-  const endRow = data ? Math.min(data.total, (data.page - 1) * data.page_size + data.items.length) : 0;
+  function goNext() {
+    if (!data?.next_cursor) return;
+    setCursorStack((prev) => [...prev, data.next_cursor]);
+  }
+
+  function goPrevious() {
+    if (cursorStack.length <= 1) return;
+    setCursorStack((prev) => prev.slice(0, -1));
+  }
+
+  const csvHref = '/api/admin/audit?' + buildQuery(applied, null, 'csv');
+  const startRow = data && data.items.length > 0 ? pageIndex * data.page_size + 1 : 0;
+  const endRow = data ? pageIndex * data.page_size + data.items.length : 0;
+
+  // Disambiguate accounts that share the same display name by showing their username.
+  const nameCounts = new Map<string, number>();
+  for (const acc of data?.accounts ?? []) {
+    const key = acc.name.trim().toLowerCase();
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
 
   return (
     <section
@@ -134,21 +167,24 @@ export function AuditLog({ projects }: { projects: Project[] }) {
       <form className="audit-log-filters" onSubmit={applyFilters}>
         <label>
           Person
-          <input
-            type="text"
-            value={draft.person}
-            list="audit-log-people"
-            onChange={(e) => setDraft((prev) => ({ ...prev, person: e.target.value }))}
-            placeholder="Any person or username"
-            maxLength={120}
-          />
-          {data && data.people.length > 0 && (
-            <datalist id="audit-log-people">
-              {data.people.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
-          )}
+          <select
+            value={draft.account_id}
+            onChange={(e) => setDraft((prev) => ({ ...prev, account_id: e.target.value }))}
+          >
+            <option value="">All people</option>
+            {(data?.accounts ?? []).map((acc) => {
+              const duplicate = (nameCounts.get(acc.name.trim().toLowerCase()) ?? 0) > 1;
+              const label =
+                acc.name +
+                (duplicate ? ` (${acc.username})` : '') +
+                (acc.removed ? ' — removed' : '');
+              return (
+                <option key={acc.id} value={String(acc.id)}>
+                  {label}
+                </option>
+              );
+            })}
+          </select>
         </label>
 
         <label>
@@ -240,7 +276,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
               </thead>
               <tbody>
                 {data.items.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.uid}>
                     <td className="audit-log-time" data-label="Time">
                       {date(row.created_at)}
                     </td>
@@ -270,8 +306,8 @@ export function AuditLog({ projects }: { projects: Project[] }) {
               <button
                 type="button"
                 className="button secondary small"
-                disabled={loading || page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={loading || pageIndex <= 0}
+                onClick={goPrevious}
               >
                 <ChevronLeft size={14} aria-hidden="true" />
                 Previous
@@ -279,8 +315,8 @@ export function AuditLog({ projects }: { projects: Project[] }) {
               <button
                 type="button"
                 className="button secondary small"
-                disabled={loading || !data.has_more}
-                onClick={() => setPage((p) => p + 1)}
+                disabled={loading || !data.has_more || !data.next_cursor}
+                onClick={goNext}
               >
                 Next
                 <ChevronRight size={14} aria-hidden="true" />

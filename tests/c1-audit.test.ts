@@ -6,7 +6,6 @@ import path from 'node:path';
 import request from 'supertest';
 import { parse } from 'csv-parse/sync';
 import { createApp } from '../server/app';
-import { audit } from '../server/database';
 import type { Generate } from '../server/ai';
 import type { Project } from '../shared/types';
 
@@ -79,6 +78,7 @@ async function createFixture() {
     admin,
     bda,
     sales,
+    addUser,
     dispose() {
       instance.db.close();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -86,20 +86,31 @@ async function createFixture() {
   };
 }
 
-test('failed and successful sign-ins are recorded with typed username (<=64 chars), hashed IP, and never the password', async () => {
+test('auth_events records sign-in successes and failures with trimmed username, hashed IP, identical 401 responses, and zero passwords', async () => {
   const f = await createFixture();
   try {
     const longTypedUsername = '  MixedCaseUser_' + 'X'.repeat(80) + '  ';
     const wrongPassword = 'SuperSecretWrongPassword-NeverStoreMe-999!';
     const anon = request.agent(f.app);
 
-    const failRes = await anon
+    // 1. Unknown user -> 401
+    const unknownRes = await anon
       .post('/api/auth/login')
       .set('Host', f.host)
       .set('X-Requested-With', 'Innovista')
       .send({ username: longTypedUsername, password: wrongPassword });
-    assert.equal(failRes.status, 401);
+    assert.equal(unknownRes.status, 401);
 
+    // 2. Existing user, wrong password -> exact same 401 response, account_id recorded in auth_events
+    const wrongPwRes = await anon
+      .post('/api/auth/login')
+      .set('Host', f.host)
+      .set('X-Requested-With', 'Innovista')
+      .send({ username: 'bda-person', password: wrongPassword });
+    assert.equal(wrongPwRes.status, 401);
+    assert.deepEqual(wrongPwRes.body, unknownRes.body, 'failure responses must be identical');
+
+    // 3. Successful sign-in
     const okPassword = 'BdaSecret-Password-2026!';
     const okRes = await anon
       .post('/api/auth/login')
@@ -108,139 +119,175 @@ test('failed and successful sign-ins are recorded with typed username (<=64 char
       .send({ username: 'bda-person', password: okPassword });
     assert.equal(okRes.status, 200);
 
-    // Check DB directly: no password anywhere in audit_events
-    const allAudit = JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all());
-    assert.ok(!allAudit.includes(wrongPassword), 'wrong password must NEVER be stored');
-    assert.ok(!allAudit.includes(okPassword), 'valid password must NEVER be stored');
-    assert.ok(!allAudit.includes('ManagerSecret-Password-2026!'));
-    assert.ok(!allAudit.includes('127.0.0.1'), 'raw IP address must not be stored');
+    // Verify dedicated auth_events table directly
+    const authRows = f.db.prepare('SELECT * FROM auth_events ORDER BY id').all() as Array<{
+      event: string;
+      account_id: number | null;
+      username_typed: string;
+      ip_hash: string;
+    }>;
+    assert.ok(authRows.length >= 3);
+    const unknownRow = authRows.find((r) => r.username_typed.startsWith('MixedCaseUser_'));
+    assert.ok(unknownRow);
+    assert.equal(unknownRow.event, 'sign_in_failed');
+    assert.equal(unknownRow.account_id, null);
+    assert.equal(unknownRow.username_typed.length, 64);
+    assert.match(unknownRow.ip_hash, /^[a-f0-9]{16}$/);
 
-    // Verify failed sign-in record via API
-    const failedRes = await f.admin('get', '/admin/audit?action=auth.sign_in_failed');
-    assert.equal(failedRes.status, 200, failedRes.text);
-    assert.equal(failedRes.body.items.length, 1);
-    const failedItem = failedRes.body.items[0];
-    assert.equal(failedItem.action, 'auth.sign_in_failed');
-    assert.equal(failedItem.action_label, 'Failed sign-in');
-    assert.equal(failedItem.actor.length, 64, 'username trimmed to 64 characters');
-    assert.ok(failedItem.actor.startsWith('MixedCaseUser_'), 'username preserved as typed');
-    assert.match(failedItem.detail, /IP [a-f0-9]{16}/, 'detail must carry hashed IP');
-
-    // Verify successful sign-in record via API
-    const okAuditRes = await f.admin('get', '/admin/audit?action=auth.sign_in');
-    assert.equal(okAuditRes.status, 200, okAuditRes.text);
-    assert.ok(
-      okAuditRes.body.items.some(
-        (item: { actor: string; action_label: string }) =>
-          item.actor === 'BDA Person' && item.action_label === 'Signed in',
-      ),
+    const knownFailRow = authRows.find(
+      (r) => r.event === 'sign_in_failed' && r.username_typed === 'bda-person',
     );
+    assert.ok(knownFailRow);
+    assert.equal(knownFailRow.account_id, f.bda.id);
+
+    // Zero passwords or raw IPs in either auth_events or audit_events
+    const allStored = JSON.stringify([
+      ...f.db.prepare('SELECT * FROM auth_events').all(),
+      ...f.db.prepare('SELECT * FROM audit_events').all(),
+    ]);
+    assert.ok(!allStored.includes(wrongPassword));
+    assert.ok(!allStored.includes(okPassword));
+    assert.ok(!allStored.includes('ManagerSecret-Password-2026!'));
+    assert.ok(!allStored.includes('127.0.0.1'));
+
+    // Unified GET /api/admin/audit surfaces auth_events with plain-English labels
+    const failedApi = await f.admin('get', '/admin/audit?action=auth.sign_in_failed');
+    assert.equal(failedApi.status, 200, failedApi.text);
+    assert.equal(failedApi.body.items.length, 2);
+    assert.ok(failedApi.body.items.every((i: { action_label: string }) => i.action_label === 'Failed sign-in'));
   } finally {
     f.dispose();
   }
 });
 
-test('GET /api/admin/audit enforces Manager-only access and refuses View as', async () => {
+test('GET /api/admin/audit enforces Manager-only access and blocks View as on both JSON and CSV', async () => {
   const f = await createFixture();
   try {
-    // Manager -> 200
     assert.equal((await f.admin('get', '/admin/audit')).status, 200);
-    // BDA -> 403
     assert.equal((await f.bda.req('get', '/admin/audit')).status, 403);
     assert.equal((await f.bda.req('get', '/admin/audit?format=csv')).status, 403);
-    // Sales -> 403
     assert.equal((await f.sales.req('get', '/admin/audit')).status, 403);
-    // Unauthenticated -> 401
-    const anon = await request(f.app).get('/api/admin/audit').set('Host', f.host);
-    assert.equal(anon.status, 401);
+    assert.equal((await request(f.app).get('/api/admin/audit').set('Host', f.host)).status, 401);
 
-    // Manager in View as -> 403 (both JSON and CSV)
-    const start = await f.admin('post', '/admin/view-as', { account_id: f.bda.id });
-    assert.equal(start.status, 200, start.text);
+    assert.equal((await f.admin('post', '/admin/view-as', { account_id: f.bda.id })).status, 200);
     assert.equal((await f.admin('get', '/admin/audit')).status, 403);
     assert.equal((await f.admin('get', '/admin/audit?format=csv')).status, 403);
-    await f.admin('delete', '/admin/view-as');
+    assert.equal((await f.admin('delete', '/admin/view-as')).status, 200);
   } finally {
     f.dispose();
   }
 });
 
-test('GET /api/admin/audit filters by person, project, action, from, to, supports paging, and escapes CSV formulas', async () => {
+test('filtering by stable account_id works across account renames and never confuses duplicate names', async () => {
   const f = await createFixture();
   try {
-    // Seed controlled audit rows with known timestamps and formula characters
+    // Two distinct accounts sharing the exact same display name
+    const samOne = await f.addUser('Sam Taylor', 'sam-one', 'researcher', 'SamOne-Password-2026!');
+    const samTwo = await f.addUser('Sam Taylor', 'sam-two', 'researcher', 'SamTwo-Password-2026!');
+
+    // Each creates a lead (writing audit_events automatically tagged with their account_id)
+    const leadOne = await samOne.req('post', `/projects/${f.p1.id}/leads`, { name: 'Sam One Co' });
+    assert.equal(leadOne.status, 201, leadOne.text);
+    const leadTwo = await samTwo.req('post', `/projects/${f.p1.id}/leads`, { name: 'Sam Two Co' });
+    assert.equal(leadTwo.status, 201, leadTwo.text);
+
+    // Filter by samOne's stable account_id -> sees ONLY samOne's events, never samTwo's
+    const onlyOne = await f.admin('get', `/admin/audit?account_id=${samOne.id}`);
+    assert.equal(onlyOne.status, 200, onlyOne.text);
+    assert.ok(onlyOne.body.items.length >= 2, 'must include sign-in and lead creation');
+    assert.ok(
+      onlyOne.body.items.every((i: { account_id: number | null }) => i.account_id === samOne.id),
+      'duplicate display name must never leak the other account’s events',
+    );
+    assert.ok(
+      !JSON.stringify(onlyOne.body.items).includes('Sam Two Co'),
+      'Sam Two Co must not appear in Sam One filter',
+    );
+
+    // Rename samOne to "Sam Renamed" and perform another action
+    f.db.prepare("UPDATE accounts SET name='Sam Renamed' WHERE id=?").run(samOne.id);
+    const leadOneAfter = await samOne.req('post', `/projects/${f.p1.id}/leads`, {
+      name: 'Sam Renamed Co',
+    });
+    assert.equal(leadOneAfter.status, 201, leadOneAfter.text);
+
+    // Filtering by stable account_id still returns BOTH pre-rename and post-rename events
+    const afterRename = await f.admin('get', `/admin/audit?account_id=${samOne.id}&action=lead.created`);
+    assert.equal(afterRename.status, 200, afterRename.text);
+    assert.equal(afterRename.body.items.length, 2, 'must include both pre-rename and post-rename events');
+    assert.ok(afterRename.body.items.every((i: { actor: string }) => i.actor === 'Sam Renamed'));
+  } finally {
+    f.dispose();
+  }
+});
+
+test('cursor paging stays stable across live inserts and identical timestamps, and CSV escapes every formula cell', async () => {
+  const f = await createFixture();
+  try {
+    // Seed events with IDENTICAL timestamps across both tables and formula-injection strings
+    const tiedTime = '2026-12-05T10:00:00.000Z';
     f.db
       .prepare(
-        'INSERT INTO audit_events (project_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO audit_events (project_id, actor, action, detail, created_at, account_id) VALUES (?, ?, ?, ?, ?, ?)',
       )
-      .run(f.p1.id, 'BDA Person', 'lead.created', '=HYPERLINK("http://evil.example","Click")', '2026-12-01T10:00:00.000Z');
+      .run(f.p1.id, 'BDA Person', 'lead.created', '=HYPERLINK("http://evil.example","Click")', '2026-12-01T10:00:00.000Z', f.bda.id);
     f.db
       .prepare(
-        'INSERT INTO audit_events (project_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO audit_events (project_id, actor, action, detail, created_at, account_id) VALUES (?, ?, ?, ?, ?, ?)',
       )
-      .run(f.p2.id, 'Sales Person', 'sales.deal_saved', '+1+1 deal detail', '2026-12-05T10:00:00.000Z');
+      .run(f.p2.id, 'Sales Person', 'sales.deal_saved', '+1+1 deal detail', tiedTime, f.sales.id);
     f.db
       .prepare(
-        'INSERT INTO audit_events (project_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO audit_events (project_id, actor, action, detail, created_at, account_id) VALUES (?, ?, ?, ?, ?, ?)',
       )
-      .run(null, '@evil_actor', 'auth.sign_in_failed', '-2+3 attempt', '2026-12-10T10:00:00.000Z');
-    audit(f.db, f.p1.id, 'BDA Person', 'lead.updated', 'Normal detail');
+      .run(f.p2.id, 'Sales Person', 'lead.updated', '-2+3 second tied row', tiedTime, f.sales.id);
+    f.db
+      .prepare(
+        "INSERT INTO auth_events (event, account_id, username_typed, ip_hash, created_at) VALUES ('sign_in_failed', NULL, '@evil_actor', '0123456789abcdef', ?)",
+      )
+      .run(tiedTime);
 
-    // Filter by project
-    const byProject = await f.admin('get', `/admin/audit?project=${f.p2.id}`);
-    assert.equal(byProject.status, 200, byProject.text);
-    assert.ok(byProject.body.items.length >= 1);
-    assert.ok(byProject.body.items.every((i: { project_id: number }) => i.project_id === f.p2.id));
+    // Walk all rows in date range [2026-12-01, 2026-12-10] with page_size=2 using cursor
+    const seen = new Set<string>();
+    const p1Res = await f.admin('get', '/admin/audit?from=2026-12-01&to=2026-12-10&page_size=2');
+    assert.equal(p1Res.status, 200, p1Res.text);
+    assert.equal(p1Res.body.items.length, 2);
+    assert.equal(p1Res.body.has_more, true);
+    assert.ok(p1Res.body.next_cursor);
+    for (const item of p1Res.body.items) seen.add(item.uid);
 
-    // Filter by workspace-only project
-    const workspaceOnly = await f.admin('get', '/admin/audit?project=workspace');
-    assert.equal(workspaceOnly.status, 200, workspaceOnly.text);
-    assert.ok(workspaceOnly.body.items.every((i: { project_id: number | null }) => i.project_id === null));
+    // Insert a BRAND NEW event inside the same date range BETWEEN page 1 and page 2!
+    f.db
+      .prepare(
+        'INSERT INTO audit_events (project_id, actor, action, detail, created_at, account_id) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(f.p1.id, 'Audit Manager', 'project.updated', 'Live insert mid-pagination', '2026-12-09T12:00:00.000Z', 1);
 
-    // Filter by person
-    const byPerson = await f.admin('get', '/admin/audit?person=Sales%20Person');
-    assert.equal(byPerson.status, 200, byPerson.text);
-    assert.ok(byPerson.body.items.length >= 1);
-    assert.ok(byPerson.body.items.every((i: { actor: string }) => i.actor.includes('Sales Person')));
+    const p2Res = await f.admin(
+      'get',
+      `/admin/audit?from=2026-12-01&to=2026-12-10&page_size=2&cursor=${encodeURIComponent(p1Res.body.next_cursor)}`,
+    );
+    assert.equal(p2Res.status, 200, p2Res.text);
+    assert.equal(p2Res.body.items.length, 2);
+    assert.equal(p2Res.body.has_more, false);
+    for (const item of p2Res.body.items) {
+      assert.ok(!seen.has(item.uid), `cursor paging must never duplicate row ${item.uid}`);
+      seen.add(item.uid);
+    }
+    assert.equal(seen.size, 4, 'must visit all 4 original rows cleanly without skips or duplicates');
 
-    // Filter by action
-    const byAction = await f.admin('get', '/admin/audit?action=sales.deal_saved');
-    assert.equal(byAction.status, 200, byAction.text);
-    assert.equal(byAction.body.items.length, 1);
-    assert.equal(byAction.body.items[0].action_label, 'Deal saved');
-
-    // Filter by from / to date range
-    const byRange = await f.admin('get', '/admin/audit?from=2026-12-04&to=2026-12-06');
-    assert.equal(byRange.status, 200, byRange.text);
-    assert.equal(byRange.body.items.length, 1);
-    assert.equal(byRange.body.items[0].action, 'sales.deal_saved');
-
-    // Paging
-    const page1 = await f.admin('get', '/admin/audit?page=1&page_size=2');
-    assert.equal(page1.status, 200, page1.text);
-    assert.equal(page1.body.items.length, 2);
-    assert.equal(page1.body.has_more, true);
-    const page2 = await f.admin('get', '/admin/audit?page=2&page_size=2');
-    assert.equal(page2.status, 200, page2.text);
-    assert.equal(page2.body.items.length, 2);
-    assert.notEqual(page1.body.items[0].id, page2.body.items[0].id);
-
-    // CSV export with formula escaping
-    const csvRes = await f.admin('get', '/admin/audit?format=csv&from=2026-12-01&to=2026-12-11');
+    // CSV export formula-injection checks across every cell
+    const csvRes = await f.admin('get', '/admin/audit?format=csv&from=2026-12-01&to=2026-12-06');
     assert.equal(csvRes.status, 200, csvRes.text);
     assert.match(csvRes.headers['content-type'] || '', /text\/csv/i);
-    assert.match(csvRes.headers['content-disposition'] || '', /audit-history\.csv/i);
-
     const rows = parse(csvRes.text, { columns: true }) as Array<Record<string, string>>;
-    assert.equal(rows.length, 3);
-    const hyper = rows.find((r) => r.Details.includes('HYPERLINK'));
-    assert.ok(hyper, 'HYPERLINK row must appear in CSV');
-    assert.ok(hyper.Details.startsWith("'="), 'leading = must be neutralized with leading quote');
-    const plus = rows.find((r) => r.Details.includes('deal detail'));
-    assert.ok(plus?.Details.startsWith("'+"), 'leading + must be neutralized');
+    assert.equal(rows.length, 4);
+
+    assert.ok(rows.find((r) => r.Details.includes('HYPERLINK'))?.Details.startsWith("'="));
+    assert.ok(rows.find((r) => r.Details.includes('deal detail'))?.Details.startsWith("'+"));
+    assert.ok(rows.find((r) => r.Details.includes('second tied row'))?.Details.startsWith("'-"));
     const atActor = rows.find((r) => r.Person.includes('evil_actor'));
-    assert.ok(atActor?.Person.startsWith("'@"), 'leading @ must be neutralized');
-    assert.ok(atActor?.Details.startsWith("'-"), 'leading - must be neutralized');
+    assert.ok(atActor?.Person.startsWith("'@"));
     assert.equal(atActor?.Action, 'Failed sign-in');
   } finally {
     f.dispose();

@@ -31,12 +31,21 @@ export function installAlertsSchema(db: DB) {
       last_error TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT ''
     );
-    CREATE TABLE IF NOT EXISTS alert_reminders_sent (
+    CREATE TABLE IF NOT EXISTS alert_deliveries (
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-      event_key TEXT NOT NULL,
-      sent_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, event_key)
+      event TEXT NOT NULL,
+      object_key TEXT NOT NULL,
+      recipient_key TEXT NOT NULL,
+      bell_status TEXT NOT NULL DEFAULT 'SKIPPED' CHECK(bell_status IN ('PENDING','SENT','SKIPPED')),
+      bell_sent_at TEXT,
+      webhook_status TEXT NOT NULL DEFAULT 'SKIPPED' CHECK(webhook_status IN ('PENDING','SENT','FAILED','SKIPPED')),
+      webhook_sent_at TEXT,
+      webhook_attempts INTEGER NOT NULL DEFAULT 0,
+      webhook_last_error TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (event, object_key, recipient_key)
     );
+    CREATE INDEX IF NOT EXISTS alert_deliveries_project ON alert_deliveries(project_id);
   `);
   const cols = db
     .prepare("SELECT name FROM pragma_table_info('project_alert_webhooks')")

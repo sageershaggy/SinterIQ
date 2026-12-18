@@ -14,7 +14,7 @@ import {
   voidLinks,
   type LinkContext,
 } from './account-links';
-import { audit, hash, now, type DB, type Secrets } from './database';
+import { audit, hash, now, runWithAuditActor, type DB, type Secrets } from './database';
 import type { Send } from './email';
 import { getSystemEmail } from './system-email';
 import { credentialsSchema, HttpError, requiredText } from './validation';
@@ -444,7 +444,6 @@ export function installAuth(
     const typedUsername = rawTypedUsername.replace(/\p{Cc}+/gu, ' ').trim().slice(0, 64);
     const rawIp = req.ip || req.socket.remoteAddress || '';
     const ipHash = rawIp ? hash(rawIp).slice(0, 16) : '';
-    const ipSuffix = ipHash ? ` (IP ${ipHash})` : '';
     const user = db
       .prepare(
         'SELECT * FROM accounts WHERE (username=? OR email=?) AND active=1 AND removed_at IS NULL AND password_set=1',
@@ -452,16 +451,19 @@ export function installAuth(
       .get(input.username, input.username) as (User & { password_hash: string }) | undefined;
     const matches = await passwordMatches(input.password, user?.password_hash || dummyHash);
     if (!user || !matches) {
-      audit(
-        db,
-        null,
-        typedUsername || '(blank)',
-        'auth.sign_in_failed',
-        `Failed sign-in for "${typedUsername || '(blank)'}"${ipSuffix}`,
-      );
+      const known =
+        user ??
+        (db
+          .prepare('SELECT id FROM accounts WHERE username=? OR email=?')
+          .get(input.username, input.username) as { id: number } | undefined);
+      db.prepare(
+        "INSERT INTO auth_events (event, account_id, username_typed, ip_hash, created_at) VALUES ('sign_in_failed', ?, ?, ?, ?)",
+      ).run(known?.id ?? null, typedUsername, ipHash, now());
       throw new HttpError(401, 'Invalid username or password.');
     }
-    audit(db, null, user.name, 'auth.sign_in', `Signed in${ipSuffix}`);
+    db.prepare(
+      "INSERT INTO auth_events (event, account_id, username_typed, ip_hash, created_at) VALUES ('sign_in', ?, ?, ?, ?)",
+    ).run(user.id, typedUsername, ipHash, now());
     res.json(createSession(res, user, input.remember));
   });
   const linkContext = (req: Request): LinkContext => ({
@@ -564,7 +566,7 @@ export function installAuth(
         req.path === '/integrations/upwork/callback')
     )
       throw new HttpError(403, VIEW_AS_READ_ONLY_ERROR);
-    next();
+    runWithAuditActor(req.user.id, next);
   });
   app.post('/api/auth/logout', (req, res) => {
     db.transaction(() => {

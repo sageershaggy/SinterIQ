@@ -213,7 +213,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   await sales('post', base + '/email', salesReply).expect(409);
   assert.equal(smtpCalls, before);
   await admin('put', '/settings/audits', { weekly_cap: 10, stage_enabled: true }).expect(200);
-  db.prepare("INSERT INTO email_suppressions VALUES (?,'Opted out',?)").run(email, stamp);
+  db.prepare("INSERT INTO email_suppressions (recipient,reason,created_at) VALUES (?,'Opted out',?)").run(email, stamp);
   await sales('post', base + '/email', salesReply).expect(409);
   assert.equal(await usage(), 0);
   const refused = (await admin('get', v).expect(200)).body.video;

@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { z } from 'zod';
+import { adminOnly } from './auth';
 import { audit, type DB } from './database';
-import { applyReplyUnsubscribe } from './outreach';
+import { applyReplyUnsubscribe, removeAutoSuppression } from './outreach';
 import { readWorkingHours } from './sales';
 import { readSendingPolicy } from './sending-policy';
 import { stageSql } from './stages';
@@ -53,7 +54,8 @@ const categorySchema = z
 
 const incomingSelect = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_email,i.from_name,
   i.to_email,i.subject,i.body,i.received_at,i.read_at,i.attachment_count,i.notice,
-  i.reply_category,i.reply_category_by,i.reply_summary,i.ooo_return_date,i.handled_at`;
+  i.reply_category,i.reply_category_by,i.reply_summary,i.ooo_return_date,i.handled_at,
+  EXISTS(SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(i.from_email)) AND s.source='auto_reply') AS auto_suppressed`;
 
 /**
  * Strips any HTML tags (including script/style blocks and truncated trailing tags) so the inbox
@@ -86,6 +88,7 @@ interface RawInboxRow {
   owner_name: string | null;
   handed_off: number;
   stage: string | null;
+  auto_suppressed: number;
 }
 
 /**
@@ -151,7 +154,8 @@ export function installInbox(
                 substr(i.body, 1, 1000) AS raw_snippet, i.received_at, i.reply_category,
                 i.ooo_return_date, i.handled_at, i.notice, l.assigned_to, a.name AS owner_name,
                 EXISTS(SELECT 1 FROM sales_handoffs h WHERE h.project_id=i.project_id AND h.lead_id=i.lead_id) AS handed_off,
-                (${stageSql}) AS stage
+                (${stageSql}) AS stage,
+                EXISTS(SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(i.from_email)) AND s.source='auto_reply') AS auto_suppressed
          ${scopeFrom}${filterClause}
          ORDER BY (${WAITING_SQL}) DESC, CASE WHEN ${WAITING_SQL} THEN i.received_at END ASC, i.id DESC
          LIMIT ? OFFSET ?`,
@@ -218,6 +222,7 @@ export function installInbox(
         wait_label: labelText,
         late,
         is_delivery_report: deliveryReport,
+        auto_suppressed: Boolean(row.auto_suppressed),
       };
     });
 
@@ -304,6 +309,8 @@ export function installInbox(
           notes: 'Unsubscribe request recorded from a reply.',
           reason: 'Unsubscribe recorded by the team.',
           actor: req.user.name,
+          source: 'person',
+          incomingMessageId: msg.id,
           notifyKind: 'outcome',
           notifyTitle: 'A response was recorded: unsubscribed',
         });
@@ -370,4 +377,33 @@ export function installInbox(
 
     res.json({ ok: true, id: row.id, handled_at: handledAt });
   });
+
+  /**
+   * Manager-only correction for an automatic unsubscribe block (`source='auto_reply'` only).
+   * Audited, never restarts stopped sequences, and prevents re-scans of old messages from re-blocking.
+   */
+  app.post(
+    '/api/projects/:projectId/leads/:leadId/incoming/:messageId/remove-block',
+    adminOnly,
+    (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const leadId = positiveId(req.params.leadId);
+      const messageId = positiveId(req.params.messageId);
+      const msg = db
+        .prepare(
+          'SELECT id, from_email FROM incoming_messages WHERE id=? AND project_id=? AND lead_id=?',
+        )
+        .get(messageId, project.id, leadId) as { id: number; from_email: string } | undefined;
+      if (!msg) throw new HttpError(404, 'Incoming reply not found for this lead.');
+      const result = removeAutoSuppression(db, {
+        rawRecipient: msg.from_email,
+        projectId: project.id,
+        leadId,
+        messageId: msg.id,
+        actor: req.user.name,
+        actorId: req.user.id,
+      });
+      res.json(result);
+    },
+  );
 }

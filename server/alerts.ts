@@ -181,8 +181,9 @@ export function publicAlertSettings(
     on_deal_won: Boolean(row.on_deal_won),
     on_deal_lost: Boolean(row.on_deal_lost),
     on_mailbox_paused: Boolean(row.on_mailbox_paused),
-    on_call_starting: Boolean(row.on_call_starting),
-    on_callback_due: Boolean(row.on_callback_due),
+    // Owner-only events never go to webhooks.
+    on_call_starting: false,
+    on_callback_due: false,
     bell_handoff_waiting: Boolean(row.bell_handoff_waiting),
     bell_deal_won: Boolean(row.bell_deal_won),
     bell_deal_lost: Boolean(row.bell_deal_lost),
@@ -239,8 +240,8 @@ export async function dispatchProjectAlert(
     if (event === 'deal_won' && !row.on_deal_won) return false;
     if (event === 'deal_lost' && !row.on_deal_lost) return false;
     if (event === 'mailbox_paused' && !row.on_mailbox_paused) return false;
-    if (event === 'call_starting' && !row.on_call_starting) return false;
-    if (event === 'callback_due' && !row.on_callback_due) return false;
+    // Owner-only events (booked call in 15 min, BDA callback due) go to the owner's bell only, never webhooks.
+    if (event === 'call_starting' || event === 'callback_due') return false;
     if (event === 'high_upwork') {
       if (!row.on_high_upwork) return false;
       if (input.upwork_score === undefined || input.upwork_score < row.min_upwork_score) {
@@ -358,8 +359,9 @@ export function installAlerts(
     const nextOnDealWon = input.on_deal_won ?? Boolean(current.on_deal_won);
     const nextOnDealLost = input.on_deal_lost ?? Boolean(current.on_deal_lost);
     const nextOnMailboxPaused = input.on_mailbox_paused ?? Boolean(current.on_mailbox_paused);
-    const nextOnCallStarting = input.on_call_starting ?? Boolean(current.on_call_starting);
-    const nextOnCallbackDue = input.on_callback_due ?? Boolean(current.on_callback_due);
+    // Owner-only events never dispatch to webhooks.
+    const nextOnCallStarting = false;
+    const nextOnCallbackDue = false;
     const nextBellHandoffWaiting =
       input.bell_handoff_waiting ?? Boolean(current.bell_handoff_waiting);
     const nextBellDealWon = input.bell_deal_won ?? Boolean(current.bell_deal_won);

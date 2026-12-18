@@ -612,7 +612,11 @@ export function createApp(options: {
   installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
-  installSales(app, db, getProject, options.clock);
+  installSales(app, db, getProject, options.clock, {
+    onCallBooked: (callId) => {
+      reminders.alertCallIfSoon(callId);
+    },
+  });
   installCallInvite(app, { db, getProject, origin, clock });
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   installRuleSuggestions(app, {

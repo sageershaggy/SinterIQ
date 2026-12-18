@@ -199,7 +199,9 @@ export function createMailbox(options: {
     id: number,
     projectId: number,
     leadId: number,
-    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'>,
+    mail: Pick<ReceivedMail, 'from_email' | 'received_at' | 'subject' | 'body'> & {
+      message_id?: string;
+    },
   ) {
     const heuristic = detectReplyHeuristic(mail.subject || '', mail.body || '', mail.received_at);
     db.prepare(
@@ -262,7 +264,7 @@ export function createMailbox(options: {
       );
       return null;
     }
-    if (heuristic.category === 'UNSUBSCRIBE') {
+    if (heuristic.category === 'UNSUBSCRIBE' && heuristic.auto_suppress) {
       const leadRow = db
         .prepare('SELECT name, assigned_to FROM leads WHERE project_id=? AND id=?')
         .get(projectId, leadId) as { name: string; assigned_to: number | null } | undefined;
@@ -273,6 +275,7 @@ export function createMailbox(options: {
           leadId,
           fromEmail: mail.from_email,
           receivedAt: mail.received_at,
+          internetMessageId: mail.message_id,
         })
       ) {
         applyReplyUnsubscribe(db, {
@@ -282,6 +285,8 @@ export function createMailbox(options: {
           notes: 'Incoming reply #' + id + ': recipient asked not to be emailed again.',
           reason: 'Recipient requested unsubscribe in a reply.',
           actor: 'Mailbox',
+          source: 'auto_reply',
+          incomingMessageId: id,
           notifyKind: 'email',
           notifyTitle: `${companyName}: asked not to be emailed again. Further emails are blocked.`,
           notifyAccountId: leadRow?.assigned_to ?? undefined,
@@ -778,7 +783,7 @@ export function createMailbox(options: {
       const id = positiveId(req.params.id);
       const mail = db
         .prepare(
-          'SELECT from_email,received_at,subject,body,project_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
+          'SELECT from_email,received_at,subject,body,project_id,internet_message_id AS message_id FROM incoming_messages WHERE id=? AND mailbox_project_id=?',
         )
         .get(id, project.id) as
         | {
@@ -787,6 +792,7 @@ export function createMailbox(options: {
             subject: string;
             body: string;
             project_id: number | null;
+            message_id: string;
           }
         | undefined;
       if (!mail) throw new HttpError(404, 'Message not found.');

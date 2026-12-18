@@ -34,5 +34,26 @@ export function installAuditSchema(db: DB): void {
       ON audit_events(action, id DESC);
     CREATE INDEX IF NOT EXISTS audit_events_actor
       ON audit_events(actor, id DESC);
+    CREATE TABLE IF NOT EXISTS auth_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event TEXT NOT NULL CHECK(event IN ('sign_in','sign_in_failed')),
+      account_id INTEGER REFERENCES accounts(id),
+      username_typed TEXT NOT NULL DEFAULT '',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS auth_events_created_at
+      ON auth_events(created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS auth_events_account
+      ON auth_events(account_id, created_at DESC, id DESC);
   `);
+  const auditCols = db
+    .prepare("SELECT name FROM pragma_table_info('audit_events')")
+    .all() as Array<{ name: string }>;
+  if (!auditCols.some((c) => c.name === 'account_id')) {
+    db.exec('ALTER TABLE audit_events ADD COLUMN account_id INTEGER REFERENCES accounts(id)');
+  }
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS audit_events_account ON audit_events(account_id, created_at DESC, id DESC)',
+  );
 }

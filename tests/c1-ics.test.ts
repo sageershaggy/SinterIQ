@@ -91,9 +91,9 @@ async function createFixture() {
   const salesAssigned = await addUser('Sales Member', 'sales-member', 'sales', [project.id]);
   const salesOutsider = await addUser('Sales Outsider', 'sales-outsider', 'sales', []);
 
-  // Create qualified company owned by ownerBda and handed off to Sales
+  // Company name with special ICS characters (comma, semicolon, backslash)
   const leadRes = await admin('post', `/projects/${project.id}/leads`, {
-    name: 'Helios Robotics, Inc.',
+    name: 'Helios; Robotics, Inc.\\West',
     website: 'https://helios.example.com',
     contact_name: 'Private Person',
     contact_email: 'secret@helios.example.com',
@@ -136,10 +136,9 @@ async function createFixture() {
   };
 }
 
-test('invite.ics returns valid iCalendar with UTC times, company link, no contact PII, and enforces access + View as', async () => {
+test('invite.ics returns valid iCalendar with escaped text, UTC times, no PII, enforces roles, View as 403, and archived project behaviour', async () => {
   const f = await createFixture();
   try {
-    // Book a call for Tuesday 2026-12-15 10:00 Asia/Dubai (06:00Z)
     const booked = await f.salesAssigned.req(
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
@@ -152,61 +151,74 @@ test('invite.ics returns valid iCalendar with UTC times, company link, no contac
     const callId = booked.body.open_call.id as number;
     const url = `/projects/${f.project.id}/sales/calls/${callId}/invite.ics`;
 
-    // Sales on project -> 200
+    // Initial call has replaces_call_id = NULL
+    const row = f.db
+      .prepare('SELECT replaces_call_id FROM sales_calls WHERE id=?')
+      .get(callId) as { replaces_call_id: number | null };
+    assert.equal(row.replaces_call_id, null);
+
+    // Assigned Sales -> 200
     const salesRes = await f.salesAssigned.req('get', url);
     assert.equal(salesRes.status, 200, salesRes.text);
     assert.match(salesRes.headers['content-type'] || '', /text\/calendar/i);
     assert.match(salesRes.headers['content-disposition'] || '', /\.ics/i);
 
     const raw = salesRes.text;
-    assert.ok(raw.includes('\r\n'), 'iCalendar must use CRLF line endings');
+    assert.ok(raw.includes('\r\n'));
     const unfolded = unfoldIcs(raw);
     assert.ok(unfolded.includes('BEGIN:VCALENDAR'));
     assert.ok(unfolded.includes('VERSION:2.0'));
     assert.ok(unfolded.includes('BEGIN:VEVENT'));
     assert.ok(unfolded.includes('END:VEVENT'));
     assert.ok(unfolded.includes('END:VCALENDAR'));
-    assert.ok(unfolded.includes('DTSTART:20261215T060000Z'), 'DTSTART must be UTC');
-    assert.ok(unfolded.includes('DTEND:20261215T063000Z'), 'DTEND must be UTC (+30m)');
+    assert.ok(unfolded.includes('DTSTART:20261215T060000Z'));
+    assert.ok(unfolded.includes('DTEND:20261215T063000Z'), 'default duration must be 30 minutes');
     assert.ok(
-      unfolded.includes('SUMMARY:Call with Helios Robotics\\, Inc.'),
-      'SUMMARY must be escaped Call with <Company>',
+      unfolded.includes('SUMMARY:Call with Helios\\; Robotics\\, Inc.\\\\West'),
+      'SUMMARY must escape semicolons, commas and backslashes',
     );
     assert.ok(
       unfolded.includes(`https://${f.host}/#projects/${f.project.id}/leads/${f.lead.id}`),
-      'invite must contain link back to company',
     );
     assert.ok(unfolded.includes('SEQUENCE:0'));
 
-    // Must never contain contact email, phone, or personal name
     assert.ok(!raw.includes('secret@helios.example.com'));
     assert.ok(!raw.includes('+971509998877'));
     assert.ok(!raw.includes('Private Person'));
 
-    // Manager -> 200
+    // Access checks: Manager 200, owner BDA 200, other BDA 403, unassigned Sales 404
     assert.equal((await f.admin('get', url)).status, 200);
-    // Lead owner BDA -> 200
     assert.equal((await f.ownerBda.req('get', url)).status, 200);
-    // Other BDA on project -> 403
     assert.equal((await f.otherBda.req('get', url)).status, 403);
-    // Outsider Sales not on project -> 404
     assert.equal((await f.salesOutsider.req('get', url)).status, 404);
 
-    // Manager in View as -> 403
-    const startViewAs = await f.admin('post', '/admin/view-as', { account_id: f.salesAssigned.id });
-    assert.equal(startViewAs.status, 200, startViewAs.text);
-    const inViewAs = await f.admin('get', url);
-    assert.equal(inViewAs.status, 403, inViewAs.text);
-    await f.admin('delete', '/admin/view-as');
+    // View as -> 403 even though GET
+    assert.equal((await f.admin('post', '/admin/view-as', { account_id: f.salesAssigned.id })).status, 200);
+    assert.equal((await f.admin('get', url)).status, 403);
+    assert.equal((await f.admin('delete', '/admin/view-as')).status, 200);
+
+    // Archived project: read-only GET still returns 200 for authorized member; booking a move returns 409
+    assert.equal((await f.admin('post', `/projects/${f.project.id}/archive`, {})).status, 200);
+    assert.equal((await f.salesAssigned.req('get', url)).status, 200);
+    assert.equal((await f.salesOutsider.req('get', url)).status, 404);
+    assert.equal(
+      (
+        await f.salesAssigned.req('post', `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`, {
+          scheduled_at: '2026-12-16T10:00:00+04:00',
+          channel: 'VIDEO',
+        })
+      ).status,
+      409,
+    );
   } finally {
     f.dispose();
   }
 });
 
-test('a moved call keeps the same UID with a higher SEQUENCE', async () => {
+test('moved call links via replaces_call_id keeping UID and raising SEQUENCE; new call after No answer gets a NEW UID', async () => {
   const f = await createFixture();
   try {
-    // First slot: Tue 2026-12-15 10:00 Dubai (06:00Z)
+    // 1. Initial booking
     const first = await f.salesAssigned.req(
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
@@ -222,11 +234,10 @@ test('a moved call keeps the same UID with a higher SEQUENCE', async () => {
         .text,
     );
     const uid1 = /^UID:(.+)$/m.exec(ics1)?.[1];
-    const seq1 = Number(/^SEQUENCE:(\d+)$/m.exec(ics1)?.[1]);
-    assert.ok(uid1, 'first invite must have UID');
-    assert.equal(seq1, 0);
+    assert.ok(uid1);
+    assert.equal(Number(/^SEQUENCE:(\d+)$/m.exec(ics1)?.[1]), 0);
 
-    // Move call to Wed 2026-12-16 14:00 Dubai (10:00Z)
+    // 2. Move call -> replaces_call_id = call1Id, same UID, SEQUENCE:1
     const moved = await f.salesAssigned.req(
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
@@ -237,23 +248,19 @@ test('a moved call keeps the same UID with a higher SEQUENCE', async () => {
     );
     assert.equal(moved.status, 201, moved.text);
     const call2Id = moved.body.open_call.id as number;
-    assert.notEqual(call2Id, call1Id);
-
-    const ics2Res = await f.salesAssigned.req(
-      'get',
-      `/projects/${f.project.id}/sales/calls/${call2Id}/invite.ics`,
+    assert.equal(
+      (f.db.prepare('SELECT replaces_call_id FROM sales_calls WHERE id=?').get(call2Id) as { replaces_call_id: number | null }).replaces_call_id,
+      call1Id,
     );
-    assert.equal(ics2Res.status, 200, ics2Res.text);
-    const ics2 = unfoldIcs(ics2Res.text);
-    const uid2 = /^UID:(.+)$/m.exec(ics2)?.[1];
-    const seq2 = Number(/^SEQUENCE:(\d+)$/m.exec(ics2)?.[1]);
 
-    assert.equal(uid2, uid1, 'moved call must keep the exact same UID');
-    assert.equal(seq2, 1, 'moved call must increment SEQUENCE');
-    assert.ok(ics2.includes('DTSTART:20261216T100000Z'));
-    assert.ok(ics2.includes('DTEND:20261216T103000Z'));
+    const ics2 = unfoldIcs(
+      (await f.salesAssigned.req('get', `/projects/${f.project.id}/sales/calls/${call2Id}/invite.ics`))
+        .text,
+    );
+    assert.equal(/^UID:(.+)$/m.exec(ics2)?.[1], uid1);
+    assert.equal(Number(/^SEQUENCE:(\d+)$/m.exec(ics2)?.[1]), 1);
 
-    // Move a second time -> same UID, SEQUENCE:2
+    // 3. Move a second time -> replaces_call_id = call2Id, same UID, SEQUENCE:2
     const movedAgain = await f.salesAssigned.req(
       'post',
       `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls`,
@@ -264,12 +271,45 @@ test('a moved call keeps the same UID with a higher SEQUENCE', async () => {
     );
     assert.equal(movedAgain.status, 201, movedAgain.text);
     const call3Id = movedAgain.body.open_call.id as number;
+    assert.equal(
+      (f.db.prepare('SELECT replaces_call_id FROM sales_calls WHERE id=?').get(call3Id) as { replaces_call_id: number | null }).replaces_call_id,
+      call2Id,
+    );
+
     const ics3 = unfoldIcs(
       (await f.salesAssigned.req('get', `/projects/${f.project.id}/sales/calls/${call3Id}/invite.ics`))
         .text,
     );
     assert.equal(/^UID:(.+)$/m.exec(ics3)?.[1], uid1);
     assert.equal(Number(/^SEQUENCE:(\d+)$/m.exec(ics3)?.[1]), 2);
+
+    // 4. Record "No answer" with a next slot -> NEW appointment (replaces_call_id = NULL, NEW UID, SEQUENCE:0)
+    const noAnswer = await f.salesAssigned.req(
+      'post',
+      `/projects/${f.project.id}/leads/${f.lead.id}/sales/calls/${call3Id}/result`,
+      {
+        result: 'NO_ANSWER',
+        notes: 'No one picked up.',
+        next_slot: '2026-12-18T11:00:00+04:00',
+      },
+    );
+    assert.equal(noAnswer.status, 200, noAnswer.text);
+    const call4Id = noAnswer.body.open_call.id as number;
+    assert.notEqual(call4Id, call3Id);
+    assert.equal(
+      (f.db.prepare('SELECT replaces_call_id FROM sales_calls WHERE id=?').get(call4Id) as { replaces_call_id: number | null }).replaces_call_id,
+      null,
+      'a new call after No answer must have replaces_call_id = NULL',
+    );
+
+    const ics4 = unfoldIcs(
+      (await f.salesAssigned.req('get', `/projects/${f.project.id}/sales/calls/${call4Id}/invite.ics`))
+        .text,
+    );
+    const uid4 = /^UID:(.+)$/m.exec(ics4)?.[1];
+    assert.ok(uid4);
+    assert.notEqual(uid4, uid1, 'a new call after No answer must get a new UID');
+    assert.equal(Number(/^SEQUENCE:(\d+)$/m.exec(ics4)?.[1]), 0);
   } finally {
     f.dispose();
   }

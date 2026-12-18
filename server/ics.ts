@@ -58,10 +58,12 @@ export function foldIcsLine(line: string): string {
 }
 
 /**
- * Resolves the stable call chain identity for a sales_calls row.
- * When a call is moved, sales.ts marks the previous row MOVED and inserts a new SCHEDULED row.
- * Walking back through contiguous preceding MOVED rows for the same company keeps one stable
- * UID and increments SEQUENCE on every move.
+ * Resolves the stable appointment identity for a `sales_calls` row by following its explicit
+ * `replaces_call_id` chain back to the original call.
+ * - Moving a call links the new row via `replaces_call_id`, keeping the original UID and raising
+ *   SEQUENCE by 1 on each move.
+ * - A new call booked after "No answer" has `replaces_call_id = NULL`, giving it a brand-new UID
+ *   with `SEQUENCE:0`.
  */
 function callChainIdentity(
   db: DB,
@@ -69,23 +71,23 @@ function callChainIdentity(
   leadId: number,
   callId: number,
 ): { rootId: number; sequence: number } {
-  const prior = db
-    .prepare(
-      `SELECT id, status
-       FROM sales_calls
-       WHERE project_id = ? AND lead_id = ? AND id < ?
-       ORDER BY id DESC`,
-    )
-    .all(projectId, leadId, callId) as Array<{ id: number; status: string }>;
-
-  let rootId = callId;
+  const readParent = db.prepare(
+    `SELECT replaces_call_id FROM sales_calls WHERE id = ? AND project_id = ? AND lead_id = ?`,
+  );
+  const visited = new Set<number>([callId]);
+  let currentId = callId;
   let sequence = 0;
-  for (const row of prior) {
-    if (row.status !== 'MOVED') break;
-    rootId = row.id;
+  for (;;) {
+    const row = readParent.get(currentId, projectId, leadId) as
+      | { replaces_call_id: number | null }
+      | undefined;
+    const prevId = row?.replaces_call_id ?? null;
+    if (!prevId || visited.has(prevId)) break;
+    visited.add(prevId);
+    currentId = prevId;
     sequence++;
   }
-  return { rootId, sequence };
+  return { rootId: currentId, sequence };
 }
 
 function uidHostFor(origin: string, req: Request): string {

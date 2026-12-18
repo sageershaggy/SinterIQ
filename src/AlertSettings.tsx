@@ -11,38 +11,41 @@ interface AlertChannelRow {
   key: 'handoff_waiting' | 'deal_won' | 'deal_lost' | 'mailbox_paused' | 'call_starting' | 'callback_due';
   label: string;
   hint: string;
+  ownerBellOnly?: boolean;
 }
 
 const channelRows: ReadonlyArray<AlertChannelRow> = [
   {
     key: 'handoff_waiting',
     label: 'Sales hand-off waiting over 2 working hours',
-    hint: 'Fires when a new hand-off has had no owner action past the answer target.',
+    hint: 'Bell goes to Managers and project Sales when a new hand-off passes the answer target.',
   },
   {
     key: 'deal_won',
     label: 'Deal marked Won',
-    hint: 'Fires when a company deal is recorded as Won.',
+    hint: 'Bell goes to Managers when a company deal is recorded as Won.',
   },
   {
     key: 'deal_lost',
     label: 'Deal marked Lost',
-    hint: 'Fires when a company deal is recorded as Lost.',
+    hint: 'Bell goes to Managers when a company deal is recorded as Lost.',
   },
   {
     key: 'mailbox_paused',
     label: 'Mailbox paused automatically',
-    hint: 'Fires when a project mailbox is paused by bounce-rate protection.',
+    hint: 'Bell goes to Managers when bounce-rate protection pauses a mailbox.',
   },
   {
     key: 'call_starting',
     label: 'Booked call starting in 15 minutes',
-    hint: 'Bell alerts go only to the call owner.',
+    hint: 'Goes to the call owner’s bell only, never to a webhook.',
+    ownerBellOnly: true,
   },
   {
     key: 'callback_due',
     label: 'BDA callback due now',
-    hint: 'Fires during working hours when a scheduled callback reaches its due date.',
+    hint: 'Goes to the owner’s bell at 09:00 in working hours on the due date, never to a webhook.',
+    ownerBellOnly: true,
   },
 ];
 
@@ -398,18 +401,25 @@ export function AlertSettings({
                       />
                       <span className="alert-settings-mobile-tag">Bell</span>
                     </label>
-                    <label className="alert-settings-matrix-check" title={readOnly ? readOnlyTip : undefined}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${row.label} — Webhook`}
-                        checked={webhookFlags[row.key]}
-                        onChange={(e) =>
-                          setWebhookFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
-                        }
-                        disabled={!!busy || readOnly}
-                      />
-                      <span className="alert-settings-mobile-tag">Webhook</span>
-                    </label>
+                    {row.ownerBellOnly ? (
+                      <span className="muted alert-settings-matrix-check">Bell only</span>
+                    ) : (
+                      <label
+                        className="alert-settings-matrix-check"
+                        title={readOnly ? readOnlyTip : undefined}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`${row.label} — Webhook`}
+                          checked={webhookFlags[row.key]}
+                          onChange={(e) =>
+                            setWebhookFlags((prev) => ({ ...prev, [row.key]: e.target.checked }))
+                          }
+                          disabled={!!busy || readOnly}
+                        />
+                        <span className="alert-settings-mobile-tag">Webhook</span>
+                      </label>
+                    )}
                   </div>
                 ))}
               </div>

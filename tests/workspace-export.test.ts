@@ -388,7 +388,7 @@ test('unsubscribe import includes both upper boundaries and preserves the origin
   const { upload, db } = await fixture(t);
   const email = 'person@x.example';
   const seed = 'Email bounced permanently';
-  db.prepare('INSERT INTO email_suppressions VALUES(?,?,?)').run(email, seed, now());
+  db.prepare('INSERT INTO email_suppressions (recipient,reason,created_at) VALUES(?,?,?)').run(email, seed, now());
   await upload('email\n' + (email + '\n').repeat(50000)).expect(200, {
     added: 0,
     already: 50000,
