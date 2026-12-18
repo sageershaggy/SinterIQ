@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { crc32 } from 'node:zlib';
 import Database from 'better-sqlite3';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { passwordHash } from '../server/auth';
 import { hash, now } from '../server/database';
 import { installProjectBrandingSchema } from '../server/project-branding-schema';
 import { suggestReadableColour } from '../shared/appearance';
@@ -16,7 +18,11 @@ const publicProfile = '/api/workspace/public';
 const projects = '/api/projects';
 const branding = { brand_colour: '#0f6e6a', show_stripe: false };
 const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9tE6ukQAAAABJRU5ErkJggg==',
+  'base64',
+);
+const jpeg = Buffer.from(
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8Af3//2Q==',
   'base64',
 );
 
@@ -116,6 +122,24 @@ test('workspace theme defaults to teal and only valid changes are saved and audi
   );
 });
 
+test('login returns the current workspace theme with the new session', async (t) => {
+  const { app, manager, bda, db } = await fixture(t);
+  const password = randomBytes(20).toString('hex');
+  db.prepare('UPDATE accounts SET password_hash=? WHERE id=?').run(
+    await passwordHash(password),
+    bda.id,
+  );
+  await manager.call('put', theme).send({ theme: 'berry' }).expect(200);
+  const agent = request.agent(app);
+  const login = await agent
+    .post('/api/auth/login')
+    .set('X-Requested-With', 'Innovista')
+    .send({ username: 'researcher', password })
+    .expect(200);
+  assert.equal(login.body.workspace_theme, 'berry');
+  assert.equal((await agent.get('/api/auth/me')).body.workspace_theme, login.body.workspace_theme);
+});
+
 test('only Managers outside View as can change appearance', async (t) => {
   const { manager, bda, sales, base, assign } = await fixture(t);
   await assign(bda.id);
@@ -181,6 +205,7 @@ test('logo reads require membership and project payloads carry only logo metadat
   await upload(Buffer.alloc(201 * 1024)).expect(413);
   const wide = Buffer.from(png);
   wide.writeUInt32BE(1201, 16);
+  wide.writeUInt32BE(crc32(wide.subarray(12, 29)), 29);
   await upload(wide).expect(400, { error: 'Choose a valid image up to 1,200 pixels wide.' });
   await call('put', base + '/branding')
     .send(branding)
@@ -224,6 +249,65 @@ test('logo reads require membership and project payloads carry only logo metadat
       .all(project.id),
     ['project.logo_updated', 'project.logo_updated', 'project.logo_removed'],
   );
+});
+
+test('logo uploads recheck Manager access after multipart parsing', async (t) => {
+  const { app, manager, bda, base, db, project } = await fixture(t);
+  const pipe = app.request.pipe;
+  let changeAccess: () => void;
+  // Multer starts reading the request after the initial access checks.
+  t.mock.method(
+    app.request,
+    'pipe',
+    function (this: typeof app.request, ...args: Parameters<typeof pipe>) {
+      this.once('data', () => changeAccess());
+      return pipe.apply(this, args);
+    },
+  );
+  const upload = (url: string) => manager.call('put', url).attach('logo', png, 'logo.png');
+  const projectLogo = base + '/logo';
+  const workspaceLogo = '/api/workspace/logo';
+  const setRole = db.prepare('UPDATE accounts SET role=? WHERE id=?');
+  changeAccess = () => setRole.run('researcher', manager.id);
+  await upload(projectLogo).expect(403, { error: 'Administrator access required.' });
+  setRole.run('admin', manager.id);
+
+  const viewAs = db.prepare('UPDATE sessions SET view_as_account_id=? WHERE account_id=?');
+  changeAccess = () => viewAs.run(bda.id, manager.id);
+  await upload(workspaceLogo).expect(403, { error: 'Read-only while viewing as someone else.' });
+  viewAs.run(null, manager.id);
+
+  const expired = { error: 'Your session has expired. Please sign in again.' };
+  changeAccess = () => db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(manager.id);
+  await upload(projectLogo).expect(401, expired);
+  db.prepare('UPDATE accounts SET active=1 WHERE id=?').run(manager.id);
+  changeAccess = () => db.prepare('DELETE FROM sessions WHERE account_id=?').run(manager.id);
+  await upload(workspaceLogo).expect(401, expired);
+
+  assert.equal(db.prepare('SELECT logo FROM projects WHERE id=?').pluck().get(project.id), null);
+  assert.equal(db.prepare('SELECT logo FROM workspace_profile WHERE id=1').pluck().get(), null);
+});
+
+test('project and workspace logos reject incomplete images and preserve valid uploads', async (t) => {
+  const { manager, base } = await fixture(t);
+  const invalid = { error: 'Choose a valid image up to 1,200 pixels wide.' };
+  const badChecksum = Buffer.from(png);
+  badChecksum[41] ^= 1;
+  const badFrame = Buffer.from(jpeg);
+  badFrame.writeUInt16BE(8, jpeg.indexOf(Buffer.from([0xff, 0xc0])) + 2);
+  for (const url of [base + '/logo', '/api/workspace/logo']) {
+    const upload = (data: Buffer, name: string) =>
+      manager.call('put', url).attach('logo', data, name);
+    await upload(png, 'logo.png').expect(200);
+    await upload(png.subarray(0, 24), 'logo.png').expect(400, invalid);
+    await upload(png.subarray(0, -1), 'logo.png').expect(400, invalid);
+    await upload(badChecksum, 'logo.png').expect(400, invalid);
+    assert.deepEqual((await manager.call('get', url).expect(200)).body, png);
+    await upload(jpeg, 'logo.jpg').expect(200);
+    await upload(jpeg.subarray(0, -2), 'logo.jpg').expect(400, invalid);
+    await upload(badFrame, 'logo.jpeg').expect(400, invalid);
+    assert.deepEqual((await manager.call('get', url).expect(200)).body, jpeg);
+  }
 });
 
 test('archived projects refuse branding and logo changes', async (t) => {

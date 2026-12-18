@@ -143,9 +143,47 @@ function cookieToken(req: Request) {
 function publicUser(row: User): User {
   return { id: row.id, username: row.username, name: row.name, role: row.role };
 }
+const sessionExpired = 'Your session has expired. Please sign in again.';
+function readSession(db: DB, tokenHash: string) {
+  return db
+    .prepare(
+      `SELECT a.id,a.username,a.name,a.role,a.last_seen_at,
+              s.csrf_token,s.view_as_account_id,
+              v.id AS v_id,v.name AS v_name,v.role AS v_role,
+              v.active AS v_active,v.removed_at AS v_removed_at,v.password_set AS v_password_set
+       FROM sessions s
+       JOIN accounts a ON a.id=s.account_id
+       LEFT JOIN accounts v ON v.id=s.view_as_account_id
+       WHERE s.token_hash=? AND s.expires_at>? AND a.active=1 AND a.removed_at IS NULL`,
+    )
+    .get(tokenHash, Date.now()) as
+    | (User & {
+        last_seen_at: string | null;
+        csrf_token: string;
+        view_as_account_id: number | null;
+        v_id: number | null;
+        v_name: string | null;
+        v_role: Role | null;
+        v_active: number | null;
+        v_removed_at: string | null;
+        v_password_set: number | null;
+      })
+    | undefined;
+}
+function requireAdmin(user: User) {
+  if (user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+}
 export function adminOnly(req: Request, _res: Response, next: NextFunction) {
-  if (req.user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
+  requireAdmin(req.user);
   next();
+}
+/** Call inside the write transaction when work can outlast the request guards. */
+export function recheckAdminWrite(db: DB, req: Request) {
+  const row = readSession(db, req.sessionHash);
+  if (!row || row.id !== req.user.id) throw new HttpError(401, sessionExpired);
+  if (row.view_as_account_id !== null) throw new HttpError(403, VIEW_AS_READ_ONLY_ERROR);
+  requireAdmin(row);
+  return publicUser(row);
 }
 const LAST_SEEN_WINDOW = 5 * 60_000;
 function accountStatus(row: {
@@ -295,6 +333,7 @@ export function installAuth(
     res.cookie(COOKIE, token, { ...cookieOptions, maxAge: lifetime });
     return {
       user: publicUser(user),
+      workspace_theme: workspaceTheme(db),
       guide_mode: guideMode(db, mail.origin),
       csrf_token: csrfToken,
       setup_required: false,
@@ -321,30 +360,7 @@ export function installAuth(
     const token = cookieToken(req);
     if (/^[a-f0-9]{64}$/.test(token)) {
       const tokenHash = hash(token);
-      const row = db
-        .prepare(
-          `SELECT a.id,a.username,a.name,a.role,a.last_seen_at,
-                  s.csrf_token,s.view_as_account_id,
-                  v.id AS v_id,v.name AS v_name,v.role AS v_role,
-                  v.active AS v_active,v.removed_at AS v_removed_at,v.password_set AS v_password_set
-           FROM sessions s
-           JOIN accounts a ON a.id=s.account_id
-           LEFT JOIN accounts v ON v.id=s.view_as_account_id
-           WHERE s.token_hash=? AND s.expires_at>? AND a.active=1 AND a.removed_at IS NULL`,
-        )
-        .get(tokenHash, Date.now()) as
-        | (User & {
-            last_seen_at: string | null;
-            csrf_token: string;
-            view_as_account_id: number | null;
-            v_id: number | null;
-            v_name: string | null;
-            v_role: Role | null;
-            v_active: number | null;
-            v_removed_at: string | null;
-            v_password_set: number | null;
-          })
-        | undefined;
+      const row = readSession(db, tokenHash);
       if (row) {
         req.user = publicUser(row);
         req.csrfToken = row.csrf_token;
@@ -553,7 +569,7 @@ export function installAuth(
   });
   app.use('/api', (req, _res, next) => {
     if (req.path === '/health') return next();
-    if (!req.user) throw new HttpError(401, 'Your session has expired. Please sign in again.');
+    if (!req.user) throw new HttpError(401, sessionExpired);
     if (
       !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       req.headers['x-csrf-token'] !== req.csrfToken

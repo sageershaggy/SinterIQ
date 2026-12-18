@@ -1,7 +1,7 @@
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import { z } from 'zod';
 import { hexColourPattern, readableOnWhite, suggestReadableColour } from '../shared/appearance';
-import { adminOnly } from './auth';
+import { adminOnly, recheckAdminWrite } from './auth';
 import { audit, now, type DB } from './database';
 import { canReach, getProject } from './lead-query';
 import { readLogo, sendLogo, uploadLogo, type LogoRow } from './logo';
@@ -36,8 +36,9 @@ export function installProjectBranding(app: Express, db: DB) {
   });
 
   const saveLogo = db.transaction(
-    (id: number, actor: string, logo: ReturnType<typeof readLogo> | null) => {
-      // Multipart parsing can outlast the archive check in the project middleware.
+    (id: number, req: Request, logo: ReturnType<typeof readLogo> | null) => {
+      // Multipart parsing can outlast both the access and archive checks.
+      const actor = recheckAdminWrite(db, req);
       const row = db
         .prepare('SELECT archived_at,logo_updated_at FROM projects WHERE id=?')
         .get(id) as { archived_at: string | null; logo_updated_at: string } | undefined;
@@ -49,18 +50,18 @@ export function installProjectBranding(app: Express, db: DB) {
       db.prepare(
         'UPDATE projects SET logo=?,logo_type=?,logo_updated_at=?,updated_at=? WHERE id=?',
       ).run(logo?.buffer ?? null, logo?.type ?? null, stamp, stamp, id);
-      audit(db, id, actor, logo ? 'project.logo_updated' : 'project.logo_removed', 'logo');
+      audit(db, id, actor.name, logo ? 'project.logo_updated' : 'project.logo_removed', 'logo');
     },
   );
 
   app.put(base + '/logo', adminOnly, uploadLogo, (req, res) => {
     const id = positiveId(req.params.projectId);
-    saveLogo.immediate(id, req.user.name, readLogo(req.file));
+    saveLogo.immediate(id, req, readLogo(req.file));
     res.json(getProject(db, id));
   });
   app.delete(base + '/logo', adminOnly, (req, res) => {
     const id = positiveId(req.params.projectId);
-    saveLogo.immediate(id, req.user.name, null);
+    saveLogo.immediate(id, req, null);
     res.json(getProject(db, id));
   });
   app.get(base + '/logo', (req, res) => {

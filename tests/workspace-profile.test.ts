@@ -130,7 +130,7 @@ test('workspace profile, access, logo, owner settings and audit redaction', asyn
   await upload(Buffer.from('<svg/>')).expect(400);
   await upload(Buffer.alloc(201 * 1024)).expect(413);
   const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9tE6ukQAAAABJRU5ErkJggg==',
     'base64',
   );
   await upload(png).expect(200);

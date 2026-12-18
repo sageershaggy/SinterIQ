@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { themeIds } from '../shared/appearance';
 import { audit, now, type DB } from './database';
-import { adminOnly } from './auth';
+import { adminOnly, recheckAdminWrite } from './auth';
 import { readLogo, sendLogo, uploadLogo, type LogoRow } from './logo';
 import { HttpError } from './validation';
 import {
@@ -122,11 +122,12 @@ export function installWorkspaceProfile(app: Express, db: DB) {
   app.put(route + '/logo', adminOnly, uploadLogo, (req, res) => {
     const { buffer, type } = readLogo(req.file);
     db.transaction(() => {
+      const actor = recheckAdminWrite(db, req);
       db.prepare(
         'UPDATE workspace_profile SET logo=?,logo_type=?,updated_by=?,updated_at=? WHERE id=1',
-      ).run(buffer, type, req.user.name, now());
-      audit(db, null, req.user.name, 'workspace.profile_updated', 'logo');
-    })();
+      ).run(buffer, type, actor.name, now());
+      audit(db, null, actor.name, 'workspace.profile_updated', 'logo');
+    }).immediate();
     res.json({ has_logo: true });
   });
   app.get(route + '/logo', (_req, res) => {
