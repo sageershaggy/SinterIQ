@@ -634,6 +634,7 @@ function extractGuideBookSettings(t: TestContext): RealReact.ComponentType<{ not
           { value: { mode: 'off', setEnabled: noop } },
           h(Settings, {
             user: adminUser,
+            query: 'section=guide-book',
             projects: sampleProjects,
             notify: noop,
             onCreateProject: noop,
@@ -667,6 +668,7 @@ test('1. Settings shows GuideBookSettings only to Managers and hides it from BDA
           { value: { mode, setEnabled: noop } },
           h(Settings, {
             user,
+            query: 'section=guide-book',
             projects: sampleProjects,
             notify: noop,
             onCreateProject: noop,

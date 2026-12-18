@@ -6,21 +6,22 @@ import { useIntegration } from './CalendarSettings';
 
 const account = '/account/slack',
   setup = '/settings/slack';
+export function useSlackSettings(notify: (message: string) => void, readOnly: boolean) {
+  const integration = useIntegration<{ saved: boolean; enabled: boolean }>(account, notify);
+  useEffect(() => {
+    if (!readOnly) void integration.run(async () => {});
+  }, [readOnly]);
+  return integration;
+}
+
 export function SlackSettings({
   manager,
-  notify,
+  integration,
 }: {
   manager: boolean;
-  notify: (message: string) => void;
+  integration: ReturnType<typeof useSlackSettings>;
 }) {
-  const { data, busy, error, run } = useIntegration<{ saved: boolean; enabled: boolean }>(
-    account,
-    notify,
-  );
-  useEffect(() => {
-    void run(async () => {});
-  }, []);
-  if (!manager && !data?.saved && !error) return null;
+  const { data, busy, error, run } = integration;
   return (
     <section className="panel integration-panel">
       <div className="section-title">

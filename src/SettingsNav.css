@@ -1,0 +1,128 @@
+.settings-browser {
+  display: grid;
+  grid-template-columns: clamp(210px, 20vw, 260px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 18px;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 78px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100dvh - 100px);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.settings-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.settings-search svg {
+  position: absolute;
+  left: 10px;
+  color: var(--ink-secondary);
+  pointer-events: none;
+}
+
+.settings-search input {
+  width: 100%;
+  min-width: 0;
+  padding-left: 33px;
+}
+
+.settings-links {
+  position: relative;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.settings-links h2 {
+  margin: 16px 10px 5px;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.settings-links > div:first-child h2 {
+  margin-top: 4px;
+}
+
+.settings-links a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.settings-links a:hover {
+  background: var(--panel-2);
+}
+
+.settings-links a[aria-current] {
+  background: var(--action-soft);
+  box-shadow: inset 3px 0 var(--action);
+  color: var(--action);
+  font-weight: 600;
+}
+
+.settings-links a:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+
+.settings-nav select {
+  display: none;
+}
+
+.settings-content {
+  min-width: 0;
+}
+
+.settings-content > :is(.panel, .crm-panel) {
+  margin-top: 0;
+}
+
+@media (max-width: 760px), (min-width: 901px) and (max-width: 1000px) {
+  .settings-browser {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .settings-nav {
+    position: static;
+    max-height: none;
+  }
+
+  .settings-links {
+    display: none;
+  }
+
+  .settings-nav select {
+    display: block;
+    width: 100%;
+  }
+}
+
+@media print {
+  .settings-browser {
+    display: block;
+  }
+
+  .settings-nav {
+    display: none;
+  }
+}

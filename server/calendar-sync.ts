@@ -186,6 +186,8 @@ export function installCalendar(app: Express, options: IntegrationOptions) {
     if (typeof code === 'string' && typeof state === 'string') {
       params.set('code', code);
       params.set('state', state);
+    } else {
+      params.set('cancelled', '1');
     }
     res.set('Cache-Control', 'no-store').redirect('/#settings?' + params);
   });

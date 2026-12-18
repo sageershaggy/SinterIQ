@@ -215,6 +215,17 @@ async function fixture(t: TestContext) {
 
 test('Calendar connects once per session with PKCE, refreshes, moves one ICS event and cancels it', async (t) => {
   const f = await fixture(t);
+  // A normal menu visit has no return parameters. A cancelled connection still needs a notice.
+  await request(f.app)
+    .get('/calendar/return?error=access_denied')
+    .set('Host', host)
+    .expect(302)
+    .expect('Location', '/#settings?section=calendar&cancelled=1');
+  await request(f.app)
+    .get('/calendar/return?code=demo&state=test')
+    .set('Host', host)
+    .expect(302)
+    .expect('Location', '/#settings?section=calendar&code=demo&state=test');
   await f.connect();
   const id = await f.book();
   assert.equal(f.requests.length, 1);

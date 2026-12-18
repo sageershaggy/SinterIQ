@@ -68,8 +68,8 @@ export const pageHelp = {
     short: 'Manage your account, notifications, integrations, and workspace controls.',
     what: 'Settings holds your personal account preferences alongside workspace-wide controls for team access, AI providers, brands, mailboxes, targets, and integrations.',
     how: [
-      'Update your Monday summary email, password, Calendar, Slack, or Chrome connection from your account sections.',
-      'Managers can jump to the setup checklist, Audit history or Assistant quality from the links below.',
+      'Choose a section or use Find a setting. Search for Monday to find your summary email preference.',
+      'Managers can open the setup guide from Company profile and find Audit history or Assistant quality in the menu.',
       'Save each section separately. View as is read-only.',
     ],
     roles: {

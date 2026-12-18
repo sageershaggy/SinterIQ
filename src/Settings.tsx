@@ -4,7 +4,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { ProjectChip, ProjectColours } from './ProjectBadge';
 import { AuditSettings } from './Audits';
 import { useGuides } from './GuideContext';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Archive,
   BookOpen,
@@ -58,13 +58,15 @@ import { HybridDiscoverySettings } from './HybridDiscoverySettings';
 import { AlertSettings } from './AlertSettings';
 import { SystemEmailSettings } from './SystemEmailSettings';
 import { SignupDomains } from './SignupDomains';
-import { ExtensionSettings, ExtensionUsage } from './ExtensionSettings';
-import { pairExtension, pingExtension } from './extensionBridge';
-import { CalendarSettings, useIntegration } from './CalendarSettings';
-import { SlackSettings } from './SlackSettings';
+import { ExtensionCard, ExtensionUsage, useExtensionInfo } from './ExtensionSettings';
+import { pairExtension } from './extensionBridge';
+import { CalendarSettings, useCalendarSettings, useIntegration } from './CalendarSettings';
+import { SlackSettings, useSlackSettings } from './SlackSettings';
 import { WhatsAppSettings } from './WhatsAppSettings';
 import { TeamActivity } from './TeamActivity';
 import { useViewAs } from './ViewAs';
+import { resolveSettingsSection, visibleSettingsGroups } from '../shared/settings-sections';
+import { SettingsNav } from './SettingsNav';
 
 function lastActive(value: string | null) {
   if (!value) return 'Never';
@@ -84,6 +86,16 @@ const statusBadge: Record<Account['status'], { value: string; label: string }> =
   revoked: { value: 'blocked', label: 'Revoked' },
   removed: { value: 'blocked', label: 'Removed' },
 };
+
+// Keep in-progress edits when following Model prices or changing the related assistant
+// settings. The editors already refresh each other's estimates and readiness after saves.
+function AiEditor({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  useEffect(() => {
+    if (active) setVisited(true);
+  }, [active]);
+  return active || visited ? <div hidden={!active}>{children}</div> : null;
+}
 
 export default function Settings({
   user,
@@ -166,12 +178,23 @@ export default function Settings({
   const allProjects = useMemo(() => [...projects, ...archivedProjects], [projects, archivedProjects]);
   const colours = useMemo(() => new Map(allProjects.map((p) => [p.id, p.brand_colour])), [allProjects]);
 
+  // These cards depend on live account or browser state. Use the same reads for the menu
+  // and the selected card, including when returning from a calendar connection.
+  const manager = user.role === 'admin';
+  const calendar = useCalendarSettings(notify, query, readOnly);
+  const slack = useSlackSettings(notify, readOnly);
+  const extension = useExtensionInfo();
+  const website = useIntegration<WebsiteConnection>(websiteStatusUrl, notify);
   useEffect(() => {
-    const section = new URLSearchParams(query).get('section');
-    if (section && ['workspace', 'appearance', 'mailboxes', 'audit', 'assistant-quality'].includes(section)) {
-      document.getElementById('settings-' + section)?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [user.role, query]);
+    if (!readOnly) void website.run(async () => {});
+  }, [readOnly]);
+  const groups = visibleSettingsGroups(user.role, readOnly, {
+    calendar: manager || Boolean(calendar.data?.saved || calendar.error),
+    slack: manager || Boolean(slack.data?.saved || slack.error),
+    extension: extension.installLinks?.enabled !== false,
+    'website-status': Boolean(website.data?.enabled && (extension.installed || website.data.paired)),
+  });
+  const section = resolveSettingsSection(groups, query);
 
   const waiting = accounts.filter(
     (account) =>
@@ -199,45 +222,9 @@ export default function Settings({
     }
   }
 
-  return (
-    <ProjectColours.Provider value={colours}>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">WORKSPACE CONTROLS</span>
-          <h1>A sound foundation.</h1>
-          <p>
-            {user.role === 'admin'
-              ? 'Manage your research projects, AI provider, account and team.'
-              : 'Manage your account security, email summary, calendar, Slack, and Chrome extension preferences.'}
-          </p>
-        </div>
-        <Badge value="ready">{roleLabels[user.role]}</Badge>
-      </div>
-      <PageHelp id="settings" role={user.role} />
-      <nav className="appearance-menu" aria-label="Settings">
-        {user.role === 'admin' && (
-          <TipLink
-            className="button secondary"
-            href="#settings?section=workspace"
-            tip={pageHelp['settings:workspace'].short}
-            onClick={() => document.getElementById('settings-workspace')?.scrollIntoView()}
-          >
-            Workspace
-          </TipLink>
-        )}
-        <TipLink
-          className="button secondary"
-          href="#settings?section=appearance"
-          tip={pageHelp['settings:appearance'].short}
-          data-readonly-allow="1"
-          onClick={() => document.getElementById('settings-appearance')?.scrollIntoView()}
-        >
-          Appearance
-        </TipLink>
-      </nav>
-      {error && <Alert>{error}</Alert>}
-      <CrmSettings projects={projects} manager={user.role === 'admin'} />
-      {user.role === 'admin' && (
+  const teamPanel =
+    section === 'team' && manager && (
+      <>
         <section className="panel team-panel">
           <div className="section-title">
             <h2>
@@ -594,43 +581,50 @@ export default function Settings({
             </table>
           </div>
         </section>
-      )}
-      {user.role === 'admin' && <TeamActivity projects={projects} query={query} />}
-      {user.role === 'admin' && <WorkspaceSettings notify={notify} readOnly={readOnly} />}
-      <AppearanceSettings role={user.role} readOnly={readOnly} notify={notify} />
-      {user.role === 'admin' && !readOnly && (
-        <>
-          <TipLink className="button secondary" href="#welcome" tip={pageHelp.welcome.short}>
-            Open setup guide
-          </TipLink>
-          <TipLink
-            className="button secondary"
-            href="#settings?section=audit"
-            tip={pageHelp['settings:audit'].short}
-            onClick={() =>
-              document.getElementById('settings-audit')?.scrollIntoView({ behavior: 'smooth' })
-            }
-          >
-            Audit history
-          </TipLink>
-          <TipLink
-            className="button secondary"
-            href="#settings?section=assistant-quality"
-            tip={pageHelp['settings:assistant-quality'].short}
-            onClick={() =>
-              document
-                .getElementById('settings-assistant-quality')
-                ?.scrollIntoView({ behavior: 'smooth' })
-            }
-          >
-            Assistant quality
-          </TipLink>
-          <CostPlanner />
-        </>
-      )}
-      <div className="settings-layout">
+        <TeamActivity projects={projects} query={query} />
+      </>
+    );
+
+  return (
+    <ProjectColours.Provider value={colours}>
+      <div className="page-heading">
         <div>
-          {user.role === 'admin' && (
+          <span className="eyebrow">WORKSPACE CONTROLS</span>
+          <h1>A sound foundation.</h1>
+          <p>
+            {user.role === 'admin'
+              ? 'Manage your research projects, AI provider, account and team.'
+              : 'Manage your account security, email summary, calendar, Slack, and Chrome extension preferences.'}
+          </p>
+        </div>
+        <Badge value="ready">{roleLabels[user.role]}</Badge>
+      </div>
+      <PageHelp id="settings" role={user.role} />
+      <div className="settings-browser">
+        <SettingsNav groups={groups} section={section} />
+        <div className="settings-content">
+          {error && <Alert>{error}</Alert>}
+          {section === 'crm' && <CrmSettings projects={projects} manager={manager} />}
+          {teamPanel}
+          {section === 'workspace' && manager && (
+            <>
+              <WorkspaceSettings notify={notify} readOnly={readOnly} />
+              {!readOnly && (
+                <TipLink className="button secondary" href="#welcome" tip={pageHelp.welcome.short}>
+                  Open setup guide
+                </TipLink>
+              )}
+            </>
+          )}
+          {(section === 'appearance' || section === 'company-theme') && (
+            <AppearanceSettings
+              scope={section === 'appearance' ? 'personal' : 'company'}
+              role={user.role}
+              readOnly={readOnly}
+              notify={notify}
+            />
+          )}
+          {section === 'projects' && manager && (
             <section className="panel">
               <div className="section-title">
                 <h2>
@@ -672,7 +666,10 @@ export default function Settings({
                             {archived.archived_by ? ` · by ${archived.archived_by}` : ''}
                           </small>
                         </div>
-                        <a className="button secondary" href={'#projects/' + archived.id + '/today'}>
+                        <a
+                          className="button secondary"
+                          href={'#projects/' + archived.id + '/today'}
+                        >
                           Open (read-only)
                         </a>
                         <ActionWithTip id="project.restore">
@@ -718,178 +715,219 @@ export default function Settings({
               )}
             </section>
           )}
-          {user.role === 'admin' && <GuideBookSettings notify={notify} />}
-          {user.role === 'admin' && <MailboxesSettings projects={projects} notify={notify} />}
-          {user.role === 'admin' && (
-            <AiProviderSettings
-              notify={notify}
-              hasTaskOverrides={hasTaskOverrides}
-              assistantInheritsDefault={assistantDefaultState.inheritsDefault}
-              assistantStatus={assistantDefaultState.status}
-              onSaved={() => setProviderSaves((count) => count + 1)}
-            />
+          {section === 'guide-book' && user.role === 'admin' && (
+            <GuideBookSettings notify={notify} />
           )}
-          {user.role === 'admin' && (
-            <AiTaskModels
-              providerSaves={providerSaves}
-              priceSaves={priceSaves}
-              assistantSaves={assistantSaves}
-              notify={notify}
-              readOnly={readOnly}
-              readOnlyTip={readOnlyTip}
-              onSaved={() => setTaskModelSaves((count) => count + 1)}
-              onOverridesChange={setHasTaskOverrides}
-              onAssistantStateChange={setAssistantDefaultState}
-            />
+          {section === 'mailboxes' && user.role === 'admin' && (
+            <MailboxesSettings projects={projects} notify={notify} />
           )}
-          {user.role === 'admin' && (
-            <AssistantSettings
-              providerSaves={providerSaves}
-              taskModelSaves={taskModelSaves}
-              notify={notify}
-              readOnly={readOnly}
-              readOnlyTip={readOnlyTip}
-              onSaved={() => setAssistantSaves((count) => count + 1)}
-            />
-          )}
-          {user.role === 'admin' && <AssistantQuality />}
-          {user.role === 'admin' && (
+          <AiEditor active={section === 'ai-provider'}>
+            {user.role === 'admin' && (
+              <AiProviderSettings
+                notify={notify}
+                hasTaskOverrides={hasTaskOverrides}
+                assistantInheritsDefault={assistantDefaultState.inheritsDefault}
+                assistantStatus={assistantDefaultState.status}
+                onSaved={() => setProviderSaves((count) => count + 1)}
+              />
+            )}
+            {user.role === 'admin' && (
+              <AiTaskModels
+                providerSaves={providerSaves}
+                priceSaves={priceSaves}
+                assistantSaves={assistantSaves}
+                notify={notify}
+                readOnly={readOnly}
+                readOnlyTip={readOnlyTip}
+                onSaved={() => setTaskModelSaves((count) => count + 1)}
+                onOverridesChange={setHasTaskOverrides}
+                onAssistantStateChange={setAssistantDefaultState}
+              />
+            )}
+          </AiEditor>
+          <AiEditor active={section === 'assistant'}>
+            {user.role === 'admin' && (
+              <AssistantSettings
+                providerSaves={providerSaves}
+                taskModelSaves={taskModelSaves}
+                notify={notify}
+                readOnly={readOnly}
+                readOnlyTip={readOnlyTip}
+                onSaved={() => setAssistantSaves((count) => count + 1)}
+              />
+            )}
+          </AiEditor>
+          {section === 'assistant-quality' && user.role === 'admin' && <AssistantQuality />}
+          {section === 'ai-cost' && user.role === 'admin' && (
             <AiCostSettings
               notify={notify}
               onPricesSaved={() => setPriceSaves((count) => count + 1)}
             />
           )}
-          {user.role === 'admin' && !readOnly && <RequestHistory projects={allProjects} />}
-          {user.role === 'admin' && !readOnly && <AuditLog projects={allProjects} />}
-          {user.role === 'admin' && <BrandSettings projects={projects} notify={notify} />}
-          {user.role === 'admin' && <ImtListsSettings notify={notify} />}
-          {user.role === 'admin' && <DnaQuestionsSettings projects={projects} notify={notify} />}
-          {user.role === 'admin' && (
-            <DnaRefreshSettings
-              notify={notify}
-              readOnly={readOnly}
-              readOnlyTip={readOnlyTip}
-            />
+          {section === 'ai-cost' && manager && !readOnly && <CostPlanner />}
+          {section === 'request-history' && user.role === 'admin' && !readOnly && (
+            <RequestHistory projects={allProjects} />
           )}
-          {user.role === 'admin' && <AuditSettings />}
-          {user.role === 'admin' && <QualifySettings notify={notify} />}
-          {user.role === 'admin' && <ContactRhythmSettings notify={notify} />}
-          {user.role === 'admin' && <VideoSettings notify={notify} />}
-          {user.role === 'admin' && <WorkingHoursSettings notify={notify} />}
-          {user.role === 'admin' && <ScorecardTargetsSettings notify={notify} />}
-          {user.role === 'admin' && <JevSettings notify={notify} />}
-          {user.role === 'admin' && <UpworkSettings notify={notify} />}
-          {user.role === 'admin' && <HybridDiscoverySettings notify={notify} />}
-          {user.role === 'admin' && <GooglePlacesSettings notify={notify} />}
-          {user.role === 'admin' && <AlertSettings projects={projects} notify={notify} />}
-          {user.role === 'admin' && <SystemEmailSettings notify={notify} />}
-          {user.role === 'admin' && <SignupDomains notify={notify} />}
-          {user.role === 'admin' && <WhatsAppSettings notify={notify} />}
-          <ExtensionSettings />
-          {!readOnly && <>
-            <WebsiteStatus notify={notify} />
-            <CalendarSettings manager={user.role === 'admin'} notify={notify} query={query} />
-            <SlackSettings manager={user.role === 'admin'} notify={notify} />
-          </>}
-          <section className="panel">
-            <div className="section-title">
-              <h2>
-                <LockKeyhole size={19} />
-                Your account
-              </h2>
-            </div>
-            {/* The signed-in profile, also shown in the account menu at the top right. */}
-            <div className="account-profile settings-profile">
-              <span className="account-avatar large" aria-hidden="true">
-                {initials(user.name)}
-              </span>
-              <div>
-                <strong>{user.name}</strong>
-                <small>
-                  {user.username ? `@${user.username} · ` : ''}
-                  {roleLabels[user.role]}
-                </small>
-              </div>
-            </div>
-            {readOnly ? (
-              <p className="muted">{readOnlyTip}</p>
-            ) : (
-              <form
-                className="form-stack"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const form = e.currentTarget;
-                  const data = Object.fromEntries(new FormData(form));
-                  setBusy('password');
-                  setError('');
-                  try {
-                    const session = await api<Session>('/auth/password', {
-                      method: 'POST',
-                      body: json(data),
-                    });
-                    setSession(session);
-                    form.reset();
-                    notify('Password updated. Other sessions have been signed out.');
-                  } catch (e) {
-                    setError((e as Error).message);
-                  } finally {
-                    setBusy('');
-                  }
-                }}
-              >
-                <label>
-                  Current password
-                  <input
-                    type="password"
-                    name="current_password"
-                    required
-                    maxLength={128}
-                    autoComplete="current-password"
-                  />
-                </label>
-                <label>
-                  New password
-                  <input
-                    type="password"
-                    name="password"
-                    required
-                    minLength={15}
-                    maxLength={128}
-                    autoComplete="new-password"
-                  />
-                  <small>At least 15 characters. Other sessions will be signed out.</small>
-                </label>
-                <div className="form-actions">
-                  <ActionWithTip id="settings.password_update">
-                    <button
-                      className="button secondary"
-                      disabled={readOnly || !!busy}
-                      title={readOnly ? readOnlyTip : undefined}
-                    >
-                      {busy === 'password' ? <Spinner /> : 'Update password'}
-                    </button>
-                  </ActionWithTip>
+          {section === 'audit' && user.role === 'admin' && !readOnly && (
+            <AuditLog projects={allProjects} />
+          )}
+          {section === 'brands' && user.role === 'admin' && (
+            <BrandSettings projects={projects} notify={notify} />
+          )}
+          {section === 'lists' && user.role === 'admin' && <ImtListsSettings notify={notify} />}
+          {section === 'dna' && user.role === 'admin' && (
+            <DnaQuestionsSettings projects={projects} notify={notify} />
+          )}
+          {section === 'dna' && user.role === 'admin' && (
+            <DnaRefreshSettings notify={notify} readOnly={readOnly} readOnlyTip={readOnlyTip} />
+          )}
+          {section === 'weekly-audits' && user.role === 'admin' && <AuditSettings />}
+          {section === 'qualification' && user.role === 'admin' && (
+            <QualifySettings notify={notify} />
+          )}
+          {section === 'contact-rhythm' && user.role === 'admin' && (
+            <ContactRhythmSettings notify={notify} />
+          )}
+          {section === 'video' && user.role === 'admin' && <VideoSettings notify={notify} />}
+          {section === 'working-hours' && user.role === 'admin' && (
+            <WorkingHoursSettings notify={notify} />
+          )}
+          {section === 'targets' && user.role === 'admin' && (
+            <ScorecardTargetsSettings notify={notify} />
+          )}
+          {section === 'jev' && user.role === 'admin' && <JevSettings notify={notify} />}
+          {section === 'upwork' && user.role === 'admin' && <UpworkSettings notify={notify} />}
+          {section === 'hybrid-discovery' && user.role === 'admin' && (
+            <HybridDiscoverySettings notify={notify} />
+          )}
+          {section === 'google-places' && user.role === 'admin' && (
+            <GooglePlacesSettings notify={notify} />
+          )}
+          {section === 'alerts' && user.role === 'admin' && (
+            <AlertSettings projects={projects} notify={notify} />
+          )}
+          {section === 'system-email' && user.role === 'admin' && (
+            <SystemEmailSettings notify={notify} />
+          )}
+          {section === 'signup-domains' && user.role === 'admin' && (
+            <SignupDomains notify={notify} />
+          )}
+          {section === 'whatsapp' && user.role === 'admin' && <WhatsAppSettings notify={notify} />}
+          {section === 'extension' && (
+            <>
+              <ExtensionCard {...extension} />
+              {manager && <ExtensionUsage projects={allProjects} />}
+            </>
+          )}
+          {section === 'website-status' && !readOnly && (
+            <WebsiteStatus {...website} installed={extension.installed} />
+          )}
+          {section === 'calendar' && !readOnly && (
+            <CalendarSettings manager={manager} integration={calendar} />
+          )}
+          {section === 'slack' && !readOnly && (
+            <SlackSettings manager={manager} integration={slack} />
+          )}
+          {section === 'password' && (
+            <>
+              <section className="panel">
+                <div className="section-title">
+                  <h2>
+                    <LockKeyhole size={19} />
+                    Your account
+                  </h2>
                 </div>
-              </form>
-            )}
-          </section>
-        </div>
-        <div>
-          {user.role === 'admin' && <ExtensionUsage projects={allProjects} />}
-          <section className="panel security-panel">
-            <ShieldCheck size={26} />
-            <h3>Research with accountability.</h3>
-            <p>
-              Every published training version, qualification and human review keeps its author and
-              date.
-            </p>
-            <ul>
-              <li>Protected sign-in and expiring sessions</li>
-              <li>Encrypted provider keys</li>
-              <li>Source evidence retained with each analysis</li>
-              <li>Project context kept separate</li>
-            </ul>
-          </section>
+                {/* The signed-in profile, also shown in the account menu at the top right. */}
+                <div className="account-profile settings-profile">
+                  <span className="account-avatar large" aria-hidden="true">
+                    {initials(user.name)}
+                  </span>
+                  <div>
+                    <strong>{user.name}</strong>
+                    <small>
+                      {user.username ? `@${user.username} · ` : ''}
+                      {roleLabels[user.role]}
+                    </small>
+                  </div>
+                </div>
+                {readOnly ? (
+                  <p className="muted">{readOnlyTip}</p>
+                ) : (
+                  <form
+                    className="form-stack"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const data = Object.fromEntries(new FormData(form));
+                      setBusy('password');
+                      setError('');
+                      try {
+                        const session = await api<Session>('/auth/password', {
+                          method: 'POST',
+                          body: json(data),
+                        });
+                        setSession(session);
+                        form.reset();
+                        notify('Password updated. Other sessions have been signed out.');
+                      } catch (e) {
+                        setError((e as Error).message);
+                      } finally {
+                        setBusy('');
+                      }
+                    }}
+                  >
+                    <label>
+                      Current password
+                      <input
+                        type="password"
+                        name="current_password"
+                        required
+                        maxLength={128}
+                        autoComplete="current-password"
+                      />
+                    </label>
+                    <label>
+                      New password
+                      <input
+                        type="password"
+                        name="password"
+                        required
+                        minLength={15}
+                        maxLength={128}
+                        autoComplete="new-password"
+                      />
+                      <small>At least 15 characters. Other sessions will be signed out.</small>
+                    </label>
+                    <div className="form-actions">
+                      <ActionWithTip id="settings.password_update">
+                        <button
+                          className="button secondary"
+                          disabled={readOnly || !!busy}
+                          title={readOnly ? readOnlyTip : undefined}
+                        >
+                          {busy === 'password' ? <Spinner /> : 'Update password'}
+                        </button>
+                      </ActionWithTip>
+                    </div>
+                  </form>
+                )}
+              </section>
+              <section className="panel security-panel">
+                <ShieldCheck size={26} />
+                <h3>Research with accountability.</h3>
+                <p>
+                  Every published training version, qualification and human review keeps its author
+                  and date.
+                </p>
+                <ul>
+                  <li>Protected sign-in and expiring sessions</li>
+                  <li>Encrypted provider keys</li>
+                  <li>Source evidence retained with each analysis</li>
+                  <li>Project context kept separate</li>
+                </ul>
+              </section>
+            </>
+          )}
         </div>
       </div>
       {inviting && (
@@ -1058,15 +1096,20 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
   );
 }
 
-function WebsiteStatus({ notify }: { notify: (message: string) => void }) {
-  const url = '/account/extension/status';
-  const { data, busy, run, error } = useIntegration<{ enabled: boolean; paired: boolean }>(url, notify);
-  const [installed, setInstalled] = useState(false);
-  useEffect(() => {
-    void pingExtension().then(setInstalled);
-    void run(async () => {});
-  }, []);
+const websiteStatusUrl = '/account/extension/status';
+type WebsiteConnection = { enabled: boolean; paired: boolean };
+
+function WebsiteStatus({
+  data,
+  busy,
+  run,
+  error,
+  installed,
+}: ReturnType<typeof useIntegration<WebsiteConnection>> & {
+  installed?: boolean;
+}) {
   if (!data?.enabled || (!installed && !data.paired)) return null;
+  const url = websiteStatusUrl;
   async function pair() {
     const { code } = await api<{ code: string }>(url, { method: 'POST' });
     if (!(await pairExtension(code)))

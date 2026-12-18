@@ -39,23 +39,23 @@ export function useIntegration<T>(url: string, notify: (message: string) => void
 
 const account = '/account/calendar';
 const setup = '/settings/calendar';
-export function CalendarSettings({
-  manager,
-  notify,
-  query,
-}: {
-  manager: boolean;
-  notify: (message: string) => void;
-  query: string;
-}) {
-  const { data, busy, error, run } = useIntegration<Calendar>(account, notify);
+export function useCalendarSettings(
+  notify: (message: string) => void,
+  query: string,
+  readOnly: boolean,
+) {
+  const integration = useIntegration<Calendar>(account, notify);
+  const { run } = integration;
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
+    if (readOnly || started.current) return;
     started.current = true;
     const params = new URLSearchParams(query);
-    if (params.get('section') === 'calendar') {
-      history.replaceState(null, '', '#settings');
+    if (
+      params.get('section') === 'calendar' &&
+      (params.has('code') || params.has('state') || params.has('cancelled'))
+    ) {
+      history.replaceState(null, '', '#settings?section=calendar');
       const code = params.get('code'),
         state = params.get('state');
       if (code && state) {
@@ -68,8 +68,18 @@ export function CalendarSettings({
       notify('Calendar connection cancelled.');
     }
     void run(async () => {});
-  }, []);
-  if (!manager && !data?.saved && !error) return null;
+  }, [readOnly]);
+  return integration;
+}
+
+export function CalendarSettings({
+  manager,
+  integration,
+}: {
+  manager: boolean;
+  integration: ReturnType<typeof useCalendarSettings>;
+}) {
+  const { data, busy, error, run } = integration;
   const provider = data?.provider === 'microsoft' ? 'Microsoft' : 'Google';
   return (
     <section className="panel integration-panel">

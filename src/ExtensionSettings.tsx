@@ -8,7 +8,7 @@ import { pingExtension } from './extensionBridge';
 import { Alert, NewBadge, Spinner } from './ui';
 import './ExtensionSettings.css';
 
-export function ExtensionSettings({ title = 'Chrome extension' }: { title?: string } = {}) {
+export function useExtensionInfo() {
   const [installed, setInstalled] = useState<boolean>();
   const [installLinks, setInstallLinks] = useState<{ enabled?: boolean; store_url: string; download_url: string }>();
   useEffect(() => {
@@ -25,6 +25,19 @@ export function ExtensionSettings({ title = 'Chrome extension' }: { title?: stri
       active = false;
     };
   }, []);
+  return { installed, installLinks };
+}
+
+export function ExtensionSettings({ title }: { title?: string }) {
+  const info = useExtensionInfo();
+  return <ExtensionCard title={title} {...info} />;
+}
+
+export function ExtensionCard({
+  title = 'Chrome extension',
+  installed,
+  installLinks,
+}: ReturnType<typeof useExtensionInfo> & { title?: string }) {
   if (installLinks?.enabled === false) return null;
   const store = safeHref(installLinks?.store_url ?? '');
   return (
