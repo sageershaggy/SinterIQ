@@ -23,7 +23,7 @@ Every feature below is wired into IMT screens and navigation:
 ## Rules that apply to every role
 
 - **View as is read-only.** Only a Manager can use **View as**. While **View as** is active, every edit, send, assign, save, delete, Assistant chat message, feedback rating, calendar invite download, and Audit history view is blocked.
-- **Archived projects are read-only.** You can still open an archived project to read records. You cannot add, edit, assign, move stages, send email, schedule sends, log calls, manage tasks, edit that project's DNA questions, download calendar invites, or open the bottom-right **Assistant**. Managers may still invite people or update project membership for an archived project in **Settings** to prepare the team before restoring it.
+- **Archived projects open read-only.** You can still open an archived project to read records. You cannot add, edit, assign, move stages, send email, schedule sends, log calls, manage tasks, edit that project's DNA questions, download calendar invites, or open the bottom-right **Assistant**. Managers may still invite people or update project membership for an archived project in **Settings** to prepare the team before restoring it.
 - **Never test on real customers.** Use made-up names like `Pinecrest Machinery` and `.example` company domains such as `pinecrest.example` or `harbor.example` when practising.
 
 ---
@@ -63,7 +63,7 @@ Gives the whole workspace consistent headers, compact responsive tables, custom 
 
 ### What you cannot do
 
-- Only the person who created a private saved view can **Share** or **Rename** it; you cannot share another teammate's private view.
+- Only the person who created a private saved view can **Share**, **Rename**, or **Delete** it; another teammate's private view is hidden even from Managers (Managers can only unshare or delete shared views).
 - You cannot move a company to a disallowed stage from **Kanban** or **Path** (for example, skipping the check from `New`/`Assigned`, or setting `Won`, `Lost`, `Call booked`, or `Later` outside the **Sales** dialogs).
 - The bottom-right utility bar is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 - While using **View as** or inside an archived project, you cannot save views, move cards, move stages, or edit any company.
@@ -227,9 +227,9 @@ Gives everyone a clean follow-up task list — standalone or linked to a company
 ### Step by step
 
 1. Open **Project → My tasks** (or click **My tasks** in the bottom-right utility bar).
-2. Use the **Task filter** dropdown to switch between **Overdue**, **Today**, **Upcoming**, **No date**, and **Completed**, or filter by teammate to check everyone's tasks in the project. Open tasks whose owner left the workspace display an **Owner removed** badge.
-3. Click **New task** (or open a company's **Activity → Task** tab), enter a title, optional **Due in your local time (optional)**, optional **Company (optional)**, and choose an active member of the project as owner, then save.
-4. Tick a task's checkbox to mark it complete, or reopen/delete a task from the list.
+2. Use the **Task filter** dropdown to switch between **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, and **Completed**, and use **Filter by teammate** (**My tasks**, each active project teammate, or **Owner removed**) to review everyone's tasks in the project. Open tasks whose owner left the workspace display an **Owner removed** badge.
+3. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional **Due in your local time (optional)**, choose **Assigned to** (an active member of the project), and optional **Company (optional)**, then click **Add task**.
+4. Tick a task's checkbox to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete a task.
 
 ### What you cannot do
 
@@ -328,7 +328,7 @@ Gives you ranked morning warnings and due tasks in **Start my day**, factual num
 ### What you cannot do
 
 - **Ask IMT** never changes records on its own — every write requires you to click **Confirm** on the card, and every email draft opens in the composer rather than sending automatically.
-- **Ask IMT** requires Assistant chat to be enabled and tested by a Manager in **Settings**. Without that, only **Start my day** is available.
+- **Ask IMT** stays locked until chat is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible AI provider and key are saved in **Settings**, that model passes the AI chat test (`IMT_ASSISTANT_TESTED`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. Without that, only **Start my day** is available.
 - **Ask IMT** never sends teammates' real names to the AI provider (it uses labels like `you`, `nobody`, or `Person 1`) and never sends your free-text task titles to the AI (only the count).
 - Campaign and sequence metrics look back at most 90 days; `Ctrl+K` uses fixed rules rather than AI.
 - **Assistant** is hidden on archived projects, and **Ask IMT** cannot send messages or confirm cards while in **View as**.
@@ -576,7 +576,7 @@ Gives you a short, cited one-company brief before a booked call (**Prepare for t
 
 ### Step by step
 
-1. Make sure Assistant chat is enabled and tested in **Settings**.
+1. Make sure Assistant chat is unlocked (the configured OpenAI-compatible model has passed the AI chat test) and **Enable assistant chat** is turned on in **Settings → Assistant**.
 2. Click **Prepare for this call** (or **Why contact this company now?**) on a matching company.
 3. The **Ask IMT** drawer opens in a fresh conversation and returns a structured card:
    - **Prepare for this call** covers: *Who they are*, *Qualification*, *What happened so far*, *Hand-off*, *Deal* (including open deal forecast values, close dates, confidence, and next steps, plus closed deal terms, reasons, and competitors), *Open questions*, *Three questions to ask*, and *Possible objections and answers*.
@@ -752,9 +752,9 @@ Lets you keep personal follow-up tasks linked to companies in your assigned proj
 
 ### Step by step
 
-1. Open **My tasks** (full page or bottom-right dock) and filter by **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
-2. Click **New task**, enter a title, optional due date/time, and optional linked company, and save.
-3. Tick a task to mark it complete, or reopen/delete your own tasks.
+1. Open **My tasks** (full page or bottom-right dock) and filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
+2. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional due date/time, and optional linked company, then click **Add task**.
+3. Tick a task to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete your own tasks.
 
 ### What you cannot do
 
@@ -791,23 +791,23 @@ Lets you use Manager-approved email templates, save drafts or personal templates
 
 ### What it is for
 
-Lets you pause or resume an individual company in a sequence, work with `If no reply` follow-up tasks, manage campaign members and view payback, and read **Email reports**.
+Lets you pause or resume an individual company in a sequence, work with `If no reply` follow-up tasks, view **Campaign members** and **Payback** read-only, and read **Email reports**.
 
 ### Where to find it
 
 - **Project → Sequences** (enrollments & **Email reports** tab) and each company's **Outreach** tab.
-- **Project → Campaigns** (campaign details, **Campaign members**, and **Payback**).
+- **Project → Campaigns** (read-only campaign details, **Campaign members**, and **Payback**).
 
 ### Step by step
 
 1. On a sequence enrollment or a company's **Outreach** tab, click **Pause** to pause just that company (optional **Resume on date** and reason), or click **Resume early** to restart it.
-2. Open **Campaigns** and click a campaign to review **Payback** (leads, replies, wins, **Revenue won — First-touch** and **Revenue won — Even-split**) and manage **Campaign members** where permitted.
+2. Open **Campaigns** and click a campaign to view **Campaign members** and **Payback** (leads, replies, wins, **Revenue won — First-touch** and **Revenue won — Even-split**).
 3. Open **Sequences → Email reports** to check **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)** (estimated by country, with `too few` on small slots).
 
 ### What you cannot do
 
-- You cannot activate, pause, or edit whole sequences or edit campaign **Actual cost** (Manager only).
-- You cannot pause/resume enrollments or edit campaign members in an archived project.
+- You cannot activate, pause, or edit whole sequences, or create/edit campaigns, set **Actual cost**, or add, update, or remove **Campaign members** (Manager only).
+- You cannot pause or resume enrollments in an archived project.
 
 ## 10. Assistant numbers, Start my day, Confirm cards, Email help, and Ctrl+K filters
 
@@ -1044,7 +1044,7 @@ Gives you a cited brief before a call (**Prepare for this call**) or a quick sum
 ### What you cannot do
 
 - You cannot run **Why contact this company now?** on a company past `Qualified` (`Contacted`, `Replied`, `Call booked`, `Proposal`, `Won`, `Lost`, `Later`, `Not a fit`) or archived.
-- Briefs require Assistant chat to be enabled and tested by a Manager in **Settings**, and cannot run in an archived project.
+- Briefs require Assistant chat to be unlocked (after the configured model passes the AI chat test) and turned on by a Manager in **Settings → Assistant**, and cannot run in an archived project.
 
 ---
 
@@ -1209,9 +1209,9 @@ Lets you keep personal follow-up tasks linked to companies in your assigned proj
 
 ### Step by step
 
-1. Open **My tasks** (full page or bottom-right dock) and filter by **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
-2. Click **New task**, enter a title, optional due date/time, and optional linked company, and save.
-3. Tick a task to mark it complete, or reopen/delete your own tasks.
+1. Open **My tasks** (full page or bottom-right dock) and filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**.
+2. Click **Add a task** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional due date/time, and optional linked company, then click **Add task**.
+3. Tick a task to mark it complete, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete your own tasks.
 
 ### What you cannot do
 
@@ -1480,4 +1480,4 @@ Gives you a short, cited brief before a booked call (**Prepare for this call**) 
 ### What you cannot do
 
 - You cannot run **Why contact this company now?** (`Only a BDA or Manager can ask why to contact a company.`).
-- Briefs require Assistant chat to be enabled and tested by a Manager in **Settings**, and cannot run in an archived project.
+- Briefs require Assistant chat to be unlocked (after the configured model passes the AI chat test) and turned on by a Manager in **Settings → Assistant**, and cannot run in an archived project.

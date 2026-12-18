@@ -117,15 +117,15 @@ Click any company (for example, **Pinecrest Machinery**) to open its record:
 On every active project page, the bottom-right utility bar gives quick access to **My tasks** and **Assistant**. (This bar is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.)
 
 - Open **Project → My tasks** or click **My tasks** in the bottom-right bar to open the slide-over dock (**Open My tasks** opens the full page).
-- Filter by **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**. Managers can also filter by teammate.
-- Click **New task** (or use **Activity → Task** on a company page), enter a title, optional **Due in your local time (optional)**, and optional **Company (optional)**.
-- Tick a checkbox to complete a task, or reopen or delete your own tasks. Open tasks whose owner left the workspace show an **Owner removed** badge.
+- Filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**. Managers can also use the teammate filter (**My tasks**, each active project teammate, or **Owner removed**) and choose **Assigned to** when creating a task.
+- Click **Add a task** on **My tasks** (or use **New task** on a company's **Tasks** list / **Activity → Task** tab), enter a title, optional **Due in your local time (optional)**, and optional **Company (optional)**, then click **Add task**.
+- Tick a checkbox to complete a task, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete a task you own (Managers can also complete, reopen, or delete teammates' tasks). Open tasks whose owner left the workspace show an **Owner removed** badge.
 
 ### Opening Ask IMT
 
 Click **Assistant** in the bottom-right corner on any active project page.
 - **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
-- **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers** (once a Manager enables and tests Assistant chat in **Settings**).
+- **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that model passes the chat test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
 ---
 
@@ -163,7 +163,7 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 - **Templates & snippets (`Project → Sequences → Templates & snippets`):** Click **New template** to create **Draft** templates (`Whole project` or `Only me`), test them with **Preview** against a real company (checking **First-email check**), inspect **Revisions** (`v1`, `v2`, …), and click **Approve** or **Retire**. Editing an **Approved** template automatically saves a new revision. Create shared or personal `/` **Snippets** too.
 - **Sequences (`Project → Sequences`):** Build up to 4 steps. On Steps 2–4, set `If no reply` actions: follow-up email, **Create a call task**, **Create a task**, or **Stop sequence**. Steps marked `If no reply` stop and never fire once a reply arrives. Use **Pause** (with optional **Resume on date** and reason) and **Resume early** to pause or restart a single company without affecting others. Activate a sequence with **Review & start** only when the project has a ready mailbox and copy address.
 - **Send later & Outbox (`Sequences → Outbox`):** Review queued emails across **Scheduled**, **Sending / unconfirmed**, **Blocked**, **Sent**, and **Cancelled**. Click **Edit / Reschedule**, **Cancel to draft**, or **Restore draft**. See [Chapter 7](#7-safety-rules) for AI draft approval and send-time safety rules.
-- **Campaigns & Payback (`Project → Campaigns`):** Record an optional **Actual cost** and **Currency** on any campaign. Open a campaign to manage **Campaign members** and check **Payback**: leads, replies, wins, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (split evenly across every campaign a won company belongs to).
+- **Campaigns & Payback (`Project → Campaigns`):** Only Managers create or edit campaigns, set an optional **Actual cost** and **Currency**, and add, update, or remove **Campaign members**. Open any campaign to check **Payback**: leads, replies, wins, **Revenue won — First-touch** (100% credited to each won company's first campaign), and **Revenue won — Even-split** (split evenly across every campaign a won company belongs to).
 - **Email reports (`Sequences → Email reports`):** Compare **Results by template revision**, **Results by sequence step**, and **Best send times (recipient time zone)** (estimated by country; slots below the minimum sample display `too few`). Open counts are approximate.
 - **Check quality (`More → Do our checks find good customers?`):** Inspect how fit scores convert to replies, calls, wins, and revenue by **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month**. Companies checked fewer than 30 days ago appear under **Too new**, and groups with fewer than 10 mature companies show **Too few to tell**.
 
@@ -223,7 +223,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 ### What a BDA cannot do
 
 - Reach unassigned projects (they answer `404`), open **Sales leads**, **Mailbox**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, **Audit history**, **Assistant quality**, or **Real-time alert webhooks**.
-- Assign companies to another person, reopen a **Not a fit** company, merge duplicates, **Approve** / **Retire** templates, edit **Voice and proof kit**, use **Training coach**, edit **Approved answers**, click **Remove this block**, or create/edit/close **Deals** (except **Next step** on your own company).
+- Assign companies to another person, reopen a **Not a fit** company, merge duplicates, create or edit **Campaigns** or manage **Campaign members**, **Approve** / **Retire** templates, edit **Voice and proof kit**, use **Training coach**, edit **Approved answers**, click **Remove this block**, or create/edit/close **Deals** (except **Next step** on your own company).
 
 ---
 
@@ -279,7 +279,7 @@ Click **Assistant** in the bottom-right corner on any active project page.
 ### Start my day vs Ask IMT
 
 - **Start my day** needs no AI and works whenever a project is active. It shows role-specific priorities plus your overdue and due-today tasks (`Show` links to **My tasks**).
-- **Ask IMT** uses your workspace's configured AI provider once a Manager enables and tests Assistant chat in **Settings**.
+- **Ask IMT** uses your workspace's configured OpenAI-compatible AI provider. Chat stays locked until it is unlocked on the server, the configured model passes the chat test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
 ### What Ask IMT can do
 
@@ -380,7 +380,7 @@ Managers configure the workspace in **Settings**:
 - **System email:** SMTP sender used **only** for sign-up links, password resets, test emails, and the **Monday summary email** (never as a fallback for project outreach).
 - **Sign-up domains:** Exact domains allowed for self-sign-up (never subdomains or look-alike domains).
 - **AI provider & Jev:** Configure Gemini or an OpenAI-compatible provider (plus OpenRouter Jev for fast screening). Keys are encrypted at rest and never returned to the browser.
-- **Assistant settings & Assistant quality:** Turn Assistant chat on (requires server environment locks `IMT_ASSISTANT_CHAT=1` and matching tested configuration), set monthly token limits, and review aggregate quality.
+- **Assistant settings & Assistant quality:** Control **Enable assistant chat** and monthly token limits in **Settings → Assistant**, and review aggregate quality in **Settings → Assistant quality**. Chat stays locked until the server enables `IMT_ASSISTANT_CHAT=1`, an OpenAI-compatible AI provider and key are saved, that model passes the chat test (`IMT_ASSISTANT_TESTED`), and a Manager switches **Enable assistant chat** on.
 - **Brands:** Add or archive workspace brands and configure each brand's **Voice and proof kit**.
 - **Mailboxes (`Project → More → Mailbox` or `Settings`):** Each mailbox belongs to one project and one brand (with optional BDA owner). No cross-brand or workspace fallback exists.
 - **Working hours, Weekly targets, and Project · Targets:** Set workspace booking hours, weekly activity targets, and **Monthly revenue targets**.
@@ -431,7 +431,7 @@ Before rolling out a release, run this **30-item quick smoke test** in a sandbox
 | # | Role | Quick check | Expected result | Pass / Fail |
 |---|---|---|---|---|
 | 1 | Manager | Collapse and expand the left rail; check **Workspace**, **Project**, and **More** groups. | Sidebar collapses/expands cleanly and shows all Manager items including **My tasks**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, and **Approved answers**. | |
-| 2 | BDA | Open **Project Alpha → Companies**, apply **Filters → No activity for 14 days**, and use **View actions → Save as new view** and **Pin**. | Default view opens on **Mine**; saved view persists, pins at top, and only the view owner can **Share** or **Rename** it. | |
+| 2 | BDA | Open **Project Alpha → Companies**, apply **Filters → No activity for 14 days**, and use **View actions → Save as new view** and **Pin**. | Default view opens on **Mine**; saved view persists, pins at top, and only the view owner can **Share**, **Rename**, or **Delete** a private view. | |
 | 3 | Manager | Open **Pipeline → Kanban**, inspect deal cards, and drag a qualified company forward and back. | Cards show owner initials, days in stage, fit score, expected monthly value, close date, and **Stalled** badge; backward/Not-a-fit moves open **Move to \<Stage\>**. | |
 | 4 | Sales | Open **Pipeline → Kanban** and move a handed-over `Replied` company to **Proposal**; try moving a `New` company. | Moving `Replied` → `Proposal` succeeds; pre-`Replied` moves are blocked. | |
 | 5 | BDA | Open a `New` company and inspect **Contacts**, then mark it **Qualified** on a current check. | Email and phone show `Locked` before qualification and unlock once a person marks it **Qualified**. | |
