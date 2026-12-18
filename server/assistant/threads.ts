@@ -143,12 +143,13 @@ export function historyFor(
 ): ChatMessage[] {
   const rows = db
     .prepare(
-      `SELECT m.author,m.content,m.config_key,a.status,a.expires_at FROM assistant_messages m
+      `SELECT m.author,m.content,m.config_key,m.skill,a.status,a.expires_at FROM assistant_messages m
        LEFT JOIN assistant_actions a ON a.project_id=m.project_id AND a.message_id=m.id
        WHERE m.project_id=? AND m.thread_id=? ORDER BY m.id DESC LIMIT 12`,
     )
     .all(thread.project_id, thread.id) as {
     author: Message['author'];
+    skill: string;
     content: string;
     config_key: string;
     status: Saved['status'] | null;
@@ -157,7 +158,9 @@ export function historyFor(
   const history: ChatMessage[] = [];
   let remaining = 24_000;
   for (const row of rows) {
-    if (row.config_key !== configKey) break;
+    // A brief is authorised for its own turn only, including the person's request.
+    if (row.config_key !== configKey || row.skill === 'prepare-call' || row.skill === 'why-now')
+      break;
     let content = row.author === 'assistant' ? safeText(row.content) : row.content;
     // Written by code, so the AI knows what the person did with the card.
     if (row.status)

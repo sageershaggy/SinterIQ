@@ -64,6 +64,7 @@ import { ProjectSwitcher } from './ProjectSwitcher';
 import { CommandPalette } from './CommandPalette';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { AssistantPanel, useAssistantOpen } from './assistant/AssistantPanel';
+import { BriefLauncher } from './assistant/CompanyBrief';
 import { pageContext } from './assistant/pageContext';
 import { ProjectLibrary } from './ProjectLibrary';
 import { DeleteProjectDialog } from './DeleteProject';
@@ -293,7 +294,6 @@ export default function App({
       : view === 'today'
         ? (routeProject ?? project)
         : routeProject;
-  const assistant = useAssistantOpen(user.id);
   // The menu can change view before the new project hash arrives from Settings.
   const assistantProject = route.projectId === null ? project : activeProject;
   const assistantContext =
@@ -303,6 +303,7 @@ export default function App({
     (route.projectId === null || route.projectId === activeProject.id)
       ? pageContext(route, activeProject.id)
       : null;
+  const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
     ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
@@ -864,6 +865,7 @@ export default function App({
             />
           </div>
         </header>
+        <BriefLauncher value={assistant.launcher}>
         <main className="main-content" id="main-content">
           <ViewAsBar />
           {error && (
@@ -1252,6 +1254,7 @@ export default function App({
             </Suspense>
           )}
         </main>
+        </BriefLauncher>
         {assistantContext && (
           <UtilityBar>
             <button
@@ -1271,6 +1274,8 @@ export default function App({
           <AssistantPanel
             key={`${assistantProject.id}:${user.id}:${user.role}:${viewAs?.id}`}
             open={assistant.open}
+            brief={assistant.brief}
+            onBriefStart={assistant.clearBrief}
             context={assistantContext}
             refresh={refresh}
             onChanged={reload}

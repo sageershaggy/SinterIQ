@@ -27,6 +27,7 @@ import {
 } from './SalesDialogs';
 import { Alert, Empty, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
+import { BriefButton } from './assistant/CompanyBrief';
 import './BrandPanel.css';
 import './SalesLeads.css';
 
@@ -502,6 +503,7 @@ export default function SalesLeads({
                   </div>
                   <span className="sales-row-note">{renderSubline(row)}</span>
                   <span className="sales-row-meta">{contactMeta}</span>
+                  {row.open_call && <BriefButton id={row.lead_id} booked />}
                 </div>
 
                 <div className="sales-owner">

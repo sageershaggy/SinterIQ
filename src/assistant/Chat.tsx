@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { api, json } from '../api';
 import { Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
+import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
 import { requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 interface Message {
+  skill?: string;
   author: 'person' | 'assistant';
   content: string;
   links: { label: string; href: string }[];
@@ -137,13 +139,16 @@ export function Composer({
       </div>
       <p id="assistant-privacy" className="assistant-note">
         AI can be wrong. Check before you act. What you type, and website quotes that may include
-        names, are sent to the AI provider.
+        names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
+        call note.
       </p>
     </form>
   );
 }
 
 interface Page {
+  brief?: BriefRequest;
+  onBriefStart?: () => void;
   context: PageContext;
   accountId: number;
   canAssign: boolean;
@@ -152,6 +157,8 @@ interface Page {
 }
 
 function Conversation({
+  brief,
+  onBriefStart,
   context,
   accountId,
   canAssign,
@@ -199,11 +206,13 @@ function Conversation({
     setError('');
   }
 
-  function send() {
-    const { view, company_id } = context;
+  function send(request?: BriefRequest) {
+    const { view } = context;
+    const company_id = request?.company_id ?? context.company_id;
+    const text = request?.text ?? draft;
     const body = json({
-      thread_id: threadId,
-      text: draft,
+      thread_id: request ? null : threadId,
+      text,
       context: { view, company_id },
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     });
@@ -211,12 +220,26 @@ function Conversation({
       '/messages',
       { method: 'POST', body },
       ({ thread_id, message }) => {
-        const person: Message = { author: 'person', content: draft, links: [] };
-        show(thread_id, { ...history, messages: [...history.messages, person, message] });
-        setDraft('');
+        const person: Message = { author: 'person', content: text, links: [] };
+        const previous = request ? { messages: [], next_before: null } : history;
+        show(thread_id, { ...previous, messages: [...previous.messages, person, message] });
+        if (!request) setDraft('');
       },
     );
   }
+
+  // The button starts a separate conversation once chat is ready. Consume
+  // the click once, even when Strict Mode replays the effect.
+  const started = useRef<BriefRequest | null>(null);
+  useEffect(() => {
+    if (!brief || busy || notice || started.current === brief) return;
+    const timer = setTimeout(() => {
+      started.current = brief;
+      onBriefStart?.();
+      send(brief);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [brief, busy, notice]);
 
   function listThreads(before?: string) {
     const query = before ? '?before=' + encodeURIComponent(before) : '';

@@ -1,0 +1,91 @@
+import { createContext, useContext, useState } from 'react';
+import { Copy } from 'lucide-react';
+
+export interface BriefRequest {
+  company_id: number;
+  text: string;
+}
+export const BriefLauncher = createContext<{
+  launch: (request: BriefRequest) => void;
+  canAskWhy: boolean;
+} | null>(null);
+
+export function BriefButton({
+  id,
+  stage,
+  booked = false,
+}: {
+  id: number;
+  stage?: string;
+  booked?: boolean;
+}) {
+  const launcher = useContext(BriefLauncher);
+  if (!launcher) return null;
+  const call = booked || stage === 'CALL_BOOKED';
+  if (!call && (!launcher.canAskWhy || !['NEW', 'ASSIGNED', 'QUALIFIED'].includes(stage ?? '')))
+    return null;
+  const text = call ? 'Prepare for this call' : 'Why contact this company now?';
+  return (
+    <button
+      type="button"
+      className="button small"
+      aria-controls="assistant-panel"
+      title={
+        call
+          ? 'Ask AI using this company’s facts, hand-off and last call note'
+          : 'Ask AI using this company’s check and recent activity'
+      }
+      onClick={() => launcher.launch({ company_id: id, text })}
+    >
+      {text}
+    </button>
+  );
+}
+
+export function CompanyBrief({ content }: { content: string }) {
+  const [status, setStatus] = useState('');
+  const sections = content.split(/\n\n/).flatMap((block) => {
+    const [heading, ...items] = block.split('\n');
+    if (!heading.startsWith('## ')) return [];
+    const lines = items.flatMap((item) => {
+      const match = /^- (.+) \[([^\[\]]+)\]$/.exec(item);
+      return match ? [{ text: match[1], source: match[2] }] : [];
+    });
+    return lines.length ? [{ title: heading.slice(3), lines }] : [];
+  });
+  async function copy() {
+    const text = sections
+      .map(({ title, lines }) =>
+        [title, ...lines.map((row) => '- ' + row.text + ' [' + row.source + ']')].join('\n'),
+      )
+      .join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied');
+    } catch {
+      setStatus('Select the brief and copy it manually.');
+    }
+  }
+  return (
+    <article className="assistant-company-brief">
+      <div className="assistant-row">
+        <button type="button" className="text-button" onClick={copy}>
+          <Copy size={14} /> Copy brief
+        </button>
+        <span role="status">{status}</span>
+      </div>
+      {sections.map(({ title, lines }) => (
+        <section key={title}>
+          <h3>{title}</h3>
+          <ul>
+            {lines.map(({ text, source }, i) => (
+              <li key={i}>
+                {text} <small>[{source}]</small>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </article>
+  );
+}

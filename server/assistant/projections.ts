@@ -7,6 +7,7 @@ import type { DB } from '../database';
 import { scrubContactDetails } from '../dna-sources';
 import { looksLikePerson } from '../enrich';
 import { researchSummaryTitle } from '../lead-research';
+import { omission } from '../rule-search';
 import { currentStage } from '../stages';
 import { decisionSchema, HttpError } from '../validation';
 import { firstEmailReadySql } from './queues';
@@ -111,7 +112,7 @@ export function isPersonRecord(db: DB, lead: Lead): boolean {
   return namesPerson(lead, contactNames(db, lead));
 }
 
-function privacy(db: DB, lead: Lead) {
+export function privacy(db: DB, lead: Lead) {
   const names = contactNames(db, lead);
   const person = namesPerson(lead, names);
   if (person) names.push(lead.name);
@@ -195,12 +196,18 @@ function publicPage(raw: string, clean: Clean, cleanHost: Clean) {
   }
 }
 
-// Parse only fields we may use. In particular, rule.evidence is model reasoning.
+// rule.evidence is model reasoning. Only an embedded quotation can be a
+// candidate, and only the original website can verify it.
 const storedRule = z.object({
   criterion: z.string(),
   outcome: z.enum(['MATCH', 'NO_MATCH', 'UNKNOWN']),
   source_ids: z.array(z.string().min(1)).catch([]),
   trigger_quote: z.string().optional().catch(undefined),
+  evidence: z
+    .string()
+    .transform((value) => /["“]([^"“”]{12,800})["”]/u.exec(value)?.[1])
+    .optional()
+    .catch(undefined),
 });
 const storedCheck = z.object({
   decision: decisionSchema,
@@ -220,7 +227,13 @@ const storedSources = z
   )
   .catch([]);
 
-function readCheck(db: DB, lead: Lead, clean: Clean, cleanHost: Clean): SafeCompany['check'] {
+function readCheck(
+  db: DB,
+  lead: Lead,
+  clean: Clean,
+  cleanHost: Clean,
+  brief: boolean,
+): SafeCompany['check'] {
   if (!lead.latest_run_id) return null;
   const row = db
     .prepare(
@@ -253,8 +266,10 @@ function readCheck(db: DB, lead: Lead, clean: Clean, cleanHost: Clean): SafeComp
     return page;
   }
   function proof(rule: z.infer<typeof storedRule>) {
-    const quote = rule.trigger_quote?.trim().replace(/\s+/g, ' ');
-    if (!quote || !rule.source_ids.length) return null;
+    const candidate =
+      rule.trigger_quote || (brief && rule.outcome === 'MATCH' ? rule.evidence : undefined);
+    const quote = candidate?.trim().replace(/\s+/g, ' ');
+    if (!quote || quote.includes(omission.trim()) || !rule.source_ids.length) return null;
     const masked = clean(quote);
     let page: string | null = null;
     for (const id of rule.source_ids) {
@@ -297,7 +312,13 @@ function readCheck(db: DB, lead: Lead, clean: Clean, cleanHost: Clean): SafeComp
   };
 }
 
-export function safeCompany(db: DB, project: Project, user: User, lead: Lead): SafeCompany {
+export function safeCompany(
+  db: DB,
+  project: Project,
+  user: User,
+  lead: Lead,
+  brief = false,
+): SafeCompany {
   if (lead.project_id !== project.id) throw new HttpError(404, 'Lead not found in this project.');
   const { person, name, clean, cleanHost } = privacy(db, lead);
   const stage = lead.stage ?? currentStage(db, project.id, lead.id);
@@ -308,7 +329,7 @@ export function safeCompany(db: DB, project: Project, user: User, lead: Lead): S
   const brand = lead.brand_id
     ? (db.prepare('SELECT name FROM brands WHERE id=?').pluck().get(lead.brand_id) as string)
     : null;
-  const check = readCheck(db, lead, clean, cleanHost);
+  const check = readCheck(db, lead, clean, cleanHost, brief);
   const ready =
     stage === 'QUALIFIED' &&
     check?.current &&
