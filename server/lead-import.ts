@@ -3,6 +3,8 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
 import { shareEvenly } from './assign-even';
+import { applyAssignmentRulesOnCreate } from './assign-rules';
+import { findCrossProjectDomains } from './duplicates';
 import { advanceStage, currentStage } from './stages';
 import { readChannels, readLanes } from './workspace-lists';
 import { getAiConfig, type Generate } from './ai';
@@ -827,6 +829,21 @@ export function importLeads(
         count: assignedIds.length,
       });
       notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
+    } else if (assignMode === null && assignTo === null && createdIds.length > 0) {
+      const ruleResult = applyAssignmentRulesOnCreate(db, project, createdIds);
+      if (ruleResult.assignedByLead.size > 0) {
+        const countsByAcc = new Map<number, number>();
+        for (const accId of ruleResult.assignedByLead.values()) {
+          countsByAcc.set(accId, (countsByAcc.get(accId) ?? 0) + 1);
+        }
+        for (const [accId, cnt] of countsByAcc) {
+          const account = db.prepare('SELECT name FROM accounts WHERE id=?').get(accId) as
+            | { name: string }
+            | undefined;
+          assignedByPerson.push({ account_id: accId, name: account?.name ?? '', count: cnt });
+        }
+        assignedByPerson.sort((a, b) => a.name.localeCompare(b.name));
+      }
     }
     audit(
       db,
@@ -985,8 +1002,16 @@ export function installLeadImport(
       const repeats = repeatedRows(leads, lines);
       const groupedContacts = groupRepeatedContacts(leads, lines, repeats);
       const targetAssignee = parsePositive(req.body?.assign_to);
+      const crossProjectByDomain = findCrossProjectDomains(
+        db,
+        req.user,
+        project.id,
+        leads.map((l) => websiteKey(l.website)).filter(Boolean),
+      );
       const previewRows = leads.map(({ derived_name, ...lead }, i) => {
         const duplicate = findDuplicate(db, project.id, lead);
+        const wKey = websiteKey(lead.website);
+        const otherProjects = wKey ? (crossProjectByDomain.get(wKey) ?? []) : [];
         const missing: MissingContactField[] = [];
         if (!lead.contact_name.trim()) missing.push('contact_name');
         if (!lead.contact_email.trim()) missing.push('contact_email');
@@ -999,6 +1024,7 @@ export function installLeadImport(
           missing,
           // With its current status and score, which the import keeps.
           duplicate: duplicate ? existingStanding(db, project, duplicate) : null,
+          ...(otherProjects.length ? { other_projects: otherProjects.map((p) => p.name) } : {}),
           repeat_of: repeats[i],
         };
       });

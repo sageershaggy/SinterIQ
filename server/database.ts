@@ -61,6 +61,10 @@ import { installScorecardSchema } from './scorecard-schema';
 import { installTasksSchema } from './tasks-schema';
 import { installProjectArchiveSchema } from './project-archive-schema';
 import { installAssistantSchema } from './assistant/schema';
+import { installAssignRulesSchema } from './assign-rules-schema';
+import { installDuplicatesSchema } from './duplicates-schema';
+import { installWebsiteFormsSchema } from './website-forms-schema';
+import { installInboundEscalationSchema } from './inbound-escalation-schema';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -265,6 +269,10 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installTasksSchema(db);
     installProjectArchiveSchema(db);
     installAssistantSchema(db);
+    installAssignRulesSchema(db);
+    installDuplicatesSchema(db);
+    installWebsiteFormsSchema(db);
+    installInboundEscalationSchema(db);
     runStageMigration(db, dataDir);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())
       initialize(db, secrets, legacyPath);

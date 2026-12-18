@@ -16,6 +16,9 @@ import { storedListData } from './import';
 import { nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
 import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
 
+export const contactedAgainSql =
+  "(SELECT MAX(cs.created_at) FROM campaign_submissions cs WHERE cs.project_id=l.project_id AND cs.lead_id=l.id AND cs.outcome='DUPLICATE')";
+
 export const projectSelect = `SELECT p.*,
   (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND legacy_id IS NOT NULL) preserved_lead_count,
@@ -112,6 +115,8 @@ function serializeLeadBase(
     brand_id,
     brand_fixed_at,
     came_to_us_at: row.came_to_us_at ?? null,
+    contacted_again_at: row.contacted_again_at ?? null,
+    contacted_again: Boolean(row.contacted_again_at),
     ...(latestIntake !== undefined ? { latest_intake: latestIntake } : {}),
     campaign_id: row.campaign_id ?? null,
     lane: row.lane ?? null,
@@ -277,7 +282,13 @@ export function leadFilter(
 
 function getRawLead(db: DB, project: Project, id: number): Lead {
   const row = db
-    .prepare('SELECT l.*,(' + stageSql + ') stage FROM leads l WHERE l.id=? AND l.project_id=?')
+    .prepare(
+      'SELECT l.*,(' +
+        stageSql +
+        ') stage,(' +
+        contactedAgainSql +
+        ') contacted_again_at FROM leads l WHERE l.id=? AND l.project_id=?',
+    )
     .get(id, project.id) as Lead | undefined;
   if (!row) throw new HttpError(404, 'Lead not found in this project.');
   return row;

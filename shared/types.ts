@@ -277,6 +277,10 @@ export interface Lead {
   intake_detail?: string;
   /** Earliest inbound inquiry / campaign submission timestamp (NULL = found by us). */
   came_to_us_at?: string | null;
+  /** Latest timestamp a duplicate form or website-form submission matched this company. */
+  contacted_again_at?: string | null;
+  /** True when this company wrote again via a form or website form after already existing. */
+  contacted_again?: boolean;
   /** Most recent intake record summary for list rows (optional). */
   latest_intake?: import('./intake').LeadIntakeSummary | null;
   campaign_id?: number | null;

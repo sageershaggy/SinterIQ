@@ -5,13 +5,15 @@ export const exportedTables: Readonly<Record<string, string>> = {
   ai_usage_events:
     'id,month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id',
   api_usage_events: 'id,month,provider,action,project_id,units,actor,detail,created_at',
+  assignment_rules:
+    'id,project_id,name,position,enabled,conditions_json,target_type,target_account_id,target_account_ids_json,created_by,created_at,updated_at',
   audit_events: 'id,project_id,actor,action,detail,created_at',
   brands: 'id,name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at',
   call_logs:
     'id,project_id,lead_id,outcome,notes,created_by,created_at,next_action_at,created_by_id',
   campaign_form_stats: 'campaign_id,project_id,day,created,duplicate,spam,invalid,refused,capped',
   campaign_submissions:
-    'id,project_id,campaign_id,campaign_revision,lead_id,outcome,company,contact_name,contact_email,contact_phone,ask,consent_text,consent_at,erased_at,created_at',
+    'id,project_id,campaign_id,campaign_revision,lead_id,outcome,company,website,contact_name,contact_email,contact_phone,ask,consent_text,consent_at,erased_at,created_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term,form_kind,website_form_id',
   campaigns:
     'id,project_id,name,channel,brand_id,service,lane,headline,intro,consent_text,privacy_url,assign_to,status,daily_cap,revision,created_by_id,created_by,created_at,updated_at',
   company_changes:
@@ -34,6 +36,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,source_ids_json,questions_json,provider,model,input_tokens,output_tokens,created_by,created_at',
   dna_sources:
     'id,project_id,lead_id,kind,url,title,page_kind,text,content_hash,http_status,fetched_at,captured_by_id,superseded_at',
+  duplicate_decisions: 'project_id,lead_a_id,lead_b_id,decision,decided_by_id,decided_by,decided_at',
   email_bounces: 'id,recipient,project_id,lead_id,source,status_code,created_at,mailbox_id',
   email_deliveries: 'id,project_id,lead_id,recipient,status,message_id,started_at,error,mailbox_id',
   email_drafts: 'project_id,lead_id,account_id,revision,document_json,updated_at',
@@ -49,6 +52,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   funnels:
     'id,project_id,name,audience,steps_json,status,revision,created_at,created_by,stop_on_reply,skip_weekends,fit_band,updated_at,track_opens',
   import_screen_verdicts: 'project_id,training_version,row_hash,verdict,reason,rule,created_at',
+  inbound_escalations: 'project_id,lead_id,came_to_us_at,escalated_at,working_minutes,notified_count',
   incoming_messages:
     'id,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,project_id,lead_id,read_at,linked_at,created_at,mailbox_project_id,reply_category,reply_summary,ooo_return_date,mailbox_id,handled_at,reply_category_by',
   lead_audits:
@@ -61,7 +65,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_field_history:
     'id,project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by',
   lead_intake:
-    'id,project_id,lead_id,how,campaign_id,submission_id,detail,created_by_id,created_at',
+    'id,project_id,lead_id,how,campaign_id,submission_id,detail,utm_source,utm_medium,utm_campaign,utm_content,utm_term,created_by_id,created_at',
   lead_quick_decisions:
     'id,project_id,lead_id,lead_revision,training_version,verdict,score,result_json,created_at,created_by',
   lead_research_citations:
@@ -73,7 +77,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_videos:
     'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
   leads:
-    'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,sales_next_step,sales_next_step_at',
+    'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,sales_next_step,sales_next_step_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term',
   mailboxes:
     'id,project_id,brand_id,owner_id,active,from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_enabled_by,imap_last_sync,imap_last_error,daily_cap,warmup_started_on,dkim_selector,spf_status,dkim_status,dmarc_status,dmarc_policy,dns_checked_at,paused_at,pause_reason,pause_detail,health_reset_at,revision,created_at,created_by',
   notifications: 'id,account_id,project_id,lead_id,kind,title,created_at,read_at',
@@ -116,6 +120,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
   training_analyses: 'id,project_id,revision,result_json,model,created_at,created_by',
   training_version_rules: 'project_id,version,suggestion_id,kind,rule_text',
   training_versions: 'id,project_id,version,revision,snapshot_json,created_at,created_by',
+  website_forms:
+    'id,project_id,campaign_id,name,allowed_origins_json,daily_cap,active,created_by_id,created_by,created_at,updated_at',
   whatsapp_chats: 'id,project_id,lead_id,consent_id,phone,message,opened_by_id,opened_by,opened_at',
   whatsapp_consents:
     'id,project_id,lead_id,contact_id,phone,kind,source,wording,evidence_message_id,evidence_call_id,occurred_at,recorded_by_id,recorded_by,recorded_at',

@@ -20,6 +20,10 @@ import { installGuides } from './guides';
 import { installPipelineBoard } from './pipeline-board';
 import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
+import { applyAssignmentRulesOnCreate, installAssignmentRules } from './assign-rules';
+import { findCrossProjectDomains, installDuplicates } from './duplicates';
+import { installCheckOutcomes } from './check-outcomes';
+import { escalateOverdueInquiries, installInboundEscalation } from './inbound-escalation';
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
@@ -57,7 +61,7 @@ import { listActiveBrands } from './brand-schema';
 import { installBrands } from './brands';
 import { brandContextsForLeads } from './brand-suggestion';
 import { installCampaigns } from './campaigns';
-import { installCampaignForm } from './campaign-form';
+import { installCampaignForm, installWebsiteFormRoutes } from './campaign-form';
 import { readChannels, readLanes } from './workspace-lists';
 import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
@@ -180,6 +184,7 @@ import {
 } from './lead-filters';
 import {
   canReach,
+  contactedAgainSql,
   getInternalLead,
   getLead,
   getProject,
@@ -458,7 +463,7 @@ export function createApp(options: {
   // Chosen import rows can be far above 1 MB; that route parses its own body after sign-in.
   // Public campaign forms only accept 8 KB urlencoded POSTs and handle their own parsing.
   const parseJson = express.json({ limit: '1mb' });
-  const publicCampaignPath = /^\/c(?:\/|$)/i;
+  const publicCampaignPath = /^\/(?:c|f)(?:\/|$)/i;
   app.use((req, res, next) =>
     importRowsPath.test(req.path) || publicCampaignPath.test(req.path)
       ? next()
@@ -604,6 +609,7 @@ export function createApp(options: {
     origin,
     clock: options.clock,
   });
+  installWebsiteFormRoutes(app, { db, secrets, getProject, origin });
   installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
@@ -617,6 +623,10 @@ export function createApp(options: {
     getAiModel: () => getAiConfig(db, secrets).model,
   });
   installScorecard(app, { db, getProject, clock: options.clock });
+  installAssignmentRules(app, { db, getProject });
+  installDuplicates(app, { db, getProject });
+  installCheckOutcomes(app, { db, getProject, clock: options.clock });
+  installInboundEscalation(app, { db, getProject, clock: options.clock });
   app.get('/api/workspace/limits', adminOnly, (_req, res) => {
     if (!hasPlan(db)) throw new HttpError(404, 'No plan configured.');
     res.json(limitsFor(db));
@@ -1603,7 +1613,9 @@ export function createApp(options: {
       .prepare(
         'SELECT l.*,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.lead_id=l.id) call_count,(' +
           stageSql +
-          ') stage,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
+          ') stage,(' +
+          contactedAgainSql +
+          ') contacted_again_at,EXISTS (SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) has_handoff,' +
           quickSummarySql +
           ' quick_raw' +
           ' FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
@@ -1654,14 +1666,18 @@ export function createApp(options: {
     const parsedSite = webUrl.safeParse(websiteRaw);
     const website = parsedSite.success ? parsedSite.data : '';
     if (!name && !website) return res.json({ duplicate: false, lead: null });
+    const wKey = website ? websiteKey(website) : '';
+    const otherProjects = wKey
+      ? (findCrossProjectDomains(db, req.user, project.id, [wKey]).get(wKey) ?? [])
+      : [];
     const match = findDuplicate(db, project.id, { name, website });
-    if (!match) return res.json({ duplicate: false, lead: null });
+    if (!match) return res.json({ duplicate: false, lead: null, other_projects: otherProjects });
     const row = db
       .prepare('SELECT id, name, status, score FROM leads WHERE id=? AND project_id=?')
       .get(match.id, project.id) as
       { id: number; name: string; status: string; score: number | null } | undefined;
-    if (!row) return res.json({ duplicate: false, lead: null });
-    res.json({ duplicate: true, lead: row });
+    if (!row) return res.json({ duplicate: false, lead: null, other_projects: otherProjects });
+    res.json({ duplicate: true, lead: row, other_projects: otherProjects });
   });
   const inquiryWayLabels = {
     phone: 'Phone call',
@@ -1741,6 +1757,8 @@ export function createApp(options: {
           ).run(assignTo, stamp, stamp, id, project.id);
           advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
           notifyLeadAssignment(db, project, id, 1, assignTo, req.user.name);
+        } else if (assignTo === undefined) {
+          applyAssignmentRulesOnCreate(db, project, [id]);
         }
         audit(db, project.id, req.user.name, 'lead.created', input.name);
         notifyLead(db, project.id, id, 'created', input.name + ' was added.');
@@ -3810,6 +3828,18 @@ export function createApp(options: {
       }
     }, 24 * 60 * 60_000);
     dnaRetentionTimer.unref?.();
+    const escalationTimer = setInterval(() => {
+      if (db.open) {
+        try {
+          escalateOverdueInquiries(db, { clock: options.clock });
+        } catch {
+          // Retry escalation check on the next cycle.
+        }
+      } else {
+        clearInterval(escalationTimer);
+      }
+    }, 5 * 60_000);
+    escalationTimer.unref?.();
   }
   return {
     app,
