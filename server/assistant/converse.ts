@@ -68,6 +68,9 @@ function wireMessage(message: ChatMessage) {
 const reasoningOff = /^gpt-(?:5\.[46]|6-luna)(?:-|$)/;
 const toolsNeedReasoningOff = /function tools with reasoning_effort are not supported/i;
 const reasoningOffRefused = /reasoning_effort.{0,40}does not support 'none'/i;
+// Models OpenAI told us need reasoning off for tools, so later calls skip the refused attempt.
+const learnedReasoningOff = new Set<string>();
+const modelKey = (config: AiConfig) => new URL(config.base_url).origin + ' ' + config.model;
 
 function isOpenAi(config: AiConfig) {
   return new URL(config.base_url).hostname === 'api.openai.com';
@@ -164,6 +167,8 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
     if (!config.api_key) throw new AiFailure('key');
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');
+    if (isOpenAi(config) && learnedReasoningOff.has(modelKey(config)))
+      request = { ...request, reasoning_off: true };
     const response = await post(send, config, request);
     if (response.status === 400 && isOpenAi(config) && request.tools.length > 0) {
       const message = errorMessage(response.text);
@@ -179,6 +184,7 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
         // Metering decides whether to retry, so the retry passes its live checks and budget.
         const failure = refusal(response.text);
         failure.needsReasoningOff = true;
+        learnedReasoningOff.add(modelKey(config));
         throw failure;
       }
     }

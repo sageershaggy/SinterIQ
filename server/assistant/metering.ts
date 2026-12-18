@@ -88,6 +88,8 @@ export function meteredConverse(
             if (error instanceof AiFailure) {
               usage = error.usage;
               charged = error.charged;
+              // A refusal that asks for the reasoning-off retry did no work: record it as free.
+              if (error.needsReasoningOff && !usage) usage = { input_tokens: 0, output_tokens: 0 };
             }
             throw error;
           } finally {

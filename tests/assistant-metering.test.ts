@@ -316,6 +316,11 @@ test('a reasoning-off retry runs the live checks again and records its own usage
   assert.equal(sent[1].reasoning_off, true);
   assert.equal(checked, 2);
   assert.equal(usedThisMonth(db, Date.now()), 42);
+  // The refused first attempt is a free, priced-as-zero row, not an unpriced one.
+  const rows = db
+    .prepare('SELECT input_tokens, output_tokens FROM ai_usage_events ORDER BY id')
+    .all() as { input_tokens: number | null; output_tokens: number | null }[];
+  assert.deepEqual(rows[0], { input_tokens: 0, output_tokens: 0 });
 });
 
 test('no retry when access changed before it, or when the refusal reported usage', async (t) => {

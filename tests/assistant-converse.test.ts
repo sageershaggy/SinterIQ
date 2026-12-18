@@ -362,3 +362,25 @@ test('OpenAI tool refusals with reasoning on ask metering for one retry; reasoni
     });
   }
 });
+
+test('after one reasoning refusal the model is sent with reasoning off directly', async () => {
+  const openai = { ...config, base_url: 'https://api.openai.com/v1', preset: 'custom' as const };
+  const model = 'gpt-6-learned-example';
+  const bodies: Record<string, unknown>[] = [];
+  const converse = createConverse(async (_url, options) => {
+    const body = JSON.parse(options!.body!);
+    bodies.push(body);
+    return body.reasoning_effort === 'none'
+      ? response({ choices: [{ finish_reason: 'stop', message: { content: 'Done' } }], usage })
+      : response(
+          { error: { message: `Function tools with reasoning_effort are not supported for ${model}.` } },
+          400,
+        );
+  });
+  await assert.rejects(converse({ ...openai, model }, request()), { needsReasoningOff: true });
+  assert.equal((await converse({ ...openai, model }, request())).content, 'Done');
+  assert.deepEqual(
+    bodies.map((body) => body.reasoning_effort),
+    [undefined, 'none'],
+  );
+});
