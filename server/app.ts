@@ -2579,11 +2579,36 @@ export function createApp(options: {
        * finish in the background — its writes are transactional and additive — so the next run
        * on this lead starts from what it found.
        */
+      // Only this pass's own write may change the starting version. A second review
+      // can have the same status and timestamp, so also track the append-only review ID.
+      const latestReview = db.prepare(
+        `SELECT MAX(r.id) FROM reviews r JOIN qualification_runs q ON q.id=r.run_id
+         WHERE q.project_id=? AND q.lead_id=? AND q.id=?`,
+      ).pluck();
+      const reviewId = () => latestReview.get(project.id, before.id, before.latest_run_id);
+      const initialReview = reviewId();
+      function assertVersion(current: Lead, expected = before) {
+        if (
+          current.revision !== expected.revision ||
+          current.latest_run_id !== expected.latest_run_id ||
+          current.updated_at !== expected.updated_at ||
+          Boolean(current.reviewed) !== expected.reviewed ||
+          current.status !== expected.status ||
+          reviewId() !== initialReview
+        )
+          throw new HttpError(
+            409,
+            'Training, lead data or a review changed during analysis. Retry against the latest version.',
+          );
+      }
       const stageKey = 'lead:' + before.id;
       markStage(stageKey, 'research');
       const researched = await Promise.race([
         leadResearch
-          .beforeQualification({ project, lead: before, actor, config, generate: meteredGenerate, dnaCollected })
+          .beforeQualification({
+            project, lead: before, actor, config, generate: meteredGenerate, dnaCollected,
+            beforeWrite: assertVersion,
+          })
           .then((outcome) => ({ outcome, ranOut: false })),
         new Promise<{ outcome: null; ranOut: true }>((resolve) => {
           const timer = setTimeout(
@@ -2600,6 +2625,10 @@ export function createApp(options: {
         pages: [],
       };
       const lead = getInternalLead(db, project, before.id);
+      const appliedAt = researched.outcome?.appliedAt;
+      assertVersion(lead, appliedAt
+        ? { ...before, revision: before.revision + 1, reviewed: false, updated_at: appliedAt }
+        : before);
       const found = leadResearch.qualificationContext(
         project,
         lead,
@@ -2617,7 +2646,7 @@ export function createApp(options: {
           captured_at: now(),
           // Only what was entered in the record. Details research found arrive separately,
           // with the sentence and page each came from.
-          content: JSON.stringify({ name: lead.name, ...found.recordOnly, notes: lead.notes }),
+          content: JSON.stringify({ name: lead.name, ...found.recordOnly }),
         },
       ];
       // The imported list's other columns are a source of their own: the team's data, citable
@@ -2791,13 +2820,11 @@ export function createApp(options: {
           currentLead = getInternalLead(db, current, lead.id);
         if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
           throw new HttpError(409, 'Company DNA changed during this check. Run qualification again to include the new evidence.');
+        assertVersion(currentLead, lead);
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||
           current.active_version !== project.active_version ||
-          currentLead.revision !== lead.revision ||
-          currentLead.latest_run_id !== lead.latest_run_id ||
-          currentLead.updated_at !== lead.updated_at ||
           currentPosts.length !== posts.length ||
           currentPosts.some((post, index) => post.signalId !== posts[index].signalId)
         )

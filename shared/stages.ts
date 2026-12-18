@@ -140,6 +140,7 @@ export function allowedStageMoves(
 ): Stage[] {
   return stages.filter((candidate) => {
     if (candidate === current) return true;
+    if (current === 'NOT_A_FIT' && role !== 'admin') return false;
     if (candidate === 'AUDIT_SENT') return false;
     // Rule 6: Sales-leads-owned stages are never set via the general status route.
     if (salesLeadsOnlyTargets.has(candidate)) return false;

@@ -51,6 +51,8 @@ function model() {
   const ai = {
     calls: [] as string[],
     research: 0,
+    onResearch: undefined as (() => Promise<unknown>) | undefined,
+    inputs: [] as unknown[],
     active: 0,
     peak: 0,
     fail: undefined as ((name: string) => Error | undefined) | undefined,
@@ -69,6 +71,7 @@ function model() {
       }
       if (system.includes('extract company facts')) {
         ai.research++;
+        if (ai.onResearch) return ai.onResearch();
         return { fields: [], notes: [] };
       }
       const { approved_training: snapshot, lead } = input as {
@@ -78,6 +81,7 @@ function model() {
       ai.active++;
       ai.peak = Math.max(ai.peak, ai.active);
       try {
+        ai.inputs.push(input);
         ai.calls.push(lead.name);
         const held = ai.holds.get(lead.name);
         if (held) {
@@ -311,6 +315,55 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
   return f;
 }
 const names = (items: Array<{ name: string }>) => items.map((item) => item.name);
+
+test('qualification excludes private notes and researched contacts while retaining company citations', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const project = await f.project();
+  const lead = await f.lead(project, 'Rotor Pumps');
+  f.db.prepare(`UPDATE leads SET notes='Private memo buyer@rotor.example', contact_name='Mira Winter',
+    contact_phone='5551234', contact_email='mira@rotor.example', contact_role='Purchasing', city='Bonn'
+    WHERE project_id=? AND id=?`).run(project.id, lead.id);
+  const cite = f.db.prepare(`INSERT INTO lead_research_citations
+    (project_id,lead_id,field,value,evidence,source_url,created_at,created_by)
+    VALUES(?,?,?,?,?,?,'2026','QA')`);
+  for (const [field, value] of Object.entries({
+    contact_name: 'Mira Winter', contact_phone: '5551234',
+    contact_email: 'mira@rotor.example', contact_role: 'Purchasing', city: 'Bonn',
+  })) cite.run(project.id, lead.id, field, value, field === 'city' ? 'Company evidence' : 'Private quote', lead.website);
+  await f.qualify(project, lead);
+  const prompts = JSON.stringify(f.ai.inputs);
+  assert.match(prompts, /Company evidence/);
+  assert.doesNotMatch(prompts, /Private memo|Private quote|buyer@|mira@|Mira Winter|5551234|Purchasing/);
+});
+
+test('a review saved during pre-qualification research survives even when research finds a field', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const project = await f.project();
+  const lead = await f.lead(project, 'Reviewed Pumps');
+  await f.qualify(project, lead);
+  const key = [project.id, lead.id];
+  const read = () => f.db.prepare(
+    'SELECT latest_run_id,reviewed,status,industry FROM leads WHERE project_id=? AND id=?',
+  ).get(...key) as Pick<Lead, 'latest_run_id' | 'reviewed' | 'status' | 'industry'>;
+  const run = read().latest_run_id;
+  // Force a fresh pass on a current check.
+  f.db.prepare('DELETE FROM lead_research_runs WHERE project_id=? AND lead_id=?').run(...key);
+  const base = '/projects/' + project.id + '/leads/' + lead.id;
+  f.ai.onResearch = async () => {
+    const review = await send(f.admin, 'post', base + '/review', {
+      run_id: run, decision: 'NEEDS_REVIEW', notes: 'Check the engineering team again.',
+    });
+    assert.equal(review.status, 200, review.text);
+    return { fields: [{ field: 'industry', value: 'industrial pumps',
+      evidence: 'The company designs and manufactures industrial pumps with its own engineering team.' }] };
+  };
+  const result = await send(f.admin, 'post', base + '/qualify', {});
+  assert.equal(result.status, 409, result.text);
+  assert.deepEqual(read(), { latest_run_id: run, reviewed: 1, status: 'NEEDS_REVIEW', industry: '' });
+  assert.equal(f.ai.calls.length, 1);
+});
 
 test('project-wide requalification is for administrators; members may queue their own leads, capped, and only in reach', async () => {
   const f = await fixture();

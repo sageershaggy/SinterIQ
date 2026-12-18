@@ -622,6 +622,19 @@ test('deletion is refused without the typed name, without CSRF, to researchers, 
     assert.ok(exists());
     assert.equal(snapshots(), 0);
     f.db.prepare("UPDATE email_deliveries SET status='SENT' WHERE delivery_key='busy'").run();
+    // A scheduler can have claimed the row before a delivery reservation exists.
+    const scheduled = f.db.prepare(
+      `INSERT INTO scheduled_emails(project_id,lead_id,account_id,created_by,to_email,subject,
+         lead_revision,scheduled_for,status,created_at,updated_at)
+       VALUES(?,?,(SELECT id FROM accounts WHERE role='admin' LIMIT 1),'QA','busy@example.com',
+         'Busy',1,0,'SENDING','2026','2026')`,
+    ).run(project.id, lead.body.id);
+    const pending = await f.admin('delete', '/projects/' + project.id, { confirm_name: 'Guarded project' });
+    assert.equal(pending.status, 409, pending.text);
+    assert.ok(exists());
+    assert.equal(snapshots(), 0);
+    f.db.prepare("UPDATE scheduled_emails SET status='SENT' WHERE project_id=? AND id=?")
+      .run(project.id, scheduled.lastInsertRowid);
     // With the exact name, it goes.
     const done = await f.admin('delete', '/projects/' + project.id, {
       confirm_name: ' Guarded project ',
