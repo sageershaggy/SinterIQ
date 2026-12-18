@@ -181,7 +181,7 @@ function InterestedBand({
       <div className="today-hero-left">
         <div className="today-hero-title">Interested companies today</div>
         <p className="today-hero-def">
-          Positive replies or booked calls against the daily target of 2 to 3.
+          Companies handed to Sales. Daily target of {target}.
         </p>
       </div>
       <div className="today-hero-tally">
@@ -347,6 +347,8 @@ export default function Today({
             {data?.kind === 'manager' && (
               <Menu
                 label="Add companies"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
                 primary
                 trigger={
                   <>
@@ -523,6 +525,7 @@ function ManagerView({
   tz: string;
   onAssign: (ids: number[], leadName?: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const activityHref = (accountId: number) =>
     `#settings?activity=today&person=${accountId}&project=${project.id}`;
 
@@ -557,13 +560,14 @@ function ManagerView({
         <section className="panel" aria-labelledby="today-no-person-heading">
           <div className="today-panel-head">
             <h2 id="today-no-person-heading">No person yet</h2>
-            {data.no_person.total > 0 && (
+            {data.no_person.rows.length > 0 && (
               <button
                 type="button"
                 className="button primary small"
+                disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
                 onClick={() => onAssign(data.no_person.rows.map((r) => r.lead_id))}
               >
-                Assign all {data.no_person.total}
+                {data.no_person.rows.length < data.no_person.total ? 'Assign first' : 'Assign all'} {data.no_person.rows.length}
               </button>
             )}
           </div>
@@ -585,6 +589,7 @@ function ManagerView({
                   <button
                     type="button"
                     className="button small secondary"
+                    disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
                     onClick={() => onAssign([row.lead_id], row.name)}
                   >
                     Assign

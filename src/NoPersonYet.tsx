@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useState } from 'react';
 import { shouldShowCameToUsChip } from '../shared/intake';
 import type { WorkingHours } from '../shared/sales';
@@ -52,6 +53,7 @@ export function NoPersonYet({
   onAssigned: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [data, setData] = useState<NoPersonResponse | null>(null);
   const [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined);
   const [error, setError] = useState('');
@@ -95,7 +97,8 @@ export function NoPersonYet({
           <button
             type="button"
             className="button small primary"
-            onClick={() => setAssigning({ ids: leads.map((lead) => lead.id) })}
+            disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                onClick={() => setAssigning({ ids: leads.map((lead) => lead.id) })}
           >
             Assign all {leads.length}
           </button>
@@ -126,6 +129,7 @@ export function NoPersonYet({
               <button
                 type="button"
                 className="button small secondary"
+                disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
                 onClick={() => setAssigning({ ids: [lead.id], leadName: lead.name })}
               >
                 Assign

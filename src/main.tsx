@@ -105,7 +105,7 @@ function Root() {
   if (!session.user && setup && session.setup_required)
     return <InitialManager token={setup} onReady={(result)=>{setSetup(undefined);loaded(result);}} />;
   if (!session.user) return <Login onLogin={loaded} />;
-  if (capturing) return <ExtensionCapture claim={claim} />;
+  if (capturing) return <ExtensionCapture claim={claim} user={session.user} viewAs={session.view_as} />;
   return (
     <App
       user={session.user}

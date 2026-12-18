@@ -12,7 +12,8 @@ import type { CrossProjectMatch } from '../shared/duplicates';
 import type { CapturedPost } from '../shared/extension-capture';
 import { isPersonProfileUrl, profileSiteInfo } from '../shared/dna';
 import { sourceFromUrl } from '../shared/signals';
-import { api, json } from './api';
+import { api, json, type Session } from './api';
+import type { User } from '../shared/types';
 import { Alert, Brand, Spinner } from './ui';
 import './ExtensionSettings.css';
 
@@ -114,11 +115,32 @@ function storeProjectId(projectId: number) {
   }
 }
 
-export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost | null> }) {
+export function ExtensionCapture({
+  claim,
+  user,
+  viewAs,
+}: {
+  claim: () => Promise<CapturedPost | null>;
+  user: User;
+  viewAs: Session['view_as'];
+}) {
+  // A capture is single use. Leave it unclaimed while the session is read-only.
+  if (viewAs)
+    return (
+      <main className="boot">
+        <Brand />
+        <Alert>View as is read-only. Return to your own view before saving a capture.</Alert>
+        <a href="#projects">Return to projects</a>
+      </main>
+    );
+  return <CaptureReview claim={claim} sales={user.role === 'sales'} />;
+}
+
+function CaptureReview({ claim, sales }: { claim: () => Promise<CapturedPost | null>; sales: boolean }) {
   const [post, setPost] = useState<CapturedPost | null>(null);
   const [projects, setProjects] = useState<CaptureProject[]>([]);
   const [projectId, setProjectId] = useState<string>('');
-  const [mode, setMode] = useState<CaptureMode>('signal');
+  const [mode, setMode] = useState<CaptureMode>(sales ? 'lead' : 'signal');
   const [companyName, setCompanyName] = useState('');
   const [companyWebsite, setCompanyWebsite] = useState('');
   const [contact, setContact] = useState<ContactCaptureFields>({
@@ -165,7 +187,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
           setProjectId(String(fetchedProjects[0].id));
         }
         if (claimed) {
-          setMode(defaultModeForUrl(claimed.url));
+          setMode(sales ? 'lead' : defaultModeForUrl(claimed.url));
           setCompanyName(defaultCompanyName(claimed.title, claimed.url));
           setCompanyWebsite(defaultWebsiteForUrl(claimed.url));
           setContact(extractContactFromCapture(claimed));
@@ -180,7 +202,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
     return () => {
       active = false;
     };
-  }, [claim, reload]);
+  }, [claim, reload, sales]);
 
   // Invalidate both matches on the first render of an edit, before the debounce starts.
   const name = (mode === 'contact' ? contact.companyName : companyName).trim();
@@ -341,6 +363,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
   }
 
   async function saveLead(qualify: boolean) {
+    if (sales && qualify) return;
     if (busy) return;
     const project = projects.find(({ id }) => String(id) === projectId);
     if (!project) return;
@@ -449,7 +472,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
           {mode === 'dna'
             ? 'Save to company DNA'
             : mode === 'lead'
-              ? 'Save company as lead'
+              ? 'Save as company'
               : mode === 'contact'
                 ? 'Save decision-maker contact'
                 : 'Review captured post'}
@@ -474,6 +497,7 @@ export function ExtensionCapture({ claim }: { claim: () => Promise<CapturedPost 
             projects={projects}
             projectId={projectId}
             onProjectChange={handleProjectChange}
+            sales={sales}
             mode={mode}
             onModeChange={setMode}
             companyName={companyName}

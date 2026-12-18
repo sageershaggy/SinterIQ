@@ -709,7 +709,7 @@ export function installCompose(
       } catch (error) {
         campaign_error =
           'The email was sent, but its follow-ups could not be scheduled: ' +
-          (error instanceof HttpError ? error.message : 'the campaign changed.');
+          (error instanceof HttpError ? error.message : 'the sequence changed.');
       }
     res.status(201).json({ id, campaign, campaign_error });
   });

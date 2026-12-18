@@ -21,6 +21,7 @@ import {
 } from '../shared/types';
 import {
   HttpError,
+  providerFailure,
   InvalidModelJson,
   QualificationFormatError,
   categoryKey,
@@ -220,62 +221,15 @@ export const generate: Generate = async (config, system, input, options = {}) =>
         else break;
         response = await post();
       }
-      if (response.status < 200 || response.status >= 300) {
-        let detail = '';
-        try {
-          const errData = JSON.parse(response.text);
-          if (errData?.error?.message && typeof errData.error.message === 'string') {
-            detail = ': ' + errData.error.message.slice(0, 200);
-          }
-        } catch {
-          // ignore unparseable body
-        }
-        if (response.status === 401 || response.status === 403)
-          throw new HttpError(
-            502,
-            'AI provider authentication failed (HTTP ' +
-              response.status +
-              detail +
-              '). Check your API key in Settings.',
-          );
-        if (response.status === 402)
-          throw new HttpError(
-            502,
-            'AI provider account has insufficient credits or quota (HTTP 402' +
-              detail +
-              '). Check your balance in your provider account.',
-          );
-        if (response.status === 404)
-          throw new HttpError(
-            502,
-            'AI model "' +
-              config.model +
-              '" not found on provider (HTTP 404' +
-              detail +
-              '). Check the model name in Settings.',
-          );
-        if (response.status === 429)
-          throw new HttpError(
-            502,
-            'AI provider rate limit or quota exceeded (HTTP 429' +
-              detail +
-              '). Please wait a moment and retry.',
-          );
-        throw new HttpError(
-          502,
-          'AI provider request failed (HTTP ' +
-            response.status +
-            detail +
-            '). Check the provider, model and key in Settings.',
-        );
-      }
+      if (response.status < 200 || response.status >= 300)
+        throw providerFailure('AI analysis', response.status);
       let data: Record<string, unknown> | undefined;
       try {
         data = JSON.parse(response.text);
       } catch {
         throw new HttpError(
           502,
-          'The AI provider did not return valid JSON. Check the model and endpoint.',
+          'The AI provider returned an unreadable answer. Check the model in Settings.',
         );
       }
       const usage = data?.usage as
@@ -299,65 +253,23 @@ export const generate: Generate = async (config, system, input, options = {}) =>
     const errCode = errObj?.code || '';
     const errMsg = errObj?.message || '';
 
-    // Provider errors may contain credentials or prompt contents, so only the discriminator
-    // is logged — enough to tell a timeout from a refused key without printing either.
-    console.error(
-      '[ai] Provider call failed:',
-      errCode || errName || 'UnknownError',
-    );
-
-    if (errName === 'TimeoutError' || errName === 'AbortError' || errCode === 'ETIMEDOUT') {
-      throw new HttpError(
-        502,
-        'AI analysis timed out after 90 seconds. The provider or model took too long to respond. Please retry.',
-      );
-    }
-    if (errCode === 'ECONNREFUSED' || errCode === 'ENETUNREACH' || errCode === 'ENOTFOUND') {
-      throw new HttpError(
-        502,
-        'Could not connect to AI provider endpoint (' +
-          (errCode || 'network failure') +
-          '). Check your internet connection and provider URL.',
-      );
-    }
+    // Never log the message, which may quote a prompt or key.
+    const invalidKey = /API_KEY_INVALID|api key not valid|invalid api key/i.test(errMsg);
+    console.error('[ai] Provider call failed', errObj.status, invalidKey ? 'API_KEY_INVALID' : errCode || errName);
+    if (errName === 'TimeoutError' || errName === 'AbortError' || errCode === 'ETIMEDOUT')
+      throw new HttpError(502, 'AI analysis timed out. Please try again.');
+    if (['ECONNREFUSED', 'ENETUNREACH', 'ENOTFOUND'].includes(errCode))
+      throw new HttpError(502, 'Could not connect to the AI provider. Check the connection and try again.');
     if (config.provider === 'gemini') {
-      // Gemini answers 400 for a rejected key AND for a malformed request, so the
-      // status alone cannot tell them apart. Key the message off the reason Google
-      // actually returns; only then is "check your key" true. Reporting every 400
-      // as an auth failure sends people to rotate a key that was never the problem.
-      if (/API_KEY_INVALID|api key not valid|invalid api key/i.test(errMsg)) {
-        throw new HttpError(
-          502,
-          'Gemini rejected the API key (API_KEY_INVALID). The key is not recognised by Google — ' +
-            'confirm it in Google AI Studio and that the Generative Language API is enabled for its project.',
-        );
-      }
-      if (errObj.status === 403 || /PERMISSION_DENIED|SERVICE_DISABLED/i.test(errMsg)) {
-        throw new HttpError(
-          502,
-          'Gemini refused the request (permission denied). The key may be restricted to other ' +
-            'referrers/IPs, or the Generative Language API is not enabled for its project.',
-        );
-      }
-      if (errObj.status === 400) {
-        throw new HttpError(
-          502,
-          'Gemini rejected the request (HTTP 400). This is usually the model name or request ' +
-            'shape rather than the key — current model is "' + config.model + '".',
-        );
-      }
-      if (errObj.status === 404 || /not found|models\//i.test(errMsg)) {
-        throw new HttpError(
-          502,
-          'Gemini model "' + config.model + '" was not found. Check the model name in Settings.',
-        );
-      }
-      if (errObj.status === 429 || /quota|resource_exhausted/i.test(errMsg)) {
-        throw new HttpError(
-          502,
-          'Gemini quota or rate limit exceeded. Check your Gemini API quotas or wait before retrying.',
-        );
-      }
+      if (invalidKey) throw new HttpError(502, 'The provider rejected the API key. Check it in Settings.');
+      if (errObj.status === 403 || /PERMISSION_DENIED|SERVICE_DISABLED/i.test(errMsg))
+        throw new HttpError(502, 'The API key does not have access. Check its permissions.');
+      if (errObj.status === 400)
+        throw new HttpError(502, 'The provider declined this request. Check the selected model in Settings.');
+      if (errObj.status === 404 || /not found|models\//i.test(errMsg))
+        throw new HttpError(502, 'The selected model was not found. Check the model in Settings.');
+      if (errObj.status === 429 || /quota|resource_exhausted/i.test(errMsg))
+        throw new HttpError(502, 'The provider rate limit or quota was reached. Try again later.');
     }
     throw new HttpError(
       502,

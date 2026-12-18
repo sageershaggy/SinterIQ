@@ -35,13 +35,9 @@ export function ProjectSwitcher({
   const menuRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
-  const activeProjects = useMemo(
-    () => projects.filter((item) => !item.archived_at),
-    [projects],
-  );
-  const showSearch = activeProjects.length > 5;
+  const showSearch = projects.length > 5;
 
-  const filtered = useMemo(() => filterProjects(activeProjects, query), [activeProjects, query]);
+  const filtered = useMemo(() => filterProjects(projects, query), [projects, query]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -152,7 +148,7 @@ export function ProjectSwitcher({
 
   const triggerText = selected
     ? selected.name
-    : activeProjects.length > 0
+    : projects.length > 0
       ? 'Select project'
       : 'No projects';
 
@@ -167,7 +163,7 @@ export function ProjectSwitcher({
     >
       <div className="project-switcher-header" role="none">
         <span>Projects</span>
-        <span className="project-switcher-total">{activeProjects.length}</span>
+        <span className="project-switcher-total">{projects.length}</span>
       </div>
 
       {showSearch && (
@@ -185,7 +181,7 @@ export function ProjectSwitcher({
       )}
 
       <div className="project-switcher-list" role="none">
-        {activeProjects.length === 0 ? (
+        {projects.length === 0 ? (
           <p className="project-switcher-empty" role="none">
             No projects in this workspace yet.
           </p>
@@ -211,7 +207,7 @@ export function ProjectSwitcher({
                     className={'project-switcher-dot' + (isSelected ? ' is-active' : '')}
                     aria-hidden="true"
                   />
-                  <span className="project-switcher-item-name">{item.name}</span>
+                  <span className="project-switcher-item-name">{item.name}{item.archived_at ? ' (Archived)' : ''}</span>
                 </span>
                 <span className="project-switcher-item-meta">
                   <span
@@ -240,7 +236,7 @@ export function ProjectSwitcher({
         >
           <FolderOpen size={15} aria-hidden="true" />
           <span>Projects</span>
-          <span className="project-switcher-action-count">{activeProjects.length}</span>
+          <span className="project-switcher-action-count">{projects.length}</span>
         </button>
         {admin && (
           <button

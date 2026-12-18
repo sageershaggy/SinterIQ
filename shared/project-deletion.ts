@@ -16,7 +16,8 @@ export interface ProjectDeletionSummary {
     calls: number;
     comments: number;
     campaigns: number;
-    /** Campaign sequences still due to send; they stop with the project. */
+    sequences: number;
+    /** Sequence enrollments still due to send; they stop with the project. */
     queued_sequences: number;
     contacts: number;
     members: number;

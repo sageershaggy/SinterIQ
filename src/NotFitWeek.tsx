@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useState } from 'react';
 import type { NotAFitItem } from '../shared/qualify';
 import { api, date, json } from './api';
@@ -20,6 +21,7 @@ export function NotFitWeek({
   onReopened: () => void;
   notify: (text: string) => void;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [rows, setRows] = useState<NotAFitItem[] | null>(null);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -93,7 +95,7 @@ export function NotFitWeek({
               <button
                 type="button"
                 className="button small secondary"
-                disabled={busyId !== null}
+                disabled={readOnly || busyId !== null} title={readOnly ? readOnlyTip : undefined}
                 onClick={() => void reopen(item)}
               >
                 {busyId === item.lead_id ? <Spinner text="" /> : 'Reopen'}

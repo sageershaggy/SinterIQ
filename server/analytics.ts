@@ -198,10 +198,11 @@ export function computeConversionAnalytics(
   const missingContactsAll: MissingContactItem[] = [];
   const sourceMap = new Map<string, SourceAttributionRow>();
   const serviceMap = new Map<string, ServiceAttributionRow>();
-  const activeLeadNames = new Map<number, string>();
+  const activeLeads = new Map<number, { name: string; open: boolean }>();
 
   for (const lead of leads) {
-    activeLeadNames.set(lead.id, lead.name);
+    const open = stageOpen(normalizeStageParam(lead.pipeline_status) ?? defaultStage);
+    activeLeads.set(lead.id, { name: lead.name, open });
 
     const isCurrent =
       trainingReady &&
@@ -263,7 +264,6 @@ export function computeConversionAnalytics(
         lead.outreach_status === 'NOT_CONTACTED' &&
         hasContact
       ) {
-        const open = stageOpen(normalizeStageParam(lead.pipeline_status) ?? defaultStage);
         highFitAll.push({
           lead_id: lead.id,
           lead_name: lead.name,
@@ -376,10 +376,12 @@ export function computeConversionAnalytics(
     for (const [leadId, incoming] of latestIncoming) {
       const sentAt = latestSent.get(leadId);
       if (!sentAt || isNewerTimestamp(incoming.received_at, sentAt)) {
+        const lead = activeLeads.get(leadId);
         unansweredAll.push({
           lead_id: leadId,
-          lead_name: activeLeadNames.get(leadId) || '',
-          from_email: incoming.from_email,
+          lead_name: lead?.name || '',
+          contact_locked: !lead?.open,
+          from_email: lead?.open ? incoming.from_email : '',
           subject: incoming.subject,
           received_at: incoming.received_at,
           reply_category: incoming.reply_category,

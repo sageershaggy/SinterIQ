@@ -412,6 +412,12 @@ test('every Filters facet narrows the lead list on the server', async () => {
     ]);
     assert.deepEqual(await names('country=germany'), ['Alpha Pumps', 'Beta Law']);
     assert.deepEqual(await names('country=UAE&city=Dubai'), ['Zeta Stale']);
+    assert.deepEqual(await names('country=United+Arab+Emirates&city=Dubai'), ['Zeta Stale']);
+    for (const [stored, query] of [['USA', 'United States'], ['US', 'usa'], ['United Kingdom', 'uk'], ['KSA', 'Saudi Arabia']]) {
+      f.db.prepare("UPDATE leads SET country=? WHERE project_id=? AND name='Alpha Pumps'").run(stored, project.id);
+      assert.deepEqual(await names('country=' + encodeURIComponent(query)), ['Alpha Pumps']);
+    }
+    f.db.prepare("UPDATE leads SET country='Germany' WHERE project_id=? AND name='Alpha Pumps'").run(project.id);
     assert.deepEqual(await names('city=Paris&city=Munich'), ['Beta Law', 'Gamma Legal']);
     assert.deepEqual(await names('city='), [
       'Delta Trading',

@@ -263,6 +263,7 @@ export function OutboxPanel({
                       type="button"
                       className="text-button"
                       disabled={readOnly || !!busy}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => void restoreItem(item)}
                     >
                       Restore draft

@@ -536,6 +536,8 @@ export default function Training({
               </button>
               <input
                 ref={fileRef}
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
                 className="visually-hidden"
                 type="file"
                 aria-label="Upload training document"
@@ -773,6 +775,7 @@ export default function Training({
                   <button
                     className="analysis-history"
                     key={item.id}
+                    title={readOnly ? readOnlyTip : undefined}
                     disabled={!canEditRules || !!busy}
                     onClick={() => {
                       setEditor(edit(item.rubric));
@@ -854,7 +857,7 @@ export default function Training({
           >
             See the graph view
           </button>
-          <Coach project={project} manager={isManager && !readOnly} disabled={dirty || !!busy} />
+          {!readOnly && <Coach project={project} manager={isManager} disabled={dirty || !!busy} />}
           <form onSubmit={save} className="form-stack">
             <label>
               Business context & ideal customer

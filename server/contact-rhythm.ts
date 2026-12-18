@@ -201,15 +201,16 @@ export function installContactRhythm(
     }
 
     let assigneeFilter: number | null = null;
-    if (req.user.role === 'researcher') {
-      if (rawAssignee && rawAssignee !== 'me') {
+    const viewer = req.viewAs ?? req.user;
+    if (viewer.role === 'researcher') {
+      if (rawAssignee && rawAssignee !== 'me' && !(req.viewAs && rawAssignee === String(viewer.id))) {
         throw new HttpError(403, 'You can only view your own call tasks.');
       }
-      assigneeFilter = req.user.id;
+      assigneeFilter = viewer.id;
     } else if (!rawAssignee || rawAssignee === 'all') {
       assigneeFilter = null;
     } else if (rawAssignee === 'me') {
-      assigneeFilter = req.user.id;
+      assigneeFilter = viewer.id;
     } else if (/^[1-9]\d*$/.test(rawAssignee)) {
       assigneeFilter = Number(rawAssignee);
     } else {

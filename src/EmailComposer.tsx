@@ -263,7 +263,7 @@ export function EmailComposer({
   /** Kept for callers of the earlier composer; the campaign question always comes first now. */
   startEditing?: boolean;
 }) {
-  const { readOnly, readOnlyTip } = useViewAs();
+  const { readOnly, readOnlyTip, viewAs } = useViewAs();
   const locked = isLeadLocked(lead);
   const projectBase = base.split('/leads/')[0];
   const projectId = Number(projectBase.split('/').pop());
@@ -381,7 +381,7 @@ export function EmailComposer({
     seedJson.current = JSON.stringify([next, files.map((file) => file.id)]);
   }
   useEffect(() => {
-    if (locked) return;
+    if (locked || viewAs) return;
     let cancelled = false;
     setStage('loading');
     Promise.all([
@@ -413,6 +413,10 @@ export function EmailComposer({
         }
         revision.current = loaded.saved.revision;
         const saved = loaded.saved.document;
+        if (readOnly) {
+          setStage('edit');
+          return;
+        }
         if (assistantDraft && !reload) {
           const initial = { ...assistantDraft, to: lead.contact_email, preview_text: '' };
           setDoc(initial);
@@ -475,7 +479,7 @@ export function EmailComposer({
     return () => {
       cancelled = true;
     };
-  }, [base, reload, locked]);
+  }, [base, reload, locked, readOnly, viewAs]);
 
   const followupIso = campaign
     ? followups.map((value) => {
@@ -500,6 +504,7 @@ export function EmailComposer({
   /** Saves run one after another, so each one carries the revision the last one returned. */
   const saving = useRef<Promise<void>>(Promise.resolve());
   function save(body: string) {
+    if (readOnly) return Promise.resolve();
     saving.current = saving.current.then(async () => {
       if (body === savedJson.current) return;
       setSaveState('Saving…');
@@ -585,7 +590,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.reply_to_message_id, doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base]);
+  }, [doc.reply_to_message_id, doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -809,6 +814,7 @@ export function EmailComposer({
   }, [templates]);
 
   if (locked) return <GateLock message={lockMessageFor(lead)} onOpenCheck={onOpenCheck} />;
+  if (viewAs) return <p className="muted">{readOnlyTip}</p>;
   if (stage === 'loading')
     return error ? (
       isGateMessage(error) ? (
@@ -820,6 +826,20 @@ export function EmailComposer({
       <Spinner text="Opening the email…" />
     );
   if (!offer) return null;
+  if (readOnly) {
+    const draft = offer.saved.document;
+    return (
+      <section className="composer" title={readOnlyTip}>
+        <p className="muted">{readOnlyTip}</p>
+        {draft && (
+          <>
+            <strong>{draft.subject}</strong>
+            <p className="preserve-text">{emailText(parseEmailHtml(draft.html || '', { projectId }))}</p>
+          </>
+        )}
+      </section>
+    );
+  }
   const brandLabel =
     offer.mailbox?.brand_name ||
     offer.mailbox_brand ||

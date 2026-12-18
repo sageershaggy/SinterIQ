@@ -597,6 +597,19 @@ test('Track 4 analytics: funnel counts, archived & stale exclusions, actions_tod
     );
 
     // Review Focus #2: Once team sends an outbound SENT email AFTER the incoming message timestamp,
+    const reply = data.actions_today.unanswered_replies.items[0];
+    assert.equal(reply.contact_locked, false);
+    assert.equal(reply.from_email, 'vp@gamma-motion.example');
+    // Reassign the incoming reply to a locked company, then restore the fixture.
+    const locked = await addLead({ name: 'Locked Buyer' }, false);
+    const moveReply = db.prepare("UPDATE incoming_messages SET lead_id=? WHERE project_id=? AND internet_message_id='<reply-gamma@gamma-motion.example>'");
+    moveReply.run(locked.id, project.id);
+    const lockedReport = await admin.req('get', '/projects/' + project.id + '/analytics/conversion');
+    const masked = lockedReport.body.actions_today.unanswered_replies.items[0];
+    assert.equal(masked.contact_locked, true);
+    assert.equal(masked.from_email, '');
+    moveReply.run(leadConverted.id, project.id);
+    db.prepare("UPDATE leads SET archived_at=? WHERE id=? AND project_id=?").run(new Date().toISOString(), locked.id, project.id);
     // Lead 3 must disappear from unanswered_replies!
     db.prepare(
       `INSERT INTO email_messages (project_id,lead_id,to_email,subject,body,status,created_by,created_at,from_email)

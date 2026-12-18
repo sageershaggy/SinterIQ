@@ -115,7 +115,7 @@ export default function Calls({
       return;
     }
     let cancelled = false;
-    const taskAssignee = user.role === 'researcher' ? 'me' : assignee;
+    const taskAssignee = user.role === 'researcher' ? meValue : assignee;
     api<{ items: SequenceTask[] }>(
       '/projects/' +
         project.id +
@@ -132,7 +132,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh, pageRefresh, user.role]);
+  }, [project.id, assignee, refresh, pageRefresh, user.role, meValue]);
 
   async function skipTask(task: SequenceTask) {
     setSkippingId(task.id);

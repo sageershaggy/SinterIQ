@@ -473,6 +473,7 @@ export function TemplateLibrary({
                       <button
                         type="button"
                         className="text-button"
+                        title={readOnly ? readOnlyTip : undefined}
                         disabled={readOnly}
                         onClick={() => openEditTemplate(t)}
                       >
@@ -482,6 +483,7 @@ export function TemplateLibrary({
                         <button
                           type="button"
                           className="text-button"
+                          title={readOnly ? readOnlyTip : undefined}
                           disabled={readOnly || Boolean(busy)}
                           onClick={() => void transitionStatus(t, 'approve')}
                         >
@@ -492,6 +494,7 @@ export function TemplateLibrary({
                         <button
                           type="button"
                           className="text-button danger"
+                          title={readOnly ? readOnlyTip : undefined}
                           disabled={readOnly || Boolean(busy)}
                           onClick={() => void transitionStatus(t, 'retire')}
                         >
@@ -541,6 +544,7 @@ export function TemplateLibrary({
                   <button
                     type="button"
                     className="text-button"
+                    title={readOnly ? readOnlyTip : undefined}
                     disabled={readOnly}
                     onClick={() => openEditSnippet(s)}
                   >
@@ -549,6 +553,7 @@ export function TemplateLibrary({
                   <button
                     type="button"
                     className="text-button danger"
+                    title={readOnly ? readOnlyTip : undefined}
                     disabled={readOnly || Boolean(busy)}
                     onClick={() => void deleteSnippet(s)}
                   >

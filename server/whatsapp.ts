@@ -1,5 +1,5 @@
 import { enabled as featureEnabled } from './limits';
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -425,6 +425,7 @@ export function installWhatsAppRoutes(
     const enabled = isWhatsAppEnabled(db);
     const canOpen =
       open &&
+      !project.archived_at &&
       !leadRow.archived_at &&
       (req.user.role !== 'sales' || isAtOrAfterReplied(stage));
 
@@ -538,8 +539,14 @@ export function installWhatsAppRoutes(
     res.json(payload);
   });
 
-  app.post('/api/projects/:projectId/leads/:leadId/whatsapp/opt-in', (req, res) => {
+  function writableProject(req: Request) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (project.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
+    return project;
+  }
+
+  app.post('/api/projects/:projectId/leads/:leadId/whatsapp/opt-in', (req, res) => {
+    const project = writableProject(req);
     const leadId = positiveId(req.params.leadId);
     const lead = db
       .prepare('SELECT id FROM leads WHERE id=? AND project_id=?')
@@ -601,7 +608,7 @@ export function installWhatsAppRoutes(
   });
 
   app.post('/api/projects/:projectId/leads/:leadId/whatsapp/opt-out', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const project = writableProject(req);
     const leadId = positiveId(req.params.leadId);
     const lead = db
       .prepare('SELECT id FROM leads WHERE id=? AND project_id=?')
@@ -664,7 +671,7 @@ export function installWhatsAppRoutes(
   });
 
   app.post('/api/projects/:projectId/leads/:leadId/whatsapp/draft', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const project = writableProject(req);
     const leadId = positiveId(req.params.leadId);
     const lead = getLead(db, project, leadId);
     const input = draftBodySchema.parse(req.body ?? {});
@@ -702,7 +709,7 @@ export function installWhatsAppRoutes(
   });
 
   app.post('/api/projects/:projectId/leads/:leadId/whatsapp/link', linkLimit, (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const project = writableProject(req);
     const leadId = positiveId(req.params.leadId);
     const leadRow = db
       .prepare('SELECT id, archived_at FROM leads WHERE id=? AND project_id=?')
@@ -764,7 +771,7 @@ export function installWhatsAppRoutes(
   });
 
   app.delete('/api/projects/:projectId/leads/:leadId/whatsapp', adminOnly, (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const project = writableProject(req);
     const leadId = positiveId(req.params.leadId);
     const leadRow = db
       .prepare('SELECT id, name FROM leads WHERE id=? AND project_id=?')

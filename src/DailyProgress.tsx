@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AdminDailyProgress, MyDailyProgress } from '../shared/daily-progress';
+import { useViewAs } from './ViewAs';
 import { api } from './api';
 import { Alert, DataTable, Spinner } from './ui';
 import './DailyProgress.css';
@@ -20,6 +21,7 @@ function pausedLabel(count: number): string {
  * Overview until Today (task 1.10) takes it over.
  */
 export function DailyEmailProgressCell({ refresh = 0 }: { refresh?: number }) {
+  const { effectiveUser } = useViewAs();
   const [data, setData] = useState<MyDailyProgress | null>(null);
   const [error, setError] = useState('');
 
@@ -76,7 +78,9 @@ export function DailyEmailProgressCell({ refresh = 0 }: { refresh?: number }) {
               )}
               {data.mailboxes_paused > 0 && (
                 <p className="daily-progress-note">
-                  <a href="#settings?section=mailboxes">{pausedLabel(data.mailboxes_paused)}</a>
+                  {effectiveUser.role === 'admin' ? (
+                    <a href="#settings?section=mailboxes">{pausedLabel(data.mailboxes_paused)}</a>
+                  ) : pausedLabel(data.mailboxes_paused)}
                 </p>
               )}
             </div>

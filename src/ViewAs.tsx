@@ -15,11 +15,11 @@ export interface ViewAsContextValue {
   realUser: User;
   /** Currently viewed person, or null when in the signed-in user's own view. */
   viewAs: ViewAsTarget | null;
-  /** True while the Manager is viewing IMT as someone else. */
+  /** True during View as or while reading an archived project. */
   readOnly: boolean;
   /** Identity used for display (nav, lists, greeting, account chip). */
   effectiveUser: User;
-  /** Tooltip for write controls disabled while viewing as someone else. */
+  /** Reason project writes are disabled. */
   readOnlyTip: string;
   /** Active BDA and Sales accounts available to view as (Manager only; empty otherwise). */
   people: Account[];

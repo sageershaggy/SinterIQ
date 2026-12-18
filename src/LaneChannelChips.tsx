@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { ImtLists } from '../shared/campaigns';
@@ -23,6 +24,7 @@ export function LaneChannelChips({
   onSaved: (lead: Lead) => void;
   notify?: (text: string) => void;
 }) {
+  const { readOnly } = useViewAs();
   const canEdit =
     user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id);
 
@@ -106,7 +108,7 @@ export function LaneChannelChips({
   const laneChipClass =
     'lane-channel-chip' + (lead.lane ? (laneTone ? ' lane-tag ' + laneTone : '') : ' is-empty');
 
-  if (!canEdit) {
+  if (readOnly || !canEdit) {
     return (
       <span className="lane-channel-wrap">
         <span className={laneChipClass}>{laneLabel}</span>

@@ -74,8 +74,7 @@ export function installSavedViews(app: Express, db: DB, clock: () => number) {
     const pid = project(req),
       id = positiveId(req.params.viewId);
     const row = db.prepare(read + ' AND v.id=?').get(req.user.id, pid, id) as Row | undefined;
-    const canDeletePrivate = mode === 'delete' && req.user.role === 'admin';
-    if (!row || (!row.shared && row.owner_id !== req.user.id && !canDeletePrivate))
+    if (!row || (!row.shared && row.owner_id !== req.user.id))
       throw new HttpError(404, 'View not found.');
     if (mode !== 'pin' && row.owner_id !== req.user.id && req.user.role !== 'admin')
       throw new HttpError(403, 'Only the owner or a Manager can change this view.');

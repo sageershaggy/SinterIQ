@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -54,7 +54,7 @@ import {
 } from '../shared/project-nav';
 import { stageLabels } from '../shared/stages';
 import type { WorkspaceProfile } from '../shared/workspace-profile';
-import { api, date, json, setApiViewAs, type Session } from './api';
+import { api, ApiError, date, json, setApiViewAs, type Session } from './api';
 import {
   VIEW_AS_READ_ONLY_TIP,
   viewAsEndToast,
@@ -292,7 +292,9 @@ export default function App({
     };
   }, [menu]);
 
-  const readOnly = Boolean(viewAs);
+  const [checkedRoute, setCheckedRoute] = useState<number | null>(null);
+  const showLibrary = view === 'projects';
+  const onProjectView = view !== 'welcome' && view !== 'projects' && view !== 'settings';
   const viewedAccount = viewAs ? accounts.find((a) => a.id === viewAs.id) : undefined;
   const effectiveUser: User = viewAs
     ? {
@@ -302,23 +304,30 @@ export default function App({
         role: viewAs.role,
       }
     : user;
-  const canSetUp = user.role === 'admin' && !readOnly;
+  const canSetUp = user.role === 'admin' && !viewAs;
   const setup = useOnboarding(canSetUp, refresh, view);
   useEffect(() => {
     if (view === 'welcome' && !canSetUp) window.location.replace('#today');
   }, [view, canSetUp]);
-  const visibleProjects = viewAs
-    ? projects.filter((p) => viewAs.project_ids.includes(p.id))
-    : projects;
+  const visibleProjects = useMemo(
+    () => viewAs ? projects.filter((p) => viewAs.project_ids.includes(p.id)) : projects,
+    [projects, viewAs],
+  );
+  const activeProjects = useMemo(
+    () => visibleProjects.filter((p) => !p.archived_at),
+    [visibleProjects],
+  );
   const project = visibleProjects.find((p) => p.id === selected);
   const routeProject =
     route.projectId !== null ? visibleProjects.find((p) => p.id === route.projectId) : undefined;
   const activeProject =
     view === 'welcome' || view === 'projects' || view === 'settings'
       ? project
-      : view === 'today'
-        ? (routeProject ?? project)
+      : view === 'today' && route.projectId === null
+        ? project
         : routeProject;
+  const archived = onProjectView && Boolean(activeProject?.archived_at);
+  const readOnly = Boolean(viewAs) || archived;
   // The menu can change view before the new project hash arrives from Settings.
   const assistantProject = route.projectId === null ? project : activeProject;
   const assistantContext =
@@ -396,9 +405,25 @@ export default function App({
     let cancelled = false;
     const load = () => {
       api<Project[]>('/projects')
-        .then((items) => {
+        .then(async (items) => {
+          const id = route.projectId;
+          const canSee = (p: Project) => !viewAs || viewAs.project_ids.includes(p.id);
+          // Direct links use the normal membership-checked detail route. Also make the
+          // library reachable for people whose only assignments have been archived.
+          if (id !== null && (!viewAs || viewAs.project_ids.includes(id)) && !items.some(p => p.id === id)) {
+            try {
+              const detail = await api<{ project: Project }>('/projects/' + id);
+              items.push(detail.project);
+            } catch (e) {
+              if (!(e instanceof ApiError && e.status === 404)) throw e;
+            }
+          } else if (id === null && (showLibrary || !items.some(canSee))) {
+            const archivedItems = await api<Project[]>('/projects?archived_only=1');
+            items.push(...archivedItems);
+          }
           if (!cancelled) {
             setProjects(items);
+            setCheckedRoute(id);
             setError('');
           }
         })
@@ -422,7 +447,7 @@ export default function App({
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [refresh, viewAs?.id, route.projectId]);
+  }, [refresh, viewAs?.id, route.projectId, showLibrary]);
   useEffect(() => {
     if (user.role !== 'admin') {
       setAccounts([]);
@@ -569,7 +594,6 @@ export default function App({
   const workspaceGroup = groups.find((g) => g.id === 'workspace');
   const projectGroup = groups.find((g) => g.id === 'project');
   const moreGroup = groups.find((g) => g.id === 'more');
-  const onProjectView = view !== 'welcome' && view !== 'projects' && view !== 'settings';
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const headings: Record<View, string> = pageTitles;
@@ -618,7 +642,7 @@ export default function App({
     }
     return null;
   }
-  if (user.role !== 'admin' && !loading && projects.length === 0) {
+  if (user.role !== 'admin' && !loading && !error && route.projectId === null && projects.length === 0) {
     return (
       <NoProject
         user={user}
@@ -629,20 +653,23 @@ export default function App({
       />
     );
   }
+  const accountContext = {
+    realUser: user,
+    viewAs,
+    readOnly: Boolean(viewAs),
+    effectiveUser,
+    readOnlyTip: VIEW_AS_READ_ONLY_TIP,
+    people: accounts,
+    switching: switchingViewAs,
+    startViewAs,
+    endViewAs,
+  };
+  // An archive locks project controls, while the account menu and notifications stay usable.
+  const projectContext = archived
+    ? { ...accountContext, readOnly: true, readOnlyTip: 'Archived project' }
+    : accountContext;
   return (
-    <ViewAsContext.Provider
-      value={{
-        realUser: user,
-        viewAs,
-        readOnly,
-        effectiveUser,
-        readOnlyTip: VIEW_AS_READ_ONLY_TIP,
-        people: accounts,
-        switching: switchingViewAs,
-        startViewAs,
-        endViewAs,
-      }}
-    >
+    <ViewAsContext.Provider value={accountContext}>
       <div className={navCollapsed ? 'app-shell nav-collapsed' : 'app-shell'}>
       {menu && (
         <button
@@ -702,7 +729,7 @@ export default function App({
             variant="sidebar"
             projects={visibleProjects}
             selected={project ?? null}
-            admin={effectiveUser.role === 'admin' && !readOnly}
+            admin={effectiveUser.role === 'admin' && !viewAs}
             onSelect={switchProject}
             onAllProjects={() => navigate('projects')}
             onCreateProject={() => {
@@ -879,8 +906,8 @@ export default function App({
             <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
           <div className="topbar-right">
-            {effectiveUser.role !== 'sales' && <AnalysisIndicator />}
-            <Notifications refresh={refresh} />
+            {effectiveUser.role !== 'sales' && <AnalysisIndicator key={effectiveUser.id} />}
+            <Notifications key={effectiveUser.id} refresh={refresh} />
             <ViewAsSwitcher />
             <AccountMenu
               user={effectiveUser}
@@ -890,9 +917,11 @@ export default function App({
             />
           </div>
         </header>
-        <BriefLauncher value={assistant.launcher}>
+        <ViewAsContext.Provider value={projectContext}>
+        <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
           <ViewAsBar />
+          {archived && <div className="view-as-bar" role="status">Archived project · Read-only</div>}
           {error && (
             <Alert>
               {error}{' '}
@@ -904,8 +933,9 @@ export default function App({
           {loading ? (
             <Spinner text="Loading projects…" />
           ) : (
-            <Suspense fallback={<Spinner text="Opening workspace…" />}>
-              {route.projectId && !routeProject && onProjectView && (
+            <Suspense key={archived ? 'archived' : 'active'} fallback={<Spinner text="Opening workspace…" />}>
+              {route.projectId !== null && !routeProject && onProjectView && !error && (
+                checkedRoute !== route.projectId ? <Spinner text="Opening project…" /> :
                 <Alert>
                   This project is unavailable.{' '}
                   <button className="text-button" onClick={() => navigate('projects')}>
@@ -1152,7 +1182,7 @@ export default function App({
                 <ApprovedAnswers
                   key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                   projectId={activeProject.id}
-                  canEdit={effectiveUser.role === 'admin' && !readOnly && !activeProject.archived_at}
+                  canEdit={effectiveUser.role === 'admin' && !readOnly}
                 />
               )}
               {activeProject && view === 'pipeline' && (
@@ -1284,7 +1314,7 @@ export default function App({
                     key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                     projectId={activeProject.id}
                     user={effectiveUser}
-                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                    readOnly={readOnly}
                     onOpenLead={(leadId) => {
                       window.location.hash = leadLink(activeProject.id, leadId);
                     }}
@@ -1297,7 +1327,7 @@ export default function App({
                     key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
                     projectId={activeProject.id}
                     userRole={effectiveUser.role}
-                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                    readOnly={readOnly}
                   />
                 )}
               {activeProject &&
@@ -1306,7 +1336,7 @@ export default function App({
                   <AssignRules
                     key={activeProject.id}
                     projectId={activeProject.id}
-                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                    readOnly={readOnly}
                   />
                 )}
               {activeProject &&
@@ -1315,7 +1345,7 @@ export default function App({
                   <WebsiteForms
                     key={activeProject.id}
                     projectId={activeProject.id}
-                    readOnly={readOnly || Boolean(activeProject.archived_at)}
+                    readOnly={readOnly}
                   />
                 )}
               {activeProject &&
@@ -1324,13 +1354,13 @@ export default function App({
                   <CheckOutcomes key={activeProject.id} projectId={activeProject.id} />
                 )}
               {view === 'welcome' && canSetUp && (
-                <Onboarding setup={setup} projects={projects} notify={setNotice} onRefresh={reload} />
+                <Onboarding setup={setup} projects={activeProjects} notify={setNotice} onRefresh={reload} />
               )}
               {view === 'settings' && (
                 <Settings
                   key={viewAs?.id ?? 'self'}
                   user={effectiveUser}
-                  projects={visibleProjects}
+                  projects={activeProjects}
                   query={route.query}
                   notify={setNotice}
                   onCreateProject={() => setNewProject(true)}
@@ -1342,6 +1372,7 @@ export default function App({
           )}
         </main>
         </BriefLauncher>
+        </ViewAsContext.Provider>
         {assistantContext && (
           <UtilityBar>
             {activeProject && (
@@ -1387,7 +1418,7 @@ export default function App({
         onRepeatList={(query) => setListRequest({ query })}
         role={effectiveUser.role}
         projects={visibleProjects}
-        activeProject={activeProject ?? project ?? null}
+        activeProject={activeProject ?? null}
         onNavigate={navigate}
         onSwitchProject={switchProject}
         onOpenLead={(projectId, leadId) => {
@@ -1415,8 +1446,8 @@ export default function App({
         />
       )}
       {((newProject && effectiveUser.role === 'admin') ||
-        (editProject && project && effectiveUser.role !== 'sales')) &&
-        !readOnly &&
+        (editProject && project && !project.archived_at && effectiveUser.role !== 'sales')) &&
+        !viewAs &&
         !deleting && (
         <ProjectForm
           project={editProject ? project : undefined}

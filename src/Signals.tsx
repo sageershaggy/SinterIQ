@@ -266,7 +266,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
         title="Signals"
         meta={signals && `${signals.length} posts shown`}
       />
-      <section className="panel">
+      {!readOnly && <section className="panel">
         <div className="section-title">
           <h2>
             Add a post <NewBadge feature="signals" />
@@ -292,7 +292,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
             </button>
           </div>
         </form>
-      </section>
+      </section>}
       {notice && <p role="status">{notice}</p>}
       {warning && <Alert>{warning}</Alert>}
       {error && <Alert>{error}</Alert>}
@@ -602,6 +602,8 @@ export default function Signals({ project, admin }: { project: Project; admin: b
                             Upwork proposal draft (review and submit directly on Upwork)
                             <textarea
                               rows={7}
+                              readOnly={readOnly}
+                              title={readOnly ? readOnlyTip : undefined}
                               value={draftText}
                               onChange={(e) =>
                                 setEditingDrafts((prev) => ({

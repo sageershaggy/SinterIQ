@@ -299,6 +299,78 @@ function assertRevision(actual: number, expected: unknown) {
     throw new HttpError(409, 'This record changed in another session. Refresh before saving.');
 }
 
+const fieldLabels: Record<string, string> = {
+  contact_email: 'Contact email',
+  contact_phone: 'Contact phone',
+  assigned_to: 'Assigned person',
+  project_ids: 'Projects',
+  lead_ids: 'Companies',
+  lead_id: 'Company',
+  owner_id: 'Owner',
+  sort: 'Sort order',
+  from_email: 'Sender email',
+  url: 'Website address',
+  targets: 'Target',
+};
+
+/** Only application-authored refinements can supply text. Never echo unknown keys or input. */
+export function validationMessage(error: z.ZodError) {
+  const messages = error.issues.slice(0, 5).map((issue) => {
+    const label =
+      issue.path
+        .map((part) => {
+          if (typeof part === 'number') return String(part + 1);
+          const key = String(part);
+          if (Object.hasOwn(fieldLabels, key)) return fieldLabels[key];
+          return key
+            .replace(/_/g, ' ')
+            .replace(/([a-z])([A-Z])/g, '$1 $2')
+            .replace(/^./, (c) => c.toUpperCase());
+        })
+        .join(' ') || 'This field';
+    switch (issue.code) {
+      case 'unrecognized_keys':
+        return 'Some fields are no longer supported. Refresh the page and try again.';
+      case 'invalid_type':
+        if (issue.expected === 'number' || issue.expected === 'int')
+          return label + ' must be a ' + (issue.expected === 'int' ? 'whole ' : '') + 'number.';
+        if (issue.expected === 'boolean') return label + ' must be yes or no.';
+        return label + ' is missing or invalid.';
+      case 'invalid_value':
+        return 'Choose a valid option for ' + label + '.';
+      case 'too_small':
+      case 'too_big': {
+        const min = issue.code === 'too_small';
+        const value = min ? issue.minimum : issue.maximum;
+        if (min && value === 1 && issue.inclusive && issue.origin === 'string')
+          return label + ' is required.';
+        const limit = min
+          ? issue.inclusive
+            ? 'at least'
+            : 'more than'
+          : issue.inclusive
+            ? 'at most'
+            : 'less than';
+        const unit =
+          issue.origin === 'string' ? 'character' : issue.origin === 'array' ? 'item' : '';
+        return (
+          label +
+          (unit ? ' must contain ' : ' must be ') +
+          limit +
+          ' ' +
+          value +
+          (unit ? ' ' + unit + (value === 1 ? '' : 's') : '') +
+          '.'
+        );
+      }
+      case 'custom':
+        if (issue.message && !/^Invalid input|^:/.test(issue.message)) return issue.message;
+    }
+    return 'Check ' + label + ' and try again.';
+  });
+  return [...new Set(messages)].join(' ').slice(0, 1000) || 'Check the form and try again.';
+}
+
 export function createApp(options: {
   dataDir: string;
   legacyPath?: string;
@@ -1149,7 +1221,9 @@ export function createApp(options: {
   app.get('/api/projects', (req, res) => {
     const hours = readWorkingHours(db);
     const includeArchived = req.user.role === 'admin' && req.query.include_archived === '1';
-    const archiveClause = includeArchived ? '' : ' WHERE p.archived_at IS NULL';
+    const archiveClause = req.query.archived_only === '1'
+      ? ' WHERE p.archived_at IS NOT NULL'
+      : includeArchived ? '' : ' WHERE p.archived_at IS NULL';
     res.json(
       (
         db
@@ -3887,12 +3961,7 @@ export function createApp(options: {
     if (error instanceof HttpError)
       return void res.status(error.status).json({ error: error.message });
     if (error instanceof z.ZodError)
-      return void res.status(400).json({
-        error: error.issues
-          .map((issue) => issue.path.join('.') + ': ' + issue.message)
-          .join('; ')
-          .slice(0, 1000),
-      });
+      return void res.status(400).json({ error: validationMessage(error) });
     if (error instanceof multer.MulterError)
       return void res.status(400).json({
         error: 'Upload rejected. Choose one supported file smaller than 5 MB.',

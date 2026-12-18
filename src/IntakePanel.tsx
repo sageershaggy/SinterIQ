@@ -1,3 +1,4 @@
+import { useViewAs } from './ViewAs';
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import {
@@ -58,6 +59,7 @@ export function IntakePanel({
   notify?: (text: string) => void;
   initialRows?: LeadIntakeRow[] | null;
 }) {
+  const { readOnly, readOnlyTip } = useViewAs();
   const [rows, setRows] = useState<LeadIntakeRow[] | null>(initialRows ?? null);
   const [error, setError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -145,7 +147,7 @@ export function IntakePanel({
               aria-label="Where it came from options"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              disabled={saving}
+              title={readOnly ? readOnlyTip : undefined} disabled={readOnly || saving}
               onClick={() => setMenuOpen((open) => !open)}
             >
               <MoreHorizontal size={16} />
@@ -155,7 +157,7 @@ export function IntakePanel({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={saving}
+                  title={readOnly ? readOnlyTip : undefined} disabled={readOnly || saving}
                   onClick={() => void toggleCameToUs()}
                 >
                   {lead.came_to_us_at ? 'It did not come to us' : 'It came to us'}

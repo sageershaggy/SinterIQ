@@ -106,6 +106,7 @@ export function CrmSettings({ projects, manager }: { projects: Project[]; manage
   const project = projects.find((p) => p.id === id) ?? projects[0];
   const path = '/account/monday-summary';
   useEffect(() => {
+    if (readOnly) return;
     let live = true;
     api<{ enabled: boolean }>(path)
       .then((d) => {
@@ -117,33 +118,37 @@ export function CrmSettings({ projects, manager }: { projects: Project[]; manage
     return () => {
       live = false;
     };
-  }, []);
+  }, [readOnly]);
   return (
     <section className="crm-panel">
       <h2>Account</h2>
-      <label className="crm-line">
-        <input
-          type="checkbox"
-          checked={enabled ?? false}
-          disabled={busy || readOnly || enabled === undefined}
-          onChange={async (e) => {
-            const next = e.target.checked;
-            setBusy(true);
-            setError('');
-            try {
-              await api(path, { method: 'PUT', body: json({ enabled: next }) });
-              setEnabled(next);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-        Monday summary email
-      </label>
-      <p className="muted">Counts and links at 08:00 on Mondays in the workspace time zone.</p>
-      {error && <Alert>{error}</Alert>}
+      {!readOnly && (
+        <>
+          <label className="crm-line">
+            <input
+              type="checkbox"
+              checked={enabled ?? false}
+              disabled={busy || readOnly || enabled === undefined}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                setBusy(true);
+                setError('');
+                try {
+                  await api(path, { method: 'PUT', body: json({ enabled: next }) });
+                  setEnabled(next);
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            Monday summary email
+          </label>
+          <p className="muted">Counts and links at 08:00 on Mondays in the workspace time zone.</p>
+          {error && <Alert>{error}</Alert>}
+        </>
+      )}
       {project && (
         <details>
           <summary>Project · Targets</summary>

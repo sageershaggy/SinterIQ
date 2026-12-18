@@ -326,7 +326,7 @@ export default function Funnels({
           </p>
         </div>
         {tab === 'sequences' && user.role === 'admin' && (
-          <button className="button primary" onClick={() => setEditing('new')}>
+          <button className="button primary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing('new')}>
             <Plus size={16} />
             New funnel
           </button>
@@ -412,7 +412,7 @@ export default function Funnels({
               title="Build your first email sequence"
               action={
                 user.role === 'admin' && (
-                  <button className="button primary" onClick={() => setEditing('new')}>
+                  <button className="button primary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing('new')}>
                     Create funnel
                   </button>
                 )
@@ -447,13 +447,13 @@ export default function Funnels({
             {user.role === 'admin' && (
               <>
                 {active.enrolled_count === 0 && active.status !== 'ACTIVE' && (
-                  <button className="button secondary" onClick={() => setEditing(active)}>
+                  <button className="button secondary" disabled={readOnly} title={readOnly ? readOnlyTip : undefined} onClick={() => setEditing(active)}>
                     Edit sequence
                   </button>
                 )}
                 <button
                   className="button primary"
-                  disabled={busy}
+                  disabled={readOnly || busy} title={readOnly ? readOnlyTip : undefined}
                   onClick={() =>
                     active.status === 'ACTIVE' ? void changeStatus('PAUSED') : setStarting(true)
                   }
@@ -475,7 +475,7 @@ export default function Funnels({
                       <input
                         type="checkbox"
                         checked={active.track_opens}
-                        disabled={busy}
+                        disabled={readOnly || busy} title={readOnly ? readOnlyTip : undefined}
                         onChange={(e) => void changeTrackOpens(e.target.checked)}
                       />
                       Count opens

@@ -51,6 +51,7 @@ export interface MailboxPublic {
   id: number;
   project_id: number;
   project_name?: string;
+  project_archived_at?: string | null;
   brand_id: number;
   brand_name: string;
   brand_colour?: string;

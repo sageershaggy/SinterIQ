@@ -1,6 +1,6 @@
 import { traceProviderUsage } from './operations';
 import { publicRequest } from './network';
-import { HttpError } from './validation';
+import { HttpError, providerConnectionError, providerFailure } from './validation';
 
 /**
  * Web search for lead research, through OpenRouter's web plugin.
@@ -94,17 +94,10 @@ export function createWebSearch(request: typeof publicRequest = publicRequest): 
         max_tokens: 300,
         temperature: 0,
       }),
-    });
+    }).catch(providerConnectionError);
     // The status only: a provider's own error text can quote the request.
     if (response.status < 200 || response.status >= 300)
-      throw new HttpError(
-        502,
-        response.status === 401 || response.status === 403
-          ? 'Web search was refused: check the OpenRouter key (HTTP ' + response.status + ').'
-          : response.status === 402
-            ? 'Web search needs OpenRouter credits (HTTP 402).'
-            : 'Web search failed (HTTP ' + response.status + ').',
-      );
+      throw providerFailure('Web search', response.status);
     let parsed: unknown;
     try {
       parsed = JSON.parse(response.text);

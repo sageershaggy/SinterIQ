@@ -40,7 +40,9 @@ function href(item: NotificationItem) {
       ? 'leads'
       : item.kind === 'campaign_cap'
         ? 'campaigns'
-        : 'overview';
+        : item.kind === 'mailbox_paused'
+          ? 'mailbox'
+          : 'overview';
   return `#projects/${item.project_id}/${view}`;
 }
 function icon(kind: string): ReactNode {
