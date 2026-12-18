@@ -328,7 +328,7 @@ Gives you ranked morning warnings and due tasks in **Start my day**, factual num
 ### What you cannot do
 
 - **Ask IMT** never changes records on its own — every write requires you to click **Confirm** on the card, and every email draft opens in the composer rather than sending automatically.
-- **Ask IMT** stays locked until chat is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible AI provider and key are saved in **Settings**, that model passes the AI chat test (`IMT_ASSISTANT_TESTED`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. Without that, only **Start my day** is available.
+- **Ask IMT** stays locked until chat is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible AI provider and key are saved in **Settings**, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`IMT_ASSISTANT_TESTED`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. Without that, only **Start my day** is available.
 - **Ask IMT** never sends teammates' real names to the AI provider (it uses labels like `you`, `nobody`, or `Person 1`) and never sends your free-text task titles to the AI (only the count).
 - Campaign and sequence metrics look back at most 90 days; `Ctrl+K` uses fixed rules rather than AI.
 - **Assistant** is hidden on archived projects, and **Ask IMT** cannot send messages or confirm cards while in **View as**.
@@ -710,7 +710,7 @@ Lets you see how much revenue your handed-over companies and deals are generatin
 
 ### What you cannot do
 
-- You cannot create deals, edit expected value, expected close date, or confidence, or close deals as **Won** or **Lost** (`Only Sales or a Manager can edit open deal fields.`).
+- You cannot create deals, edit expected value, expected close date, or confidence, or close deals as **Won** or **Lost** (`Only Sales or a Manager can change a deal.`).
 - You cannot edit **Next step** on a company owned by another BDA.
 - You cannot edit weekly activity targets or **Monthly revenue targets** (Manager only).
 - You cannot change anything in an archived project.

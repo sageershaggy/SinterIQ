@@ -39,6 +39,8 @@ function allowsAssets(phase: string): boolean {
 const SIMPLE_PNG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png$/;
 const LOCAL_IMAGE_TARGET_RE = /^(?:\.\/)?img\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.png)$/;
 const ANCHOR_RE = /^#[a-zA-Z0-9_-]{1,80}$/;
+const CROSS_GUIDE_RE =
+  /^(?:\.\.\/){0,2}(?:(imt-guide-book)\.md|([a-z0-9-]+)\/(user-guide|test-guide|release-notes)\.md)(#[^#]*)?$/;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ESCAPABLE_PUNCT = new Set('\\|`*_{}[]()#+-.!><');
 
@@ -171,11 +173,15 @@ function resolveAllowedLink(
   const trimmed = target.trim();
   if (!trimmed || /[\s\\<>]/.test(trimmed)) return null;
   if (ANCHOR_RE.test(trimmed)) return { href: trimmed, download: false };
-  if (phase === 'book' && trimmed === 'parity/test-guide.md') {
-    return { href: '/api/guides/parity/test-guide', download: false };
-  }
-  if (phase === 'parity' && trimmed === '../imt-guide-book.md') {
-    return { href: '/api/guides/book', download: false };
+  // Links between the served guides: the book, or a user guide, test guide or release notes of
+  // an allowlisted folder, written relative to the linking guide, with an optional section.
+  const cross = CROSS_GUIDE_RE.exec(trimmed);
+  if (cross) {
+    const [, book, folder, doc, section = ''] = cross;
+    if (section && !ANCHOR_RE.test(section)) return null;
+    if (book) return { href: '/api/guides/book' + section, download: false };
+    if (!isAllowedPhase(folder) || (doc === 'release-notes' && folder !== 'parity')) return null;
+    return { href: `/api/guides/${folder}/${doc}` + section, download: false };
   }
   if (!isAllowedPhase(phase)) return null;
   const cleaned = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;

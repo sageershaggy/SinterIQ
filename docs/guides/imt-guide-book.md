@@ -4,6 +4,8 @@ Welcome to **Innovista Marketing Tool (IMT)**. This book is your day-to-day manu
 
 It is written for all three roles in the sales team — **Manager**, **BDA**, and **Sales** — using exact IMT button and screen names. All company and people names used in examples (**Pinecrest Machinery**, **Harbor Valley Dental**, **Redwood Tooling**, **Maya Patel**, **Samir Khan**, `pinecrest.example`, `harbor.example`) are fictional.
 
+> **Companion guides:** For full step-by-step instructions on every parity feature by role, see the [Parity Team Guide](parity/user-guide.md). For a quick summary of what changed, see the [Release Notes](parity/release-notes.md). For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md) and the [Assistant guides](assistant/user-guide.md).
+
 ---
 
 ## Contents
@@ -125,20 +127,20 @@ On every active project page, the bottom-right utility bar gives quick access to
 
 Click **Assistant** in the bottom-right corner on any active project page.
 - **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
-- **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that model passes the chat test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
+- **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. It uses the **Assistant chat** model chosen under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
 ### Page help and action info
 
 Every page, tab, and Settings section includes built-in guidance in plain English:
-- **Navigation hints:** Hover over or tab to any sidebar item, sub-page tab, or Settings jump button to see a one-line description of what it is for.
-- **How this page works:** Directly under each page or sub-page heading, click **How this page works** to expand a short explanation, step-by-step guide, role-specific notes for your role (**Manager**, **BDA**, or **Sales**), and a link to the matching chapter of this Team Guide. It starts closed whenever you open a page so it stays out of your way.
-- **Action info icons (`i`):** Look for the small info button beside action buttons and menu items (including disabled actions) to see what an action does before you click it. Hover, focus with the keyboard, or tap on a phone or tablet to read the tip, and press `Escape` or tap outside to close it.
+- **Navigation hints:** Hover over or `Tab` to any sidebar item, sub-page tab, or Settings jump button (**Open setup guide**, **Audit history**, **Assistant quality**) to see a one-line description of what it does. Moving the pointer away, tabbing away, or pressing `Escape` closes it.
+- **How this page works:** Directly under each page, sub-tab, or Settings section heading, click **How this page works** (which shows a one-line preview beside it) to expand **What it does**, **How to use it** (3–6 short steps), a role note for your active role (**Manager note:**, **BDA note:**, or **Sales note:**), and — on the sandbox, where guides are served — a **Team Guide Book** section link (`Team Guide Book: <section>`) that opens in a new tab (hidden where guides are not served). It starts collapsed by default and closes again whenever you switch to another page or tab. Press `Escape` on the button to close it. It also works while a Manager is in **View as** (showing the viewed role's note).
+- **Action info icons (`i`):** Look for the small info button (`i`) beside action buttons and dropdown menu items — including disabled actions and read-only **View as** controls. It sits outside the action button so reading a tip never triggers the action. Hover with a mouse, focus with `Tab`, or tap on a phone or tablet to read the tip. Tapping pins the tip open until you tap it again, tap outside, or press `Escape`.
 
 ---
 
 ## 3. Manager chapter
 
-As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations.
+As a **Manager**, you reach every project, oversee team performance, set the rules and voice of the workspace, and control safety and integrations. For full step-by-step Manager instructions on every parity feature, see [Chapter 1 of the Parity Team Guide](parity/user-guide.md#chapter-1-manager).
 
 ### Projects, team, and targets
 
@@ -146,6 +148,8 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 - **Team (`Workspace → Settings`):** Invite teammates, assign projects, change roles, or remove accounts. Removing an account ends its sessions and returns assigned leads to the pool while keeping history. The last active Manager cannot be demoted or removed.
 - **Targets (`Settings → Weekly targets` and `Settings → Project · Targets`):** Set weekly activity targets and **Monthly revenue targets** per project, month, and currency, then click **Save targets**.
 - **Monday summary email (`Settings → Account`):** Toggle **Monday summary email** on or off to receive Monday 08:00 workspace-time counts and links for all active projects.
+- **My tasks (`Project → My tasks` and bottom-right dock):** Track your own follow-ups, use **Filter by teammate** (**My tasks**, each active project teammate, or **Owner removed**), assign tasks to active project members (**Assigned to**), and complete, reopen, or delete tasks.
+- **Pipeline, Deals, and Contacts:** Review **Companies** (saved views and **No activity for** filters) and **Pipeline → Kanban** (**What moved since Monday**, **Forecast · Monthly revenue for this month and next**, and stage moves). On any handed-over company, edit inline **Deal** fields, manage multiple **Deals** with structured **Won** / **Lost** reasons and **Competitor**, reassign Sales hand-offs (which moves open deals owned by the previous Sales person to the new owner), and manage **Contacts** with **Buying role** labels and the right-column **Activity** timeline.
 
 ### Training, rule suggestions, Training coach, and Approved answers
 
@@ -156,12 +160,12 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 ### Lead flow: Assignment rules, Duplicates, Inquiries, and Website forms
 
-- **Assignment rules (`More → Assignment rules`):** Build ordered rules matching country, industry, lane, channel, campaign, service fit, brand, or inquiry flag. Assign matching companies to a specific active BDA/Manager or an even-share group (never Sales or removed accounts). Use the test form to check a sample company, then click **Apply rules to unassigned** to preview matches and **Confirm (N)** to apply them. Rules also run automatically whenever an unassigned company arrives. Applying rules never overwrites an existing owner.
+- **Assignment rules (`More → Assignment rules`):** Build ordered rules matching country, industry, lane, channel, campaign, service fit, brand, or inquiry flag. Assign matching companies to a specific active BDA/Manager, an even-share BDA group (**Fewest open companies among…**), or **Leave unassigned** (never Sales or removed accounts). Use the test form to check a sample company, then click **Apply rules to unassigned** to preview matches and **Confirm (N)** to apply them. Rules also run automatically whenever an unassigned company arrives. Applying rules never overwrites an existing owner.
 - **Duplicates (`More → Duplicates`):** Review possible duplicate pairs (same domain, name, email domain, phone, or close name in the same country). Mark pairs **Different companies** or **Decide later**, or click **Same company — merge** to review and merge two records in one transaction.
   - Pre-qualification pairs never reveal locked phone numbers (`Same phone number` is shown instead).
   - If either company already sent an email and locked its brand, that brand is marked `(fixed)` and cannot be switched.
   - Merging keeps all contacts with their true field origins (`Website` vs manual), keeps the surviving company's current video (moving the other video to history), moves all history, DNA, calls, emails, deals, tasks, and submissions, keeps suppressions intact, and logs the merge in **Audit history**.
-- **Inquiries (`More → Inquiries`):** Track incoming **They came to us** companies across **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**. If an inquiry waits more than 4 working hours without action, active Managers get one bell alert (`Inquiry waiting over 4 working hours without action`) and see it in **Start my day**.
+- **Inquiries (`More → Inquiries`):** Track incoming **They came to us** companies across **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**. If an inquiry waits more than 4 working hours without action, active Managers get one bell alert (`Inquiry waiting over 4 working hours without action`) and see it in **Start my day** (you can also click **Check overdue now**).
 - **Website forms (`More → Website forms`):** Create forms for your own website, set allowed origins and daily limits, copy the ready-to-paste HTML snippet (with spam trap and required consent checkbox), and use the row menu to **Rotate link** whenever needed. Both website forms and hosted campaign forms (`/c/:token`) capture **UTM tags** (`Source`, `Medium`, `Campaign`, `Content`, `Term`) and show them in **Where it came from**.
 
 ### Brand voice kit, templates, sequences, Outbox, and reports
@@ -178,7 +182,8 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 - **Inbox (`Project → Inbox`):** Review matched replies and `Possible unsubscribe mention — review in Inbox before blocking.` notes. An opt-out is always honoured, even for archived companies; possible opt-outs on archived companies wait in **Inbox** for a person to confirm. Only a Manager can click **Remove this block** to undo a mistaken automatic reply block (logged in Audit history; never restarts stopped sequences).
 - **Deals & hand-offs:** Reassigning a company's Sales hand-off automatically moves open deals owned by the previous Sales person to the new Sales owner.
-- **Start my day warnings:** Open **Assistant → Start my day** to see ranked Manager warnings: hand-offs waiting, unanswered replies, overdue inquiries (>4 working hours), paused mailboxes, stalled calls/proposals (7+ days), reply-rate drops (>30% vs prior 4 weeks), unassigned companies, and the BDA with the most checks waiting.
+- **Monitoring & Ask IMT:** Open **Assistant → Start my day** for ranked Manager warnings: hand-offs waiting, unanswered replies, overdue inquiries (>4 working hours), paused mailboxes, stalled calls/proposals (7+ days), reply-rate drops (>30% vs prior 4 weeks), unassigned companies, and the BDA with the most checks waiting. Use **Ask IMT** for numbers questions, **Confirm** action cards (including assigning up to 50 unassigned companies, reopening `Not a fit`, and changing campaign status), **Email help** and reply triage, **Find companies like this**, **Fill missing details**, **Prepare for this call**, and **Why contact this company now?** briefs (see [Chapter 6](#6-the-assistant)). Use `Ctrl+K` (`⌘+K` on Mac) for plain-English company filters.
+- **Alerts & integrations (`Settings`):** Configure **Real-time alert webhooks** per project (6 events; **Booked call starting in 15 minutes** and **BDA callback due now** stay **Bell only**), set up workspace **Calendar** and **Slack** apps, use **Add to calendar** on booked calls, and connect **Company status in Chrome** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
 - **Assistant quality (`Settings → Assistant quality`):** Switch between **7**, **30**, and **90** days to view **Questions asked**, **People using it**, **Thumbs up rate**, **AI cost this month**, **By skill** (including failure attribution), **Usage by person**, and **Latest evaluation** (`Passed`, `Failed`, or `Not run`). No private chat text is ever shown.
 - **Audit history (`Settings → Audit history`):** Filter workspace actions and sign-in history by **Person**, **Project**, **Action**, and **From** / **To** dates, then click **Filter**, **Reset**, or **Download CSV** (`audit-history.csv`).
 
@@ -186,17 +191,17 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 ## 4. BDA chapter
 
-As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales.
+As a **BDA**, you work inside projects assigned to you. Your job is to bring in strong companies, check their Company DNA, qualify them honestly, start conversations, and hand interested prospects to Sales. For full step-by-step BDA instructions on every parity feature, see [Chapter 2 of the Parity Team Guide](parity/user-guide.md#chapter-2-bda).
 
 ### Your daily routine
 
-1. Open **Today** or click **Assistant → Start my day** in the bottom-right bar to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**).
-2. Open **Companies** (starts on **Mine** by default). Switch to **Unassigned** and click **Take it** to claim new companies, or filter by **No activity for** 7, 14, or 30 days.
-3. Check **More → Inquiries** so **They came to us** leads are checked within 4 working hours. Watch for **Contacted us again** badges and bell alerts on companies you own.
+1. Open **Today** or click **Assistant → Start my day** in the bottom-right bar to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**). Manage personal and company follow-ups in **Project → My tasks** or the bottom-right **My tasks** dock.
+2. Open **Companies** (starts on **Mine** by default). Switch to **Unassigned** and click **Take it** to claim new companies, filter by **No activity for** 7, 14, or 30 days, and use **View actions** to save, customize **Columns**, **Pin**, or share your own saved views. You can also press `Ctrl+K` (`⌘+K` on Mac) for plain-English filters, or check **Pipeline → Kanban** to move companies across allowed BDA stages.
+3. Check **More → Inquiries** so **They came to us** leads are checked within 4 working hours. Watch for **Contacted us again** badges and bell alerts on companies you own, and toggle **Monday summary email** in **Settings → Account**.
 
 ### Finding and enriching companies
 
-- **Add companies:** Add one company, log an inquiry, capture public job posts from Chrome into **Signals**, or click **Upload a database** to import CSV/TSV/JSON/XLSX files (with optional quick-screening and `Also in <Project>` warnings for other projects you can reach).
+- **Add companies:** Add one company, log an inquiry, capture public job posts from Chrome into **Signals**, or click **Upload a database** to import CSV/TSV/JSON/XLSX files (with optional quick-screening and `Also in <Project>` warnings for other projects you can reach). Check **Where it came from** on company pages for captured **UTM tags** from website or campaign forms.
 - **Ask IMT prospecting:** Ask **Ask IMT** to `"Find 10 companies like Harbor Valley Dental"` or `"Fill missing details"` for up to 50 companies. Every paid run shows upfront cost estimates and requires **Confirm search** / **Confirm research**, then **Confirm import (N)** or **Confirm updates (N companies, M changes)** with per-company and per-field selection. See [Chapter 6](#6-the-assistant).
 - **Duplicates (`More → Duplicates`):** Mark unrelated pairs **Different companies** or postpone with **Decide later**. Ask a Manager whenever two real duplicates should be merged.
 
@@ -205,7 +210,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 1. Open an assigned company to check **Company DNA** on **Profile**, and open **Qualification** to gather public website sources and run qualification against the published training rules.
 2. Click **Why contact this company now?** (in the company header, **Companies** row menu, or **Ask IMT**) on any `New`, `Assigned`, or `Qualified` company for a short, cited summary of why it fits and what to check next. Click **Copy brief** if needed.
 3. Make the human check decision: mark the company **Qualified** (unlocking contact email and phone numbers) or **Not a fit** (with a required reason).
-4. Once qualified, open **Contacts** on the company's **Profile** tab to add or update people — click **New** (opening **New contact**) or **Edit**, or click **View all** to open **All contacts** — and set each person's **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`). Changing a contact's email stops queued sequences for that contact automatically.
+4. Once qualified, open **Contacts** on the company's **Profile** tab to add or update people — click **New** (opening **New contact**) or **Edit**, or click **View all** to open **All contacts** — and set each person's **Buying role** (`Decision maker`, `Champion`, `Technical`, `Finance`, `Gatekeeper`, `Other`). Changing a contact's email stops queued sequences for that contact automatically. Use the right-column **Activity** timeline (`Task`, `Note`, `Email`, `Call`) to review history and log follow-ups directly from the company page.
 
 ### Outreach, templates, Send later, and sequences
 
@@ -223,9 +228,9 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 ### Replies, calls, practice, and giving to Sales
 
 - **Inbox (`Project → Inbox`):** Answer replies or use **Ask IMT → Email help → Triage the latest reply** to classify a reply and open the right **Confirm** card. If you see `Possible unsubscribe mention — review in Inbox before blocking.`, read it and click **Unsubscribe** if the person wants to opt out. An opt-out is always honoured, even for archived companies; possible opt-outs on archived companies wait in **Inbox** for a person to confirm.
-- **Practice & answers:** Click **Practice a call** inside **Ask IMT** on any company page to rehearse privately (only you can see your practice chat). Search **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for cited answers.
+- **Practice, Ask IMT, & answers:** Ask **Ask IMT** pipeline, scorecard, campaign, sequence, or revenue questions, use **Confirm** cards for allowed BDA actions, and rate answers with thumbs up or down. Click **Practice a call** inside **Ask IMT** on any company page to rehearse privately (only you can see your practice chat), and click **Prepare for this call** on any company with a booked call. Search **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for cited answers.
 - **Give to Sales:** When a prospect is ready for Sales, click **Give to Sales** (or ask **Ask IMT** to propose it), enter a clear **Note for Sales**, and confirm. Queued outreach sequences stop automatically; **Qualified** or **Contacted** companies move to **Replied** (companies already at **Replied** or **Audit sent** keep their stage).
-- **After hand-off:** You can still read all **Deals**, **Pipeline** forecasts, and **Campaigns → Payback**, update **Next step** on companies you own, and click **Add to calendar** on **Calls** or **Profile → Sales** for a booked call on a company you own.
+- **After hand-off & personal tools:** You can still read all **Deals**, **Pipeline** forecasts, and **Campaigns → Payback**, update **Next step** on companies you own, receive bell reminders (`BDA callback due now`, `Booked call starting in 15 minutes`), and click **Add to calendar** on **Calls** or **Profile → Sales** for a booked call on a company you own. Connect your own **Calendar** sync, **Slack** alerts (`/imt` and DMs), and **Company status in Chrome** in **Settings** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
 
 ### What a BDA cannot do
 
@@ -236,21 +241,21 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ## 5. Sales chapter
 
-As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**.
+As **Sales**, you work inside projects assigned to you. Your sidebar focuses on **Sales leads**, **Calls**, **Companies**, **Pipeline**, and **My tasks**, plus read-only **Overview**, **Campaigns**, and **Approved answers** under **More**. For full step-by-step Sales instructions on every parity feature, see [Chapter 3 of the Parity Team Guide](parity/user-guide.md#chapter-3-sales).
 
 ### Taking hand-offs and booking calls
 
-1. Check **Today**, **Sales leads**, or **Assistant → Start my day** for waiting hand-offs, booked calls, stalled offers, and due tasks.
+1. Check **Today**, **Sales leads**, **My tasks** (or the bottom-right **My tasks** dock), or **Assistant → Start my day** for waiting hand-offs, booked calls, stalled offers, and due tasks. You can also save custom views on **Companies**, use `Ctrl+K` (`⌘+K` on Mac) with filters such as `mine` or `overdue calls`, and toggle **Monday summary email** in **Settings → Account**.
 2. On **Sales leads** (or a company's **Profile → Sales** panel), click **Take** on an unassigned hand-off. Taking is first come, first served.
-3. Book a call inside workspace working hours (at most one active booked call per company). Watch your **Notifications** bell (and optional Slack DM) for `Sales hand-off waiting over 2 working hours` and `Booked call starting in 15 minutes`.
-4. Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or the company's **Profile → Sales** panel to download `call-<id>.ics`. If you reschedule with **Move call**, downloading again updates the same calendar event. Or connect automatic one-way calendar sync in **Settings → Calendar**.
+3. Book a call inside workspace working hours (at most one active booked call per company; calls can be booked only at **Replied**, **Audit sent**, **Call booked**, or **Later** once its return date arrives). Watch your **Notifications** bell (and optional Slack DM) for `Sales hand-off waiting over 2 working hours` and `Booked call starting in 15 minutes`.
+4. Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or the company's **Profile → Sales** panel to download `call-<id>.ics`. If you reschedule with **Move call**, downloading again updates the same calendar event. Or connect automatic one-way calendar sync in **Settings → Calendar**, opt into **Slack** alerts and `/imt`, and connect **Company status in Chrome** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
 
 ### Preparing and practising for calls
 
 - Click **Prepare for this call** in the company header, on **Sales leads**, on **Calls**, or by typing `Prepare for this call` in **Ask IMT**. You get a cited brief covering *Who they are*, *Qualification*, *What happened so far*, *Hand-off*, *Deal* (open forecast + closed terms), *Open questions*, *Three questions to ask*, and *Possible objections and answers*. Click **Copy brief** to copy it (**Copied**).
-- Click **Practice a call** in **Ask IMT** on any company page to rehearse discovery and objections privately.
+- Click **Practice a call** in **Ask IMT** on any company page to rehearse discovery and objections privately. You can also ask **Ask IMT** Sales numbers questions (hand-offs, scorecard, revenue), use **Confirm** cards for allowed Sales actions, and rate answers with thumbs up or down.
 - Browse **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for approved company responses with `[Answer #id]` citations.
-- Check **Contacts** (read-only) for each person's **Buying role**, **Where it came from** for **UTM tags**, and **Activity** to review history or log a **Task**, **Note**, or **Call**.
+- Check **Contacts** (read-only) for each person's **Buying role**, **Where it came from** for **UTM tags**, **More → Campaigns** (read-only **Campaign members** and **Payback**), and **Activity** to review history or log a **Task**, **Note**, or **Call**.
 
 ### Managing deals, proposals, and forecast
 
@@ -270,7 +275,7 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 
 ### Prepared video replies
 
-After a company is handed over at `Replied` or later, you can send a prepared video reply from the company's **Outreach** tab or **Ask IMT → Email help → Draft a reply** (plus **Triage the latest reply**). Click **Confirm and open composer** to review before sending.
+After a company is handed over at `Replied` or later, you can send a prepared video reply from the company's **Outreach** tab or **Ask IMT → Email help → Draft a reply** (plus **Triage the latest reply**). Click **Confirm and open composer** to review before sending. Approved project templates and shared snippets are read-only for reference; **Sequences**, **Outbox**, and cold outreach emails remain with BDAs and Managers.
 
 ### What Sales cannot do
 
@@ -286,7 +291,7 @@ Click **Assistant** in the bottom-right corner on any active project page.
 ### Start my day vs Ask IMT
 
 - **Start my day** needs no AI and works whenever a project is active. It shows role-specific priorities plus your overdue and due-today tasks (`Show` links to **My tasks**).
-- **Ask IMT** uses your workspace's configured OpenAI-compatible AI provider. Chat stays locked until it is unlocked on the server, the configured model passes the chat test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
+- **Ask IMT** uses your workspace's OpenAI-compatible AI provider and the model set for **Assistant chat** under **Settings → Models by task** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server (`IMT_ASSISTANT_CHAT=1`), an OpenAI-compatible provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`This model has not passed the chat test yet, so chat stays locked.`), and a Manager turns on **Enable assistant chat** in **Settings → Assistant**. See [Models by task](#models-by-task) and the [Assistant Team Guide](assistant/user-guide.md) for the exact unlock steps.
 
 ### What Ask IMT can do
 
@@ -328,7 +333,7 @@ Click **Assistant** in the bottom-right corner on any active project page.
 
 IMT strips sensitive data before anything leaves the server to the AI provider:
 - **Never sent:** contact names, contact email addresses, phone numbers, teammates' real names (replaced with `you`, `nobody`, `Person 1`), free-text task titles (only the due count is shared), voice-kit internal source notes, deleted comments, cleared notes, closed deal names, or any text containing the word `private` (in notes, call notes, or deal fields).
-- **Email and reply text:** Only sent when you explicitly ask to draft or triage that one message — and reply triage strips quoted history, common sign-offs/signatures, mobile footers, and contact details first.
+- **Email and reply text:** Only sent when you explicitly ask to draft or triage that one message — and reply triage strips quoted history, common sign-offs/signatures (including names with accents or titles such as Dr., while keeping booking links usable), mobile footers, and contact details (including personal details in URLs) first.
 - **Keep in mind:** Whatever you type into the chat box goes to the AI provider as typed, and public website quotes may still mention names. Do not paste passwords or private customer data into chat.
 
 ### Spending limits, monthly budget, and feedback
@@ -386,13 +391,66 @@ These rules are enforced by the IMT server on every request.
 Managers configure the workspace in **Settings**:
 - **System email:** SMTP sender used **only** for sign-up links, password resets, test emails, and the **Monday summary email** (never as a fallback for project outreach).
 - **Sign-up domains:** Exact domains allowed for self-sign-up (never subdomains or look-alike domains).
-- **AI provider & Jev:** Configure Gemini or an OpenAI-compatible provider (plus OpenRouter Jev for fast screening). Keys are encrypted at rest and never returned to the browser.
-- **Assistant settings & Assistant quality:** Control **Enable assistant chat** and monthly token limits in **Settings → Assistant**, and review aggregate quality in **Settings → Assistant quality**. Chat stays locked until the server enables `IMT_ASSISTANT_CHAT=1`, an OpenAI-compatible AI provider and key are saved, that model passes the chat test (`IMT_ASSISTANT_TESTED`), and a Manager switches **Enable assistant chat** on.
+- **AI provider & Jev:** Configure Google Gemini or an OpenAI-compatible provider (plus OpenRouter Jev for fast screening). Keys are encrypted at rest and never returned to the browser. Click **Save and connect** or **Check connection** to test your saved provider and workspace default model.
+- **Models by task:** Keep all five AI task groups on **Workspace default** or pick a separate model per task on the same provider and key (see [Models by task](#models-by-task) below).
+- **Assistant settings & Assistant quality:** Control **Enable assistant chat** and monthly token limits in **Settings → Assistant**, and review aggregate quality in **Settings → Assistant quality**. **Settings → Assistant** displays the active **Chat model** chosen under **Models by task**. Chat stays locked until the server enables `IMT_ASSISTANT_CHAT=1`, an OpenAI-compatible AI provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test (`IMT_ASSISTANT_TESTED`), and a Manager switches **Enable assistant chat** on.
+- **AI cost:** Review monthly AI spend by feature and project, and maintain input/output model prices per million tokens. Unknown prices stay **Not priced** (never `$0.00`).
 - **Brands:** Add or archive workspace brands and configure each brand's **Voice and proof kit**.
 - **Mailboxes (`Project → More → Mailbox` or `Settings`):** Each mailbox belongs to one project and one brand (with optional BDA owner). No cross-brand or workspace fallback exists.
 - **Working hours, Weekly targets, and Project · Targets:** Set workspace booking hours, weekly activity targets, and **Monthly revenue targets**.
 - **Real-time alert webhooks:** Choose **Bell** and **Webhook** delivery per project for hand-offs waiting (>2 working hours), deals **Won** / **Lost**, and paused mailboxes. (**Booked call starting in 15 minutes** and **BDA callback due now** are always **Bell only**.) Use **Send test** to verify a webhook URL. Webhooks never send contact emails or phone numbers.
 - **DNA questions & Company refresh:** Manage workspace and per-project Company DNA questions (archived projects' questions are locked and hidden from editing).
+
+### Models by task
+
+Open **Workspace → Settings → Models by task** (directly below **AI provider**). Only **Managers** can see or edit this panel; it is hidden for **BDA** and **Sales** (and hidden in **View as**; direct API requests return `403`).
+
+Every task uses the **same AI provider, endpoint, and encrypted API key** saved under **AI provider**. You only choose which model handles each type of work.
+
+#### The five task groups
+
+| Task group | What it runs |
+|---|---|
+| **Sorting and screening** | Sort replies, screen imports, assess discovered companies and read buying signals. |
+| **Research and qualification** | Research companies and check them against your training. |
+| **Writing and replies** | Write emails, replies, proposals and video scripts. |
+| **Company DNA and training** | Read company sources and suggest training rules. |
+| **Assistant chat** | Answer questions and use Assistant tools. |
+
+#### Choosing, testing, and resetting models
+
+- **Workspace default:** Every row starts on **Workspace default**, following the main model saved under **AI provider**. The header badge reads **All default** until you save an override, then shows **`<N> custom`**.
+- **Choosing a model:** Pick a model from your provider's list, or select **Enter model ID…** to type a model ID (starts with a letter or digit; letters, digits, and `. _ : / -` only; up to **120 characters**; API keys, URLs, and Decisions models are refused). Leaving an **Enter model ID…** box empty shows **`Enter a model ID or choose Workspace default.`**, disables **Test**, hides that row's cost figures, and will not save until you enter a valid model ID or choose **Workspace default**.
+- **Testing connectivity:** Click **Test** beside any row to check that the chosen model responds (`Responded · <model> · <ms> ms` or `Test failed: …`). **Test** validates the model ID and refuses invalid or API-key-like names before sending any request (and ignores stale results if you change the row or reload). This connectivity test never unlocks Assistant chat.
+- **Saving and resetting:** Click **Save models** to save (`Models by task saved.`). Click **Use defaults for all** then **Save models** to put every task back on **Workspace default**. If another Manager saved or the workspace AI provider or endpoint changed before you save, IMT refuses the stale save (`409`) and shows **`Settings changed, reload`** with a **Reload** button.
+
+#### Month spend and cost estimates
+
+- Each task row shows **Estimated cost** per 100 typical units (based on your monthly average once at least 5 completed items exist this month, or a standard assumption before then — such as 100 candidate assessments or replies sorted, 100 company checks, 100 email drafts or drafting requests including funnels, 100 DNA checks or DNA requests including website refreshes, or 100 chat turns) and **Spent this month** (recorded calendar-month spend for that task).
+- **Spent this month** includes failed AI calls that were charged (reported token usage), while failed calls without tokens never blank out a month's spend.
+- After picking a new model in the dropdown, **Estimated cost** shows **`Save to estimate`** until you click **Save models**.
+- Models without saved input and output prices show **`Not priced`** (never `$0.00`). Click **Model prices** at the top of the panel to jump to **AI cost** and add prices; saving prices refreshes estimates automatically, and usage recorded earlier this month before prices were saved is priced from your current saved prices (while already-recorded charges keep their stored cost).
+
+#### Changing the AI provider
+
+- Rotating your API key or changing the workspace default model on the **same** provider keeps your saved **Models by task** overrides intact.
+- When **Assistant chat** inherits **Workspace default**, changing the workspace default model in **AI provider** shows a warning (`Assistant chat inherits the workspace default model. Changing it may lock Assistant chat until this model passes the AI test.`) and opens **`Change workspace default model?`** (**Cancel** / **Save and connect**). (If **Assistant chat** has its own custom model override, changing **Workspace default** on the same provider does not warn or affect chat.)
+- Switching to a **different AI provider** (or changing the base URL under **Other**) shows warnings in **AI provider** (that saved **Models by task** overrides will be cleared, and that `Switching the AI provider affects Assistant chat. Assistant chat may stay locked until this model passes the AI test.`), prompts **`Change AI provider?`** when Assistant chat is affected, and automatically clears all saved **Models by task** overrides back to **Workspace default** when saved (recorded in **Audit history**).
+
+#### Assistant chat model rule
+
+- **Assistant chat** uses whatever model is active on the **Assistant chat** row in **Models by task** (either its custom override or **Workspace default**). Changing any of the other four tasks does not affect chat, and changing the workspace default model does not lock chat while **Assistant chat** has its own custom override.
+- Chat stays locked until that **exact** provider, endpoint, and **Assistant chat** model passes the server-side Assistant AI test (`scripts/assistant-eval.ts`) and an administrator sets `IMT_ASSISTANT_TESTED` to the printed key and restarts the server.
+- The **Assistant chat** row shows live **Chat status** (such as `Chat is on (passed AI test)`, `Passed AI test (chat is off)`, `Needs AI test`, or `May need AI test after saving`) and a **How to test** button explaining the exact server step. Saving changes in **Settings → Assistant** refreshes this status automatically without clearing unsaved task edits.
+- If you change the **Assistant chat** model when chat is ready, tested-off, or enabled, IMT displays a neutral warning banner (`Changing Assistant chat from <current> to <next>: Assistant chat may stay locked until this model passes the AI test.`) and opens a **`Change Assistant chat model?`** confirmation dialog (**Cancel** / **Save model change**) before saving (`Assistant chat may stay locked until this model passes the AI test and the server is updated with its test key.`).
+- If the **Assistant chat** model changes while a chat turn is already running, IMT refuses the stale answer (`409`) without saving it.
+
+#### Practical advice on picking models
+
+- Use a **cheaper, faster model** for **Sorting and screening** (high-volume reply sorting, import screening, discovery assessment, and signals).
+- Use a **stronger model** for **Research and qualification** (where accuracy drives fit scores and evidence) and for **Assistant chat** (which must pass the full Assistant AI test).
+- Use a capable writing model for **Writing and replies**, and leave **Company DNA and training** on **Workspace default** or a strong model when reading detailed websites and documents.
+- Leave every task on **Workspace default** if you want the simplest setup with one model to price and test.
 
 ### Integrations
 
@@ -431,9 +489,9 @@ If you are upgrading an existing IMT workspace that already contains leads from 
 
 ## 9. Sandbox test checklist
 
-For the full 21-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in [`docs/guides/README.md`](README.md).)
+For the full 23-section acceptance test script covering every feature and server guardrail, see the **[Parity Sandbox Test Guide](parity/test-guide.md)**. (Earlier phase walkthroughs are indexed in `docs/guides/README.md` in the repository.)
 
-Before rolling out a release, run this **30-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `.example` companies (such as `pinecrest.example` and `harbor.example`) across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
+Before rolling out a release, run this **32-item quick smoke test** in a sandbox workspace using three separate browser profiles (**Manager**, **BDA**, **Sales**) and fictional `.example` companies (such as `pinecrest.example` and `harbor.example`) across one active shared project (**Project Alpha**), one unassigned project (**Project Beta**), and one archived project (**Project Gamma**). Never test on real customers.
 
 | # | Role | Quick check | Expected result | Pass / Fail |
 |---|---|---|---|---|
@@ -467,6 +525,8 @@ Before rolling out a release, run this **30-item quick smoke test** in a sandbox
 | 28 | Sales & Manager | Click **Add to calendar** on a booked call; verify **Settings → Calendar**, **Slack** (`/imt`), **Company status in Chrome**, and **Real-time alert webhooks**. | `.ics` downloads with no contact email/phone; Manager configures workspace apps while BDA/Sales see only personal **Connect** / opt-in toggles; **Booked call starting in 15 minutes** and **BDA callback due now** stay **Bell only**. | |
 | 29 | Manager | Turn on **View as** (as BDA or Sales) and try editing, sending, confirming an Assistant card, submitting feedback, downloading `.ics`, or opening **Audit history**. | Every write, Assistant message/confirm/feedback, `.ics` download, and **Audit history** (`GET /api/admin/audit`) is hidden or blocked (`403`). | |
 | 30 | All roles | Open **Project Beta** (unassigned, as BDA/Sales) and **Project Gamma** (archived, as all roles); test DNA question edits on **Project Gamma** and Manager inviting a user onto **Project Gamma**. | Unassigned project answers `404` everywhere. Archived project is read-only (`409` on writes and DNA question changes), hides utility bar and **Add to calendar**, while Manager can still invite users and set project membership for **Project Gamma**. | |
+| 31 | All roles | Open **Companies**, a company tab, **Pipeline**, and **Settings** (including **View as**); expand **How this page works**, switch tabs/pages, and hover, `Tab`-focus, and tap `i` info icons beside active and disabled actions. | **How this page works** starts collapsed, closes again when switching pages/tabs, shows only the active (or viewed) role's note, and opens **Team Guide Book** in a new tab on the sandbox (hidden where guides are not served). Every `i` info icon shows its tip without running the action and closes on `Escape` or outside tap. | |
+| 32 | Manager, BDA & Sales | Open **Settings → Models by task** as Manager (and confirm BDA/Sales do not see it, `403` on API); test empty **Enter model ID…** and invalid **Test** refusal, save a custom model, click **Use defaults for all**, test a `409` stale save after another tab saves or the provider changes, test changing **Assistant chat** to trigger **Change Assistant chat model?**, confirm changing **Workspace default** while chat inherits it warns in **AI provider**, and confirm switching **AI provider** clears overrides. | Only Manager sees **Models by task**. Empty manual entry shows **`Enter a model ID or choose Workspace default.`**, invalid **Test** names are refused before sending, stale saves show **`Settings changed, reload`** with **Reload**, changing a tested chat model prompts **Change Assistant chat model?** (**Save model change**), **AI provider** warns when changing an inherited default (**Change workspace default model?**), and switching **AI provider** clears saved overrides back to **Workspace default**. | |
 
 ---
 
@@ -485,8 +545,10 @@ Before rolling out a release, run this **30-item quick smoke test** in a sandbox
 - **Fit score:** A 0–100 score from evaluating a company against the project's published training rules. It guides human qualification (default threshold 60) but never marks a company **Qualified** automatically.
 - **Forecast weights:** The confidence multipliers used in **Pipeline → Forecast**: `Likely` = 70%, `Possible` = 40%, `Long shot` = 10%. Deals with `No confidence` count only toward **Expected** (unweighted).
 - **Hand-off (Give to Sales):** Passing a qualified company from a BDA or Manager to Sales with a required **Note for Sales**. Queued outreach sequences stop automatically; **Qualified** or **Contacted** companies move to **Replied** (companies already at **Replied** or **Audit sent** keep their stage).
+- **How this page works:** The collapsible plain-English help panel under every IMT page, sub-tab, and Settings section (starts closed by default, collapses again on page switch, includes a role note for your active role and, on the sandbox, a Team Guide Book link), paired with `i` action info icons beside buttons and menu items.
 - **If no reply step:** A sequence step (Steps 2–4) that sends a follow-up email, creates a call task, creates a follow-up task, or stops the sequence — and never runs once a reply arrives.
 - **Inquiry (`They came to us`):** An inbound company from a manual inquiry, hosted campaign form (`/c/:token`), or **Website form**. Sorts ahead of outbound companies and escalates to Managers if untouched after 4 working hours.
+- **Models by task:** Manager-only setting (**Settings → Models by task**) for choosing separate AI models across five task groups (**Sorting and screening**, **Research and qualification**, **Writing and replies**, **Company DNA and training**, and **Assistant chat**) on the same workspace AI provider and key, or leaving tasks on **Workspace default**.
 - **Outbox (`Sequences → Outbox`):** The queue for **Send later** emails across **Scheduled**, **Sending / unconfirmed**, **Blocked**, **Sent**, and **Cancelled**.
 - **Path:** The horizontal stage bar on a company page showing progress, **Mark as current stage**, **Move stage back**, **Stage history**, and collapsible **Guidance**.
 - **Qualification gate:** The server-enforced rule blocking emails, calls, sequences, and unlocked contact details until a person marks a company **Qualified** on a current check.
