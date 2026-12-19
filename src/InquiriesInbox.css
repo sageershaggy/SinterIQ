@@ -17,10 +17,16 @@
 }
 
 .ii-table-wrap {
+  --inbox-border: var(--border, #e2e5ec);
+  --inbox-muted: var(--ink-muted, #5b6472);
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--inbox-border);
   border-radius: 6px;
   background: var(--surface, #ffffff);
+}
+[data-theme="dark"] .ii-table-wrap {
+  --inbox-border: var(--line);
+  --inbox-muted: var(--muted);
 }
 
 .ii-company-cell {
@@ -47,7 +53,7 @@
 
 .ii-meta,
 .ii-muted {
-  color: var(--muted);
+  color: var(--inbox-muted);
   font-size: 12px;
 }
 

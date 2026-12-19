@@ -142,8 +142,26 @@
 /* The graph view: a one-screen summary of sources → rules → lead outcomes. It answers to its
    own width (a container query), so it holds in the Training page at any window size. */
 .training-graph {
+  --exclusion-bg: #fdf6f4;
+  --exclusion-title: #8a4038;
+  --exclusion-count-bg: #f6e3de;
+  --exclusion-border: #f3e3df;
+  --exclusion-code-bg: #f8e4df;
+  --exclusion-ink: #93463c;
+  --exclusion-link: #a45a50;
+  --exclusion-bar: #c0685c;
   container: training-graph / inline-size;
   margin-top: 4px;
+}
+[data-theme="dark"] .training-graph {
+  --exclusion-bg: var(--bad-bg);
+  --exclusion-title: var(--bad-ink);
+  --exclusion-count-bg: var(--panel);
+  --exclusion-border: var(--danger-border);
+  --exclusion-code-bg: var(--panel);
+  --exclusion-ink: var(--bad-ink);
+  --exclusion-link: var(--bad-ink);
+  --exclusion-bar: var(--bad-ink);
 }
 .training-graph-summary {
   display: flex;
@@ -242,7 +260,7 @@
 .tg-source.is-unused,
 .tg-source.is-more {
   border-style: dashed;
-  background: var(--panel);
+  background: var(--card-surface);
 }
 .tg-source.is-more {
   padding-left: 14px;
@@ -266,7 +284,7 @@
 }
 .tg-source.is-unused .tg-marker {
   border: 1px solid var(--line-strong);
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--muted);
 }
 .tg-source-text {
@@ -349,14 +367,14 @@
   margin: 12px -10px 0;
   padding: 2px 10px 4px;
   border-radius: 8px;
-  background: var(--bad-bg);
+  background: var(--exclusion-bg);
 }
 .tg-group.is-exclusions .tg-group-title {
-  color: var(--bad-ink);
+  color: var(--exclusion-title);
 }
 .tg-group.is-exclusions .tg-group-title > span {
-  background: var(--panel);
-  color: var(--bad-ink);
+  background: var(--exclusion-count-bg);
+  color: var(--exclusion-title);
 }
 .tg-rule-list {
   margin: 0;
@@ -372,7 +390,7 @@
   line-height: 1.4;
 }
 .tg-group.is-exclusions .tg-rule {
-  border-top-color: var(--danger-border);
+  border-top-color: var(--exclusion-border);
 }
 .tg-code {
   display: inline-grid;
@@ -385,8 +403,8 @@
   font-weight: 700;
 }
 .tg-rule.is-exclusion .tg-code {
-  background: var(--panel);
-  color: var(--bad-ink);
+  background: var(--exclusion-code-bg);
+  color: var(--exclusion-ink);
 }
 .tg-text {
   min-width: 0;
@@ -403,7 +421,7 @@
 }
 .tg-links i {
   border: 1px solid var(--line-strong);
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--muted);
 }
 .tg-links i.is-on {
@@ -412,8 +430,8 @@
   color: var(--action-ink);
 }
 .tg-rule.is-exclusion .tg-links i.is-on {
-  border-color: var(--bad-ink);
-  background: var(--bad-ink);
+  border-color: var(--exclusion-link);
+  background: var(--exclusion-link);
 }
 /* No source uses this rule's key words: the markers go amber and dashed. */
 .tg-rule.is-ungrounded .tg-links i {
@@ -476,7 +494,7 @@
 }
 .tg-rule.is-exclusion .tg-bar .is-meets,
 .graph-legend .is-excluded {
-  background: var(--bad-ink);
+  background: var(--exclusion-bar);
 }
 .tg-counts .is-meets {
   color: var(--brand);
@@ -485,10 +503,10 @@
   color: var(--ink-secondary);
 }
 .tg-counts .is-unable {
-  color: var(--warn-ink);
+  color: var(--notice-ink);
 }
 .tg-rule.is-exclusion .tg-counts .is-meets {
-  color: var(--bad-ink);
+  color: var(--exclusion-ink);
 }
 .tg-no-leads {
   margin: 0 0 6px;

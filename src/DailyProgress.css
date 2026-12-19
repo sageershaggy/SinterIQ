@@ -1,3 +1,14 @@
+.daily-progress-card,
+.bda-today-panel {
+  --progress-fill: var(--accent, #2563eb);
+  --progress-warning: var(--warn, #9a6700);
+}
+[data-theme="dark"] .daily-progress-card,
+[data-theme="dark"] .bda-today-panel {
+  --progress-fill: var(--action);
+  --progress-warning: var(--warn-ink);
+}
+
 .daily-progress-card {
   display: flex;
   flex-direction: column;
@@ -43,7 +54,7 @@
 .daily-progress-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--action);
+  background: var(--progress-fill);
   transition: width 160ms ease;
 }
 
@@ -60,7 +71,7 @@
 
 .daily-progress-note {
   font-size: 13px;
-  color: var(--warn-ink);
+  color: var(--progress-warning);
   margin: 0;
 }
 
@@ -133,7 +144,7 @@
 }
 
 .bda-today-warn {
-  color: var(--warn-ink);
+  color: var(--progress-warning);
   font-size: 12px;
   font-weight: 600;
 }

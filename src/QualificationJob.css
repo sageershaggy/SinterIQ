@@ -10,8 +10,8 @@
   background: var(--brand-soft);
 }
 .job-panel.is-stopped {
-  border-color: var(--warning-border);
-  background: var(--warn-bg);
+  border-color: var(--notice-border);
+  background: var(--notice-bg);
 }
 .job-panel-head {
   display: flex;
@@ -24,7 +24,7 @@
   color: var(--brand);
 }
 .job-panel.is-stopped .job-panel-head > svg {
-  color: var(--warn-ink);
+  color: var(--notice-ink);
 }
 .job-panel-head > div {
   display: flex;

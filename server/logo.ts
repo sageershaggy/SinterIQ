@@ -55,16 +55,17 @@ function validPng(data: Buffer) {
 }
 
 function validJpeg(data: Buffer) {
-  const eoi = data.length - 2;
-  if (data.readUInt16BE(eoi) !== 0xffd9) return false;
   let components = 0;
-  for (let offset = 2; offset + 4 <= eoi;) {
+  let hasScan = false;
+  for (let offset = 2; offset + 2 <= data.length;) {
     if (data[offset++] !== 0xff) return false;
     while (data[offset] === 0xff) offset++;
-    if (offset + 3 > eoi) return false;
     const marker = data[offset++];
+    // EOI ends the image. Ignore padding, but never mistake bytes inside a segment for EOI.
+    if (marker === 0xd9) return hasScan;
+    if (offset + 2 > data.length) return false;
     const length = data.readUInt16BE(offset);
-    if (length < 2 || offset + length > eoi) return false;
+    if (length < 2 || offset + length > data.length) return false;
     // SOF has eight fixed bytes (including length), then three per component.
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
       if (components || length < 11) return false;
@@ -80,12 +81,24 @@ function validJpeg(data: Buffer) {
         if (!horizontal || horizontal > 4 || !vertical || vertical > 4) return false;
       }
     }
+    const end = offset + length;
     if (marker === 0xda) {
-      // A start-of-scan header must follow the frame and leave data before EOI.
       const count = data[offset + 2];
-      return count > 0 && count <= components && length === 6 + 2 * count && offset + length < eoi;
-    }
-    offset += length;
+      if (!count || count > components || length !== 6 + 2 * count) return false;
+      // Skip stuffed FF bytes and restart markers. Progressive JPEGs have multiple scans.
+      offset = end;
+      while (offset < data.length) {
+        if (data[offset] !== 0xff) {
+          offset++;
+          continue;
+        }
+        const next = data[offset + 1];
+        if (next !== 0 && !(next >= 0xd0 && next <= 0xd7)) break;
+        offset += 2;
+      }
+      if (offset === end) return false;
+      hasScan = true;
+    } else offset = end;
   }
   return false;
 }

@@ -31,7 +31,7 @@
   top: calc(100% + 4px);
   min-width: 170px;
   padding: 4px;
-  background: var(--panel);
+  background: var(--card-surface);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);

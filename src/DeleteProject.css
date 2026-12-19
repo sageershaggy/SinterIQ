@@ -1,3 +1,34 @@
+.delete-project,
+.project-danger-zone {
+  --delete-border: #efd9d3;
+  --delete-list-bg: #fdf6f4;
+  --delete-list-ink: #4a3a35;
+  --delete-title: #7c2f25;
+  --delete-invalid: #d9a79d;
+  --delete-hover: #963a31;
+  --danger-zone-bg: #fdf8f6;
+  --danger-zone-ink: #5c4a45;
+  --danger-button-border: #e4bfb7;
+  --danger-button-ink: #9f3a2f;
+  --danger-hover-bg: #fbefec;
+  --danger-hover-border: #d59c91;
+}
+[data-theme="dark"] .delete-project,
+[data-theme="dark"] .project-danger-zone {
+  --delete-border: var(--danger-border);
+  --delete-list-bg: var(--bad-bg);
+  --delete-list-ink: var(--ink-2);
+  --delete-title: var(--bad-ink);
+  --delete-invalid: var(--bad-ink);
+  --delete-hover: var(--bad-ink);
+  --danger-zone-bg: var(--bad-bg);
+  --danger-zone-ink: var(--ink-2);
+  --danger-button-border: var(--danger-border);
+  --danger-button-ink: var(--bad-ink);
+  --danger-hover-bg: var(--bad-bg);
+  --danger-hover-border: var(--bad-ink);
+}
+
 /* The project deletion dialog. */
 .modal .delete-project {
   gap: 14px;
@@ -10,18 +41,18 @@
 .delete-project-list {
   margin: 0;
   padding: 12px 14px 12px 32px;
-  border: 1px solid var(--danger-border);
+  border: 1px solid var(--delete-border);
   border-radius: 10px;
-  background: var(--bad-bg);
+  background: var(--delete-list-bg);
   font-size: 13px;
   line-height: 1.55;
-  color: var(--ink-2);
+  color: var(--delete-list-ink);
 }
 .delete-project-list li + li {
   margin-top: 5px;
 }
 .delete-project-list strong {
-  color: var(--bad-ink);
+  color: var(--delete-title);
   font-weight: 600;
 }
 .delete-project-note {
@@ -43,14 +74,16 @@
 }
 .delete-project-name {
   font-weight: 650;
-  color: var(--bad-ink);
+  color: var(--delete-title);
   overflow-wrap: anywhere;
 }
 .delete-project input[aria-invalid='true'] {
-  border-color: var(--bad-ink);
+  border-color: var(--delete-invalid);
 }
 .delete-project .form-actions .button.danger:hover:not(:disabled) {
-  background: var(--bad-ink);
+  background: var(--delete-hover);
+}
+[data-theme="dark"] .delete-project .form-actions .button.danger:hover:not(:disabled) {
   border-color: var(--bad-ink);
   color: var(--action-ink);
 }
@@ -63,9 +96,9 @@
   gap: 10px 16px;
   margin-top: 6px;
   padding: 14px 16px;
-  border: 1px solid var(--danger-border);
+  border: 1px solid var(--delete-border);
   border-radius: 10px;
-  background: var(--bad-bg);
+  background: var(--danger-zone-bg);
 }
 .project-danger-zone > div {
   flex: 1 1 220px;
@@ -74,21 +107,21 @@
 .project-danger-zone strong {
   display: block;
   font-size: 13px;
-  color: var(--bad-ink);
+  color: var(--delete-title);
 }
 .modal .project-danger-zone p {
   margin-top: 3px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-2);
+  color: var(--danger-zone-ink);
 }
 .project-danger-zone .button {
-  border-color: var(--danger-border);
-  color: var(--bad-ink);
+  border-color: var(--danger-button-border);
+  color: var(--danger-button-ink);
 }
 .project-danger-zone .button:hover:not(:disabled) {
-  background: var(--bad-bg);
-  border-color: var(--bad-ink);
+  background: var(--danger-hover-bg);
+  border-color: var(--danger-hover-border);
 }
 /* Archive project zone beside Delete in Project settings. */
 .project-archive-zone {

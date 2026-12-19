@@ -1,3 +1,9 @@
+export function isPaletteShortcut(
+  event: Pick<KeyboardEvent, 'defaultPrevented' | 'ctrlKey' | 'metaKey' | 'key'>,
+) {
+  return !event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+}
+
 type Target = { focus: () => void; disabled?: boolean };
 export function moveFocus(key: string, targets: Target[], current: unknown, dismiss?: () => void) {
   if (key === 'Escape' && dismiss) {

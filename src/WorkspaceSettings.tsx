@@ -21,6 +21,7 @@ export function WorkspaceSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [logoVersion, setLogoVersion] = useState(0);
+  const [failedLogo, setFailedLogo] = useState<number>();
   const [tab, setTab] = useState<'Identity' | 'Pipeline' | 'Targets' | 'Lists' | 'Your data'>('Identity');
   useEffect(() => {
     let ignore = false;
@@ -170,8 +171,13 @@ export function WorkspaceSettings({
                   Logo (PNG or JPEG up to 200 KB)
                   <input key={logoVersion} type="file" accept="image/png,image/jpeg" name="logo" />
                 </label>
-                {profile.has_logo && (
-                  <img alt="Workspace logo" src={'/api/workspace/logo?v=' + logoVersion} />
+                {profile.has_logo && failedLogo !== logoVersion && (
+                  <img
+                    key={logoVersion}
+                    alt="Workspace logo"
+                    src={'/api/workspace/logo?v=' + logoVersion}
+                    onError={() => setFailedLogo(logoVersion)}
+                  />
                 )}
               </>
             )}

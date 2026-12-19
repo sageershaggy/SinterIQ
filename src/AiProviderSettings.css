@@ -1,3 +1,18 @@
+.ai-provider {
+  --ai-note-error: #a13a2c;
+  --ai-note-warning: #85501a;
+  --ai-error-border: #e3bdb3;
+  --ai-error-bg: #fbf3f1;
+  --ai-error-ink: #8c3526;
+}
+[data-theme="dark"] .ai-provider {
+  --ai-note-error: var(--bad-ink);
+  --ai-note-warning: var(--warn-ink);
+  --ai-error-border: var(--danger-border);
+  --ai-error-bg: var(--bad-bg);
+  --ai-error-ink: var(--bad-ink);
+}
+
 .ai-provider .ai-key-note {
   display: block;
   margin-top: 6px;
@@ -17,7 +32,7 @@
   color: var(--brand);
 }
 .ai-provider .ai-note-error {
-  color: var(--bad-ink);
+  color: var(--ai-note-error);
 }
 .ai-provider .ai-note-ok svg,
 .ai-provider .ai-note-error svg {
@@ -45,7 +60,7 @@
   word-break: break-all;
 }
 .ai-provider .ai-warning {
-  color: var(--warn-ink);
+  color: var(--ai-note-warning);
 }
 .ai-connection {
   display: flex;
@@ -73,9 +88,9 @@
   color: var(--brand);
 }
 .ai-connection.is-error {
-  border-color: var(--danger-border);
-  background: var(--bad-bg);
-  color: var(--bad-ink);
+  border-color: var(--ai-error-border);
+  background: var(--ai-error-bg);
+  color: var(--ai-error-ink);
 }
 @media (max-width: 640px) {
   .ai-provider-row {

@@ -510,7 +510,7 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     (rel === '/logo' && route.method === 'put')
   ) {
     const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9tE6ukQAAAABJRU5ErkJggg==',
       'base64',
     );
     return req.attach(rel === '/email/files' ? 'file' : 'logo', png, 'matrix.png');

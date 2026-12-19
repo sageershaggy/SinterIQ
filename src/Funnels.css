@@ -1,3 +1,14 @@
+.funnel-counts,
+.funnel-progress {
+  --funnel-error: #944b35;
+  --funnel-waiting: #826326;
+}
+[data-theme="dark"] .funnel-counts,
+[data-theme="dark"] .funnel-progress {
+  --funnel-error: var(--bad-ink);
+  --funnel-waiting: var(--warn-ink);
+}
+
 /* The funnels page: one row per funnel with its messages, its data and its progress. */
 .funnel-list {
   display: flex;
@@ -10,7 +21,7 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--panel);
+  background: var(--card-surface);
   text-align: left;
   color: var(--ink);
   transition:
@@ -160,7 +171,7 @@
   color: var(--green);
 }
 .funnel-counts .stage-bounced strong {
-  color: var(--bad-ink);
+  color: var(--funnel-error);
 }
 .funnel-counts li.is-zero strong {
   color: var(--muted);
@@ -224,13 +235,13 @@ label.funnel-open-switch {
   color: var(--muted);
 }
 .funnel-progress li.tone-waiting strong {
-  color: var(--warn-ink);
+  color: var(--funnel-waiting);
 }
 .funnel-progress li.tone-good strong {
   color: var(--green);
 }
 .funnel-progress li.tone-bad strong {
-  color: var(--bad-ink);
+  color: var(--funnel-error);
 }
 .funnel-progress li.is-zero strong {
   color: var(--muted);
@@ -292,7 +303,7 @@ label.funnel-attach {
   flex-direction: row;
   max-width: 420px;
   min-height: 39px;
-  background: var(--panel);
+  background: var(--card-surface);
 }
 .funnel-filters-button {
   display: inline-flex;
@@ -302,7 +313,7 @@ label.funnel-attach {
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;

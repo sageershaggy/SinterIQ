@@ -14,6 +14,14 @@
   gap: 10px;
 }
 .lead-count {
+  --raw-icon-bg: #f8f3e3;
+  --raw-icon-ink: #a08640;
+  --rejected-icon-bg: #fbefec;
+  --attention-border: #ecdcae;
+  --attention-bg: #fffcf3;
+  --attention-hover: #d8c07c;
+  --attention-icon-bg: #fbf1d6;
+  --attention-value: #74561a;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -22,7 +30,7 @@
   padding: 13px 14px 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -30,6 +38,16 @@
     border-color 0.15s,
     box-shadow 0.15s,
     background 0.15s;
+}
+[data-theme="dark"] .lead-count {
+  --raw-icon-bg: var(--warn-bg);
+  --raw-icon-ink: var(--warn-ink);
+  --rejected-icon-bg: var(--bad-bg);
+  --attention-border: var(--warning-border);
+  --attention-bg: var(--warn-bg);
+  --attention-hover: var(--warn-ink);
+  --attention-icon-bg: var(--panel);
+  --attention-value: var(--warn-ink);
 }
 .lead-count:hover {
   border-color: var(--line-strong);
@@ -71,16 +89,16 @@
   color: var(--muted);
 }
 .lead-count-raw .lead-count-icon {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  background: var(--raw-icon-bg);
+  color: var(--raw-icon-ink);
 }
 .lead-count-qualified .lead-count-icon {
   background: var(--brand-soft);
   color: var(--brand);
 }
 .lead-count-not_qualified .lead-count-icon {
-  background: var(--bad-bg);
-  color: var(--bad-ink);
+  background: var(--rejected-icon-bg);
+  color: var(--error-note-ink);
 }
 .lead-count > small {
   font-size: 10px;
@@ -90,18 +108,18 @@
 /* Needs review and Requalification needed wait on a person: the badge's amber while they hold
    any lead, quiet at nought. */
 .lead-count.needs-attention {
-  border-color: var(--warning-border);
-  background: var(--warn-bg);
+  border-color: var(--attention-border);
+  background: var(--attention-bg);
 }
 .lead-count.needs-attention:hover {
-  border-color: var(--warn-ink);
+  border-color: var(--attention-hover);
 }
 .lead-count.needs-attention .lead-count-icon {
-  background: var(--panel);
-  color: var(--warn-ink);
+  background: var(--attention-icon-bg);
+  color: var(--notice-ink);
 }
 .lead-count.needs-attention .lead-count-value > strong {
-  color: var(--warn-ink);
+  color: var(--attention-value);
 }
 /* After the attention tone, so the card being shown always reads as chosen. */
 .lead-count[aria-pressed='true'] {
@@ -148,7 +166,7 @@
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -293,12 +311,19 @@
 }
 .th-sort > svg {
   flex-shrink: 0;
+  opacity: 0.45;
+}
+[data-theme="dark"] .th-sort > svg {
+  opacity: 1;
   color: var(--muted);
 }
 .th-sort.is-sorted {
   color: var(--green);
 }
 .th-sort.is-sorted > svg {
+  opacity: 1;
+}
+[data-theme="dark"] .th-sort.is-sorted > svg {
   color: currentColor;
 }
 
@@ -438,10 +463,16 @@
   font-weight: 500;
   color: var(--ink-secondary);
 }
-.fit-cell-score.is-stale > strong {
+.fit-cell-score.is-stale {
+  opacity: 0.6;
+}
+[data-theme="dark"] .fit-cell-score.is-stale {
+  opacity: 1;
+}
+[data-theme="dark"] .fit-cell-score.is-stale > strong {
   color: var(--muted);
 }
-.fit-cell-score.is-stale .score-track > i {
+[data-theme="dark"] .fit-cell-score.is-stale .score-track > i {
   background: var(--muted);
 }
 .fit-cell > .badge {
@@ -478,11 +509,6 @@
   min-width: 96px;
   max-width: 172px;
 }
-.service-fit-cell.is-stale .service-chip {
-  background: var(--panel-2);
-  border-color: var(--line);
-  color: var(--muted);
-}
 .service-chip {
   display: inline-block;
   max-width: 100%;
@@ -501,9 +527,18 @@
   color: var(--action-ink);
 }
 .service-chip.is-possible {
-  background: var(--panel);
+  background: var(--card-surface);
   border-color: var(--line-strong);
   color: var(--brand);
+}
+.service-fit-cell.is-stale .service-chip.is-good {
+  background: var(--muted);
+  border-color: var(--muted);
+  color: var(--action-ink);
+}
+.service-fit-cell.is-stale .service-chip.is-possible {
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .service-chip.is-none,
 .service-chip.is-more {
@@ -524,7 +559,7 @@
   padding: 3px 9px 3px 5px;
   border: 1px dashed var(--line-strong);
   border-radius: 5px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink-secondary);
   font-size: 10px;
   font-weight: 550;
@@ -545,7 +580,7 @@
   width: 17px;
   height: 17px;
   font-size: 9px;
-  background: var(--panel);
+  background: var(--card-surface);
 }
 
 @media (max-width: 560px) {

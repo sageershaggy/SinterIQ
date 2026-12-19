@@ -1,3 +1,10 @@
+.fact-conflict {
+  --conflict-ink: #7a6630;
+}
+[data-theme="dark"] .fact-conflict {
+  --conflict-ink: var(--warn-ink);
+}
+
 /* One company detail on the Company card (CompanyFact in CompanyFacts.tsx): the value first,
    then a quiet marker of where it came from, then the evidence and any original imported value
    behind their own disclosures, so neither ever sits beside the value. */
@@ -82,5 +89,5 @@
 /* Under a conflict over a typed value: why the website's value was not taken on its own. */
 .company-card .fact-conflict > p.fact-conflict-why {
   font-size: 11.5px;
-  color: var(--warn-ink);
+  color: var(--conflict-ink);
 }

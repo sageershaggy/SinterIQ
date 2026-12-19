@@ -6,18 +6,30 @@
   margin: 0 0 22px;
 }
 .mailbox-status-card {
+  --setup-bg: #fffcf4;
+  --setup-border: #ecdfbd;
+  --setup-icon-bg: #f6eed8;
+  --setup-icon-ink: #8a6b25;
+  --setup-warning: #7a5c17;
   display: flex;
   align-items: flex-start;
   gap: 13px;
   padding: 16px 18px;
-  background: var(--panel);
+  background: var(--card-surface);
   border: 1px solid var(--line);
   border-radius: 12px;
   min-width: 0;
 }
+[data-theme="dark"] .mailbox-status-card {
+  --setup-bg: var(--warn-bg);
+  --setup-border: var(--warning-border);
+  --setup-icon-bg: var(--panel);
+  --setup-icon-ink: var(--warn-ink);
+  --setup-warning: var(--warn-ink);
+}
 .mailbox-status-card.needs-setup {
-  background: var(--warn-bg);
-  border-color: var(--warning-border);
+  background: var(--setup-bg);
+  border-color: var(--setup-border);
 }
 .mailbox-status-icon {
   display: grid;
@@ -30,8 +42,8 @@
   color: var(--brand);
 }
 .needs-setup .mailbox-status-icon {
-  background: var(--panel);
-  color: var(--warn-ink);
+  background: var(--setup-icon-bg);
+  color: var(--setup-icon-ink);
 }
 .mailbox-status-text {
   flex: 1;
@@ -65,11 +77,11 @@
   overflow-wrap: anywhere;
 }
 .needs-setup .mailbox-status-text p {
-  color: var(--warn-ink);
+  color: var(--setup-warning);
   font-weight: 550;
 }
 .mailbox-status-text p.mailbox-status-warning {
-  color: var(--warn-ink);
+  color: var(--setup-warning);
   font-weight: 550;
 }
 .mailbox-status-text small {

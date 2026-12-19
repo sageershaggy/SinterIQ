@@ -132,10 +132,22 @@
 }
 
 .c4-heatmap {
+  --heat-good-bg: #e3f2e8;
+  --heat-good-ink: #1c4d32;
+  --heat-mid-bg: #fdf4df;
+  --heat-mid-ink: #6b4e16;
+  --heat-low-bg: #f6f6f4;
   width: 100%;
   border-collapse: collapse;
   font-size: 11px;
   text-align: center;
+}
+[data-theme="dark"] .c4-heatmap {
+  --heat-good-bg: var(--ok-bg);
+  --heat-good-ink: var(--ok-ink);
+  --heat-mid-bg: var(--warn-bg);
+  --heat-mid-ink: var(--warn-ink);
+  --heat-low-bg: var(--panel-2);
 }
 
 .c4-heatmap th,
@@ -157,19 +169,19 @@
 }
 
 .c4-cell-good {
-  background: var(--ok-bg);
-  color: var(--ok-ink);
+  background: var(--heat-good-bg);
+  color: var(--heat-good-ink);
   font-weight: 600;
 }
 
 .c4-cell-mid {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  background: var(--heat-mid-bg);
+  color: var(--heat-mid-ink);
   font-weight: 600;
 }
 
 .c4-cell-low {
-  background: var(--panel-2);
+  background: var(--heat-low-bg);
   color: var(--ink-secondary);
 }
 

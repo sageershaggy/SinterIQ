@@ -1,3 +1,20 @@
+.hybrid-pill,
+.usage-card {
+  --usage-error-border: #c98276;
+  --usage-error-bg: #fdf2f0;
+  --usage-error-ink: #9f2d1e;
+  --usage-warning: #d89b2b;
+  --usage-capped: #c0392b;
+}
+[data-theme="dark"] .hybrid-pill,
+[data-theme="dark"] .usage-card {
+  --usage-error-border: var(--danger-border);
+  --usage-error-bg: var(--bad-bg);
+  --usage-error-ink: var(--bad-ink);
+  --usage-warning: var(--warn-ink);
+  --usage-capped: var(--bad-ink);
+}
+
 .hybrid-status-row {
   display: flex;
   flex-wrap: wrap;
@@ -22,9 +39,9 @@
   color: var(--brand);
 }
 .hybrid-pill.is-bad {
-  border-color: var(--danger-border);
-  background: var(--bad-bg);
-  color: var(--bad-ink);
+  border-color: var(--usage-error-border);
+  background: var(--usage-error-bg);
+  color: var(--usage-error-ink);
 }
 .hybrid-key-form {
   display: flex;
@@ -52,8 +69,8 @@
   gap: 6px;
 }
 .usage-card.is-capped {
-  border-color: var(--danger-border);
-  background: var(--bad-bg);
+  border-color: var(--usage-error-border);
+  background: var(--usage-error-bg);
 }
 .usage-card-head {
   display: flex;
@@ -80,10 +97,10 @@
   transition: width 0.25s ease;
 }
 .usage-bar > span.is-warn {
-  background: var(--warn-ink);
+  background: var(--usage-warning);
 }
 .usage-bar > span.is-capped {
-  background: var(--bad-ink);
+  background: var(--usage-capped);
 }
 .usage-caps-form {
   display: grid;

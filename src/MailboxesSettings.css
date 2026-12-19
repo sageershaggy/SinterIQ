@@ -273,6 +273,8 @@
 }
 
 .bounce-chip {
+  --bounce-border: var(--warn-border, #e7c78e);
+  --bounce-ink: var(--warn, #9a6700);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -283,11 +285,15 @@
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
+[data-theme="dark"] .bounce-chip {
+  --bounce-border: var(--warning-border);
+  --bounce-ink: var(--warn-ink);
+}
 
 .bounce-chip.is-warn {
   background: var(--warn-bg);
-  border: 1px solid var(--warning-border);
-  color: var(--warn-ink);
+  border: 1px solid var(--bounce-border);
+  color: var(--bounce-ink);
 }
 
 .mailboxes-bounce-value {

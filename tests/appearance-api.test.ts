@@ -295,6 +295,8 @@ test('project and workspace logos reject incomplete images and preserve valid up
   badChecksum[41] ^= 1;
   const badFrame = Buffer.from(jpeg);
   badFrame.writeUInt16BE(8, jpeg.indexOf(Buffer.from([0xff, 0xc0])) + 2);
+  // The comment contains FF D9, but the image itself has no end marker.
+  const truncated = Buffer.concat([jpeg.subarray(0, -2), Buffer.of(0xff, 0xfe, 0, 4, 0xff, 0xd9)]);
   for (const url of [base + '/logo', '/api/workspace/logo']) {
     const upload = (data: Buffer, name: string) =>
       manager.call('put', url).attach('logo', data, name);
@@ -304,9 +306,14 @@ test('project and workspace logos reject incomplete images and preserve valid up
     await upload(badChecksum, 'logo.png').expect(400, invalid);
     assert.deepEqual((await manager.call('get', url).expect(200)).body, png);
     await upload(jpeg, 'logo.jpg').expect(200);
+    await upload(Buffer.concat([jpeg, Buffer.of(0)]), 'logo.jpg').expect(200);
+    const padded = Buffer.concat([jpeg, Buffer.of(13, 10)]);
+    await upload(padded, 'logo.jpg').expect(200);
     await upload(jpeg.subarray(0, -2), 'logo.jpg').expect(400, invalid);
+    await upload(jpeg.subarray(0, -1), 'logo.jpg').expect(400, invalid);
+    await upload(truncated, 'logo.jpg').expect(400, invalid);
     await upload(badFrame, 'logo.jpeg').expect(400, invalid);
-    assert.deepEqual((await manager.call('get', url).expect(200)).body, jpeg);
+    assert.deepEqual((await manager.call('get', url).expect(200)).body, padded);
   }
 });
 

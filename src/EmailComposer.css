@@ -64,7 +64,7 @@
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--panel);
+  background: var(--card-surface);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
 }
 .compose-template-group {
@@ -213,7 +213,7 @@
   padding: 3px 4px 3px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--panel);
+  background: var(--card-surface);
   font-size: 12px;
   color: var(--ink-secondary);
 }
@@ -287,7 +287,7 @@
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--panel);
+  background: var(--card-surface);
 }
 .compose-followups-head {
   display: flex;
@@ -339,7 +339,7 @@
 .compose-followup-problem {
   margin: 0;
   font-size: 12px;
-  color: var(--bad-ink);
+  color: var(--error-note-ink);
 }
 .compose-actions {
   display: flex;
@@ -409,12 +409,12 @@
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink);
   font-size: 13px;
 }
 .checks-box li.compose-guard-item {
-  color: var(--bad-ink);
+  color: var(--email-guard-ink);
   font-weight: 600;
 }
 .compose-guard-block {
@@ -423,8 +423,8 @@
   gap: 7px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--bad-bg);
-  color: var(--bad-ink);
+  background: var(--email-guard-bg);
+  color: var(--email-guard-ink);
   font-size: 13px;
   font-weight: 600;
 }

@@ -30,7 +30,7 @@
   padding: 0 6px 0 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink-secondary);
   font-weight: 400;
 }

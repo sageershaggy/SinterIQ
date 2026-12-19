@@ -262,7 +262,7 @@
 }
 
 .nav-status-dot.is-warn {
-  background: var(--signal);
+  background: var(--rail-warn);
 }
 
 /* Bottom-left account footer (global search button below is reused in the topbar) */

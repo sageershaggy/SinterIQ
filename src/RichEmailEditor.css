@@ -1,11 +1,15 @@
 /* The single-screen email editor: one toolbar, one writing surface. */
 .rte {
+  --rte-slash-accent: var(--forest);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--panel);
+  background: var(--card-surface);
   min-width: 0;
+}
+[data-theme="dark"] .rte {
+  --rte-slash-accent: var(--action);
 }
 .rte:focus-within {
   border-color: var(--action);
@@ -90,19 +94,19 @@
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--panel);
+  background: var(--card-surface);
   color: var(--ink);
   font-size: 12px;
   cursor: pointer;
 }
 .rte-slash-list button.is-active,
 .rte-slash-list button:hover {
-  border-color: var(--action);
+  border-color: var(--rte-slash-accent);
   background: var(--brand-soft);
 }
 .rte-slash-list code {
   font-weight: 700;
-  color: var(--action);
+  color: var(--rte-slash-accent);
 }
 .rte-menu {
   position: absolute;
@@ -117,7 +121,7 @@
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--card-surface);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 .rte-menu button {
@@ -148,7 +152,7 @@
 }
 .rte-error {
   flex-basis: 100%;
-  color: var(--bad-ink);
+  color: var(--error-note-ink);
   font-size: 11px;
 }
 .rte-surface {

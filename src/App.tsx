@@ -88,6 +88,7 @@ import { ProjectBadge, ProjectColours } from './ProjectBadge';
 import { ProjectBranding } from './ProjectBranding';
 import './ProjectBranding.css';
 import { applyPalette } from './palette';
+import { isPaletteShortcut } from './ui/keyboard';
 import { CommandPalette } from './CommandPalette';
 import { AnalysisIndicator } from './AnalysisIndicator';
 import { AssistantPanel, useAssistantOpen } from './assistant/AssistantPanel';
@@ -236,14 +237,15 @@ export default function App({
   initialViewAs?: ViewAsTarget | null;
   onLogout: () => Promise<void>;
 }) {
-  const [identity, setIdentity] = useState<WorkspaceProfile>();
+  const [identity, setIdentity] = useState<WorkspaceProfile & { logoVersion: number }>();
   useEffect(() => {
     let current = true;
     const load = () => api<WorkspaceProfile>('/workspace').then((profile) => {
       if (!current) return;
       // One browser session belongs to one install. Refresh display names without changing keys.
       Object.assign(stageLabels, profile.stage_labels);
-      setIdentity(profile);
+      // A replacement logo must retry even when has_logo stays true.
+      setIdentity({ ...profile, logoVersion: Date.now() });
     }).catch(() => undefined);
     void load();
     window.addEventListener('imt:workspace', load);
@@ -381,12 +383,12 @@ export default function App({
   }, [view, product]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        if (document.querySelector('dialog:modal')) return;
-        setPaletteOpen((prev) => !prev);
-      }
+      if (!isPaletteShortcut(event)) return;
+      event.preventDefault();
+      if (document.querySelector('dialog:modal')) return;
+      setPaletteOpen((prev) => !prev);
     };
+    // Bubble after the editor has had a chance to claim Ctrl+K for links.
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
@@ -725,7 +727,7 @@ export default function App({
           aria-label={product + " home"}
           onClick={() => navigate('today')}
         >
-          <Brand compact product={product} logo={identity?.has_logo} />
+          <Brand key={identity?.logoVersion} compact product={product} logo={identity?.has_logo} />
         </button>
 
         <div className="sidebar-scroll">

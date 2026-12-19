@@ -51,6 +51,12 @@ test('focus and switcher indicators use the tested theme colours', () => {
   assert.equal(editor['box-shadow'], 'var(--focus-ring)');
   const search = cssBlock('ProjectSwitcher', '.project-switcher-search:focus-within');
   assert.equal(search['box-shadow'], 'var(--focus-ring)');
+  const input = cssBlock(
+    'ProjectSwitcher',
+    ".project-switcher-menu .project-switcher-search input[type='search']:focus-visible",
+  );
+  assert.equal(input['box-shadow'], 'none');
+  assert.equal(input.outline, 'none');
   const dot = cssBlock(
     'ProjectSwitcher',
     '.project-switcher-trigger.is-sidebar .project-switcher-dot.is-active',
@@ -64,6 +70,8 @@ test('text, focus and rail indicators pass contrast in every light and dark pale
   const sidebarMark = cssBlock('Shell', '.app-shell .sidebar .brand-mark');
   const loginMark = cssBlock('Login', '.login-page .login-story .brand-mark');
 
+  const warning = cssBlock('Shell', '.nav-status-dot.is-warn');
+  assert.equal(warning.background, 'var(--rail-warn)');
   const root = colours(':root');
   const dark = colours('[data-theme="dark"]');
   for (const id of themeIds) {
@@ -81,6 +89,11 @@ test('text, focus and rail indicators pass contrast in every light and dark pale
       const { action, signal, rail, panel, muted } = tokens;
       check('button and default project badge', tokens['action-ink'], action);
       check('signal text', tokens['signal-ink'], signal);
+      assert.equal(tokens['rail-warn'], root['rail-warn']);
+      check('training warning', tokens['rail-warn'], rail, 3);
+      for (const state of ['rail-hover', 'rail-active-bg']) {
+        check('training warning on ' + state, tokens['rail-warn'], over(tokens[state], rail), 3);
+      }
       check('status and project dots', signal, rail, 3);
       check('hovered rail', signal, over(tokens['rail-hover'], rail), 3);
       check('active stripe', signal, over(tokens['rail-active-bg'], rail), 3);
@@ -105,6 +118,44 @@ test('text, focus and rail indicators pass contrast in every light and dark pale
     }
   }
   assert.ok(contrastRatio(root['later-bg'], root['later-ink']) >= minimumTextContrast);
+});
+
+test('stale Good stays solid and Possible outlined with readable labels in both modes', () => {
+  const stale = '.service-fit-cell.is-stale .service-chip';
+  const good = cssBlock('LeadFilters', stale + '.is-good');
+  const possible = {
+    ...cssBlock('LeadFilters', '.service-chip.is-possible'),
+    ...cssBlock('LeadFilters', stale + '.is-possible'),
+  };
+  assert.equal(good.background, 'var(--muted)');
+  assert.equal(good.color, 'var(--action-ink)');
+  assert.equal(possible.background, 'var(--card-surface)');
+  assert.equal(possible['border-color'], 'var(--muted)');
+  assert.equal(possible.color, 'var(--muted)');
+  for (const mode of [':root', '[data-theme="dark"]']) {
+    const tokens = cssBlock('index', mode);
+    const surface = tokens['card-surface'] === 'var(--panel)' ? tokens.panel : tokens['card-surface'];
+    assert.ok(contrastRatio(tokens['action-ink'], tokens.muted) >= minimumTextContrast);
+    assert.ok(contrastRatio(tokens.muted, surface) >= minimumTextContrast);
+  }
+});
+
+test('recommendations and review cards retain their light colours and dark overrides', () => {
+  const guide = cssBlock('GuidedDecision', '.guided-queues');
+  assert.equal(guide['guide-callout-bg'], '#edf6ff');
+  assert.equal(guide['guide-callout-ink'], '#184b77');
+  assert.equal(guide['guide-pass'], '#10745e');
+  assert.equal(guide['guide-below'], '#b95421');
+  const dark = cssBlock('GuidedDecision', '[data-theme="dark"] .guided-queues');
+  assert.equal(dark['guide-callout-bg'], 'var(--info-bg)');
+  assert.equal(dark['guide-callout-ink'], 'var(--info)');
+  assert.equal(dark['guide-pass'], 'var(--ok-ink)');
+  assert.equal(dark['guide-below'], 'var(--warn-ink)');
+  assert.equal(cssBlock('AnalysisIndicator', '.analysis-indicator.is-stopped .analysis-pill').background, 'var(--notice-bg)');
+  assert.equal(cssBlock('index', ':root')['notice-bg'], '#fbf5e5');
+  assert.equal(cssBlock('index', '[data-theme="dark"]')['notice-bg'], 'var(--warn-bg)');
+  assert.equal(cssBlock('LeadFilters', '.lead-count')['attention-bg'], '#fffcf3');
+  assert.equal(cssBlock('LeadFilters', '[data-theme="dark"] .lead-count')['attention-bg'], 'var(--warn-bg)');
 });
 
 test('contrast ratio matches known values', () => {

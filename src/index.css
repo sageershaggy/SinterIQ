@@ -23,6 +23,7 @@
   --rail: #17211E;
   --rail-ink: #F3F6F4;
   --rail-muted: #B7C2BE;
+  --rail-warn: #F5B942;
   --rail-hover: rgba(255, 255, 255, 0.08);
   --rail-active-bg: rgba(255, 255, 255, 0.14);
   --rail-active-ink: #FFFFFF;
@@ -132,6 +133,15 @@
   --shadow-md: var(--shadow-float);
   --focus-ring: 0 0 0 2px var(--action);
   --radius: var(--r-control);
+
+  /* Shared card surfaces, notices and email validation */
+  --card-surface: #FFFFFF;
+  --notice-ink: #8a6a24;
+  --notice-bg: #fbf5e5;
+  --notice-border: #f0e6c8;
+  --error-note-ink: #a25952;
+  --email-guard-ink: #9e2a2b;
+  --email-guard-bg: #fdecec;
 
   color-scheme: light;
   font-family: var(--font-body);
@@ -262,6 +272,15 @@
   --warning-border: #633D29;
   --danger-border: #6B2F2C;
   --info-border: #443B66;
+
+  /* Shared card surfaces, notices and email validation */
+  --card-surface: var(--panel);
+  --notice-ink: var(--warn-ink);
+  --notice-bg: var(--warn-bg);
+  --notice-border: var(--warning-border);
+  --error-note-ink: var(--bad-ink);
+  --email-guard-ink: var(--bad-ink);
+  --email-guard-bg: var(--bad-bg);
 
   color-scheme: dark;
 }
@@ -816,12 +835,16 @@
 }
 /* The research card before any analysis: centred, with the action that fills it. */
 .summary-empty {
+  --summary-note: #8a7446;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 10px;
   padding: 26px 12px 8px;
+}
+[data-theme="dark"] .summary-empty {
+  --summary-note: var(--muted);
 }
 .summary-empty-icon {
   width: 44px;
@@ -841,7 +864,7 @@
   color: var(--ink-secondary);
 }
 .summary-empty .fine-print {
-  color: var(--muted);
+  color: var(--summary-note);
 }
 .summary-empty .button {
   margin-top: 6px;
@@ -3540,6 +3563,10 @@ th:last-child {
   border-radius: 3px;
 }
 .score-stale {
+  opacity: 0.55;
+}
+[data-theme="dark"] .score-stale {
+  opacity: 1;
   color: var(--muted);
 }
 .table-training {

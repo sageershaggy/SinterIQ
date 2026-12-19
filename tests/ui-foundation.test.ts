@@ -24,7 +24,20 @@ import {
   Toast,
   UtilityBar,
 } from '../src/ui';
-import { moveFocus, trapFocus } from '../src/ui/keyboard';
+import { isPaletteShortcut, moveFocus, trapFocus } from '../src/ui/keyboard';
+
+test('the palette leaves Ctrl+K and Cmd+K to editors that claimed the shortcut', () => {
+  for (const ctrlKey of [true, false]) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), {
+      ctrlKey,
+      metaKey: !ctrlKey,
+      key: 'k',
+    });
+    assert.equal(isPaletteShortcut(event), true);
+    event.preventDefault();
+    assert.equal(isPaletteShortcut(event), false);
+  }
+});
 
 function check(element: ReactElement, ...matches: RegExp[]) {
   const html = renderToStaticMarkup(element);

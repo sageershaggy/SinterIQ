@@ -1,11 +1,15 @@
 /* The header's "Analysis running" indicator (src/AnalysisIndicator.tsx): a quiet pill beside the
    updates bell while an analysis runs or has just ended, and a panel with Stop analysis. */
 .analysis-indicator {
+  --analysis-stopped-border: #eedfb8;
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
+}
+[data-theme="dark"] .analysis-indicator {
+  --analysis-stopped-border: var(--warning-border);
 }
 /* Nothing to show: no box, so the header keeps its spacing. */
 .analysis-indicator.is-empty {
@@ -38,9 +42,9 @@
   background: var(--accent);
 }
 .analysis-indicator.is-stopped .analysis-pill {
-  border-color: var(--warning-border);
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  border-color: var(--analysis-stopped-border);
+  background: var(--notice-bg);
+  color: var(--notice-ink);
 }
 .analysis-pill > svg {
   flex-shrink: 0;
@@ -95,7 +99,7 @@
   text-align: center;
 }
 .analysis-indicator.is-stopped .analysis-count {
-  background: var(--warn-ink);
+  background: var(--notice-ink);
 }
 .analysis-count.is-phone-only {
   display: none;
@@ -108,7 +112,7 @@
   z-index: 110;
   width: min(400px, calc(100vw - 32px));
   padding: 18px;
-  background: var(--panel);
+  background: var(--card-surface);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 16px 48px rgba(15, 23, 42, 0.15);
@@ -147,7 +151,7 @@
   color: var(--brand);
 }
 .analysis-item.is-stopped .analysis-item-head > svg {
-  color: var(--warn-ink);
+  color: var(--notice-ink);
 }
 .analysis-item-head > div {
   display: flex;
@@ -234,7 +238,7 @@
     top: -3px;
     min-width: 16px;
     padding: 1px 4px;
-    border: 2px solid var(--panel);
+    border: 2px solid var(--card-surface);
     font-size: 9px;
   }
   .analysis-panel {

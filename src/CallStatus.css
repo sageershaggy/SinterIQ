@@ -11,9 +11,13 @@
   white-space: nowrap;
 }
 .call-pill-none {
+  --call-empty-ink: #475569;
   background: var(--surface-subtle);
   border-color: var(--line);
-  color: var(--ink-2);
+  color: var(--call-empty-ink);
+}
+[data-theme="dark"] .call-pill-none {
+  --call-empty-ink: var(--ink-2);
 }
 .call-pill-connected {
   background: var(--brand-soft);

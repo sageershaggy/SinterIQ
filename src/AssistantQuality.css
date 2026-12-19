@@ -65,14 +65,18 @@
 }
 
 .aq-budget-fill {
+  --budget-warning: var(--signal);
   display: block;
   height: 100%;
   border-radius: 999px;
   background: var(--action);
 }
+[data-theme="dark"] .aq-budget-fill {
+  --budget-warning: var(--warn-ink);
+}
 
 .aq-budget-fill.is-warn {
-  background: var(--warn-ink);
+  background: var(--budget-warning);
 }
 
 /* Keep Saffron's original teal against the light track. The brighter signal is for the rail. */

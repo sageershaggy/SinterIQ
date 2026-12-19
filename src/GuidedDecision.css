@@ -1,3 +1,46 @@
+.guide-layout,
+.guided-queues {
+  --guide-border: #dce4e1;
+  --guide-top-border: #0e7970;
+  --guide-accent: #086d66;
+  --guide-body: #445d68;
+  --guide-muted: #536a71;
+  --guide-callout-bg: #edf6ff;
+  --guide-callout-ink: #184b77;
+  --guide-callout-border: #cee0ee;
+  --guide-divider: #e5ebe9;
+  --guide-option-border: #d4dfdb;
+  --guide-heading-ink: #815211;
+  --guide-heading-bg: #fff2d8;
+  --guide-selected-bg: #effaf7;
+  --guide-chip-border: #cfdcd8;
+  --guide-chip-ink: #25464a;
+  --guide-pass: #10745e;
+  --guide-below: #b95421;
+  --guide-track: #e5ecea;
+}
+[data-theme="dark"] .guide-layout,
+[data-theme="dark"] .guided-queues {
+  --guide-border: var(--line);
+  --guide-top-border: var(--action);
+  --guide-accent: var(--action);
+  --guide-body: var(--ink-2);
+  --guide-muted: var(--muted);
+  --guide-callout-bg: var(--info-bg);
+  --guide-callout-ink: var(--info);
+  --guide-callout-border: var(--info-border);
+  --guide-divider: var(--line);
+  --guide-option-border: var(--line);
+  --guide-heading-ink: var(--warn-ink);
+  --guide-heading-bg: var(--warn-bg);
+  --guide-selected-bg: var(--action-soft);
+  --guide-chip-border: var(--line);
+  --guide-chip-ink: var(--ink-2);
+  --guide-pass: var(--ok-ink);
+  --guide-below: var(--warn-ink);
+  --guide-track: var(--line-soft);
+}
+
 .guide-layout {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
@@ -7,15 +50,15 @@
 }
 .guide-layout > section,
 .guided-queues {
-  background: var(--panel);
+  background: var(--card-surface);
   padding: 18px;
   border-radius: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--guide-border);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .guide-layout > section + section {
-  border-top: 4px solid var(--action);
+  border-top: 4px solid var(--guide-top-border);
 }
 .guide-title,
 .guide-summary,
@@ -30,7 +73,7 @@
 .guide-title {
   font-size: 12px;
   font-weight: 700;
-  color: var(--action);
+  color: var(--guide-accent);
   text-transform: uppercase;
   letter-spacing: 0.07em;
 }
@@ -40,7 +83,7 @@
 }
 .guide-summary > strong {
   font-size: 27px;
-  color: var(--action);
+  color: var(--guide-accent);
 }
 .guide-layout h3 {
   margin: 0;
@@ -50,21 +93,21 @@
 .guide-layout dd,
 .guided-queues {
   font-size: 14px;
-  color: var(--ink-2);
+  color: var(--guide-body);
   line-height: 1.5;
 }
 .guide-layout small {
   display: block;
-  color: var(--muted);
+  color: var(--guide-muted);
   font-size: 13px;
 }
 .guide-layout p {
   margin: 7px 0;
 }
 .guide-action {
-  background: var(--info-bg);
-  color: var(--info);
-  border: 1px solid var(--info-border);
+  background: var(--guide-callout-bg);
+  color: var(--guide-callout-ink);
+  border: 1px solid var(--guide-callout-border);
   border-radius: 10px;
   margin: 14px 0;
   padding: 12px;
@@ -76,7 +119,7 @@
   display: grid;
   grid-template-columns: 80px 1fr;
   padding: 10px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--guide-divider);
 }
 .guide-layout dd {
   margin: 0;
@@ -104,7 +147,7 @@
   gap: 12px;
   padding: 8px 12px;
   margin-bottom: 7px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--guide-option-border);
   border-radius: 10px;
   cursor: pointer;
 }
@@ -117,8 +160,8 @@
   flex-wrap: wrap;
 }
 .guide-heading span {
-  color: var(--warn-ink);
-  background: var(--warn-bg);
+  color: var(--guide-heading-ink);
+  background: var(--guide-heading-bg);
   font-size: 12px;
   font-weight: 600;
   border-radius: 20px;
@@ -149,16 +192,16 @@
   font-size: 15px;
 }
 .guide-option:has(:checked) {
-  background: var(--action-soft);
-  box-shadow: 0 0 0 1px var(--action);
+  background: var(--guide-selected-bg);
+  box-shadow: 0 0 0 1px var(--guide-accent);
 }
-.guide-option:has(:checked) small {
+[data-theme="dark"] .guide-option:has(:checked) small {
   color: var(--ink-2);
 }
 .guide-option input[type='radio'] {
   width: 18px;
   height: 18px;
-  accent-color: var(--action);
+  accent-color: var(--guide-accent);
   margin: 0;
   flex: none;
 }
@@ -167,9 +210,9 @@
 }
 .guide-chips button {
   border-radius: 18px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--ink-2);
+  border: 1px solid var(--guide-chip-border);
+  background: var(--card-surface);
+  color: var(--guide-chip-ink);
   cursor: pointer;
   font-size: 13px;
   padding: 6px 10px;
@@ -177,7 +220,10 @@
 .guide-chips button[aria-pressed='true'],
 .guided-queues button[aria-pressed='true'] {
   color: var(--action-ink);
-  background: var(--action);
+  background: var(--guide-accent);
+}
+[data-theme="dark"] .guide-chips button[aria-pressed='true'],
+[data-theme="dark"] .guided-queues button[aria-pressed='true'] {
   border-color: var(--action);
 }
 .guide-layout textarea {
@@ -201,6 +247,6 @@
 }
 .guided-queues summary {
   cursor: pointer;
-  color: var(--action);
+  color: var(--guide-accent);
   font-weight: 600;
 }
