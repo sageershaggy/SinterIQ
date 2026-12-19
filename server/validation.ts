@@ -9,19 +9,39 @@ export class HttpError extends Error {
     super(message);
   }
 }
-/** Provider bodies can echo credentials or customer text. Log the status only. */
+export const providerQuota =
+  "The provider account has reached its usage limit or is out of credits. Raise the limit in the provider's billing settings.";
+export const providerRateLimit =
+  'Too many requests to the provider right now. Try again in a minute.';
+
+// Provider bodies can echo credentials or customer text, even in the code field.
+function allowedProviderCode(value: unknown) {
+  return value === 'insufficient_quota' || value === 'rate_limit_exceeded' ? value : undefined;
+}
+
+export function providerErrorCode(text: string) {
+  try {
+    const error = JSON.parse(text)?.error;
+    return allowedProviderCode(error?.code) ?? allowedProviderCode(error?.type);
+  } catch {
+    return undefined;
+  }
+}
+
 export function providerFailure(
   service: 'AI analysis' | 'Web search' | 'Quick decision',
   status: number,
+  code?: string,
 ) {
-  console.error('[provider]', service, status);
+  const safeCode = allowedProviderCode(code);
+  console.error('[provider]', service, status, ...(safeCode ? [safeCode] : []));
   const reason =
     status === 401 || status === 403
       ? 'The provider refused the API key. Check it in Settings.'
-      : status === 402
-        ? 'The provider account has insufficient credits.'
+      : status === 402 || (status === 429 && safeCode === 'insufficient_quota')
+        ? providerQuota
         : status === 429
-          ? 'The provider rate limit was reached. Try again later.'
+          ? providerRateLimit
           : status === 404
             ? 'The selected model was not found. Check the model in Settings.'
             : 'Please try again later.';

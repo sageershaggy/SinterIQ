@@ -121,7 +121,7 @@ test('the dialog shows tokens, model and budget, and links to prices only for un
     }),
   );
   assert.match(unknown, /tokens on judge-2/);
-  assert.match(unknown, /Price not set/);
+  assert.match(unknown, /No price is set for model judge-2. Add it in Settings → AI cost before running a bulk check/);
   assert.match(unknown, /href="#settings\?section=ai-cost"/);
   assert.match(unknown, /No limit/);
   assert.doesNotMatch(unknown, /\$0.00/);

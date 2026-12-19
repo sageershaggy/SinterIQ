@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { formatUsd } from '../shared/ai-cost';
 import {
   maxJobLeadIds,
+  missingQualificationPrice,
   qualificationJobBusy,
   type QualificationEstimate,
   type QualificationConfirmation,
@@ -32,7 +33,7 @@ export function QualificationCost({
         {cost_usd === null && (
           <>
             {' '}
-            Price not set.{' '}
+            {count > 1 || remaining_usd !== null ? missingQualificationPrice(model) : 'Price not set.'}{' '}
             <ActionWithTip id="companies.qualification_prices">
               <a href="#settings?section=ai-cost" target="_blank" rel="noopener">
                 Model prices (Manager)
@@ -173,7 +174,8 @@ export function QualificationConfirm({
   const cap = estimate?.batch_limit ?? (projectWide ? null : maxJobLeadIds);
   const companies = estimate?.count ?? count;
   const over = cap !== null && companies > cap;
-  const disabled = busy || !companies || !estimate || estimate.remaining_usd === 0 || over;
+  const unpriced = estimate?.cost_usd === null && (companies > 1 || estimate.remaining_usd !== null);
+  const disabled = busy || !companies || !estimate || estimate.remaining_usd === 0 || over || unpriced;
   const entering = !!sent && !!estimate?.code_required;
   async function submit(resend = false) {
     if (disabled || !estimate || (entering && !resend && code.length !== 6)) return;

@@ -54,6 +54,7 @@ export function AiCostSettings({
   const [month, setMonth] = useState<string>(currentMonthUtc);
   const [summary, setSummary] = useState<AiCostSummary | null>(null);
   const [rows, setRows] = useState<PriceRowDraft[]>([]);
+  const [builtIn, setBuiltIn] = useState<PriceRowDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -69,12 +70,13 @@ export function AiCostSettings({
     setError('');
     Promise.all([
       api<AiCostSummary>('/settings/ai-cost?month=' + encodeURIComponent(month)),
-      api<{ prices: AiPriceTable }>('/settings/ai-cost/prices'),
+      api<{ prices: AiPriceTable; built_in: AiPriceTable }>('/settings/ai-cost/prices'),
     ])
       .then(([costData, priceData]) => {
         if (cancelled) return;
         setSummary(costData);
         setRows(tableToRows(priceData.prices));
+        setBuiltIn(tableToRows(priceData.built_in));
       })
       .catch((e) => {
         if (!cancelled) setError((e as Error).message);
@@ -167,7 +169,10 @@ export function AiCostSettings({
   })();
 
   const existingModels = new Set(rows.map((row) => row.model.trim()).filter(Boolean));
-  const unseenModels = (summary?.models_seen ?? []).filter((model) => !existingModels.has(model));
+  const defaults = builtIn.filter((row) => !existingModels.has(row.model));
+  const unseenModels = (summary?.models_seen ?? []).filter(
+    (model) => !existingModels.has(model) && !defaults.some((row) => row.model === model),
+  );
 
   return (
     <section className="panel" aria-labelledby="ai-cost-heading">
@@ -269,6 +274,21 @@ export function AiCostSettings({
               </div>
             )}
             <form className="form-stack" onSubmit={savePrices}>
+              {defaults.map((row) => (
+                <div className="ai-cost-price-row" key={row.model}>
+                  <span>{row.model} (built-in)</span>
+                  <span>Input ${row.in_per_m}</span>
+                  <span>Output ${row.out_per_m}</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={saving || rows.length >= 50}
+                    onClick={() => setRows((current) => [...current, row])}
+                  >
+                    Override
+                  </button>
+                </div>
+              ))}
               {rows.map((row, index) => (
                 <div className="ai-cost-price-row" key={index}>
                   <label>

@@ -52,7 +52,7 @@
 .ai-cost-price-row label, .ai-cost-price-row input { min-width: 0; }
 @media (max-width: 620px) {
   .ai-cost-price-row { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
-  .ai-cost-price-row label:first-child { grid-column: 1 / -1; }
+  .ai-cost-price-row > :first-child { grid-column: 1 / -1; }
 }
 .ai-cost-price-row label {
   display: flex;

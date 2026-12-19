@@ -29,6 +29,10 @@ export const maxJobLeadIds = 500;
 
 export const qualificationJobBusy = 'Another run is in progress; try again when it ends';
 
+export function missingQualificationPrice(model: string) {
+  return `No price is set for model ${model}. Add it in Settings → AI cost before running a bulk check.`;
+}
+
 export interface QualificationLimits {
   email_code_required: boolean;
   bda_batch_size: number;

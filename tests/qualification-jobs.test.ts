@@ -1,4 +1,4 @@
-import { configureCodeMail, latestCode, type TestMessage } from './qualification-mail';
+import { configureCodeMail, latestCode, priceTestModel, type TestMessage } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { createSignal, updateSignalCompany } from '../server/signals';
 import { costByFeature, qualificationSpendMicros, recordAiUsage, saveAiPriceTable } from '../server/ai-cost';
-import { HttpError } from '../server/validation';
+import { HttpError, providerFailure } from '../server/validation';
 import type { Generate } from '../server/ai';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
 import type { QualificationJobState, RunningAnalyses } from '../shared/qualification-jobs';
@@ -172,6 +172,7 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
     }),
   });
   let instance = createApp(config(false));
+  priceTestModel(instance);
   const admin: Session = { agent: request.agent(instance.app), csrf: '' };
   const setup = await send(admin, 'post', '/auth/setup', {
     name: 'Jobs Admin',
@@ -1121,7 +1122,7 @@ test('bulk estimate uses the effective task price and measured tokens without ru
   const tasks = (await send(f.admin, 'get', '/settings/ai-tasks')).body;
   const initial = (await send(f.admin, 'get', path).expect(200)).body;
   assert.equal(initial.model, tasks.default_model);
-  assert.equal(initial.cost_usd, null);
+  assert.equal(initial.cost_usd, (26135 * 11) / 1e6);
   assert.equal(initial.remaining_usd, null);
   await send(f.admin, 'put', '/settings/ai-tasks', {
     revision: tasks.revision,
@@ -1330,13 +1331,16 @@ test('deleting the charged company and restarting cannot restore the budget', as
   const path = '/projects/' + p.id;
   const estimate = async () =>
     (await send(f.admin, 'get', path + '/qualification-jobs/estimate')).body;
-  saveAiPriceTable(f.db, { [(await estimate()).model]: { in_per_m: 1, out_per_m: 1 } });
+  const { model } = await estimate();
+  saveAiPriceTable(f.db, { [model]: { in_per_m: 1, out_per_m: 1 } });
   await send(f.admin, 'put', limitsPath, { ...defaults, monthly_limit_usd: 0.03 }).expect(200);
   f.ai.usage = { input_tokens: 29000, output_tokens: 1000 };
   await f.qualify(p, lead);
   await send(f.admin, 'delete', path + '/leads/' + lead.id).expect(200);
   saveAiPriceTable(f.db, {});
   await f.restart();
+  assert.match((await estimate()).error, /No price is set/);
+  saveAiPriceTable(f.db, { [model]: { in_per_m: 2, out_per_m: 2 } });
   assert.equal((await estimate()).remaining_usd, 0);
   await send(f.admin, 'post', path + '/leads/' + next.id + '/qualify', {}).expect(409);
   assert.equal(f.ai.calls.length, 1);
@@ -1458,7 +1462,10 @@ test('bulk confirmation expires and binds the viewer, project, count, model and 
   } finally {
     clock.mock.restore();
   }
-  saveAiPriceTable(f.db, { [initial.model]: { in_per_m: 1, out_per_m: 2 } });
+  saveAiPriceTable(f.db, {
+    [initial.model]: { in_per_m: 1, out_per_m: 2 },
+    'judge-2': { in_per_m: 1, out_per_m: 1 },
+  });
   await start(initial.confirmation_token).expect(409);
   const priced = await quote();
   const tasks = (await send(f.admin, 'get', '/settings/ai-tasks')).body;
@@ -1646,6 +1653,73 @@ async function bulkFixture(t: import('node:test').TestContext) {
   return { f, p, path, a, b, c, selection, quote, estimate, confirmation_token, requestCode, start };
 }
 
+test('built-in pricing binds bulk estimates and charges the monthly qualification budget', async (t) => {
+  const { f, p, quote, requestCode, a } = await bulkFixture(t);
+  const tasks = (await send(f.admin, 'get', '/settings/ai-tasks')).body;
+  await send(f.admin, 'put', '/settings/ai-tasks', {
+    revision: tasks.revision,
+    tasks: { ...tasks.tasks, qualification: 'gpt-6-sol' },
+  }).expect(200);
+  const estimate = await quote();
+  assert.equal(estimate.cost_usd, ((23387 * 2 + 2748 * 10) * 2) / 1e6);
+  saveAiPriceTable(f.db, { 'gpt-6-sol': { in_per_m: 1, out_per_m: 2 } });
+  assert.match((await requestCode(estimate.confirmation_token).expect(409)).body.error, /estimate/);
+  saveAiPriceTable(f.db, {});
+  await send(f.admin, 'put', limitsPath, { ...defaults, monthly_limit_usd: 0.01 }).expect(200);
+  f.ai.usage = { input_tokens: 2500, output_tokens: 500 };
+  await f.qualify(p, a);
+  assert.equal((await quote()).remaining_usd, 0);
+});
+
+test('missing prices block bulk confirmation and limited singles before any provider work', async (t) => {
+  const { f, p, path, a, selection, estimate, requestCode, start } = await bulkFixture(t);
+  saveAiPriceTable(f.db, {});
+  const reason = `No price is set for model ${estimate.model}. Add it in Settings → AI cost before running a bulk check.`;
+  const refused = async (request: ReturnType<typeof send>) => {
+    assert.equal((await request.expect(409)).body.error, reason);
+  };
+  await refused(send(f.admin, 'get', path + '/estimate?count=2'));
+  await refused(send(f.admin, 'post', path + '/estimate', { selection }));
+  await refused(requestCode());
+  await refused(start());
+  await refused(send(f.admin, 'post', path, selection));
+  assert.equal(f.messages.length, 0);
+  assert.equal((await f.state(p)).job, null);
+
+  await send(f.admin, 'put', limitsPath, { ...defaults, monthly_limit_usd: 1 }).expect(200);
+  const single = '/projects/' + p.id + '/leads/' + a.id;
+  await refused(send(f.admin, 'get', path + '/estimate'));
+  await refused(send(f.admin, 'post', path, { scope: 'ids', lead_ids: [a.id] }));
+  await refused(send(f.admin, 'post', single + '/qualify', {}));
+  await refused(send(f.admin, 'post', single + '/qualify', { include_dna: true }));
+  await refused(send(f.admin, 'post', single + '/check', {}));
+  assert.equal(f.ai.research, 0);
+  assert.deepEqual(f.ai.calls, []);
+  await send(f.admin, 'put', limitsPath, defaults).expect(200);
+  assert.equal((await send(f.admin, 'get', path + '/estimate').expect(200)).body.cost_usd, null);
+  await f.qualify(p, a);
+  assert.deepEqual(f.ai.calls, [a.name]);
+});
+
+test('quota and throttling both stop jobs after three failures with distinct advice', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  for (const name of ['Alpha', 'Bravo', 'Charlie', 'Delta']) await f.lead(p, name + ' Pumps');
+  for (const code of ['insufficient_quota', 'rate_limit_exceeded']) {
+    const failure = providerFailure('AI analysis', 429, code);
+    f.ai.fail = () => failure;
+    assert.equal((await f.start(p, { scope: 'raw' })).status, 201);
+    await f.jobs.drain(p.id);
+    const job = (await f.state(p)).job!;
+    assert.equal(job.status, 'STOPPED');
+    assert.equal(job.failed, 3);
+    const reason = failure.message.replace('AI analysis failed. ', '');
+    assert.equal(job.failures[0].error, reason);
+    assert.equal(job.stop_reason, 'Stopped after 3 failures in a row: ' + reason);
+  }
+});
+
 test('bulk checks require the signed-in person\'s emailed code for exactly one estimate and selection', async (t) => {
   const { f, p, path, a, c, selection, quote, estimate, confirmation_token, requestCode, start } = await bulkFixture(t);
   const member = await f.researcher('code-member', [p.id]);
@@ -1667,7 +1741,7 @@ test('bulk checks require the signed-in person\'s emailed code for exactly one e
   assert.match(message.subject, /^.+ verification code: run AI checks on 2 companies$/);
   assert.ok(!message.subject.includes(code));
   for (const body of [message.text, message.html]) {
-    for (const part of ['Jobs Admin', '2 companies', estimate.model, '52,270 tokens', 'Cost is unknown',
+    for (const part of ['Jobs Admin', '2 companies', estimate.model, '52,270 tokens', 'Estimated cost is $0.05',
       code, '10 minutes', 'If you did not start this, tell your Manager.']) assert.ok(body.includes(part));
   }
   assert.ok(message.text.includes(p.name));

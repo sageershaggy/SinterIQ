@@ -19,6 +19,12 @@ import { currentUsageMonth } from './api-usage';
 import { now, type DB, type Secrets } from './database';
 
 export const AI_PRICE_TABLE_KEY = 'ai_price_table';
+export const builtInPrices: AiPriceTable = {
+  'gpt-6-sol': { in_per_m: 2, out_per_m: 10 },
+  'openai/gpt-6-sol': { in_per_m: 2, out_per_m: 10 },
+  'gpt-6-luna': { in_per_m: 0.1, out_per_m: 0.5 },
+  'openai/gpt-6-luna': { in_per_m: 0.1, out_per_m: 0.5 },
+};
 
 // Only untagged historical calls need request telemetry to identify the Assistant.
 export const assistantUsageSql = `(u.task='assistant' OR (
@@ -124,16 +130,32 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
         id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, cost_micros INTEGER NOT NULL
       );
     `);
-    if (!db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('qualification_charges_v1','1')").run().changes)
-      return;
-    db.exec(`INSERT INTO qualification_charges
-      SELECT month,cost_micros FROM ai_usage_events
-      WHERE feature='qualification' AND cost_micros IS NOT NULL`);
+    const mark = db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES(?,'1')");
+    const initial = mark.run('qualification_charges_v1').changes;
+    const backfill = mark.run('ai_builtin_prices_v1').changes;
+    if (!initial && !backfill) return;
+    const saved = getSavedAiPriceTable(db);
     const adopt = db.prepare(`INSERT INTO qualification_charges
       SELECT substr(created_at,1,7),round(input_tokens * ? + output_tokens * ?)
       FROM qualification_runs WHERE model=? AND input_tokens>=0 AND output_tokens>=0`);
-    for (const [model, rate] of Object.entries(getAiPriceTable(db)))
-      adopt.run(rate.in_per_m, rate.out_per_m, model);
+    // Keep the original migration limited to saved prices when both run on the same boot.
+    if (initial) {
+      db.exec(`INSERT INTO qualification_charges
+        SELECT month,cost_micros FROM ai_usage_events
+        WHERE feature='qualification' AND cost_micros IS NOT NULL`);
+      for (const [model, rate] of Object.entries(saved))
+        adopt.run(rate.in_per_m, rate.out_per_m, model);
+    }
+    if (backfill) {
+      const fill = db.prepare(`UPDATE ai_usage_events
+        SET cost_micros=round(input_tokens * ? + output_tokens * ?), cost_source='price_table'
+        WHERE model=? AND cost_micros IS NULL AND input_tokens>=0 AND output_tokens>=0`);
+      for (const [model, rate] of Object.entries(builtInPrices)) {
+        if (Object.hasOwn(saved, model)) continue;
+        adopt.run(rate.in_per_m, rate.out_per_m, model);
+        fill.run(rate.in_per_m, rate.out_per_m, model);
+      }
+    }
   }).immediate();
 }
 
@@ -142,6 +164,10 @@ function microsToUsd(micros: number): number {
 }
 
 export function getAiPriceTable(db: DB): AiPriceTable {
+  return { ...builtInPrices, ...getSavedAiPriceTable(db) };
+}
+
+export function getSavedAiPriceTable(db: DB): AiPriceTable {
   const row = db
     .prepare('SELECT value FROM settings WHERE key=?')
     .get(AI_PRICE_TABLE_KEY) as { value: string } | undefined;

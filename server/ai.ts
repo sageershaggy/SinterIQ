@@ -22,6 +22,7 @@ import {
 } from '../shared/types';
 import {
   HttpError,
+  providerErrorCode,
   providerFailure,
   InvalidModelJson,
   QualificationFormatError,
@@ -237,7 +238,7 @@ export const generate: Generate = async (config, system, input, options = {}) =>
         response = await post();
       }
       if (response.status < 200 || response.status >= 300)
-        throw providerFailure('AI analysis', response.status);
+        throw providerFailure('AI analysis', response.status, providerErrorCode(response.text));
       let data: Record<string, unknown> | undefined;
       try {
         data = JSON.parse(response.text);

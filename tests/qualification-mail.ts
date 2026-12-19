@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import type request from 'supertest';
 import type { DB, Secrets } from '../server/database';
 import type { Send } from '../server/email';
+import { getSavedAiPriceTable, saveAiPriceTable } from '../server/ai-cost';
+import { aiConfigForTask } from '../server/ai-task-config';
+
+export function priceTestModel({ db, secrets }: { db: DB; secrets: Secrets }) {
+  const { model } = aiConfigForTask(db, secrets, 'qualification');
+  saveAiPriceTable(db, { [model]: { in_per_m: 1, out_per_m: 1 }, ...getSavedAiPriceTable(db) });
+}
 
 export type TestMessage = Parameters<Send>[1];
 
@@ -29,6 +36,7 @@ export async function confirmedBatch(
   selection: object,
 ) {
   if (count <= 1) return selection;
+  priceTestModel(instance);
   configureCodeMail(instance);
   const path = '/projects/' + projectId + '/qualification-jobs';
   const { confirmation_token } = (await call('post', path + '/estimate', { selection }).expect(200))

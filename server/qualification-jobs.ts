@@ -9,7 +9,7 @@ import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
-import { HttpError, positiveId, QualificationFormatError } from './validation';
+import { HttpError, positiveId, providerQuota, providerRateLimit, QualificationFormatError } from './validation';
 import {
   checkBatchSize,
   requireSingleSlot,
@@ -20,6 +20,7 @@ import {
   qualificationLimits,
   qualificationStopReason,
   requireQualificationBudget,
+  requireQualificationPrice,
   checkHourlyAllowance,
   qualificationPricing,
   QualificationStop,
@@ -163,7 +164,7 @@ function isBusy(error: unknown) {
 function isSystemic(error: unknown) {
   return (
     error instanceof HttpError &&
-    /configure an ai provider|authentication failed|api key|permission denied|credits|quota|rate limit|HTTP 40[123]|HTTP 429|model .*not found/i.test(
+    /configure an ai provider|authentication failed|api key|permission denied|credits|quota|rate limit|too many requests|HTTP 40[123]|HTTP 429|model .*not found/i.test(
       error.message,
     )
   );
@@ -187,6 +188,8 @@ function retryable(error: unknown) {
 function shortReason(error: unknown) {
   if (error instanceof QualificationFormatError) return error.message;
   const message = error instanceof HttpError ? error.message : '';
+  if (message.endsWith(providerQuota)) return providerQuota;
+  if (message.endsWith(providerRateLimit)) return providerRateLimit;
   if (/configure an ai provider/i.test(message)) return 'No AI provider is configured.';
   if (/authentication failed|api key|permission denied/i.test(message))
     return 'The AI provider refused the API key.';
@@ -335,7 +338,9 @@ export function createQualificationJobs(deps: {
     actualCount: number,
     consume: boolean,
   ) {
-    const pricing = qualificationPricing(db, deps.config());
+    const config = deps.config();
+    const prices = requireQualificationPrice(db, config.model, actualCount > 1);
+    const pricing = qualificationPricing(db, config, prices);
     const token = input.confirmation_token;
     if (token === undefined) {
       checkBatchSize(db, user, actualCount);
@@ -540,7 +545,9 @@ export function createQualificationJobs(deps: {
         SYSTEMIC_LIMIT +
         ' failures in a row: ' +
         (last?.error || 'the AI provider is not answering.') +
-        ' Fix it in Settings, then start again.'
+        (last?.error === providerQuota || last?.error === providerRateLimit
+          ? ''
+          : ' Fix it in Settings, then start again.')
       );
     }
     const project = db
@@ -554,7 +561,14 @@ export function createQualificationJobs(deps: {
         }
       | undefined;
     if (project?.archived_at) return 'Project was archived.';
-    if (job.pricing && job.pricing !== qualificationPricing(db, deps.config())) return reviewEstimate;
+    const config = deps.config();
+    try {
+      const prices = requireQualificationPrice(db, config.model, job.total > 1);
+      if (job.pricing && job.pricing !== qualificationPricing(db, config, prices)) return reviewEstimate;
+    } catch (error) {
+      if (error instanceof QualificationStop) return error.message;
+      throw error;
+    }
     if (
       !project ||
       project.active_version !== job.training_version ||
@@ -996,6 +1010,7 @@ export function createQualificationJobs(deps: {
       const { confirmation_token, selection } = codeRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
       const config = deps.config();
+      const estimate = qualificationEstimate(db, config, count, req.user, project.id, digest);
       verifyEstimate(
         req.user.id,
         project.id,
@@ -1004,7 +1019,6 @@ export function createQualificationJobs(deps: {
         confirmation_token,
       );
       checkBatchSize(db, req.user, count);
-      const estimate = qualificationEstimate(db, config, count, req.user, project.id, digest);
       await requestQualificationCode(deps, project, req.user, confirmation_token, digest, estimate);
       res.set('Cache-Control', 'no-store').json({ sent: true });
     });

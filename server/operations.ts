@@ -66,7 +66,8 @@ function failureCode(error: unknown, status?: number) {
   if (status === 504 || status === 408) return 'timeout';
   const message = error instanceof Error ? error.message : '';
   if (/timeout|timed out|deadline/i.test(message)) return 'timeout';
-  if (/rate limit|quota|429/i.test(message)) return 'throttled';
+  if (/usage limit|out of credits/i.test(message)) return 'insufficient_quota';
+  if (/rate limit|quota|too many requests|429/i.test(message)) return 'throttled';
   if (/JSON|parse|invalid response/i.test(message)) return 'invalid_response';
   return status ? 'http_error' : 'failed';
 }
