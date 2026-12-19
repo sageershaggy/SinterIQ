@@ -176,6 +176,26 @@ export function computeCostMicros(
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
 }
 
+/**
+ * The qualification slice of costByFeature, read between companies in a job.
+ * Sum stored events and round each successful run just as computeCostMicros does.
+ * One indexed sum per priced model avoids loading a month of runs for every check.
+ */
+export function qualificationSpendMicros(db: DB, month: string) {
+  let total = db.prepare(
+    "SELECT COALESCE(SUM(cost_micros),0) FROM ai_usage_events WHERE month=? AND feature='qualification'",
+  ).pluck().get(month) as number;
+  const pricedRuns = db.prepare(
+    `SELECT COALESCE(SUM(round(input_tokens * ? + output_tokens * ?)), 0)
+       FROM qualification_runs WHERE substr(created_at,1,7)=? AND model=?
+       AND input_tokens>=0 AND output_tokens>=0`,
+  ).pluck();
+  for (const [model, rate] of Object.entries(getAiPriceTable(db))) {
+    total += pricedRuns.get(rate.in_per_m, rate.out_per_m, month, model) as number;
+  }
+  return total;
+}
+
 function normalizeTokenCount(value: number | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
@@ -289,6 +309,7 @@ export function qualificationUsage(
   projectId: number,
   leadId: number,
   actor: string,
+  onSettled?: () => void,
 ) {
   assertUsageModel(db, config.model, config.api_key);
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
@@ -308,6 +329,7 @@ export function qualificationUsage(
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     });
+    onSettled?.();
   }
 
   const generate: Generate = (_, system, input, options) =>
@@ -331,7 +353,8 @@ export function qualificationUsage(
     settle(saved: boolean) {
       if (settled) return;
       settled = true;
-      if (!saved) recordSeparate(tokens);
+      if (saved) onSettled?.();
+      else recordSeparate(tokens);
     },
   };
 }

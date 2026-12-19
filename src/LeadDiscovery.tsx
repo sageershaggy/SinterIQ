@@ -12,6 +12,7 @@ import { discoveryPlan, discoveryQueryLimit } from '../shared/discovery';
 import type { Project } from '../shared/types';
 import { api, json, label, safeHref } from './api';
 import { ActionWithTip, Alert, Badge, DataTable, Modal, Spinner, TipButton } from './ui';
+import { QualificationConfirm } from './QualificationConfirm';
 import './LeadDiscovery.css';
 import './WorkspaceLists.css';
 
@@ -32,6 +33,7 @@ export function LeadDiscovery({
   onClose: () => void;
   onImported: (message: string, startedJob: boolean) => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const [mode, setMode] = useState<DiscoveryMode>('web_services');
   const [includeWeakSites, setIncludeWeakSites] = useState(false);
   const [caps, setCaps] = useState<DiscoveryCapabilities | null>(null);
@@ -307,6 +309,18 @@ export function LeadDiscovery({
 
   return (
     <Modal title="Discover companies" onClose={onClose}>
+      {confirming && (
+        <QualificationConfirm
+          projectId={project.id}
+          title="Import and qualify"
+          count={selectedCount}
+          label="Import and start checks"
+          onClose={() => setConfirming(false)}
+          onConfirm={() => importSelected(true)}
+        >
+          <p>Import the selection and check the new companies. The estimate includes every selection. Duplicates are skipped.</p>
+        </QualificationConfirm>
+      )}
       <div className="discovery-modal">
         <div className="discovery-modes" role="tablist" aria-label="Discovery mode">
           <TipButton
@@ -996,12 +1010,12 @@ export function LeadDiscovery({
                     {busy === 'import' ? 'Importing…' : `Import selected (${selectedCount})`}
                   </button>
                 </ActionWithTip>
-                <ActionWithTip id="companies.discover_import">
+                <ActionWithTip id="companies.discover_qualify">
                   <button
                     type="button"
                     className="button primary"
                     disabled={!!busy || selectedCount === 0}
-                    onClick={() => void importSelected(true)}
+                    onClick={() => setConfirming(true)}
                   >
                     Import &amp; qualify ({selectedCount})
                   </button>

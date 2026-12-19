@@ -34,6 +34,7 @@ import { AssignDialog } from './AssignDialog';
 import { GiveToSalesDialog } from './GiveToSales';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
+import { analysisChanged } from './analysisActivity';
 import { ImportModal } from './LeadImport';
 import { leadLink, leadsFilterLink } from './navigation';
 import {
@@ -471,15 +472,8 @@ export default function Today({
           isAdmin={user.role === 'admin'}
           onClose={() => setImporting(false)}
           onImported={(message) => {
-            setImporting(false);
             notify(message);
             reload();
-          }}
-          onQualify={async (ids) => {
-            await api(`/projects/${project.id}/qualification-jobs`, {
-              method: 'POST',
-              body: json({ scope: 'ids', lead_ids: ids }),
-            });
           }}
         />
       )}
@@ -501,7 +495,8 @@ export default function Today({
         <LeadDiscovery
           project={project}
           onClose={() => setDiscovering(false)}
-          onImported={(message) => {
+          onImported={(message, startedJob) => {
+            if (startedJob) analysisChanged();
             setDiscovering(false);
             notify(message);
             reload();

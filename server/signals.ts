@@ -1,6 +1,7 @@
 import { suggestionFilter } from '../shared/assistant';
 import { z } from 'zod';
-import type { Evidence, Project, TrainingSnapshot } from '../shared/types';
+import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
+import type { Evidence, Project, TrainingSnapshot, User } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
 import {
   upworkWinabilityScore,
@@ -706,12 +707,13 @@ const bulkSignalsInput = z
 export function bulkSignalsAction(
   db: DB,
   project: Project,
-  actor: string,
+  user: User,
   body: unknown,
   startQualificationJob: (leadIds: number[]) => number,
-  actorId?: number,
 ) {
+  const { name: actor, id: actorId } = user;
   const input = bulkSignalsInput.parse(body);
+  if (input.action === 'accept_and_qualify') requireQualificationBudget(db, project.id);
   const ids = [...new Set(input.ids)];
   const skipped: Array<{ id: number; reason: string }> = [];
   const leadIdsSet = new Set<number>();
@@ -763,6 +765,7 @@ export function bulkSignalsAction(
         }
       }
     }
+    if (input.action === 'accept_and_qualify') checkBatchSize(db, user, leadIdsSet.size);
   })();
 
   const leadIds = [...leadIdsSet];

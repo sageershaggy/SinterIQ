@@ -166,6 +166,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   assistant_threads: 'Private assistant conversations',
   assistant_messages: 'Private assistant conversations',
   assistant_actions: 'Private assistant conversations',
+  qualification_starts: 'Rolling hourly BDA qualification limits',
   assistant_budget: 'Internal assistant usage counters',
   assistant_feedback: 'Private assistant answer feedback',
   assistant_turn_metrics: 'Internal assistant latency and failure counters',

@@ -1086,7 +1086,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   const imported = await importWrite(method, route, init);
   if (imported) return imported;
-  const analysed = await analysisWrite(method, route);
+  const analysed = await analysisWrite(method, route, init);
   if (analysed) return analysed;
   if (method !== 'GET') {
     const write = [...settingsWrites, ...emailWrites].find(

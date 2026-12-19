@@ -11,4 +11,7 @@ export function installAiUsageSchema(db: DB) {
   db.exec(
     'CREATE INDEX IF NOT EXISTS runs_project_created ON qualification_runs(project_id, created_at)',
   );
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS runs_month_price ON qualification_runs(substr(created_at,1,7), model, input_tokens, output_tokens)',
+  );
 }

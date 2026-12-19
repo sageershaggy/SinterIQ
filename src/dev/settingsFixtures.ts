@@ -2,6 +2,8 @@
  * Harness fixtures for Settings → AI provider. A pasted key starting "sk-or-" is recognised as
  * OpenRouter, "gsk_" as Groq, anything else as refused; the saved key is a Gemini key.
  */
+let qualification = { qualify_threshold: 60 };
+let limits = { bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null as number | null };
 const now = () => new Date().toISOString();
 let saved = {
   provider: 'gemini',
@@ -30,11 +32,15 @@ const detection = (preset: string, base_url: string, ids: string[], recommended:
 });
 
 export const settingsRoutes: Array<[RegExp, () => unknown]> = [
+  [/^\/settings\/qualification$/, () => qualification],
+  [/^\/settings\/qualification-limits$/, () => limits],
   [/^\/settings\/llm$/, () => saved],
   [/^\/users$/, () => []],
 ];
 
 export const settingsWrites: Array<[string, RegExp, (body: unknown) => unknown]> = [
+  ['PUT', /^\/settings\/qualification$/, (body) => (qualification = body as typeof qualification)],
+  ['PUT', /^\/settings\/qualification-limits$/, (body) => (limits = body as typeof limits)],
   [
     'POST',
     /^\/settings\/llm\/detect$/,

@@ -1,3 +1,4 @@
+import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
@@ -823,6 +824,7 @@ export function installDiscovery(
 
   function importSelected(project: Project, user: User, raw: unknown) {
     const input = importSchema.parse(raw);
+    if (input.qualify) requireQualificationBudget(db, project.id);
 
     const mapped = input.leads.map((row) => {
       if (row.website) assertPublicWebsite(row.website);
@@ -864,6 +866,7 @@ export function installDiscovery(
         notes: ['Imported from Google Places discovery'],
       });
 
+      if (input.qualify) checkBatchSize(db, user, imported.created_ids.length);
       const insertCitation = db.prepare(
         `INSERT INTO lead_research_citations
           (project_id, lead_id, field, value, evidence, source_url, source_kind, created_at, created_by)

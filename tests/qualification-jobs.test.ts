@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { createSignal } from '../server/signals';
+import { costByFeature, qualificationSpendMicros, recordAiUsage, saveAiPriceTable } from '../server/ai-cost';
 import { HttpError } from '../server/validation';
 import type { Generate } from '../server/ai';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
@@ -64,7 +66,8 @@ function model() {
       ai.holds.set(name, { enter, released });
       return { entered, release };
     },
-    generate: (async (_config, system, input) => {
+    usage: undefined as { input_tokens: number; output_tokens: number } | undefined,
+    generate: (async (_config, system, input, options) => {
       if (system.includes('candidate official website domains')) {
         ai.research++;
         return { domains: [] };
@@ -89,6 +92,7 @@ function model() {
           held.enter();
           await held.released;
         }
+        if (ai.usage) options?.onUsage?.(ai.usage);
         const failure = ai.fail?.(lead.name);
         if (failure) throw failure;
         if (lead.name.startsWith('Broken')) return {};
@@ -1074,4 +1078,209 @@ test('a lead abandoned on the deadline is tried again, not written off', async (
     held?.release();
     f.dispose();
   }
+});
+
+const limitsPath = '/settings/qualification-limits';
+const defaults = { bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null };
+
+test('bulk estimate uses the effective task price and measured tokens without running AI', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const path = '/projects/' + p.id + '/qualification-jobs/estimate?count=11';
+  const tasks = (await send(f.admin, 'get', '/settings/ai-tasks')).body;
+  const initial = (await send(f.admin, 'get', path).expect(200)).body;
+  assert.equal(initial.model, tasks.default_model);
+  assert.equal(initial.cost_usd, null);
+  assert.equal(initial.remaining_usd, null);
+  await send(f.admin, 'put', '/settings/ai-tasks', {
+    revision: tasks.revision,
+    tasks: { ...tasks.tasks, qualification: 'judge-2' },
+  }).expect(200);
+  saveAiPriceTable(f.db, { 'judge-2': { in_per_m: 1, out_per_m: 4 } });
+  const member = await f.researcher('estimates', [p.id]);
+  const estimate = (await send(member, 'get', path).expect(200)).body;
+  assert.deepEqual(estimate, {
+    model: 'judge-2',
+    tokens: 26135 * 11,
+    cost_usd: ((23387 + 2748 * 4) * 11) / 1e6,
+    remaining_usd: null,
+    batch_limit: 10,
+  });
+  assert.equal(f.ai.calls.length, 0);
+  assert.equal(f.ai.research, 0);
+});
+
+test('qualification limits are Manager settings and protect the server job even for a direct POST', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const bda = await f.researcher('batch', [p.id]);
+  const ids = [];
+  for (let i = 0; i < 11; i++) ids.push((await f.lead(p, 'Pump works ' + i)).id);
+  const body = { scope: 'ids', lead_ids: ids };
+  assert.deepEqual((await send(f.admin, 'get', limitsPath).expect(200)).body, defaults);
+  await send(bda, 'get', limitsPath).expect(403);
+  await send(bda, 'put', limitsPath, defaults).expect(403);
+  for (const bad of [
+    { bda_batch_size: 0 },
+    { bda_batch_size: 501 },
+    { bda_hourly_cap: 1.1 },
+    { monthly_limit_usd: -1 },
+    { monthly_limit_usd: 0.001 },
+    { monthly_limit_usd: '2' },
+    { extra: true },
+  ]) {
+    await send(f.admin, 'put', limitsPath, { ...defaults, ...bad }).expect(400);
+  }
+  await f.start(p, body, bda).expect(403);
+  assert.equal((await f.state(p)).job, null);
+  await f.start(p, { scope: 'all', confirmed_count: 10 }).expect(409);
+  const started = await f.start(p, body).expect(201);
+  assert.equal(started.body.job.total, 11);
+  await f.stop(p, started.body.job.id).expect(200);
+  await send(f.admin, 'put', limitsPath, { ...defaults, bda_batch_size: 11 }).expect(200);
+  await f.start(p, body, bda).expect(201);
+});
+
+test('single checks share a rolling hour across projects, DNA and one-company jobs', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const other = await f.project('Other');
+  const member = await f.researcher('singles', [p.id, other.id]);
+  const a = await f.lead(p, 'Alpha Pumps');
+  const b = await f.lead(other, 'Beta Pumps');
+  const path = '/projects/' + other.id + '/leads/' + b.id;
+  await send(f.admin, 'put', limitsPath, { ...defaults, bda_hourly_cap: 1 }).expect(200);
+  await send(member, 'post', '/projects/' + p.id + '/leads/' + a.id + '/qualify', {}).expect(200);
+  await send(member, 'post', path + '/qualify', { include_dna: true }).expect(429);
+  f.db
+    .prepare('UPDATE leads SET assigned_to=? WHERE project_id=? AND id=?')
+    .run(member.id, other.id, b.id);
+  await send(member, 'post', path + '/check', {}).expect(429);
+  await f.start(other, { scope: 'ids', lead_ids: [b.id] }, member).expect(429);
+  assert.equal(f.ai.calls.length, 1);
+  await f.qualify(other, b);
+  f.db
+    .prepare('UPDATE qualification_starts SET started_at=started_at-3600001 WHERE account_id=?')
+    .run(member.id);
+  await send(member, 'post', path + '/qualify', {}).expect(200);
+});
+
+test('monthly ledger stops after the charged lead, refuses new checks and notifies Managers once', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const other = await f.project('Second project');
+  await f.researcher('observer', [p.id]);
+  await f.lead(p, 'Alpha Pumps');
+  const b = await f.lead(p, 'Beta Pumps');
+  const path = '/projects/' + p.id;
+  const estimate = async () =>
+    (await send(f.admin, 'get', path + '/qualification-jobs/estimate')).body;
+  const model = (await estimate()).model;
+  saveAiPriceTable(f.db, { [model]: { in_per_m: 1, out_per_m: 1 } });
+  await send(f.admin, 'put', limitsPath, { ...defaults, monthly_limit_usd: 1 }).expect(200);
+  const event = {
+    feature: 'qualification' as const,
+    projectId: other.id,
+    model,
+    inputTokens: 500000,
+    outputTokens: 0,
+  };
+  recordAiUsage(f.db, { ...event, month: '2001-01' });
+  recordAiUsage(f.db, { ...event, model: 'unpriced', inputTokens: 9999999 });
+  recordAiUsage(f.db, { ...event, feature: 'drafts' });
+  recordAiUsage(f.db, event);
+  assert.equal((await estimate()).remaining_usd, 0.5);
+  f.ai.usage = { input_tokens: 400000, output_tokens: 100000 };
+  await f.start(p, { scope: 'all' }).expect(201);
+  await f.jobs.drain(p.id);
+  const job = (await f.state(p)).job!;
+  assert.equal(job.status, 'STOPPED');
+  assert.equal(job.done, 1);
+  assert.equal(job.failed, 0);
+  assert.match(job.stop_reason, /Monthly qualification limit of \$1\.00/);
+  assert.equal((await estimate()).remaining_usd, 0);
+  const month = new Date().toISOString().slice(0, 7);
+  const reported = costByFeature(f.db, null, month).find((row) => row.feature === 'qualification');
+  assert.equal(qualificationSpendMicros(f.db, month) / 1e6, reported?.cost_usd);
+  const refused = await f.start(p, { scope: 'all' }).expect(409);
+  assert.match(refused.text, /\$1\.00/);
+  await send(f.admin, 'post', path + '/leads/' + b.id + '/qualify', {}).expect(409);
+  await send(f.admin, 'post', path + '/leads/' + b.id + '/check', {}).expect(409);
+  assert.equal(f.ai.calls.length, 1);
+  assert.deepEqual(
+    f.db
+      .prepare(
+        `SELECT a.role FROM project_notifications n JOIN accounts a
+    ON a.id=n.account_id WHERE n.title=?`,
+      )
+      .all(job.stop_reason),
+    [{ role: 'admin' }],
+  );
+  await send(f.admin, 'put', limitsPath, defaults).expect(200);
+  await f.qualify(p, b);
+});
+
+test('oversized combined actions refuse before leaving imported companies or accepted signals', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const base = '/projects/' + p.id;
+  const bda = await f.researcher('combined', [p.id]);
+  await send(f.admin, 'put', limitsPath, { ...defaults, bda_batch_size: 1 }).expect(200);
+  const leads = [{ name: 'Acme Pumps' }, { name: 'Foundry Pumps' }];
+  await send(bda, 'post', base + '/leads/discover/import', { qualify: true, leads }).expect(403);
+  const ids = leads.map(
+    ({ name }, i) =>
+      createSignal(
+        f.db,
+        p,
+        'Admin',
+        {
+          url: 'https://boards.greenhouse.io/alpha/jobs/' + i,
+          title: name + ' role',
+          text: name + ' needs pumps.',
+        },
+        {
+          company_name: name,
+          company_website: '',
+          matched_category: '',
+          quote: name + ' needs pumps.',
+          posted_at: '2026-12-07',
+        },
+      ).signal.id,
+  );
+  await send(bda, 'post', base + '/signals/bulk', { action: 'accept_and_qualify', ids }).expect(
+    403,
+  );
+  assert.equal(
+    f.db
+      .prepare("SELECT COUNT(*) FROM signals WHERE project_id=? AND status='NEW'")
+      .pluck()
+      .get(p.id),
+    2,
+  );
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM leads WHERE project_id=?').pluck().get(p.id), 0);
+  assert.equal((await f.state(p)).job, null);
+  assert.equal(f.ai.calls.length, 0);
+});
+
+test('failed single checks count priced usage and alert without a follow-up request', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const lead = await f.lead(p, 'Cooling Pumps');
+  const path = '/projects/' + p.id;
+  const model = (await send(f.admin, 'get', path + '/qualification-jobs/estimate')).body.model;
+  saveAiPriceTable(f.db, { [model]: { in_per_m: 1, out_per_m: 2 } });
+  await send(f.admin, 'put', limitsPath, { ...defaults, monthly_limit_usd: 0.05 }).expect(200);
+  f.ai.usage = { input_tokens: 40000, output_tokens: 5000 };
+  f.ai.fail = () => new HttpError(502, 'Provider unavailable');
+  await send(f.admin, 'post', path + '/leads/' + lead.id + '/qualify', {}).expect(502);
+  assert.ok(f.updates(p).some((title) => title.includes('Monthly qualification limit of $0.05')));
+  await f.start(p, { scope: 'raw' }).expect(409);
+  assert.equal(f.ai.calls.length, 1);
 });

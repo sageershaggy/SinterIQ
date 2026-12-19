@@ -3,6 +3,14 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { HttpError, positiveId, QualificationFormatError } from './validation';
+import {
+  checkBatchSize,
+  qualificationEstimate,
+  qualificationLimits,
+  qualificationStopReason,
+  requireQualificationBudget,
+  reserveSingleCheck,
+} from './qualification-limits';
 import { notifyProject } from './notifications';
 import { leadSummary, qualificationStateSql } from './lead-filters';
 import {
@@ -95,6 +103,8 @@ const scopeLabels: Record<QualificationJobScope, string> = {
 const startSchema = z
   .object({
     scope: z.enum(qualificationJobScopes),
+    // Project-wide counts can grow while the confirmation dialog is open.
+    confirmed_count: z.number().int().positive().optional(),
     lead_ids: z.array(z.number().int().positive()).min(1).max(maxJobLeadIds).optional(),
     /**
      * 'all' only: also redo leads already Qualified on the current training. Off by default —
@@ -167,6 +177,7 @@ export function createQualificationJobs(deps: {
   qualifyLead: QualifyLead;
   /** Whether an AI provider is configured: the same test the qualify endpoint makes. */
   aiReady: () => boolean;
+  model: () => string;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */
@@ -255,6 +266,7 @@ export function createQualificationJobs(deps: {
       );
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+    requireQualificationBudget(db, project.id);
     if (!deps.aiReady()) throw new HttpError(409, 'Configure an AI provider in Settings first.');
     const id = db.transaction(() => {
       if (runningJob(project.id))
@@ -277,6 +289,10 @@ export function createQualificationJobs(deps: {
                 'Every lead is already Qualified on this training. Include the qualified leads to redo them anyway.',
               )
             : new HttpError(409, 'There are no ' + scopeLabels[input.scope] + ' to qualify.');
+      checkBatchSize(db, user, leads.length);
+      if (input.confirmed_count !== undefined && leads.length > input.confirmed_count)
+        throw new HttpError(409, 'More companies now match. Reload to review the new estimate.');
+      if (leads.length === 1) reserveSingleCheck(db, user);
       const at = now();
       const jobId = Number(
         db
@@ -315,7 +331,7 @@ export function createQualificationJobs(deps: {
           ', one at a time.',
       );
       return jobId;
-    })();
+    }).immediate();
     kick(project.id);
     return id;
   }
@@ -438,6 +454,11 @@ export function createQualificationJobs(deps: {
       .prepare('SELECT id,username,name,role,active FROM accounts WHERE id=?')
       .get(job.created_by_id) as (User & { active: number }) | undefined;
     if (!starter?.active) return job.created_by + ' can no longer sign in.';
+    if (
+      starter.role === 'researcher' &&
+      (job.scope !== 'ids' || job.total > qualificationLimits(db).bda_batch_size)
+    )
+      return 'This job exceeds the current BDA qualification limit. Ask a Manager to start it again.';
     if (starter.role === 'sales') return job.created_by + ' can no longer run qualifications.';
     try {
       deps.getProject(db, job.project_id, starter);
@@ -589,7 +610,7 @@ export function createQualificationJobs(deps: {
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
-    const halt = haltReason(job);
+    const halt = haltReason(job) || qualificationStopReason(db, projectId);
     if (halt) {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
@@ -636,7 +657,7 @@ export function createQualificationJobs(deps: {
     // Stop, a training change or a run of provider failures takes effect right after this lead.
     const after = jobById(job.id);
     if (!after || after.status !== 'RUNNING') return 'finished';
-    const reason = haltReason(after);
+    const reason = haltReason(after) || qualificationStopReason(db, projectId);
     if (reason) {
       finish(after.id, 'STOPPED', reason);
       return 'finished';
@@ -803,6 +824,12 @@ export function createQualificationJobs(deps: {
       res.json(running(req.viewAs ?? req.user));
     });
     const base = '/api/projects/:projectId/qualification-jobs';
+    app.get(base + '/estimate', (req, res) => {
+      deps.getProject(db, positiveId(req.params.projectId), req.user);
+      const count = z.coerce.number().int().positive().max(1_000_000_000).parse(req.query.count ?? 1);
+      const viewer = req.viewAs ?? req.user;
+      res.set('Cache-Control', 'no-store').json(qualificationEstimate(db, deps.model(), count, viewer.role));
+    });
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);

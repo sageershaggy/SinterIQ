@@ -179,6 +179,20 @@
 }
 
 /* Settings -> Qualification */
+.qualification-limits {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.qualification-limits label {
+  display: inline;
+  margin-right: 6px;
+}
+.qualification-limits input {
+  display: block;
+  margin: 6px 0;
+}
+.qualification-limits input,
 .qualify-settings-input {
   max-width: 140px;
 }
