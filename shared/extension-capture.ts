@@ -1,3 +1,5 @@
+import { publicUrl } from './public-url';
+
 // The web app's build defines __IMT_EXTENSION_ID__ (vite.config.ts) from the
 // extension variant it pairs with; elsewhere the default extension's ID applies.
 declare const __IMT_EXTENSION_ID__: string | undefined;
@@ -38,10 +40,5 @@ export function isCapturedPost(value: unknown): value is CapturedPost {
     text.length > 20_000
   )
     return false;
-  try {
-    const parsed = new URL(url);
-    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password;
-  } catch {
-    return false;
-  }
+  return publicUrl(url) !== null;
 }

@@ -279,6 +279,7 @@ export async function handleCreateSignal(
 ) {
   const project = getProject();
   const input = signalInput.parse(body);
+  checkedUrl(input.url);
   const duplicateResponse = (signal: Signal) => ({
     status: 200,
     body: { signal, duplicate: true as const, message: 'Already saved' },

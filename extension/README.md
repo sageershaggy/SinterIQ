@@ -1,19 +1,24 @@
-# Send to Innovista for Chrome
+# Send to IMT for Chrome
 
 Build `dist-extension/` and `dist-extension.zip` with `npm run build:extension`.
 Use `npm run build:extension -- <outDir>` to write both artifacts elsewhere.
 
-The default package opens the Innovista production origin. For local testing,
-set `INNOVISTA_ORIGIN` to the exact address you use to open Innovista, such as
-`http://localhost:3000`, before building. Open `chrome://extensions`, enable
+Set `INNOVISTA_ORIGIN` to the exact origin you use to open IMT, such as
+`http://localhost:3000` for local testing. Set `INNOVISTA_EXTENSION_VARIANT=production`
+for both the app and extension builds to use **IMT Production** and its separate
+extension ID. The default **Send to IMT** build uses `key.pub.txt`. Production
+uses `production.key.pub.txt`. Open `chrome://extensions`, enable
 **Developer mode**, choose **Load unpacked**, and select `dist-extension/`.
 
-Open a public job post. In the Chrome toolbar, choose **Send to Innovista**.
-The extension opens the app's **Review captured post** screen. Sign in if
-prompted, select a project, review the URL and text, and choose **Save post**.
-Use **Open Signals** to view the result. Repeat to confirm that a duplicate is
-reported and does not create a second signal.
+Open a public page and click the toolbar icon. Check the title and domain,
+then select **Send to IMT**. Sign in if prompted. Choose the project and
+review the fields in the IMT tab before saving. Managers and BDAs can save a
+buying signal, a company lead or a contact. Managers and the owning BDA can
+also save a company page to its DNA. Sales can add a company only.
 
-The package uses the public key in `key.pub.txt` to pin the unpacked extension
-ID. See [Chrome Web Store preparation](../docs/chrome-web-store.md) before
+For optional company status, follow the Settings link in the popup. Once
+connected, opening the popup sends the hostname for lookup. Page text is
+read only when you select **Send to IMT**.
+
+See [Chrome Web Store preparation](../docs/chrome-web-store.md) before
 releasing a store build.

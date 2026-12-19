@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import manifest from './manifest.json';
 
 // Build-time choice of which Chrome extension a build pairs with. Each variant has
 // its own public key, so its own fixed extension ID, and the two can be installed
@@ -16,12 +17,12 @@ export interface ExtensionVariant {
 const variants: Record<'default' | 'production', ExtensionVariant> = {
   default: {
     name: 'Send to IMT',
-    description: 'Save the active page as a buying signal in IMT.',
+    description: manifest.description,
     keyFile: 'key.pub.txt',
   },
   production: {
     name: 'IMT Production',
-    description: 'Save the active page as a buying signal in IMT Production.',
+    description: manifest.description.replace('in IMT', 'in IMT Production'),
     keyFile: 'production.key.pub.txt',
   },
 };

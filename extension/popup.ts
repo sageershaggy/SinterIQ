@@ -1,4 +1,5 @@
 import { isCapturedPost } from '../shared/extension-capture';
+import { publicUrl } from '../shared/public-url';
 import { appOrigin, browser } from './chrome';
 
 interface Company {
@@ -48,14 +49,36 @@ void showStatus().catch(() => undefined);
 
 const send = document.querySelector<HTMLButtonElement>('#send')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
+const active = { active: true, currentWindow: true } as const;
+
+// Keep the preview local. Only the button click reads page content.
+async function preview() {
+  try {
+    const [tab] = await browser.tabs.query(active);
+    if (!tab?.url) return;
+    const url = publicUrl(tab.url);
+    if (!url) {
+      document.getElementById('domain')!.textContent = 'Open a public website to capture it.';
+      return;
+    }
+    document.getElementById('title')!.textContent =
+      tab.title?.trim().slice(0, 500) || 'Current page';
+    document.getElementById('domain')!.textContent = url.hostname;
+  } catch {
+    // Chrome can withhold tab metadata. Keep the generic preview.
+  }
+}
+void preview();
 
 send.addEventListener('click', async () => {
   if (send.disabled) return;
   send.disabled = true;
+  status.classList.remove('error');
   status.textContent = 'Reading this page…';
   try {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id === undefined) throw new Error('Open a public job posting to continue.');
+    const [tab] = await browser.tabs.query(active);
+    if (tab?.id === undefined || !tab.url || !publicUrl(tab.url))
+      throw new Error('Open a public web page and try again.');
     const [capture] = await browser.scripting
       .executeScript({
         target: { tabId: tab.id },
@@ -70,9 +93,10 @@ send.addEventListener('click', async () => {
         },
       })
       .catch(() => {
-        throw new Error('Chrome could not read this tab. Open a public job posting to continue.');
+        throw new Error('Chrome cannot read this tab. Open a public web page and try again.');
       });
-    if (!isCapturedPost(capture?.result)) throw new Error('Open a public job posting to continue.');
+    if (!isCapturedPost(capture?.result))
+      throw new Error('Choose a public page with a title and visible text.');
     const result = await browser.runtime.sendMessage({
       type: 'innovista-stage',
       post: capture.result,
@@ -80,6 +104,7 @@ send.addEventListener('click', async () => {
     if (!result.ok) throw new Error('Could not open IMT. Try again.');
     status.textContent = 'Review your capture in the IMT tab.';
   } catch (error) {
+    status.classList.add('error');
     status.textContent = error instanceof Error ? error.message : 'Could not open IMT.';
   } finally {
     send.disabled = false;

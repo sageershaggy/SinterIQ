@@ -1,4 +1,5 @@
 import { captureHash, isCapturedPost, type CapturedPost } from '../shared/extension-capture';
+import { publicUrl } from '../shared/public-url';
 import { appOrigin, browser } from './chrome';
 
 const target = appOrigin + '/' + captureHash;
@@ -31,15 +32,12 @@ async function pair(code: string) {
 // activeTab only grants access after the toolbar action. Never transmit the
 // path, search string or page contents for a status lookup.
 async function lookup() {
-  const [tab] = (await browser.tabs.query({ active: true, currentWindow: true })) as {
-    id?: number;
-    url?: string;
-  }[];
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   const tabId = tab?.id;
   if (tabId === undefined || !tab.url) return {};
   await action.setBadgeText({ tabId, text: '' });
-  const url = new URL(tab.url);
-  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.')) return {};
+  const url = publicUrl(tab.url);
+  if (!url || !url.hostname.includes('.')) return {};
   const token = (await stage.get(statusKey))[statusKey];
   if (!token) return { pair: true };
   const response = await fetch(appOrigin + '/extension/status', {

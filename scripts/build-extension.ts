@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { build } from 'vite';
+import { Resvg } from '@resvg/resvg-js';
 import pkg from '../package.json';
 import manifest from '../extension/manifest.json';
 import { extensionKey, extensionVariant } from '../extension/variant';
@@ -83,17 +84,31 @@ for (const name of scripts) {
   });
 }
 await Promise.all(pages.map((name) => copyFile(join(source, name), join(output, name))));
+const mark = await readFile(join(source, 'mark.svg'), 'utf8');
+for (const [size, name] of Object.entries(manifest.icons)) {
+  const icon = new Resvg(mark, { fitTo: { mode: 'width', value: Number(size) } });
+  await writeFile(join(output, name), icon.render().asPng());
+}
 const pattern = origin + '/*';
 const variant = extensionVariant();
 await writeFile(
   join(output, 'manifest.json'),
-  JSON.stringify({
-    ...manifest,
-    name: variant.name,
-    description: variant.description,
-    key: extensionKey(root, variant),
-    version: manifest.version || pkg.version,
-    externally_connectable: { matches: [pattern] },
-  }, null, 2) + '\n',
+  JSON.stringify(
+    {
+      ...manifest,
+      name: variant.name,
+      description: variant.description,
+      key: extensionKey(root, variant),
+      version: manifest.version || pkg.version,
+      externally_connectable: { matches: [pattern] },
+    },
+    null,
+    2,
+  ) + '\n',
 );
-await zipFiles(['manifest.json', ...pages, ...scripts.map((name) => name + '.js')]);
+await zipFiles([
+  'manifest.json',
+  ...pages,
+  ...Object.values(manifest.icons),
+  ...scripts.map((name) => name + '.js'),
+]);

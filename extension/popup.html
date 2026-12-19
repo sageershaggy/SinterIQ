@@ -4,47 +4,100 @@
     <meta charset="utf-8" />
     <title>Send to IMT</title>
     <style>
+      * { box-sizing: border-box; }
       body {
-        width: 295px;
-        color: #233f40;
-        padding: 12px;
-        font:
-          14px system-ui,
-          sans-serif;
+        width: 344px;
+        margin: 0;
+        padding: 20px;
+        background: #fbfcfb;
+        color: #17211e;
+        font: 14px/1.45 system-ui, sans-serif;
+      }
+      header, .page, li, button, footer { display: flex; align-items: center; gap: 9px; }
+      header { font-size: 19px; font-weight: 720; letter-spacing: -.5px; }
+      header span {
+        border-left: 1px solid #cdd8d3;
+        padding-left: 12px;
+        margin-left: 3px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: normal;
+        color: #53645f;
+      }
+      svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
+        stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .page {
+        background: #edf5f2;
+        border: 1px solid #d6e7e0;
+        border-radius: 12px;
+        padding: 13px;
+        margin: 18px 0;
+        gap: 12px;
+      }
+      .page svg { color: #0f6e6a; width: 23px; height: 23px; }
+      .page div { min-width: 0; }
+      .page strong {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        font-weight: 650;
+      }
+      #domain { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+        color: #53645f; font-size: 12px; margin-top: 2px; }
+      #company:not(:empty) {
+        margin-bottom: 18px;
+        max-height: 150px;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        font-size: 13px;
       }
       article {
         border-left: 3px solid #d19724;
         padding: 9px 10px;
-        margin-bottom: 8px;
-        background: #f2f6f5;
-        overflow-wrap: anywhere;
+        background: #edf5f2;
       }
-      article p {
-        margin: 5px 0;
-        font-size: 13px;
-      }
-      a {
-        color: #185957;
-        font-weight: 600;
-      }
-      button {
-        background: #245755;
-        color: white;
-        border: 0;
-        padding: 8px 14px;
-        border-radius: 5px;
-        cursor: pointer;
-      }
+      article + article { margin-top: 8px; }
+      article p { margin: 5px 0; }
+      a { color: #185957; font-weight: 600; }
+      h2 { margin: 0; font-size: 12px; font-weight: 600; color: #596a64; }
+      ul { list-style: none; padding: 0; margin: 10px 0 20px; display: grid;
+        grid-template-columns: 1fr 1fr; gap: 12px 8px; }
+      li { font-size: 13px; font-weight: 500; }
+      li svg { color: #0f6e6a; }
+      button { width: 100%; justify-content: center; background: #0f6e6a; color: white;
+        font: inherit; font-weight: 650; padding: 11px; border: 0; border-radius: 10px; cursor: pointer; }
+      button:hover { background: #0b5855; }
+      button:focus-visible { outline: 3px solid #e0a526; outline-offset: 3px; }
+      button:disabled { background: #435d55; cursor: progress; }
+      footer { margin-top: 11px; justify-content: center; color: #53645f; font-size: 12px; gap: 5px; }
+      footer svg { width: 14px; height: 14px; }
+      #status { margin: 0; overflow-wrap: anywhere; }
+      #status:not(:empty) { margin-top: 12px; padding: 10px; border-radius: 8px;
+        background: #edf5f2; color: #17554c; font-size: 13px; }
+      #status.error { color: #92251b; background: #fcece9; }
     </style>
   </head>
   <body>
-    <div id="company" aria-live="polite"></div>
-    <p>
-      Send this page to IMT to save it to company DNA, as a buying signal, company lead, or
-      decision-maker contact.
-    </p>
-    <button id="send" type="button">Send to IMT</button>
-    <p id="status" role="status"></p>
+    <header><img src="icon-64.png" width="32" height="32" alt="" />IMT<span>Page capture</span></header>
+    <main>
+      <div class="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
+        <div><strong id="title" dir="auto">Current page</strong><span id="domain">Active Chrome tab</span></div>
+      </div>
+      <div id="company" aria-live="polite"></div>
+      <h2>Choose how to save it in IMT</h2>
+      <ul>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3c0 12 18 6 18 18M3 21C3 9 21 15 21 3M4 6h6m4 12h6M7 9h10M7 15h10"/></svg>Company DNA</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Buying signal</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V3h10v18m0-12h4v12M8 7h1m2 0h1m-4 4h1m2 0h1m-4 4h1m2 0h1"/></svg>Company lead</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>Contact</li>
+      </ul>
+      <button id="send" type="button">Send to IMT<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+      <p id="status" role="status"></p>
+    </main>
+    <footer><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM9 12l2 2 4-4"/></svg>Review in IMT before saving</footer>
     <script src="popup.js"></script>
   </body>
 </html>

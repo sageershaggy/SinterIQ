@@ -8,7 +8,7 @@ import { stageOpen } from './gate';
 import { currentStage } from './stages';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type AiConfig, type Generate, type ResearchContext } from './ai';
-import type { WebsitePage } from './network';
+import { checkedUrl, type WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
 import { storedListData } from './import';
@@ -851,10 +851,7 @@ export function createLeadResearch(deps: {
       const val = raw.trim();
       if (!val) return '';
       try {
-        const u = new URL(/^https?:\/\//i.test(val) ? val : 'https://' + val);
-        if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.'))
-          throw new Error();
-        return u.href;
+        return checkedUrl(/^https?:\/\//i.test(val) ? val : 'https://' + val).href;
       } catch {
         throw new HttpError(400, fieldName + ' must be a valid public http(s) URL.');
       }

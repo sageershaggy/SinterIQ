@@ -30,7 +30,10 @@ declare const chrome: {
     onMessageExternal: { addListener(listener: Listener): void };
   };
   tabs: {
-    query(query: { active: true; currentWindow: true }): Promise<{ id?: number }[]>;
+    query(query: {
+      active: true;
+      currentWindow: true;
+    }): Promise<{ id?: number; title?: string; url?: string }[]>;
     create(options: { url: string; active: boolean }): Promise<{ id?: number }>;
     update(tabId: number, options: { url: string; active: boolean }): Promise<unknown>;
     remove(tabId: number): Promise<void>;
