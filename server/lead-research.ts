@@ -4,7 +4,7 @@ import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
-import { stageOpen } from './gate';
+import { isPrivateContactField, stageOpen } from './gate';
 import { currentStage } from './stages';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type AiConfig, type Generate, type ResearchContext } from './ai';
@@ -685,7 +685,9 @@ export function createLeadResearch(deps: {
     }
     // Opportunity first: the evaluation looks for what the project could do for the company
     // before it weighs an exclusion, and these are the company's own words about it.
-    const companyCitations = cited.filter((item) => !item.field.startsWith('contact_'));
+    const companyCitations = cited.filter(
+      (item) => !item.field.startsWith('contact_') && !isPrivateContactField(item.field),
+    );
     const lines = [
       ...opportunities.map(
         (item) => 'Opportunity (' + item.rule + '): “' + item.quote + '” (' + safeWebsiteUrl(item.source_url) + ')',
@@ -798,9 +800,7 @@ export function createLeadResearch(deps: {
       const locked = !stageOpen(currentStage(db, project.id, lead.id));
       const rawCitations = citations(project.id, lead);
       const visibleCitations = locked
-        ? rawCitations.filter(
-            (item) => item.field !== 'contact_email' && item.field !== 'contact_phone',
-          )
+        ? rawCitations.filter((item) => !isPrivateContactField(item.field))
         : rawCitations;
       const profile: ResearchProfile = {
         citations: visibleCitations,

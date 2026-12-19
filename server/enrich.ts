@@ -728,7 +728,10 @@ export async function researchMissing(options: {
   const { lead, config, generate } = options;
   // Contact markers are local to this pass and never persisted as evidence.
   const basePrivacy = options.privacy ?? {
-    names: [lead.contact_name], phones: [lead.contact_phone], notes: lead.notes,
+    names: [lead.contact_name],
+    phones: [lead.contact_phone, lead.company_phone],
+    literals: [lead.company_linkedin, lead.address],
+    notes: lead.notes,
   };
   const person = !options.derivedName && looksLikePerson(lead);
   const privacy = person ? { ...basePrivacy, names: [...basePrivacy.names, lead.name] } : basePrivacy;

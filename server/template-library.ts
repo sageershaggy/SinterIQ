@@ -3,7 +3,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
-import { stageOpen } from './gate';
+import { redactContact } from './gate';
 import { currentStage } from './stages';
 import { applyMerge, blocksSchema, mergeContext, mergeFields } from './email-blocks';
 import { renderHtmlEmail } from './email-html';
@@ -365,8 +365,8 @@ export function installTemplateLibrary(
     }
 
     const stage = currentStage(db, project.id, lead.id);
-    const contactLocked = !stageOpen(stage);
-    const safeLead: Lead = contactLocked ? { ...lead, contact_email: '', contact_phone: '' } : lead;
+    const safeLead = redactContact(lead, stage);
+    const contactLocked = safeLead.contact_locked;
 
     const mbRow = db
       .prepare(

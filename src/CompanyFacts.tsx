@@ -1,3 +1,4 @@
+import { companyContactLabels } from '../shared/company-contact';
 import type { ReactNode } from 'react';
 import { BadgeCheck } from 'lucide-react';
 import type { Lead } from '../shared/types';
@@ -49,6 +50,7 @@ export function CameInFact({ lead }: { lead: Lead }) {
 }
 
 const fieldWords: Record<TrackedField, string> = {
+  ...companyContactLabels,
   name: 'company name',
   website: 'website',
   country: 'country',

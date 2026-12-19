@@ -4,7 +4,8 @@ import { parseContactFieldSources, type ContactProvenanceField, type ContactSour
 import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { recordFieldChanges } from './field-history';
-import { redactContact, stageOpen } from './gate';
+import { companyContactLabels, type CompanyContact } from '../shared/company-contact';
+import { isPrivateContactField, redactContact, stageOpen } from './gate';
 import { listData, storedListData } from './import';
 import { currentStage, stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
@@ -121,6 +122,7 @@ const FIELD_LABELS: Record<MergeableField, string> = {
   contact_role: 'Contact role',
   contact_email: 'Contact email',
   contact_phone: 'Contact phone',
+  ...companyContactLabels,
   notes: 'Notes',
   lane: 'Lane',
   channel: 'Channel',
@@ -149,7 +151,7 @@ const mergeSchema = z
   })
   .strict();
 
-interface RawLeadRow {
+interface RawLeadRow extends CompanyContact {
   id: number;
   project_id: number;
   name: string;
@@ -353,10 +355,14 @@ function summarizeLead(
   crossProject: ReadonlyMap<string, CrossProjectMatch[]>,
 ): DuplicateLeadSummary {
   const stage = normalizeStageParam(row.stage) ?? defaultStage;
-  const redacted = redactContact(
-    { contact_email: row.contact_email, contact_phone: row.contact_phone },
-    stage,
-  );
+  const redacted = redactContact({
+    contact_email: row.contact_email,
+    contact_phone: row.contact_phone,
+    company_email: row.company_email,
+    company_phone: row.company_phone,
+    company_linkedin: row.company_linkedin,
+    address: row.address,
+  }, stage);
   const wKey = row.website_key || websiteKey(row.website);
   return {
     id: row.id,
@@ -371,11 +377,7 @@ function summarizeLead(
     assigned_to: row.assigned_to,
     assigned_to_name: row.assigned_to_name,
     contact_name: row.contact_name,
-    contact_email: redacted.contact_email,
-    contact_phone: redacted.contact_phone,
-    contact_locked: redacted.contact_locked,
-    has_contact_email: redacted.has_contact_email,
-    has_contact_phone: redacted.has_contact_phone,
+    ...redacted,
     created_at: row.created_at,
     other_projects: wKey ? (crossProject.get(wKey) ?? []) : [],
   };
@@ -722,7 +724,7 @@ function buildFieldChoices(
   const displayOf = (field: MergeableField, rawVal: string, locked: boolean): string => {
     if (!rawVal) return '';
     if (locked) {
-      return field === 'contact_email' ? 'Email on file (locked)' : 'Phone on file (locked)';
+      return FIELD_LABELS[field] + ' on file (locked)';
     }
     if (field === 'brand_id') return brandNames.get(Number(rawVal)) ?? `Brand #${rawVal}`;
     if (field === 'assigned_to') return accountNames.get(Number(rawVal)) ?? `Account #${rawVal}`;
@@ -735,7 +737,7 @@ function buildFieldChoices(
   };
 
   return mergeableFields.map((field) => {
-    const isContactSecret = field === 'contact_email' || field === 'contact_phone';
+    const isContactSecret = isPrivateContactField(field);
     const keepLocked = isContactSecret && keepSummary.contact_locked;
     const dropLocked = isContactSecret && dropSummary.contact_locked;
     const rawKeep = rawOf(keep, field);
@@ -910,6 +912,10 @@ export function executeMerge(
     const nextContactRole = String(pick('contact_role') || '');
     const nextContactEmail = String(pick('contact_email') || '');
     const nextContactPhone = String(pick('contact_phone') || '');
+    const nextCompanyEmail = String(pick('company_email') || '');
+    const nextCompanyPhone = String(pick('company_phone') || '');
+    const nextCompanyLinkedin = String(pick('company_linkedin') || '');
+    const nextAddress = String(pick('address') || '');
     const nextNotes = String(pick('notes') || '');
     const nextLane = (pick('lane') as string | null) ?? null;
     const nextChannel = (pick('channel') as string | null) ?? null;
@@ -1446,6 +1452,10 @@ export function executeMerge(
       nextContactRole !== keep.contact_role ||
       nextContactEmail !== keep.contact_email ||
       nextContactPhone !== keep.contact_phone ||
+      nextCompanyEmail !== keep.company_email ||
+      nextCompanyPhone !== keep.company_phone ||
+      nextCompanyLinkedin !== keep.company_linkedin ||
+      nextAddress !== keep.address ||
       nextNotes !== keep.notes ||
       mergedListData !== keep.list_data;
 
@@ -1460,6 +1470,10 @@ export function executeMerge(
         city: nextCity,
         industry: nextIndustry,
         employee_count: nextEmployees,
+        company_email: nextCompanyEmail,
+        company_phone: nextCompanyPhone,
+        company_linkedin: nextCompanyLinkedin,
+        address: nextAddress,
       },
       origin: 'person',
       actor: user.name,
@@ -1509,6 +1523,7 @@ export function executeMerge(
       `UPDATE leads
        SET name=?, name_key=?, website=?, website_key=?, country=?, city=?, industry=?,
            employee_count=?, contact_name=?, contact_role=?, contact_email=?, contact_phone=?,
+           company_email=?, company_phone=?, company_linkedin=?, address=?,
            notes=?, list_data=?, lane=?, channel=?, brand_id=?, brand_fixed_at=?,
            assigned_to=?, assigned_at=?, campaign_id=?, came_to_us_at=?,
            latest_run_id=?, status=?, score=?, confidence=?, training_version=?,
@@ -1528,6 +1543,10 @@ export function executeMerge(
       nextContactRole,
       nextContactEmail,
       nextContactPhone,
+      nextCompanyEmail,
+      nextCompanyPhone,
+      nextCompanyLinkedin,
+      nextAddress,
       nextNotes,
       mergedListData,
       nextLane,

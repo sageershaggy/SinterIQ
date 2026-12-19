@@ -15,6 +15,28 @@
   min-width: 0;
 }
 
+.company-contact-details {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.company-contact-details > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.company-contact-details dt {
+  color: var(--muted);
+}
+
+.company-contact-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .company-profile-facts {
   display: flex;
   flex-direction: column;

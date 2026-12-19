@@ -441,12 +441,12 @@ export function CompanyQualification({
               </span>
               {!isSales && (
                 <TipButton
-                  tip="Open the contact removal options."
+                  tip="Remove the primary contact and company contact details."
                   type="button"
                   className="text-button"
                   disabled={readOnly}
                   onClick={onEraseContact}
-                  title={readOnly ? readOnlyTip : 'Delete this contact from the lead'}
+                  title={readOnly ? readOnlyTip : 'Remove the primary contact and company contact details'}
                 >
                   Remove contact
                 </TipButton>

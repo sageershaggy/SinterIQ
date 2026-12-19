@@ -1,3 +1,4 @@
+import { companyContactFields, type CompanyContact } from '../shared/company-contact';
 import type { DB } from './database';
 import { currentStage } from './stages';
 import { HttpError } from './validation';
@@ -24,35 +25,29 @@ export function assertStageOpen(db: DB, projectId: number, leadId: number): void
   }
 }
 
-/**
- * Redacts contact_email and contact_phone while a company's stage is locked, while preserving
- * contact_name, contact_role and boolean presence flags so the UI can show "Email on file" /
- * "Phone on file" without leaking the hidden values.
- */
-export function redactContact<T extends { contact_email: string; contact_phone: string }>(
-  lead: T,
-  stage: Stage,
-): T & {
-  contact_locked: boolean;
-  has_contact_email: boolean;
-  has_contact_phone: boolean;
-} {
-  const has_contact_email = Boolean(lead.contact_email?.trim());
-  const has_contact_phone = Boolean(lead.contact_phone?.trim());
-  if (!stageOpen(stage)) {
-    return {
-      ...lead,
-      contact_email: '',
-      contact_phone: '',
-      contact_locked: true,
-      has_contact_email,
-      has_contact_phone,
-    };
+export const privateContactFields = [
+  'contact_email',
+  'contact_phone',
+  ...companyContactFields,
+] as const;
+// Research citations may contain the value again in their quote or URL. Keep them out of
+// company evidence, including citations for the named contact.
+export const contactCitationSql = `(field LIKE 'contact_%' OR field IN ('${companyContactFields.join("','")}'))`;
+
+export function isPrivateContactField(field: string) {
+  return privateContactFields.some((key) => key === field);
+}
+
+/** Keep presence flags for the UI, even when the stage hides both sets of contact details. */
+export function redactContact<
+  T extends { contact_email: string; contact_phone: string } & Partial<CompanyContact>,
+>(lead: T, stage: Stage) {
+  const locked = !stageOpen(stage);
+  const visible = { ...lead };
+  const flags = {} as Record<`has_${(typeof privateContactFields)[number]}`, boolean>;
+  for (const field of privateContactFields) {
+    flags[`has_${field}`] = Boolean(lead[field]?.trim());
+    if (locked && field in visible) visible[field] = '';
   }
-  return {
-    ...lead,
-    contact_locked: false,
-    has_contact_email,
-    has_contact_phone,
-  };
+  return { ...visible, ...flags, contact_locked: locked };
 }

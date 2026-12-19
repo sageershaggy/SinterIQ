@@ -1,3 +1,4 @@
+import { CompanyContactPanel } from './CompanyContact';
 import { RelatedContacts } from './RelatedContacts';
 import { useEffect, useState, type RefObject } from 'react';
 import type { Brand } from '../shared/brands';
@@ -46,7 +47,7 @@ export function CompanyProfile({
   onTraining,
   onTab,
   onJumpCheck,
-  onEditWebsite,
+  onEditDetails,
   onLeadPatch,
   onChanged,
   onFocusReply,
@@ -68,7 +69,7 @@ export function CompanyProfile({
   onTraining: () => void;
   onTab: (tab: LeadTab, section?: LeadSection) => void;
   onJumpCheck: () => void;
-  onEditWebsite?: () => void;
+  onEditDetails?: () => void;
   onLeadPatch: (patch: Partial<Lead>) => void;
   onChanged: () => void;
   onFocusReply: (messageId: number) => void;
@@ -116,6 +117,7 @@ export function CompanyProfile({
       <div className="company-profile-main" data-profile-section="contacts">
         {error && <Alert>{error}</Alert>}
 
+        <CompanyContactPanel lead={lead} onEdit={writable ? onEditDetails : undefined} />
         <RelatedContacts
           key={'contacts:' + base}
           contacts={profile?.contacts ?? []}
@@ -145,7 +147,7 @@ export function CompanyProfile({
         </RelatedContacts>
         <CompanyDna
           key={'dna:' + base}
-          onEditWebsite={onEditWebsite}
+          onEditWebsite={onEditDetails}
           onJumpCheck={onJumpCheck}
           base={base}
           lead={lead}

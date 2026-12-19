@@ -1,3 +1,4 @@
+import type { CompanyContact, CompanyContactFlags } from './company-contact';
 import type { Role } from './roles';
 
 export type Decision = 'QUALIFIED' | 'NOT_A_TARGET' | 'NEEDS_REVIEW';
@@ -246,7 +247,7 @@ export interface Review {
   created_by: string;
   created_at: string;
 }
-export interface Lead {
+export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   entered_at?: string;
   id: number;
   project_id: number;
@@ -266,7 +267,8 @@ export interface Lead {
   contact_role: string;
   contact_email: string;
   contact_phone: string;
-  /** True while the company's stage is locked (New, Assigned, Not a fit) and email/phone are redacted. */
+  contact_status: '' | 'FINDING' | 'NOT_FOUND' | 'NEEDS_AI';
+  /** True while the stage locks both personal and company contact details. */
   contact_locked?: boolean;
   has_contact_email?: boolean;
   has_contact_phone?: boolean;

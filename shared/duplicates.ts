@@ -1,3 +1,4 @@
+import { companyContactFields, type CompanyContact, type CompanyContactFlags } from './company-contact';
 import type { Stage } from './stages';
 import type { LeadStatus } from './types';
 
@@ -24,7 +25,7 @@ export interface CrossProjectMatch {
   name: string;
 }
 
-export interface DuplicateLeadSummary {
+export interface DuplicateLeadSummary extends CompanyContact, CompanyContactFlags {
   id: number;
   name: string;
   website: string;
@@ -74,6 +75,7 @@ export const mergeableFields = [
   'contact_role',
   'contact_email',
   'contact_phone',
+  ...companyContactFields,
   'notes',
   'lane',
   'channel',

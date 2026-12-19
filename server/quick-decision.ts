@@ -1,5 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
+import { contactCitationSql } from './gate';
 import type { DB, Secrets } from './database';
 import { claimScreening } from './limits';
 import { createDecision, type DecisionAnswers, type DecisionQuestions } from './decisions';
@@ -266,7 +267,8 @@ export function installQuickDecisions(
     const { key, model } = jev();
     const facts = db
       .prepare(
-        "SELECT field,value,evidence FROM lead_research_citations WHERE project_id=? AND lead_id=? AND source_kind='website' AND field NOT LIKE 'contact_%' ORDER BY id DESC LIMIT 12",
+        `SELECT field,value,evidence FROM lead_research_citations WHERE project_id=? AND lead_id=?
+         AND source_kind='website' AND NOT ${contactCitationSql} ORDER BY id DESC LIMIT 12`,
       )
       .all(project.id, lead.id) as Array<{ field: string; value: string; evidence: string }>;
     const website = await websiteText(project, lead, true);

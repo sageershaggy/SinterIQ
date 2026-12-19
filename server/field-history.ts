@@ -1,3 +1,4 @@
+import { companyContactFields } from '../shared/company-contact';
 import { now, type DB } from './database';
 import {
   trackedFields,
@@ -47,15 +48,16 @@ export function recordFieldChanges(
     const previous = String(options.before[field] ?? '');
     const next = String(options.after[field] ?? '');
     if (previous === next) continue;
+    const privateField = companyContactFields.some((key) => key === field);
     insert.run(
       options.projectId,
       options.leadId,
       field,
-      previous,
-      next,
+      privateField ? '' : previous,
+      privateField ? '' : next,
       options.origin,
-      options.evidence ?? '',
-      options.sourceUrl ?? '',
+      privateField ? '' : (options.evidence ?? ''),
+      privateField ? '' : (options.sourceUrl ?? ''),
       now(),
       options.actor,
     );
