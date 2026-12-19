@@ -1,3 +1,4 @@
+import { suggestionFilter } from '../shared/assistant';
 import { TipButton } from './ui/InfoTip';
 import { SavedViews, StageAge, viewFacets, viewFilters } from './SavedViews';
 import { viewColumns } from '../shared/saved-views';
@@ -66,13 +67,11 @@ interface LeadsListResponse {
 }
 
 export default function Pipeline({
-  focusQuery = '',
   project,
   user,
   query = '',
   refresh: parentRefresh,
 }: {
-  focusQuery?: string;
   project: Project;
   user: User;
   query?: string;
@@ -89,7 +88,8 @@ export default function Pipeline({
   const [shown, setShown] = useState(viewColumns.pipeline);
   const [filters, setFilters] = useState<LeadFacets>(() => {
     const { inactive, assignee, lead_status, sort } = parseFacetParams(query);
-    return { ...emptyFacets, inactive, assignee, lead_status, sort };
+    const focus = suggestionFilter('pipeline', new URLSearchParams(query).get('focus'));
+    return { ...emptyFacets, inactive, assignee, lead_status, sort, focus };
   });
   const assignee = filters.assignee[0] || '';
   const stalled =
@@ -172,7 +172,7 @@ export default function Pipeline({
     '/projects/' +
     project.id +
     '/pipeline-board?' +
-    new URLSearchParams([['details', '1'], ...facetParams(filters)]) + (focusQuery ? '&' + focusQuery : '');
+    new URLSearchParams([['details', '1'], ...facetParams(filters)]);
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
   const [boardError, setBoardError] = useState('');
   const controller = useRef<AbortController | null>(null);
@@ -260,7 +260,7 @@ export default function Pipeline({
     return () => {
       cancelled = true;
     };
-  }, [project.id, selectedStage, assignee, refresh, mode, page, columns]);
+  }, [project.id, selectedStage, filters, refresh, mode, page, columns]);
 
   const activeTotal = columns?.reduce(
     (sum, c) => sum + (mode === 'table' ? (c.companies ?? c.count) : c.count),
@@ -357,7 +357,7 @@ export default function Pipeline({
             project={project}
             user={user}
             builtin={
-              stalled
+              filters.focus ? null : stalled
                 ? 'stalled'
                 : assignee === 'me'
                   ? 'mine'

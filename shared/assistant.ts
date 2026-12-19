@@ -5,6 +5,7 @@ export type Suggestion = {
   title: string;
   reason: string;
   count?: number;
+  truncated?: boolean;
 } & (
   { kind: 'link'; href: string; uses_ai: false } | { kind: 'ask'; prompt: string; uses_ai: true }
 );
@@ -17,13 +18,15 @@ export interface Suggestions {
 
 // These queues need more than the standard Companies facets. Only known filters
 // for the current page can be restored from a shared hash link.
+const pipelineFocus = {
+  past_close: 'Past close date',
+  idle: 'Inactive for 14 days',
+  no_step: 'No next step',
+  proposals: 'Proposals awaiting reply',
+} as const;
 export const suggestionFilters = {
-  pipeline: {
-    past_close: 'Past close date',
-    idle: 'Inactive for 14 days',
-    no_step: 'No next step',
-    proposals: 'Proposals awaiting reply',
-  },
+  pipeline: pipelineFocus,
+  leads: { ...pipelineFocus, first_contact: 'No previous email delivery' },
   signals: { new_signals: 'New signals', new_companies: 'New signals without a matching company' },
   campaigns: { draft_campaigns: 'Draft campaigns' },
   funnels: {

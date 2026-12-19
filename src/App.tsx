@@ -369,7 +369,8 @@ export default function App({
       ? pageContext(route, activeProject.id)
       : null;
   const focus = focusedList(view, route.query);
-  const listKey = `${activeProject?.id}-${effectiveUser.id}-${focus?.query ?? ''}`;
+  const [listVisit, setListVisit] = useState(0);
+  const listKey = `${activeProject?.id}-${effectiveUser.id}-${route.query}-${listVisit}`;
   const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
@@ -983,7 +984,7 @@ export default function App({
         <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
           <ViewAsBar />
-          {activeProject && focus && (
+          {activeProject && focus && !['pipeline', 'sales', 'leads'].includes(view) && (
             <div className="crm-line" role="status">
               <strong>{focus.label}</strong>
               <ActionWithTip id="assistant.clear_filter">
@@ -1284,7 +1285,6 @@ export default function App({
               {activeProject && view === 'pipeline' && (
                 <Pipeline
                   key={listKey}
-                  focusQuery={focus?.query}
                   project={activeProject}
                   user={effectiveUser}
                   query={route.query}
@@ -1349,7 +1349,6 @@ export default function App({
                   <SalesLeads
                     refresh={refresh}
                     key={listKey}
-                    focusQuery={focus?.query}
                     project={activeProject}
                     user={effectiveUser}
                     query={route.query}
@@ -1513,7 +1512,10 @@ export default function App({
             refresh={refresh}
             onChanged={reload}
             onClose={assistant.toggle}
-            onRepeatList={() => setListRequest({ query: route.query })}
+            onRepeatList={() => {
+              if (view === 'leads' || view === 'review') setListRequest({ query: route.query });
+              else setListVisit(n => n + 1);
+            }}
           />
         )}
       </div>

@@ -69,7 +69,8 @@ test('repeated Show and menu clicks request fresh list filters even without a ha
   const leads = source('Leads');
   assert.ok(app.includes('listRequest={listRequest}'));
   assert.ok(app.includes("setListRequest({ query: '' })"));
-  assert.ok(app.includes('onRepeatList={() => setListRequest({ query: route.query })}'));
+  assert.match(app, /onRepeatList=\{\(\) => \{[^]*?setListRequest\(\{ query: route.query \}\)[^]*?setListVisit/);
+  assert.match(app, /const listKey = .*route.query.*listVisit/);
   assert.ok(panel.includes('link.hash === window.location.hash'));
   assert.ok(panel.includes('onRepeatList()'));
   assert.ok(leads.includes('[filters, listRequest,'));

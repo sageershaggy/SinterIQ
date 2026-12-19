@@ -344,6 +344,8 @@ export interface Lead {
   scheduled_call?: Pick<import('./sales').SalesCall, 'scheduled_at' | 'caller_name'>;
   emails?: EmailMessage[];
   is_first_email?: boolean;
+  /** Due contact-plan channel on Contacted company detail. Null means no action is due. */
+  follow_up_due?: import('./contact-rhythm').ContactRhythmChannel | null;
   outreach_status?: string;
   campaigns?: Array<
     import('./funnels').Enrollment & {

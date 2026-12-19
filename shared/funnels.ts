@@ -303,3 +303,17 @@ export interface GeneratedFunnelDraft {
   notes: string;
   voice_flags?: import('./brand-voice').VoiceKitFlags;
 }
+
+export function enrollmentPaused(
+  row: { paused_at: string | null; paused_until: number | null },
+  now: number,
+) {
+  return row.paused_at !== null && (row.paused_until === null || row.paused_until > now);
+}
+
+export function stopsFollowUp(status: string | undefined, allowReplied = false) {
+  return (
+    ['INTERESTED', 'CONVERTED', 'UNSUBSCRIBED', 'STOPPED'].includes(status ?? '') ||
+    (status === 'REPLIED' && !allowReplied)
+  );
+}

@@ -45,6 +45,8 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
   function assistantProject(req: Request, allowViewAs = false) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    if (allowViewAs && req.viewAs && !canReach(db, req.viewAs, project.id))
+      throw new HttpError(404, 'Project not found.');
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
     if (req.viewAs && !allowViewAs)
@@ -63,8 +65,6 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
 
   app.get('/api/projects/:projectId/assistant/suggestions', (req, res) => {
     const project = assistantProject(req, true);
-    if (req.viewAs && !canReach(db, req.viewAs, project.id))
-      throw new HttpError(404, 'Project not found.');
     const companyId =
       req.query.company_id === undefined ? undefined : positiveId(req.query.company_id);
     const view = typeof req.query.view === 'string' ? req.query.view : '';

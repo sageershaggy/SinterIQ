@@ -29,7 +29,7 @@ export function SuggestionRows({
                 <div>
                   <strong>
                     {item.title}
-                    {item.count !== undefined && ' (' + item.count + ')'}
+                    {item.count !== undefined && ' (' + item.count + (item.truncated ? '+' : '') + ')'}
                   </strong>
                   <p>{item.reason}</p>
                   {item.uses_ai && <small>Uses AI</small>}

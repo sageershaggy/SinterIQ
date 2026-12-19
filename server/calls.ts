@@ -93,7 +93,7 @@ export function countCallsDueToday(
 }
 
 /** Decisive call outcomes that automatically stop active queued/blocked email sequences. */
-const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([
+export const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([
   'INTERESTED',
   'MEETING_BOOKED',
   'NOT_INTERESTED',

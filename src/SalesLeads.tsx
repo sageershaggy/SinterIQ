@@ -1,3 +1,4 @@
+import { suggestionFilter, suggestionFilters } from '../shared/assistant';
 import { SavedViews, StageAge } from './SavedViews';
 import { viewColumns } from '../shared/saved-views';
 import { PageHeader } from './ui';
@@ -80,7 +81,6 @@ function parseSalesQuery(
 }
 
 export default function SalesLeads({
-  focusQuery = '',
   project,
   user,
   query = '',
@@ -88,7 +88,6 @@ export default function SalesLeads({
   onChange: reload,
   notify,
 }: {
-  focusQuery?: string;
   project: Project;
   user: User;
   query?: string;
@@ -99,22 +98,20 @@ export default function SalesLeads({
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const mineWho = viewAs ? String(viewAs.id) : 'mine';
   const initialQuery = parseSalesQuery(query, user.role, viewAs?.id ?? null);
+  const [focus, setFocus] = useState(() =>
+    suggestionFilter('sales', new URLSearchParams(query).get('focus')),
+  );
+  const focusQuery = focus ? 'focus=' + focus : '';
   const [shown, setShown] = useState(viewColumns.sales);
   const [sort, setSort] = useState('updated');
   const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
-  const [tab, setTab] = useState<SalesStep>(initialQuery.tab ?? 'new');
+  const [tab, setTab] = useState<SalesStep>(focus ? 'call' : initialQuery.tab ?? 'new');
   const [data, setData] = useState<SalesLeadsData | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
-
-  useEffect(() => {
-    const parsed = parseSalesQuery(query, user.role, viewAs?.id ?? null);
-    if (parsed.tab) setTab(parsed.tab);
-    if (parsed.who) setWho(parsed.who);
-  }, [query, user.role, viewAs?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,13 +157,10 @@ export default function SalesLeads({
         row.lead_id === dialog.row.lead_id && row.open_call?.id === dialog.row.open_call?.id)
     : undefined;
 
-  const busyIsos = useMemo(
-    () =>
-      (data?.rows ?? [])
-        .filter((r) => r.open_call && (user.role !== 'sales' || r.open_call.caller_id === user.id))
-        .map((r) => r.open_call!.scheduled_at),
-    [data, user.id, user.role],
-  );
+  function changeTab(next: SalesStep) {
+    if (next !== 'call') setFocus(undefined);
+    setTab(next);
+  }
 
   async function takeLead(row: SalesLeadRow) {
     setBusyKey('take-' + row.lead_id);
@@ -407,6 +401,14 @@ export default function SalesLeads({
 
   return (
     <div className="sales-page">
+      {focus && (
+        <div className="crm-line" role="status">
+          <strong>{suggestionFilters.sales[focus]}</strong>
+          <ActionWithTip id="assistant.clear_filter">
+            <button className="text-button" type="button" onClick={() => setFocus(undefined)}>Clear filter</button>
+          </ActionWithTip>
+        </div>
+      )}
       <PageHeader
         object="Sales leads"
         icon={<Briefcase size={19} />}
@@ -418,13 +420,13 @@ export default function SalesLeads({
             user={user}
             page="sales"
             current={{
-              filters: { who: who === mineWho ? 'mine' : who, tab },
+              filters: { who: who === mineWho ? 'mine' : who, tab, ...(focus && { focus }) },
               columns: shown,
               sort,
             }}
             onColumns={setShown}
             builtin={
-              who === mineWho
+              focus ? null : who === mineWho
                 ? 'mine'
                 : who === 'none'
                   ? 'unassigned'
@@ -433,6 +435,7 @@ export default function SalesLeads({
                     : null
             }
             onBuiltin={(v) => {
+              setFocus(undefined);
               setWho(v === 'mine' ? mineWho : v === 'unassigned' ? 'none' : 'all');
               setSort('updated');
               setTab(v === 'mine' ? 'schedule' : 'new');
@@ -440,7 +443,9 @@ export default function SalesLeads({
             onApply={(v) => {
               const w = String(v.filters.who ?? 'all');
               setWho(w === 'mine' ? mineWho : user.role !== 'admin' && /^\d/.test(w) ? 'all' : w);
-              setTab((v.filters.tab || 'new') as SalesStep);
+              const savedFocus = suggestionFilter('sales', v.filters.focus);
+              setFocus(savedFocus);
+              setTab(savedFocus ? 'call' : (v.filters.tab || 'new') as SalesStep);
               setShown(v.columns);
               setSort(v.sort);
             }}
@@ -471,7 +476,7 @@ export default function SalesLeads({
           </button>
         )}
         {tab !== 'new' && (
-          <button className="lead-chip" onClick={() => setTab('new')}>
+          <button className="lead-chip" onClick={() => changeTab('new')}>
             {SALES_TABS.find(([id]) => id === tab)?.[1]} ×
           </button>
         )}
@@ -487,7 +492,7 @@ export default function SalesLeads({
             className="sales-tab"
             aria-selected={tab === key}
             tip={pageHelp[`sales:${key}`].short}
-            onClick={() => setTab(key)}
+            onClick={() => changeTab(key)}
           >
             {tabLabel}
             <span className="sales-tab-count">{data?.counts[key] ?? 0}</span>
@@ -628,7 +633,7 @@ export default function SalesLeads({
           user={user}
           workingHours={data.working_hours}
           salesPeople={data.sales_people}
-          busyIsos={busyIsos}
+          busyIsos={data.busy_isos}
           onClose={() => setDialog(null)}
           onSaved={(_sales, toast) => {
             setDialog(null);
@@ -647,7 +652,7 @@ export default function SalesLeads({
           workingHours={data.working_hours}
           currencies={data.currencies}
           brands={brands}
-          busyIsos={busyIsos}
+          busyIsos={data.busy_isos}
           onClose={() => setDialog(null)}
           onSaved={(_sales, toast) => {
             setDialog(null);

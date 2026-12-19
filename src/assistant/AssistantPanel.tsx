@@ -214,7 +214,6 @@ function PanelDialog({
           return;
         if (
           link.hash === window.location.hash &&
-          (context.view === 'leads' || context.view === 'review') &&
           context.company_id === null
         )
           onRepeatList();

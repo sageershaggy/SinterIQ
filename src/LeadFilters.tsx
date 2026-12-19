@@ -1,3 +1,4 @@
+import { suggestionFilters } from '../shared/assistant';
 import { TipButton } from './ui/InfoTip';
 import { quickVerdictHints, quickVerdictLabels } from '../shared/quick-decision';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -495,6 +496,11 @@ export function LeadFilterChips({
   onClearAll: () => void;
 }) {
   const chips: Chip[] = [...extra];
+  if (facets.focus) chips.push({
+    key: 'focus',
+    label: suggestionFilters.leads[facets.focus],
+    onRemove: () => onChange({ ...facets, focus: undefined }),
+  });
   for (const facet of listFacets)
     for (const value of facets[facet] as string[])
       chips.push({

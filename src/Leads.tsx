@@ -2037,7 +2037,8 @@ function LeadDetail({
         return;
       case 'send_first_email':
       case 'contact_again':
-        openEmailComposer();
+        if (action === 'contact_again' && lead.follow_up_due === 'call') setTab('outreach', 'calls');
+        else openEmailComposer();
         return;
       case 'give_to_sales':
         setGivingToSales({ origin: null });

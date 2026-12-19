@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Clock, Mail, Phone, SkipForward } from 'lucide-react';
+import { Check, ClipboardList, Clock, Mail, Phone, SkipForward, Square } from 'lucide-react';
 import type { ContactPlan as ContactPlanData, ContactPlanStepState } from '../shared/contact-rhythm';
 import type { Lead } from '../shared/types';
 import { api } from './api';
@@ -61,6 +61,10 @@ export function ContactPlan({
                 <SkipForward size={13} />
               ) : step.channel === 'call' ? (
                 <Phone size={13} />
+              ) : step.channel === 'task' ? (
+                <ClipboardList size={13} />
+              ) : step.channel === 'stop' ? (
+                <Square size={13} />
               ) : (
                 <Mail size={13} />
               )}

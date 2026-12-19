@@ -72,6 +72,8 @@ import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens'
 import {
   emptyCounts,
   funnelGenerateAngles,
+  enrollmentPaused,
+  stopsFollowUp,
   funnelGreetingStyles,
   funnelHasAbTest,
   isCallStep,
@@ -737,10 +739,7 @@ export function createFunnels(options: {
       );
     if (lead.outreach_status === 'BOUNCED' && !rules.allowBounced)
       throw new HttpError(409, 'Email to ' + lead.name + ' bounced. Update the contact first.');
-    if (
-      ['INTERESTED', 'CONVERTED', 'UNSUBSCRIBED', 'STOPPED'].includes(lead.outreach_status) ||
-      (lead.outreach_status === 'REPLIED' && !rules.allowReplied)
-    )
+    if (stopsFollowUp(lead.outreach_status, rules.allowReplied))
       throw new HttpError(409, lead.name + ' has a response or stop recorded.');
     return lead;
   }
@@ -2136,10 +2135,7 @@ export function createFunnels(options: {
       | undefined;
     if (!current || f.status !== 'ACTIVE' || current.status !== expectedStatus)
       throw new HttpError(409, 'The sequence was paused or stopped.');
-    if (
-      current.paused_at !== null &&
-      (current.paused_until === null || current.paused_until > clock())
-    ) {
+    if (enrollmentPaused(current, clock())) {
       throw new HttpError(409, 'This company is paused in this sequence.');
     }
     const step = f.steps[job.next_step];

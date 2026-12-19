@@ -1,3 +1,4 @@
+import { priorEmailLeadsSql } from './first-email-guards';
 import { z } from 'zod';
 import type { DB } from './database';
 import { listActiveBrands } from './brand-schema';
@@ -170,7 +171,10 @@ export function serializeLead(
   return redactContact(base, base.stage);
 }
 
+export const pipelineFocusValues = ['idle', 'past_close', 'no_step', 'proposals'] as const;
+
 export const leadQuerySchema = z.object({
+  focus: z.enum([...pipelineFocusValues, 'first_contact']).optional(),
   search: text(200).default(''),
   q: text(200).default(''),
   status: z.enum(leadStatusFilters).default('ALL'),
@@ -209,6 +213,11 @@ export function leadFilter(
   const params: (string | number)[] = [project.id];
   where +=
     input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
+  if (input.focus === 'first_contact') {
+    // Set-based equivalent of isFirstEmail for counts, lists and exports.
+    where += ` AND l.id NOT IN (${priorEmailLeadsSql})`;
+    params.push(project.id);
+  }
   const searchQuery = input.search || input.q;
   if (searchQuery) {
     where += searchContacts

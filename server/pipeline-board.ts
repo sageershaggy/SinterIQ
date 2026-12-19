@@ -44,7 +44,6 @@ export interface BoardColumn {
 const pageSize = 25;
 const query = pipelineFilters
   .extend({
-    focus: z.enum(['idle', 'past_close', 'no_step', 'proposals']).optional(),
     stage: z.enum(stages).optional(),
     details: z.literal('1').optional(),
     offset: z.coerce.number().int().min(0).max(10_000_000).default(0),
@@ -94,6 +93,27 @@ function boardSource(
         LEFT JOIN opportunities h ON h.project_id=l.project_id AND h.lead_id=l.id AND h.stage='OPEN'
         LEFT JOIN sales_handoffs sh ON sh.project_id=l.project_id AND sh.lead_id=l.id
         WHERE ${where}`;
+}
+
+// The board counts deals. Its Companies drill-down and export select each
+// matching lead once, applying the same deal predicate before pagination.
+export function focusedCompanyListFilter(db: DB, ...args: Parameters<typeof companyListFilter>) {
+  const filter = companyListFilter(...args);
+  const [project, { focus }, , now] = args;
+  if (focus && focus !== 'first_contact') {
+    const today = calendarDayInTimeZone(now, resolveScorecardTimeZone(db, undefined));
+    filter.params.push(project.id);
+    const source = boardSource(
+      'l.project_id=? AND l.archived_at IS NULL',
+      focus,
+      today,
+      now,
+      filter.params,
+      getAuditSettings(db).stage_enabled,
+    );
+    filter.where += ` AND l.id IN (SELECT l.id ${source})`;
+  }
+  return filter;
 }
 
 export function countBoardCards(

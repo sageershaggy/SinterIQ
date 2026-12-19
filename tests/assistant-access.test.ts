@@ -110,5 +110,5 @@ test('Manager gets the BDA counts by person and in View as, without calling AI',
   assert.deepEqual((await manager.brief(query).expect(200)).body, own);
   assert.deepEqual((await manager.brief(query + '&person=3').expect(200)).body, own);
   db.exec('DELETE FROM project_members WHERE project_id=1 AND account_id=2');
-  await manager.brief(query).expect(400);
+  await manager.brief(query).expect(404);
 });

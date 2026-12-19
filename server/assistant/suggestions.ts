@@ -1,3 +1,4 @@
+import { needsAssignment } from '../../shared/flow';
 import type { FilterPage, Suggestion, SuggestionFilter, Suggestions } from '../../shared/assistant';
 import {
   ASSIGNED_TO_ANYONE,
@@ -12,7 +13,7 @@ import {
 import { calendarDayInWorkingHours } from '../../shared/sales';
 import type { Project, User } from '../../shared/types';
 import { countCallbacks } from '../calls';
-import { readContactRhythm } from '../contact-rhythm';
+import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
 import { isFirstEmail } from '../first-email-guards';
 import { countFocusedFunnels } from '../funnels';
@@ -21,7 +22,7 @@ import { hasChannelSql } from '../lead-filters';
 import { getInternalLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { listOpportunities } from '../opportunities';
 import { countBoardCards } from '../pipeline-board';
-import { listSalesLeads, readWorkingHours, salesCallFocus } from '../sales';
+import { readWorkingHours, scheduledCallCounts } from '../sales';
 import { signalCounts } from '../signals';
 import { countFocusedTasks } from '../tasks';
 import { HttpError } from '../validation';
@@ -48,7 +49,14 @@ export function readSuggestions(
   const admin = viewer.role === 'admin';
   const sales = viewer.role === 'sales';
   const tz = parseTimeZone(zone || savedWorkspaceZone(db)) ?? parseTimeZone('UTC')!;
-  function link(id: string, title: string, reason: string, path: string, count?: number) {
+  function link(
+    id: string,
+    title: string,
+    reason: string,
+    path: string,
+    count?: number,
+    truncated = false,
+  ) {
     if (count === 0 || items.length >= 5) return;
     items.push({
       id,
@@ -58,6 +66,7 @@ export function readSuggestions(
       uses_ai: false,
       href: base + '/' + path,
       ...(count !== undefined && { count }),
+      ...(truncated && { truncated }),
     });
   }
   function list<V extends FilterPage>(
@@ -68,7 +77,15 @@ export function readSuggestions(
     count: number,
     extra = '',
   ) {
-    link(focus, title, reason, page + '?focus=' + focus + extra, count);
+    const truncated = (page === 'tasks' || page === 'calls') && count > 500;
+    link(
+      focus,
+      title,
+      reason,
+      page + '?focus=' + focus + extra,
+      truncated ? 500 : count,
+      truncated,
+    );
   }
   function tasks(focus: SuggestionFilter<'tasks'>, lead?: number) {
     const overdue = focus === 'overdue';
@@ -136,6 +153,7 @@ export function readSuggestions(
       'Assigned and qualified with no outreach yet.',
       {
         lead_status: ['QUALIFIED'],
+        focus: 'first_contact',
         email_status: ['NOT_CONTACTED'],
         assignee: admin ? [ASSIGNED_TO_ANYONE] : mine,
         call: ['ASSIGNED'],
@@ -192,10 +210,7 @@ export function readSuggestions(
     tasks('due_today');
   } else if (view === 'calls') {
     if (admin || sales) {
-      const { rows, today, working_hours } = listSalesLeads(db, pid, { clock: () => now });
-      const calls = rows.map((row) =>
-        salesCallFocus(row, working_hours, today, now, admin ? undefined : viewer.id),
-      );
+      const calls = scheduledCallCounts(db, pid, now, admin ? undefined : viewer.id);
       for (const focus of ['outcomes', 'booked_today'] as const) {
         const overdue = focus === 'outcomes';
         list(
@@ -203,7 +218,7 @@ export function readSuggestions(
           focus,
           overdue ? 'Missing call outcomes' : 'Booked calls today',
           overdue ? 'The scheduled time has passed.' : 'These calls are coming up.',
-          calls.filter((value) => value === focus).length,
+          calls[focus],
           '&tab=call&who=all',
         );
       }
@@ -332,18 +347,14 @@ export function readSuggestions(
       }
     }
     if (!sales && (stage === 'NEW' || stage === 'ASSIGNED' || stage === 'QUALIFIED')) {
-      if (!lead.assigned_to && stage === 'NEW')
+      if (needsAssignment(stage, lead.assigned_to))
         open(
           'assign',
           admin ? 'Assign this company' : 'Take this company',
           'Nobody owns this company.',
           'profile/check',
         );
-      if (
-        (mine || !lead.assigned_to) &&
-        stage !== 'QUALIFIED' &&
-        (!lead.latest_run_id || lead.stale)
-      )
+      else if (mine && stage !== 'QUALIFIED' && (!lead.latest_run_id || lead.stale))
         open(
           'check',
           lead.latest_run_id ? 'Run a new check' : 'Run a check',
@@ -381,36 +392,14 @@ export function readSuggestions(
         open('details', 'Fill in company details', 'Missing ' + missing.join(', ') + '.');
       ask('why', 'Why contact this company now?', 'Review the check and recent activity.');
     }
-    if (
-      stage === 'CONTACTED' &&
-      mine &&
-      !['STOPPED', 'BOUNCED', 'UNSUBSCRIBED', 'REPLIED', 'INTERESTED', 'CONVERTED'].includes(
-        lead.outreach_status ?? '',
-      )
-    ) {
-      const touches = db
-        .prepare(
-          `SELECT count(*) n,max(at) last FROM (
-       SELECT created_at at FROM email_messages WHERE project_id=? AND lead_id=? AND status='SENT'
-       UNION ALL SELECT created_at FROM call_logs WHERE project_id=? AND lead_id=?)`,
-        )
-        .get(pid, companyId, pid, companyId) as { n: number; last: string | null };
-      const next = readContactRhythm(db).steps[Math.max(1, touches.n)];
-      const last = touches.last ?? lead.updated_at;
-      if (
-        next &&
-        now - Date.parse(last) >= next.delay_days * 86400000 &&
-        !db
-          .prepare(
-            `SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND reply_category<>'OUT_OF_OFFICE' AND notice NOT LIKE '%Delivery failure report%'`,
-          )
-          .get(pid, companyId)
-      )
+    if (stage === 'CONTACTED' && mine) {
+      const { due } = readContactPlan(db, pid, lead, now);
+      if (due)
         open(
           'follow_up',
-          next.channel === 'call' ? 'Make and log a follow-up call' : 'Follow up by email',
-          'The contact rhythm is due and no reply has arrived.',
-          next.channel === 'call' ? 'outreach/calls' : 'outreach/email',
+          due === 'call' ? 'Make and log a follow-up call' : 'Follow up by email',
+          'The contact plan is due and no reply has arrived.',
+          due === 'call' ? 'outreach/calls' : 'outreach/email',
         );
     }
     return { scope: 'record', title: 'For ' + modelName(db, lead), items };

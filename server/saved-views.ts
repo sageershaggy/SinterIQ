@@ -2,7 +2,7 @@ import type { Express, Request } from 'express';
 import { z } from 'zod';
 import type { DB } from './database';
 import { addedRange } from './lead-filters';
-import { getProject, leadQuerySchema } from './lead-query';
+import { getProject, leadQuerySchema, pipelineFocusValues } from './lead-query';
 import { HttpError, positiveId } from './validation';
 import { viewPages, viewColumns, type ViewPage } from '../shared/saved-views';
 import { salesFilters } from './sales-filters';
@@ -18,12 +18,14 @@ const fields = z
   })
   .strict();
 const create = fields.partial().extend({ name, page: z.enum(viewPages) });
-export const pipelineFilters = leadQuerySchema.pick({
-  assignee: true,
-  inactive: true,
-  lead_status: true,
-  sort: true,
-});
+export const pipelineFilters = leadQuerySchema
+  .pick({
+    assignee: true,
+    inactive: true,
+    lead_status: true,
+    sort: true,
+  })
+  .extend({ focus: z.enum(pipelineFocusValues).optional() });
 function validate(
   page: ViewPage,
   { filters, sort, columns }: Pick<z.infer<typeof fields>, 'filters' | 'sort' | 'columns'>,

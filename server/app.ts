@@ -25,7 +25,7 @@ import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installAssistantQuality, observeAssistantConverse } from './assistant-quality';
 import { guideBookEnabled, installGuides } from './guides';
-import { installPipelineBoard } from './pipeline-board';
+import { focusedCompanyListFilter, installPipelineBoard } from './pipeline-board';
 import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { applyAssignmentRulesOnCreate, installAssignmentRules } from './assign-rules';
@@ -44,7 +44,7 @@ import { countInboxWaiting, installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
 import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
-import { installContactRhythm } from './contact-rhythm';
+import { installContactRhythm, readContactPlan } from './contact-rhythm';
 import { installDailyProgress } from './daily-progress';
 import { installSavedViews } from './saved-views';
 import { installPipelineSummary } from './pipeline-summary';
@@ -205,7 +205,6 @@ import {
   getInternalLead,
   getLead,
   getProject,
-  companyListFilter,
   leadFilter,
   leadQuerySchema,
   projectSelect,
@@ -676,7 +675,7 @@ export function createApp(options: {
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
-  installContactRhythm(app, { db, getProject });
+  installContactRhythm(app, { db, getProject, clock });
   installAlerts(app, { db, secrets, getProject, origin, sendWebhook: options.sendWebhook });
   const reminders = createReminders({
     db,
@@ -1714,7 +1713,7 @@ export function createApp(options: {
         page_size: z.coerce.number().int().min(1).max(100).default(50),
       })
       .parse(req.query);
-    const { where, params } = companyListFilter(project, input, req.user, clock(), req.viewAs);
+    const { where, params } = focusedCompanyListFilter(db, project, input, req.user, clock(), req.viewAs);
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(...params) as { count: number };
@@ -2093,7 +2092,7 @@ export function createApp(options: {
     // and an archived lead must still export from its own page rather than come back empty.
     const filter =
       single === null
-        ? companyListFilter(project, input, req.user, clock(), req.viewAs)
+        ? focusedCompanyListFilter(db, project, input, req.user, clock(), req.viewAs)
         : {
             where: 'l.project_id=? AND l.id=?',
             params: [project.id, getLead(db, project, single).id],
@@ -2442,6 +2441,9 @@ export function createApp(options: {
       handoff: readHandoff(db, project.id, lead.id),
       scheduled_call: readScheduledCall(db, project.id, lead.id),
       is_first_email: isFirstEmail(db, project.id, lead.id),
+      ...(lead.stage === 'CONTACTED' && {
+        follow_up_due: readContactPlan(db, project.id, lead, clock()).due ?? null,
+      }),
       emails: db
         .prepare(
           'SELECT * FROM email_messages WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',
