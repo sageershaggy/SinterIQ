@@ -7,15 +7,15 @@
 }
 .guide-layout > section,
 .guided-queues {
-  background: white;
+  background: var(--panel);
   padding: 18px;
   border-radius: 14px;
-  border: 1px solid #dce4e1;
+  border: 1px solid var(--line);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .guide-layout > section + section {
-  border-top: 4px solid #0e7970;
+  border-top: 4px solid var(--action);
 }
 .guide-title,
 .guide-summary,
@@ -30,7 +30,7 @@
 .guide-title {
   font-size: 12px;
   font-weight: 700;
-  color: #086d66;
+  color: var(--action);
   text-transform: uppercase;
   letter-spacing: 0.07em;
 }
@@ -40,7 +40,7 @@
 }
 .guide-summary > strong {
   font-size: 27px;
-  color: #086d66;
+  color: var(--action);
 }
 .guide-layout h3 {
   margin: 0;
@@ -50,21 +50,21 @@
 .guide-layout dd,
 .guided-queues {
   font-size: 14px;
-  color: #445d68;
+  color: var(--ink-2);
   line-height: 1.5;
 }
 .guide-layout small {
   display: block;
-  color: #536a71;
+  color: var(--muted);
   font-size: 13px;
 }
 .guide-layout p {
   margin: 7px 0;
 }
 .guide-action {
-  background: #edf6ff;
-  color: #184b77;
-  border: 1px solid #cee0ee;
+  background: var(--info-bg);
+  color: var(--info);
+  border: 1px solid var(--info-border);
   border-radius: 10px;
   margin: 14px 0;
   padding: 12px;
@@ -76,7 +76,7 @@
   display: grid;
   grid-template-columns: 80px 1fr;
   padding: 10px 0;
-  border-top: 1px solid #e5ebe9;
+  border-top: 1px solid var(--line);
 }
 .guide-layout dd {
   margin: 0;
@@ -104,7 +104,7 @@
   gap: 12px;
   padding: 8px 12px;
   margin-bottom: 7px;
-  border: 1px solid #d4dfdb;
+  border: 1px solid var(--line);
   border-radius: 10px;
   cursor: pointer;
 }
@@ -117,8 +117,8 @@
   flex-wrap: wrap;
 }
 .guide-heading span {
-  color: #815211;
-  background: #fff2d8;
+  color: var(--warn-ink);
+  background: var(--warn-bg);
   font-size: 12px;
   font-weight: 600;
   border-radius: 20px;
@@ -149,13 +149,16 @@
   font-size: 15px;
 }
 .guide-option:has(:checked) {
-  background: #effaf7;
-  box-shadow: 0 0 0 1px #086d66;
+  background: var(--action-soft);
+  box-shadow: 0 0 0 1px var(--action);
+}
+.guide-option:has(:checked) small {
+  color: var(--ink-2);
 }
 .guide-option input[type='radio'] {
   width: 18px;
   height: 18px;
-  accent-color: #086d66;
+  accent-color: var(--action);
   margin: 0;
   flex: none;
 }
@@ -164,17 +167,18 @@
 }
 .guide-chips button {
   border-radius: 18px;
-  border: 1px solid #cfdcd8;
-  background: #fff;
-  color: #25464a;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink-2);
   cursor: pointer;
   font-size: 13px;
   padding: 6px 10px;
 }
 .guide-chips button[aria-pressed='true'],
 .guided-queues button[aria-pressed='true'] {
-  color: white;
-  background: #086d66;
+  color: var(--action-ink);
+  background: var(--action);
+  border-color: var(--action);
 }
 .guide-layout textarea {
   display: block;
@@ -197,6 +201,6 @@
 }
 .guided-queues summary {
   cursor: pointer;
-  color: #086d66;
+  color: var(--action);
   font-weight: 600;
 }

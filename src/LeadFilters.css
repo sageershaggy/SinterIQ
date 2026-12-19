@@ -22,7 +22,7 @@
   padding: 13px 14px 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -71,16 +71,16 @@
   color: var(--muted);
 }
 .lead-count-raw .lead-count-icon {
-  background: #f8f3e3;
-  color: #a08640;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .lead-count-qualified .lead-count-icon {
   background: var(--brand-soft);
   color: var(--brand);
 }
 .lead-count-not_qualified .lead-count-icon {
-  background: #fbefec;
-  color: #a25952;
+  background: var(--bad-bg);
+  color: var(--bad-ink);
 }
 .lead-count > small {
   font-size: 10px;
@@ -90,18 +90,18 @@
 /* Needs review and Requalification needed wait on a person: the badge's amber while they hold
    any lead, quiet at nought. */
 .lead-count.needs-attention {
-  border-color: #ecdcae;
-  background: #fffcf3;
+  border-color: var(--warning-border);
+  background: var(--warn-bg);
 }
 .lead-count.needs-attention:hover {
-  border-color: #d8c07c;
+  border-color: var(--warn-ink);
 }
 .lead-count.needs-attention .lead-count-icon {
-  background: #fbf1d6;
-  color: #8a6a24;
+  background: var(--panel);
+  color: var(--warn-ink);
 }
 .lead-count.needs-attention .lead-count-value > strong {
-  color: #74561a;
+  color: var(--warn-ink);
 }
 /* After the attention tone, so the card being shown always reads as chosen. */
 .lead-count[aria-pressed='true'] {
@@ -148,7 +148,7 @@
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -183,7 +183,7 @@
   padding: 0 5px;
   border-radius: 999px;
   background: var(--green);
-  color: #fff;
+  color: var(--action-ink);
   font-size: 10px;
   font-weight: 650;
 }
@@ -293,13 +293,13 @@
 }
 .th-sort > svg {
   flex-shrink: 0;
-  opacity: 0.45;
+  color: var(--muted);
 }
 .th-sort.is-sorted {
   color: var(--green);
 }
 .th-sort.is-sorted > svg {
-  opacity: 1;
+  color: currentColor;
 }
 
 /* ---------- Active filter chips ---------- */
@@ -339,7 +339,7 @@
 }
 .lead-chip button:hover {
   background: var(--accent);
-  color: var(--forest);
+  color: var(--ink);
 }
 .lead-chips > .text-button {
   margin-left: 4px;
@@ -438,8 +438,11 @@
   font-weight: 500;
   color: var(--ink-secondary);
 }
-.fit-cell-score.is-stale {
-  opacity: 0.6;
+.fit-cell-score.is-stale > strong {
+  color: var(--muted);
+}
+.fit-cell-score.is-stale .score-track > i {
+  background: var(--muted);
 }
 .fit-cell > .badge {
   white-space: nowrap;
@@ -475,8 +478,10 @@
   min-width: 96px;
   max-width: 172px;
 }
-.service-fit-cell.is-stale {
-  opacity: 0.6;
+.service-fit-cell.is-stale .service-chip {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--muted);
 }
 .service-chip {
   display: inline-block;
@@ -491,13 +496,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* White on var(--brand) is about 5.6:1. */
 .service-chip.is-good {
   background: var(--brand);
-  color: #fff;
+  color: var(--action-ink);
 }
 .service-chip.is-possible {
-  background: #fff;
+  background: var(--panel);
   border-color: var(--line-strong);
   color: var(--brand);
 }
@@ -520,7 +524,7 @@
   padding: 3px 9px 3px 5px;
   border: 1px dashed var(--line-strong);
   border-radius: 5px;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink-secondary);
   font-size: 10px;
   font-weight: 550;
@@ -541,7 +545,7 @@
   width: 17px;
   height: 17px;
   font-size: 9px;
-  background: #fff;
+  background: var(--panel);
 }
 
 @media (max-width: 560px) {

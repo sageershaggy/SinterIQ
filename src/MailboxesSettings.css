@@ -285,9 +285,9 @@
 }
 
 .bounce-chip.is-warn {
-  background: var(--warn-bg, #fdf5e6);
-  border: 1px solid var(--warn-border, #e7c78e);
-  color: var(--warn, #9a6700);
+  background: var(--warn-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warn-ink);
 }
 
 .mailboxes-bounce-value {

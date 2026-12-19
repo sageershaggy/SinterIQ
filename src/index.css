@@ -833,7 +833,7 @@
   color: var(--ink-secondary);
 }
 .summary-empty .fine-print {
-  color: #8a7446;
+  color: var(--muted);
 }
 .summary-empty .button {
   margin-top: 6px;
@@ -3532,7 +3532,7 @@ th:last-child {
   border-radius: 3px;
 }
 .score-stale {
-  opacity: 0.55;
+  color: var(--muted);
 }
 .table-training {
   font-size: 11px;

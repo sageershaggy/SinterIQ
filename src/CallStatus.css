@@ -13,7 +13,7 @@
 .call-pill-none {
   background: var(--surface-subtle);
   border-color: var(--line);
-  color: #475569;
+  color: var(--ink-2);
 }
 .call-pill-connected {
   background: var(--brand-soft);

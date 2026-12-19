@@ -10,10 +10,10 @@
   align-items: center;
   gap: 10px 12px;
   padding: 10px 14px;
-  border: 1px solid #f0e6c8;
+  border: 1px solid var(--warning-border);
   border-radius: 10px;
-  background: #fbf5e5;
-  color: #8a6a24;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .archived-banner > span {
   display: flex;
@@ -25,7 +25,7 @@
 }
 .archived-banner small {
   font-size: 12px;
-  color: #6f6440;
+  color: var(--warn-ink);
 }
 .archive-reasons {
   display: flex;

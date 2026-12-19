@@ -72,7 +72,7 @@
 }
 
 .aq-budget-fill.is-warn {
-  background: var(--signal);
+  background: var(--warn-ink);
 }
 
 .aq-budget-fill.is-bad {

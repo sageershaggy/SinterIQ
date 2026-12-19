@@ -18,7 +18,7 @@
 
 .ii-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--border, #e2e5ec);
+  border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface, #ffffff);
 }
@@ -47,7 +47,7 @@
 
 .ii-meta,
 .ii-muted {
-  color: var(--ink-muted, #5b6472);
+  color: var(--muted);
   font-size: 12px;
 }
 

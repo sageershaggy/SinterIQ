@@ -10,7 +10,7 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel);
   text-align: left;
   color: var(--ink);
   transition:
@@ -160,7 +160,7 @@
   color: var(--green);
 }
 .funnel-counts .stage-bounced strong {
-  color: #944b35;
+  color: var(--bad-ink);
 }
 .funnel-counts li.is-zero strong {
   color: var(--muted);
@@ -224,13 +224,13 @@ label.funnel-open-switch {
   color: var(--muted);
 }
 .funnel-progress li.tone-waiting strong {
-  color: #826326;
+  color: var(--warn-ink);
 }
 .funnel-progress li.tone-good strong {
   color: var(--green);
 }
 .funnel-progress li.tone-bad strong {
-  color: #944b35;
+  color: var(--bad-ink);
 }
 .funnel-progress li.is-zero strong {
   color: var(--muted);
@@ -292,7 +292,7 @@ label.funnel-attach {
   flex-direction: row;
   max-width: 420px;
   min-height: 39px;
-  background: #fff;
+  background: var(--panel);
 }
 .funnel-filters-button {
   display: inline-flex;
@@ -302,7 +302,7 @@ label.funnel-attach {
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -325,7 +325,7 @@ label.funnel-attach {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--green);
-  color: #fff;
+  color: var(--action-ink);
   font-size: 10px;
   font-weight: 650;
 }
@@ -424,7 +424,7 @@ label.funnel-sort {
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--brand);
-  color: #fff;
+  color: var(--action-ink);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;

@@ -6,6 +6,9 @@
   --cp-ink: #163d3b;
   scroll-margin-top: 78px;
 }
+[data-theme='dark'] .cost-planner {
+  --cp-route: #7aa7f0;
+}
 .cost-planner .cp-toggle {
   display: flex;
   align-items: center;

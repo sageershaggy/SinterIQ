@@ -82,5 +82,5 @@
 /* Under a conflict over a typed value: why the website's value was not taken on its own. */
 .company-card .fact-conflict > p.fact-conflict-why {
   font-size: 11.5px;
-  color: #7a6630;
+  color: var(--warn-ink);
 }

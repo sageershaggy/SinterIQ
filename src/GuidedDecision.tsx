@@ -112,7 +112,7 @@ export function GuidedDecision({
           <strong
             className="guide-gauge"
             style={{
-              background: `radial-gradient(closest-side, white 84%, transparent 86%), conic-gradient(${r.score >= threshold ? '#10745e' : '#b95421'} ${r.score}%, #e5ecea 0)`,
+              background: `radial-gradient(closest-side, var(--panel) 84%, transparent 86%), conic-gradient(${r.score >= threshold ? 'var(--ok-ink)' : 'var(--warn-ink)'} ${r.score}%, var(--line-soft) 0)`,
             }}
           >
             {r.score}

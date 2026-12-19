@@ -43,7 +43,7 @@
 .daily-progress-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent, #2563eb);
+  background: var(--action);
   transition: width 160ms ease;
 }
 
@@ -60,7 +60,7 @@
 
 .daily-progress-note {
   font-size: 13px;
-  color: var(--warn, #9a6700);
+  color: var(--warn-ink);
   margin: 0;
 }
 
@@ -133,7 +133,7 @@
 }
 
 .bda-today-warn {
-  color: var(--warn, #9a6700);
+  color: var(--warn-ink);
   font-size: 12px;
   font-weight: 600;
 }

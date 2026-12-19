@@ -22,9 +22,9 @@
   color: var(--brand);
 }
 .hybrid-pill.is-bad {
-  border-color: #c98276;
-  background: #fdf2f0;
-  color: #9f2d1e;
+  border-color: var(--danger-border);
+  background: var(--bad-bg);
+  color: var(--bad-ink);
 }
 .hybrid-key-form {
   display: flex;
@@ -52,8 +52,8 @@
   gap: 6px;
 }
 .usage-card.is-capped {
-  border-color: #c98276;
-  background: #fdf2f0;
+  border-color: var(--danger-border);
+  background: var(--bad-bg);
 }
 .usage-card-head {
   display: flex;
@@ -80,10 +80,10 @@
   transition: width 0.25s ease;
 }
 .usage-bar > span.is-warn {
-  background: #d89b2b;
+  background: var(--warn-ink);
 }
 .usage-bar > span.is-capped {
-  background: #c0392b;
+  background: var(--bad-ink);
 }
 .usage-caps-form {
   display: grid;
