@@ -235,6 +235,11 @@
   white-space: nowrap;
 }
 
+.lead-library-check-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
 .lead-library-badges {
   display: flex;
   flex-wrap: wrap;

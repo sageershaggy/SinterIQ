@@ -19,6 +19,7 @@ export interface LibrarySettings {
 export type LibraryContactOption = 'with' | 'website_only' | 'both';
 export type LibraryPriority = 'A' | 'B' | 'C';
 export type LibraryQualityLevel = 1 | 2 | 3 | 4 | 5;
+export type LibraryAssignChoice = 'even' | number | null;
 
 export const LIBRARY_MAX_TARGET = 5000;
 export const LIBRARY_DEFAULT_TARGET = 1000;
@@ -75,6 +76,10 @@ export interface LibraryFindRequest {
     industry: string;
   };
   target: number;
+  lane?: string | null;
+  channel?: string | null;
+  assign_to?: number | null;
+  assign_mode?: 'even';
   include_overlaps: boolean;
 }
 
@@ -118,6 +123,7 @@ export interface LibraryOverlapMatch {
 
 export interface LibraryOverlapDetail {
   seq: number;
+  company_id?: string;
   name: string;
   projects: LibraryOverlapMatch[];
   restricted: boolean;

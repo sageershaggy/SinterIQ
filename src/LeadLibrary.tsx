@@ -16,6 +16,7 @@ import {
   LIBRARY_PRIORITY_OPTIONS,
   LIBRARY_QUALITY_OPTIONS,
   type LibraryAddRequest,
+  type LibraryAssignChoice,
   type LibraryCatalog,
   type LibraryCatalogCountry,
   type LibraryCatalogService,
@@ -25,10 +26,13 @@ import {
   type LibraryPriority,
   type LibraryQualityLevel,
 } from '../shared/lead-library';
+import type { ImtLists } from '../shared/campaigns';
 import { stageLabel, type Stage } from '../shared/stages';
-import type { Project, User } from '../shared/types';
+import type { Assignee, Project, User } from '../shared/types';
 import { api, json } from './api';
 import { ActionWithTip, Alert, Badge, Empty, PageHeader, Spinner } from './ui';
+import { TipButton } from './ui/InfoTip';
+import './AssignDialog.css';
 import './LeadLibrary.css';
 
 export const LIBRARY_POLL_MS = 2000;
@@ -42,6 +46,9 @@ export interface LeadLibraryFormState {
   city: string;
   industry: string;
   target: number;
+  lane: string;
+  channel: string;
+  assign: LibraryAssignChoice;
   include_overlaps: boolean;
 }
 
@@ -54,6 +61,8 @@ export interface LeadLibraryProps {
   notify?: (text: string) => void;
   initialCatalog?: LibraryCatalog;
   initialJob?: LibraryJob | null;
+  initialImtLists?: ImtLists;
+  initialAssignees?: Assignee[];
 }
 
 const UPPER_COUNTRIES = new Set(['uae', 'uk', 'usa', 'us', 'eu', 'ksa', 'nz']);
@@ -110,6 +119,9 @@ export function defaultLibraryForm(catalog?: LibraryCatalog): LeadLibraryFormSta
     city: '',
     industry: '',
     target: clampTarget(LIBRARY_DEFAULT_TARGET, remaining),
+    lane: '',
+    channel: '',
+    assign: null,
     include_overlaps: false,
   };
 }
@@ -146,8 +158,11 @@ export function estimateCatalogMatches(
 export function buildFindBody(
   form: LeadLibraryFormState,
   remaining: number | null,
+  isManager = false,
 ): LibraryFindRequest {
-  return {
+  const lane = form.lane.trim();
+  const channel = form.channel.trim();
+  const body: LibraryFindRequest = {
     service: form.service.trim(),
     countries: [...form.countries],
     contact: form.contact,
@@ -159,6 +174,30 @@ export function buildFindBody(
     },
     target: clampTarget(form.target, remaining),
     include_overlaps: form.include_overlaps,
+  };
+  if (isManager) {
+    if (lane) body.lane = lane;
+    if (channel) body.channel = channel;
+    if (form.assign === 'even') {
+      body.assign_mode = 'even';
+    } else if (typeof form.assign === 'number' && Number.isInteger(form.assign) && form.assign > 0) {
+      body.assign_to = form.assign;
+    }
+  }
+  return body;
+}
+
+export function buildAddBody(
+  includeOverlaps: boolean,
+  isManager: boolean,
+  overlapExceptions: readonly string[],
+): LibraryAddRequest {
+  const uniqueExceptions = [...new Set(overlapExceptions.map((id) => id.trim()).filter(Boolean))];
+  return {
+    include_overlaps: includeOverlaps,
+    ...(isManager && includeOverlaps && uniqueExceptions.length > 0
+      ? { overlap_exceptions: uniqueExceptions }
+      : {}),
   };
 }
 
@@ -200,6 +239,8 @@ export function LeadLibrary({
   notify,
   initialCatalog,
   initialJob = null,
+  initialImtLists,
+  initialAssignees,
 }: LeadLibraryProps) {
   const isSales = user.role === 'sales';
   const isManager = user.role === 'admin';
@@ -207,10 +248,13 @@ export function LeadLibrary({
     () => (projects ?? [project]).filter((p) => !p.archived_at),
     [projects, project],
   );
-  const [targetProjectId, setTargetProjectId] = useState<number>(() =>
-    !project.archived_at ? project.id : (activeProjects[0]?.id ?? project.id),
-  );
+  const initialProjectId = !project.archived_at
+    ? project.id
+    : (activeProjects[0]?.id ?? project.id);
+  const [targetProjectId, setTargetProjectId] = useState<number>(initialProjectId);
   const [catalog, setCatalog] = useState<LibraryCatalog | null>(initialCatalog ?? null);
+  const [imtLists, setImtLists] = useState<ImtLists | null>(initialImtLists ?? null);
+  const [members, setMembers] = useState<Assignee[]>(initialAssignees ?? []);
   const [loading, setLoading] = useState(!initialCatalog && !isSales);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -218,9 +262,7 @@ export function LeadLibrary({
   const [form, setForm] = useState<LeadLibraryFormState>(() => defaultLibraryForm(initialCatalog));
   const [countrySearch, setCountrySearch] = useState('');
   const [job, setJob] = useState<LibraryJob | null>(initialJob);
-  const [jobProjectId, setJobProjectId] = useState<number>(() =>
-    !project.archived_at ? project.id : (activeProjects[0]?.id ?? project.id),
-  );
+  const [jobProjectId, setJobProjectId] = useState<number>(initialProjectId);
   const [resultIncludeOverlaps, setResultIncludeOverlaps] = useState<boolean>(
     initialJob?.include_overlaps ?? false,
   );
@@ -232,6 +274,8 @@ export function LeadLibrary({
   const industryId = useId();
   const targetId = useId();
   const countrySearchId = useId();
+  const laneSelectId = useId();
+  const channelSelectId = useId();
 
   const onChangeRef = useRef(onChange);
   const notifyRef = useRef(notify);
@@ -278,6 +322,36 @@ export function LeadLibrary({
       cancelled = true;
     };
   }, [isSales, initialCatalog]);
+
+  useEffect(() => {
+    if (!isManager || initialImtLists) return;
+    let cancelled = false;
+    api<ImtLists>('/settings/imt-lists')
+      .then((res) => {
+        if (!cancelled) setImtLists(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isManager, initialImtLists]);
+
+  useEffect(() => {
+    if (!isManager || !targetProjectId) return;
+    if (initialAssignees && targetProjectId === initialProjectId) return;
+    let cancelled = false;
+    setMembers([]);
+    api<Assignee[]>('/projects/' + targetProjectId + '/assignees')
+      .then((list) => {
+        if (!cancelled) setMembers(list);
+      })
+      .catch(() => {
+        if (!cancelled) setMembers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isManager, targetProjectId, initialAssignees, initialProjectId]);
 
   const pollStatus = job?.status;
   const pollJobId = job?.id;
@@ -350,6 +424,18 @@ export function LeadLibrary({
       </section>
     );
   }
+
+  const bdas = members.filter((member) => member.role === 'researcher');
+  const canShareEvenly = isManager && form.target > 1 && bdas.length > 0;
+  const effectiveAssign: LibraryAssignChoice = !isManager
+    ? null
+    : form.assign === 'even'
+      ? canShareEvenly
+        ? 'even'
+        : null
+      : typeof form.assign === 'number' && bdas.some((member) => member.id === form.assign)
+        ? form.assign
+        : null;
 
   const remaining = catalog?.remaining ?? null;
   const dailyCap = catalog?.daily_cap ?? null;
@@ -443,7 +529,7 @@ export function LeadLibrary({
     setBusy(true);
     setError('');
     try {
-      const body = buildFindBody(form, remaining);
+      const body = buildFindBody({ ...form, assign: effectiveAssign }, remaining, isManager);
       const started = await api<LibraryJob>(
         `/projects/${targetProjectId}/lead-library/jobs`,
         {
@@ -484,12 +570,7 @@ export function LeadLibrary({
     setBusy(true);
     setError('');
     try {
-      const payload: LibraryAddRequest = {
-        include_overlaps: resultIncludeOverlaps,
-        ...(isManager && resultIncludeOverlaps && overlapExceptions.length > 0
-          ? { overlap_exceptions: overlapExceptions }
-          : {}),
-      };
+      const payload = buildAddBody(resultIncludeOverlaps, isManager, overlapExceptions);
       const updated = await api<Partial<LibraryJob> | undefined>(
         `/projects/${jobProjectId}/lead-library/jobs/${job.id}/add`,
         { method: 'POST', body: json(payload) },
@@ -564,7 +645,10 @@ export function LeadLibrary({
                 id={projectSelectId}
                 value={targetProjectId}
                 disabled={busy || readOnly || activeProjects.length === 0}
-                onChange={(e) => setTargetProjectId(Number(e.target.value))}
+                onChange={(e) => {
+                  setTargetProjectId(Number(e.target.value));
+                  setForm((prev) => ({ ...prev, assign: null }));
+                }}
               >
                 {activeProjects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -822,6 +906,92 @@ export function LeadLibrary({
             </fieldset>
           </div>
 
+          {isManager && (
+            <>
+              <div className="lead-library-grid">
+                <div className="lead-library-field">
+                  <label htmlFor={laneSelectId}>Lane</label>
+                  <select
+                    id={laneSelectId}
+                    name="library-lane"
+                    value={form.lane}
+                    disabled={busy || readOnly}
+                    onChange={(e) => setForm((prev) => ({ ...prev, lane: e.target.value }))}
+                  >
+                    <option value="">No lane</option>
+                    {(imtLists?.lanes ?? []).map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="lead-library-field">
+                  <label htmlFor={channelSelectId}>Channel</label>
+                  <select
+                    id={channelSelectId}
+                    name="library-channel"
+                    value={form.channel}
+                    disabled={busy || readOnly}
+                    onChange={(e) => setForm((prev) => ({ ...prev, channel: e.target.value }))}
+                  >
+                    <option value="">Database (default)</option>
+                    {(imtLists?.channels ?? []).map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <fieldset className="lead-library-fieldset">
+                <legend>Assign to</legend>
+                <div className="assign-pick-grid" role="group" aria-label="Assign to">
+                  {canShareEvenly && (
+                    <TipButton
+                      tip="Share imported companies among active BDAs by the number waiting for a check."
+                      type="button"
+                      className="assign-pick-card"
+                      aria-pressed={effectiveAssign === 'even'}
+                      disabled={busy || readOnly}
+                      onClick={() => setForm((prev) => ({ ...prev, assign: 'even' }))}
+                    >
+                      <strong>Share evenly</strong>
+                      <span>Everyone in business development gets the same number</span>
+                    </TipButton>
+                  )}
+                  {bdas.map((member) => (
+                    <TipButton
+                      tip="Assign imported companies to this person."
+                      key={member.id}
+                      type="button"
+                      className="assign-pick-card"
+                      aria-pressed={effectiveAssign === member.id}
+                      disabled={busy || readOnly}
+                      onClick={() => setForm((prev) => ({ ...prev, assign: member.id }))}
+                    >
+                      <strong>{member.name}</strong>
+                      <span>{member.open_count} waiting for a check now</span>
+                    </TipButton>
+                  ))}
+                  <TipButton
+                    tip="Skip manual assignment. Project rules may still assign new companies."
+                    type="button"
+                    className="assign-pick-card"
+                    aria-pressed={effectiveAssign === null}
+                    disabled={busy || readOnly}
+                    onClick={() => setForm((prev) => ({ ...prev, assign: null }))}
+                  >
+                    <strong>Decide later</strong>
+                    <span>Goes to the &ldquo;No person yet&rdquo; list</span>
+                  </TipButton>
+                </div>
+              </fieldset>
+            </>
+          )}
+
           <div className="lead-library-form-footer">
             <div className="lead-library-estimate">
               {form.countries.length > 0 ? (
@@ -928,7 +1098,9 @@ export function LeadLibrary({
                 <table className="lead-library-table">
                   <thead>
                     <tr>
-                      {isManager && resultIncludeOverlaps && <th>Include</th>}
+                      {isManager && resultIncludeOverlaps && (
+                        <th className="lead-library-check-col">Include</th>
+                      )}
                       <th>Company</th>
                       <th>Other projects</th>
                       <th>Status</th>
@@ -936,22 +1108,26 @@ export function LeadLibrary({
                   </thead>
                   <tbody>
                     {job.overlap.details.map((detail) => {
-                      const key = String(detail.seq);
+                      const exceptionId = detail.company_id?.trim() ?? '';
                       const anyWon = detail.projects.some((m) => m.won);
                       const anySales = detail.projects.some((m) => m.active_sales);
                       const anyOptOut = detail.projects.some((m) => m.opted_out);
                       return (
                         <tr key={detail.seq}>
                           {isManager && resultIncludeOverlaps && (
-                            <td>
-                              {detail.restricted ? (
+                            <td className="lead-library-check-col">
+                              {detail.restricted && exceptionId ? (
                                 <input
                                   type="checkbox"
+                                  name="library-overlap-exception"
+                                  value={exceptionId}
                                   aria-label={`Include ${detail.name}`}
-                                  checked={overlapExceptions.includes(key)}
+                                  checked={overlapExceptions.includes(exceptionId)}
                                   disabled={busy || readOnly}
-                                  onChange={() => toggleOverlapException(key)}
+                                  onChange={() => toggleOverlapException(exceptionId)}
                                 />
+                              ) : detail.restricted ? (
+                                <span className="muted">Protected</span>
                               ) : (
                                 <span className="muted">Included</span>
                               )}

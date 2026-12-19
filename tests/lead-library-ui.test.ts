@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ImtLists } from '../shared/campaigns';
 import type { LibraryCatalog, LibraryJob } from '../shared/lead-library';
 import { activeFacetCount, facetParams, parseFacetParams } from '../shared/lead-filters';
 import {
@@ -15,7 +16,9 @@ import {
   switchProjectHash,
   visibleNavGroups,
 } from '../shared/project-nav';
-import type { Project, User } from '../shared/types';
+import type { Assignee, Project, User } from '../shared/types';
+import { addRequest } from '../server/lead-library-add';
+import { findRequest } from '../server/lead-library-find';
 import { readRoute } from '../src/navigation';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +32,7 @@ const hooks = registerHooks({
 const {
   LeadLibrary,
   LIBRARY_POLL_MS,
+  buildAddBody,
   buildFindBody,
   clampTarget,
   defaultLibraryForm,
@@ -45,6 +49,18 @@ const archivedProject = { id: 11, name: 'Old Project', archived_at: '2026-01-01T
 const manager: User = { id: 1, name: 'Alex', username: 'alex', role: 'admin' };
 const bda: User = { id: 2, name: 'Sam', username: 'sam', role: 'researcher' };
 const sales: User = { id: 3, name: 'Omar', username: 'omar', role: 'sales' };
+
+const sampleImtLists: ImtLists = {
+  lanes: ['Partner Tech', 'UAE SMEs'],
+  channels: ['Database', 'Event', 'Referral'],
+  consent_default: '',
+};
+
+const sampleAssignees: Assignee[] = [
+  { id: 1, name: 'Alex', username: 'alex', role: 'admin', open_count: 1 },
+  { id: 2, name: 'Sam', username: 'sam', role: 'researcher', open_count: 14 },
+  { id: 4, name: 'Priya', username: 'priya', role: 'researcher', open_count: 6 },
+];
 
 const baseCatalog: LibraryCatalog = {
   services: [
@@ -167,6 +183,9 @@ test('form defaults match section 5.1 and include collapsed page help and action
   assert.equal(defaults.city, '');
   assert.equal(defaults.industry, '');
   assert.equal(defaults.target, 1000);
+  assert.equal(defaults.lane, '');
+  assert.equal(defaults.channel, '');
+  assert.equal(defaults.assign, null);
   assert.equal(defaults.include_overlaps, false);
 
   const html = renderToStaticMarkup(
@@ -490,6 +509,206 @@ test('ADDING, DONE, FAILED, EXPIRED and CANCELLED render cleanly with filtered l
     }),
   );
   assert.match(cancelledHtml, /This search was cancelled\./);
+});
+
+test('Manager sees Lane, Channel and Assign to; BDA sees none and omits them from findRequest', () => {
+  const managerHtml = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      projects: [projectA],
+      user: manager,
+      initialCatalog: baseCatalog,
+      initialImtLists: sampleImtLists,
+      initialAssignees: sampleAssignees,
+    }),
+  );
+
+  // Manager sees Lane, Channel, and Assign to options from /settings/imt-lists and /assignees
+  assert.match(managerHtml, /name="library-lane"/);
+  assert.match(managerHtml, /No lane/);
+  assert.match(managerHtml, /Partner Tech/);
+  assert.match(managerHtml, /UAE SMEs/);
+  assert.match(managerHtml, /name="library-channel"/);
+  assert.match(managerHtml, /Database \(default\)/);
+  assert.match(managerHtml, /Event/);
+  assert.match(managerHtml, /Referral/);
+  assert.match(managerHtml, /<legend>Assign to<\/legend>/);
+  assert.match(managerHtml, /Share evenly/);
+  assert.match(managerHtml, /<strong>Sam<\/strong><span>14 waiting for a check now<\/span>/);
+  assert.match(managerHtml, /<strong>Priya<\/strong><span>6 waiting for a check now<\/span>/);
+  assert.match(managerHtml, /Decide later/);
+  // Admin account is not listed as an individual BDA card
+  assert.doesNotMatch(managerHtml, /<strong>Alex<\/strong>/);
+
+  // BDA sees none of Lane, Channel, or Assign to
+  const bdaHtml = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      projects: [projectA],
+      user: bda,
+      initialCatalog: baseCatalog,
+      initialImtLists: sampleImtLists,
+      initialAssignees: sampleAssignees,
+    }),
+  );
+  assert.doesNotMatch(bdaHtml, /name="library-lane"/);
+  assert.doesNotMatch(bdaHtml, /name="library-channel"/);
+  assert.doesNotMatch(bdaHtml, /Assign to/);
+  assert.doesNotMatch(bdaHtml, /Share evenly/);
+  assert.doesNotMatch(bdaHtml, /Decide later/);
+
+  // BDA payload omits lane, channel, assign_to and assign_mode even if form state had them
+  const baseForm = {
+    ...defaultLibraryForm(baseCatalog),
+    countries: ['uk'],
+    lane: 'Partner Tech',
+    channel: 'Event',
+    assign: 2 as const,
+  };
+  const bdaBody = buildFindBody(baseForm, 2000, false);
+  assert.equal('lane' in bdaBody, false);
+  assert.equal('channel' in bdaBody, false);
+  assert.equal('assign_to' in bdaBody, false);
+  assert.equal('assign_mode' in bdaBody, false);
+  assert.doesNotThrow(() => findRequest.parse(bdaBody));
+
+  // Manager payload sends lane, channel and assign_to for one person
+  const onePersonBody = buildFindBody(baseForm, null, true);
+  assert.equal(onePersonBody.lane, 'Partner Tech');
+  assert.equal(onePersonBody.channel, 'Event');
+  assert.equal(onePersonBody.assign_to, 2);
+  assert.equal('assign_mode' in onePersonBody, false);
+  assert.doesNotThrow(() => findRequest.parse(onePersonBody));
+
+  // Manager payload sends assign_mode: 'even' without assign_to when Share evenly is selected
+  const evenBody = buildFindBody({ ...baseForm, assign: 'even' }, null, true);
+  assert.equal(evenBody.assign_mode, 'even');
+  assert.equal('assign_to' in evenBody, false);
+  assert.doesNotThrow(() => findRequest.parse(evenBody));
+
+  // Manager payload omits optional fields when left on default / Decide later
+  const defaultManagerBody = buildFindBody(
+    { ...defaultLibraryForm(baseCatalog), countries: ['uk'] },
+    null,
+    true,
+  );
+  assert.equal('lane' in defaultManagerBody, false);
+  assert.equal('channel' in defaultManagerBody, false);
+  assert.equal('assign_to' in defaultManagerBody, false);
+  assert.equal('assign_mode' in defaultManagerBody, false);
+  assert.doesNotThrow(() => findRequest.parse(defaultManagerBody));
+});
+
+test('overlap exception checkboxes appear only for Managers when Include them is on and send company IDs', () => {
+  const overlapDetails = [
+    {
+      seq: 14,
+      company_id: 'C6',
+      name: 'Apex Valves Ltd',
+      restricted: true,
+      projects: [
+        {
+          project: 'Beta Outreach',
+          stages: ['WON'],
+          won: true,
+          active_sales: false,
+          opted_out: false,
+        },
+      ],
+    },
+    {
+      seq: 15,
+      company_id: 'C7',
+      name: 'Clean Motors GmbH',
+      restricted: false,
+      projects: [
+        {
+          project: 'Beta Outreach',
+          stages: ['NEW'],
+          won: false,
+          active_sales: false,
+          opted_out: false,
+        },
+      ],
+    },
+  ];
+  const baseReady = makeJob({
+    status: 'READY',
+    overlap: {
+      projects: [{ id: 9, name: 'Beta Outreach', count: 2 }],
+      hidden: 0,
+      details: overlapDetails,
+    },
+  });
+
+  // Manager with "Include them" OFF sees no exception tick boxes
+  const managerExcludedHtml = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      projects: [projectA],
+      user: manager,
+      initialCatalog: baseCatalog,
+      initialJob: { ...baseReady, include_overlaps: false },
+    }),
+  );
+  assert.doesNotMatch(managerExcludedHtml, /name="library-overlap-exception"/);
+
+  // Manager with "Include them" ON sees exception checkbox carrying company_id (not seq)
+  const managerIncludedHtml = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      projects: [projectA],
+      user: manager,
+      initialCatalog: baseCatalog,
+      initialJob: { ...baseReady, include_overlaps: true },
+    }),
+  );
+  assert.match(
+    managerIncludedHtml,
+    /name="library-overlap-exception"[^>]*value="C6"/,
+  );
+  assert.doesNotMatch(
+    managerIncludedHtml,
+    /name="library-overlap-exception"[^>]*value="14"/,
+  );
+  // Unrestricted row has no exception checkbox
+  assert.doesNotMatch(
+    managerIncludedHtml,
+    /name="library-overlap-exception"[^>]*value="C7"/,
+  );
+
+  // BDA with "Include them" ON still sees no exception tick boxes
+  const bdaIncludedHtml = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      projects: [projectA],
+      user: bda,
+      initialCatalog: baseCatalog,
+      initialJob: {
+        ...baseReady,
+        include_overlaps: true,
+        overlap: {
+          projects: [{ id: 9, name: 'Beta Outreach', count: 2 }],
+          hidden: 0,
+          details: overlapDetails.map(({ company_id: _omitted, ...rest }) => rest),
+        },
+      },
+    }),
+  );
+  assert.doesNotMatch(bdaIncludedHtml, /name="library-overlap-exception"/);
+
+  // buildAddBody carries company_id exceptions only for Managers with include_overlaps on
+  const managerAdd = buildAddBody(true, true, ['C6', 'C6', ' C9 ']);
+  assert.deepEqual(managerAdd, { include_overlaps: true, overlap_exceptions: ['C6', 'C9'] });
+  assert.doesNotThrow(() => addRequest.parse(managerAdd));
+
+  const managerOffAdd = buildAddBody(false, true, ['C6']);
+  assert.deepEqual(managerOffAdd, { include_overlaps: false });
+  assert.doesNotThrow(() => addRequest.parse(managerOffAdd));
+
+  const bdaAdd = buildAddBody(true, false, ['C6']);
+  assert.deepEqual(bdaAdd, { include_overlaps: true });
+  assert.doesNotThrow(() => addRequest.parse(bdaAdd));
 });
 
 test('polling interval is 2 seconds and LeadLibrary never logs row contents to console', () => {
