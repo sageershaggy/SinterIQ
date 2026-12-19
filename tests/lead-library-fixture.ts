@@ -59,10 +59,12 @@ async function fixture(t: TestContext) {
   const dataDir = mkdtempSync(join(tmpdir(), 'imt-find-'));
   const files = new Map<string, Buffer>();
   const calls: { id: string; range?: string; signal?: AbortSignal; deadline?: number }[] = [];
-  const fake = { changed: false, quota: false, drop: 0, hold: false, short: false };
+  const fake = { changed: false, quota: false, drop: 0, hold: false, short: false, reset: false };
+  const metadataDeadlines: (number | undefined)[] = [];
   const driveTransport: DriveTransport = {
-    async request(url) {
+    async request(url, opts) {
       const id = new URL(url).pathname.split('/').at(-1)!;
+      if (id !== 'token') metadataDeadlines.push(opts?.deadline);
       const data =
         id === 'token'
           ? { access_token: 'test', expires_in: 3600 }
@@ -81,6 +83,10 @@ async function fixture(t: TestContext) {
       const range = opts?.headers?.Range;
       const offset = Number(range?.match(/\d+/)?.[0] ?? 0);
       calls.push({ id, range, signal: opts?.signal, deadline: opts?.deadline });
+      if (fake.reset) {
+        fake.reset = false;
+        throw Object.assign(new Error('connection reset'), { code: 'ECONNRESET' });
+      }
       if (fake.quota)
         return {
           status: 403,
@@ -246,6 +252,7 @@ async function fixture(t: TestContext) {
     lead,
     ledger,
     calls,
+    metadataDeadlines,
     person,
     start,
     wait,

@@ -1383,6 +1383,19 @@ export function executeMerge(
       }
     }
 
+    // Keep the domain cooldown, but detach its composite FK before moving task history.
+    // A worker reading the discarded lead cannot finish against the survivor.
+    db.prepare(
+      `UPDATE contact_find_sites SET source_project=NULL,source_lead=NULL,task_id=NULL
+       WHERE source_project=? AND source_lead=?`,
+    ).run(project.id, drop.id);
+    db.prepare(
+      `UPDATE contact_find_tasks SET status='FAILED',reason='Company merged.'
+       WHERE project_id=? AND lead_id=? AND status IN ('QUEUED','READING')`,
+    ).run(project.id, drop.id);
+    db.prepare('UPDATE contact_find_tasks SET lead_id=? WHERE project_id=? AND lead_id=?')
+      .run(keep.id, project.id, drop.id);
+
     // 7. Dynamic FK sweep for any future tables referencing leads(id) added by sibling streams.
     // Workspace-wide suppression tables are never touched by a project lead merge.
     const untouchedSuppressionTables = new Set([
@@ -1394,7 +1407,7 @@ export function executeMerge(
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all() as Array<{ name: string }>;
     for (const { name: tbl } of allTables) {
-      if (tbl === 'leads' || untouchedSuppressionTables.has(tbl)) continue;
+      if (tbl === 'leads' || tbl === 'contact_find_tasks' || untouchedSuppressionTables.has(tbl)) continue;
       const fks = db
         .prepare('SELECT "table" AS parent, "from" AS col FROM pragma_foreign_key_list(?)')
         .all(tbl) as Array<{ parent: string; col: string }>;

@@ -111,16 +111,21 @@ function mapped(row: LibraryRow, file: LibraryFile, filters: Filters) {
 export type CandidateRow = NonNullable<ReturnType<typeof mapped>>;
 type Match = Position & { company: string; domain: string; row: CandidateRow; keys: string[] };
 
+export const hiddenDomainsSql = `SELECT l.website_key AS key,p.id FROM projects p JOIN leads l ON l.project_id=p.id
+      WHERE p.id<>? AND p.archived_at IS NULL AND l.archived_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.account_id=?)
+      AND l.website_key IN (SELECT value FROM json_each(?))`;
+
 // Retain IDs internally so an overlap through both keys counts once and visibility can
 // be checked against the actual viewer again on every poll. Never return this map.
 export function otherProjects(
   db: DB,
-  starter: Starter,
+  viewer: Starter,
   project: number,
   batch: Pick<Match, 'company' | 'domain'>[],
 ) {
   const domains = batch.map((m) => m.domain).filter(Boolean);
-  const visible = findCrossProjectDomains(db, starter, project, domains);
+  const visible = findCrossProjectDomains(db, viewer, project, domains);
   const byDomain = new Map<string, Set<number>>();
   for (const [domain, projects] of visible)
     byDomain.set(domain, new Set(projects.map((p) => p.id)));
@@ -132,17 +137,10 @@ export function otherProjects(
     }
   }
   // findCrossProjectDomains deliberately omits even the existence of hidden projects.
-  if (starter.role !== 'admin' && domains.length)
+  if (viewer.role !== 'admin' && domains.length)
     collect(
       byDomain,
-      db
-        .prepare(
-          `SELECT l.website_key AS key,p.id FROM projects p JOIN leads l ON l.project_id=p.id
-      WHERE p.id<>? AND p.archived_at IS NULL AND l.archived_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.account_id=?)
-      AND l.website_key IN (SELECT value FROM json_each(?))`,
-        )
-        .all(project, starter.id, JSON.stringify(domains)),
+      db.prepare(hiddenDomainsSql).all(project, viewer.id, JSON.stringify(domains)),
     );
   collect(
     byCompany,
@@ -207,6 +205,7 @@ export async function runFind(
       [...new Set(filters.priority)].sort(),
       filters.text.city,
       filters.text.industry,
+      filters.include_overlaps,
     ]),
   );
   const offsets: (Position &

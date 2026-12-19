@@ -3,6 +3,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
+import { UnsentTimeout } from '../server/network';
 import {
   createDriveClient,
   parseServiceAccountKey,
@@ -52,6 +53,80 @@ test('transient token and listing failures retry without exposing provider text'
   assert.equal(exchanges, 2);
   assert.equal(listings, 2);
   assert.equal(waits.length, 2);
+});
+
+test('DNS, reset and pre-header socket failures retry within the same file deadline', async () => {
+  const waits: number[] = [];
+  const deadlines: (number | undefined)[] = [];
+  let now = 1000;
+  let streams = 0;
+  let exchanges = 0;
+  let metadata = 0;
+  const drive = createDriveClient(
+    {
+      async request(url, options) {
+        deadlines.push(options?.deadline);
+        if (url === oauth) {
+          if (!exchanges++) throw new UnsentTimeout('DNS lookup timed out.');
+          return token;
+        }
+        if (!metadata++) throw Object.assign(new Error('reset'), { code: 'ECONNRESET' });
+        return json({ id: 'abc', name: 'abc.csv' });
+      },
+      async stream(url, options) {
+        deadlines.push(options?.deadline);
+        assert.equal(options?.headers?.Range, 'bytes=4-');
+        if (!streams++) throw new Error('socket hang up');
+        return {
+          status: 206,
+          headers: { 'content-range': 'bytes 4-7/8' },
+          body: Readable.from(['tail']),
+        };
+      },
+    },
+    () => now,
+    async (ms) => {
+      waits.push(ms);
+      now += ms;
+    },
+  ).forKey(account);
+  const deadline = 10000;
+  await drive.getMetadata('abc', { deadline });
+  assert.equal(await text(await drive.streamFile('abc', { deadline, offset: 4 })), 'tail');
+  assert.deepEqual(deadlines, Array(6).fill(deadline));
+  assert.equal(waits.length, 3);
+  assert.ok(waits[0] >= 500 && waits[1] >= 1000 && waits[2] >= 500);
+});
+
+test('pre-header failures respect deadline, cancellation, attempt limit and permanent errors', async () => {
+  for (const mode of ['timeout', 'cancel', 'retry', 'permanent']) {
+    const controller = new AbortController();
+    let attempts = 0;
+    const drive = createDriveClient(
+      {
+        async request() {
+          return token;
+        },
+        async stream() {
+          attempts++;
+          if (mode === 'cancel') controller.abort();
+          throw Object.assign(new Error('private'), {
+            code: mode === 'permanent' ? 'CERT_HAS_EXPIRED' : 'EAI_AGAIN',
+          });
+        },
+      },
+      () => 0,
+      async () => {},
+    ).forKey(account);
+    await assert.rejects(
+      drive.streamFile('abc', {
+        signal: controller.signal,
+        deadline: mode === 'timeout' ? 499 : 10000,
+      }),
+      mode === 'timeout' ? /timed out/ : mode === 'cancel' ? /cancelled/ : /could not be reached/,
+    );
+    assert.equal(attempts, mode === 'retry' ? 4 : 1);
+  }
 });
 
 test('only a service account with RSA PEM is accepted, without echoing invalid keys', () => {

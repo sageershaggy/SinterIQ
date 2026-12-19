@@ -2,6 +2,8 @@ import type { DB } from './database';
 
 export function installLeadLibrarySchema(db: DB) {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS leads_active_website ON leads(website_key,project_id)
+      WHERE archived_at IS NULL;
     CREATE TABLE IF NOT EXISTS contact_find_tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

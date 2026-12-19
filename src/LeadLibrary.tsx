@@ -29,13 +29,64 @@ import {
 import type { ImtLists } from '../shared/campaigns';
 import { stageLabel, type Stage } from '../shared/stages';
 import type { Assignee, Project, User } from '../shared/types';
-import { api, json } from './api';
+import { api, ApiError, json } from './api';
 import { ActionWithTip, Alert, Badge, Empty, PageHeader, Spinner } from './ui';
 import { TipButton } from './ui/InfoTip';
 import './AssignDialog.css';
 import './LeadLibrary.css';
 
 export const LIBRARY_POLL_MS = 2000;
+
+type ActiveJob = { project_id: number; job: LibraryJob };
+export function watchLibraryJob(
+  target: { project: number; id: number } | null,
+  receive: (current: ActiveJob | null) => void,
+  report: (message: string) => void,
+) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  async function tick() {
+    let current: ActiveJob | null;
+    try {
+      current = target
+        ? {
+            project_id: target.project,
+            job: await api<LibraryJob>(
+              `/projects/${target.project}/lead-library/jobs/${target.id}`,
+              { signal },
+            ),
+          }
+        : await api<ActiveJob | null>('/lead-library/jobs/active', { signal });
+    } catch (err) {
+      if (signal.aborted) return;
+      const transient =
+        !(err instanceof ApiError) || err.status >= 500 || [408, 429].includes(err.status);
+      if (transient) {
+        report('Could not check Lead Library progress. Retrying…');
+        timer = setTimeout(tick, Math.min(30000, LIBRARY_POLL_MS * 2 ** ++failures));
+      } else {
+        report(err.message);
+        if (!target) receive(null);
+      }
+      return;
+    }
+    if (signal.aborted) return;
+    failures = 0;
+    report('');
+    receive(current);
+    // Restoring sets the project and job ID, which starts a new polling effect.
+    if (target && current && ['FINDING', 'ADDING'].includes(current.job.status))
+      timer = setTimeout(tick, LIBRARY_POLL_MS);
+  }
+  if (target) timer = setTimeout(tick, LIBRARY_POLL_MS);
+  else void tick();
+  return () => {
+    controller.abort();
+    if (timer !== undefined) clearTimeout(timer);
+  };
+}
 
 export interface LeadLibraryFormState {
   service: string;
@@ -263,9 +314,9 @@ export function LeadLibrary({
   const [countrySearch, setCountrySearch] = useState('');
   const [job, setJob] = useState<LibraryJob | null>(initialJob);
   const [jobProjectId, setJobProjectId] = useState<number>(initialProjectId);
-  const [resultIncludeOverlaps, setResultIncludeOverlaps] = useState<boolean>(
-    initialJob?.include_overlaps ?? false,
-  );
+  const [restoring, setRestoring] = useState(!isSales && !initialJob);
+  const [progressError, setProgressError] = useState('');
+  const resultIncludeOverlaps = job?.include_overlaps ?? false;
   const [overlapExceptions, setOverlapExceptions] = useState<string[]>([]);
 
   const serviceId = useId();
@@ -357,58 +408,33 @@ export function LeadLibrary({
   const pollJobId = job?.id;
 
   useEffect(() => {
-    if (isSales || !pollJobId || (pollStatus !== 'FINDING' && pollStatus !== 'ADDING')) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const tick = async () => {
-      try {
-        const next = await api<LibraryJob>(
-          `/projects/${jobProjectId}/lead-library/jobs/${pollJobId}`,
-        );
-        if (cancelled) return;
+    if (isSales) return;
+    if (!restoring && pollStatus !== 'FINDING' && pollStatus !== 'ADDING') return;
+    return watchLibraryJob(
+      pollJobId ? { project: jobProjectId, id: pollJobId } : null,
+      (current) => {
+        setRestoring(false);
+        if (!current) return;
+        const { project_id, job: next } = current;
+        setJobProjectId(project_id);
         setJob(next);
-        if (next.status === 'READY') {
-          setResultIncludeOverlaps(next.include_overlaps);
-          setOverlapExceptions([]);
-        } else if (next.status === 'DONE') {
+        if (next.status === 'READY') setOverlapExceptions([]);
+        if (next.status === 'DONE') {
           onChangeRef.current?.();
           notifyRef.current?.(
             `Added ${formatCount(next.added)} ${pluralCompanies(next.added)} from Lead Library.`,
           );
           api<LibraryCatalog>('/lead-library/catalog')
             .then((fresh) => {
-              if (!cancelled) {
-                setCatalog(fresh);
-                setForm((prev) => ({
-                  ...prev,
-                  target: clampTarget(prev.target, fresh.remaining),
-                }));
-              }
+              setCatalog(fresh);
+              setForm((prev) => ({ ...prev, target: clampTarget(prev.target, fresh.remaining) }));
             })
             .catch(() => undefined);
-        } else if (next.status === 'FINDING' || next.status === 'ADDING') {
-          timer = setTimeout(() => {
-            void tick();
-          }, LIBRARY_POLL_MS);
         }
-      } catch (err) {
-        if (cancelled) return;
-        setError(
-          err instanceof Error ? err.message : 'Could not check Lead Library job progress.',
-        );
-      }
-    };
-
-    timer = setTimeout(() => {
-      void tick();
-    }, LIBRARY_POLL_MS);
-
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [isSales, jobProjectId, pollJobId, pollStatus]);
+      },
+      setProgressError,
+    );
+  }, [isSales, restoring, jobProjectId, pollJobId, pollStatus]);
 
   if (isSales) {
     return (
@@ -468,6 +494,7 @@ export function LeadLibrary({
   );
   const hasTextFilter = Boolean(form.city.trim() || form.industry.trim());
   const canStart =
+    !restoring &&
     !readOnly &&
     !busy &&
     !noAllowanceLeft &&
@@ -517,9 +544,30 @@ export function LeadLibrary({
     }));
   }
 
+  async function previewSelection(include: boolean, exceptions: string[]) {
+    if (!job || job.status !== 'READY' || readOnly || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await api<LibraryJob>(
+        `/projects/${jobProjectId}/lead-library/jobs/${job.id}/preview`,
+        { method: 'POST', body: json(buildAddBody(include, isManager, exceptions)) },
+      );
+      setJob(updated);
+      setOverlapExceptions(exceptions);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the selection.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function toggleOverlapException(key: string) {
-    setOverlapExceptions((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    void previewSelection(
+      true,
+      overlapExceptions.includes(key)
+        ? overlapExceptions.filter((item) => item !== key)
+        : [...overlapExceptions, key],
     );
   }
 
@@ -539,7 +587,6 @@ export function LeadLibrary({
       );
       setJobProjectId(targetProjectId);
       setJob(started);
-      setResultIncludeOverlaps(started.include_overlaps);
       setOverlapExceptions([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the Lead Library search.');
@@ -566,7 +613,7 @@ export function LeadLibrary({
   }
 
   async function addMatches() {
-    if (!job || job.status !== 'READY' || readOnly || busy) return;
+    if (!job || job.status !== 'READY' || !readyAddableCount || readOnly || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -604,12 +651,7 @@ export function LeadLibrary({
   const canCancelJob =
     !readOnly && !busy && Boolean(job && (isManager || job.started_by === user.id));
 
-  const readyAddableCount = job
-    ? Math.min(
-        job.target,
-        job.fresh + (resultIncludeOverlaps ? job.overlaps : 0),
-      )
-    : 0;
+  const readyAddableCount = job?.eligible ?? 0;
 
   return (
     <section className="lead-library-page">
@@ -623,6 +665,8 @@ export function LeadLibrary({
       />
 
       {error && <Alert>{error}</Alert>}
+      {progressError && <Alert>{progressError}</Alert>}
+      {restoring && !loading && <Spinner text="Checking for an active import…" />}
 
       {loading && <Spinner text="Loading Lead Library catalog…" />}
 
@@ -1228,10 +1272,7 @@ export function LeadLibrary({
               type="checkbox"
               checked={resultIncludeOverlaps}
               disabled={busy || readOnly}
-              onChange={(e) => {
-                setResultIncludeOverlaps(e.target.checked);
-                if (!e.target.checked) setOverlapExceptions([]);
-              }}
+              onChange={(e) => void previewSelection(e.target.checked, [])}
             />
             <span>
               Include companies already in another project ({formatCount(job.overlaps)} available)
@@ -1243,7 +1284,7 @@ export function LeadLibrary({
               <button
                 type="button"
                 className="button primary"
-                disabled={busy || readOnly || readyAddableCount === 0}
+                disabled={!canCancelJob || readyAddableCount === 0}
                 onClick={() => void addMatches()}
               >
                 Add {formatCount(readyAddableCount)} {pluralCompanies(readyAddableCount)}

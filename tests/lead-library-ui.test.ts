@@ -31,6 +31,7 @@ const hooks = registerHooks({
 });
 const {
   LeadLibrary,
+  watchLibraryJob,
   LIBRARY_POLL_MS,
   buildAddBody,
   buildFindBody,
@@ -709,6 +710,93 @@ test('overlap exception checkboxes appear only for Managers when Include them is
   const bdaAdd = buildAddBody(true, false, ['C6']);
   assert.deepEqual(bdaAdd, { include_overlaps: true });
   assert.doesNotThrow(() => addRequest.parse(bdaAdd));
+});
+
+test('restore selects the actual job project, backs off on transient polls and resumes READY', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests: string[] = [];
+  const restored = { project_id: 9, job: makeJob({ status: 'FINDING' }) };
+  const ready = makeJob({ include_overlaps: true, eligible: 1 });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    requests.push(url);
+    if (requests.length === 1) return Response.json(restored);
+    if (requests.length === 2) throw new TypeError('offline');
+    if (requests.length === 3) return Response.json({}, { status: 503 });
+    return Response.json(ready);
+  });
+  const results: unknown[] = [];
+  const errors: string[] = [];
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const stop = watchLibraryJob(
+    null,
+    (current) => results.push(current),
+    (message) => errors.push(message),
+  );
+  await flush();
+  stop();
+  assert.equal(results.length, 1);
+  assert.deepEqual(results[0], restored);
+  assert.deepEqual(requests, ['/api/lead-library/jobs/active']);
+  const poll = watchLibraryJob(
+    { project: restored.project_id, id: restored.job.id },
+    (current) => results.push(current),
+    (message) => errors.push(message),
+  );
+  t.after(poll);
+  for (const wait of [2000, 4000, 8000]) {
+    const before = requests.length;
+    t.mock.timers.tick(wait - 1);
+    assert.equal(requests.length, before);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(requests.length, before + 1);
+    assert.equal(requests.at(-1), '/api/projects/9/lead-library/jobs/42');
+  }
+  assert.deepEqual(results.at(-1), { project_id: 9, job: ready });
+  assert.match(errors[1], /Retrying/);
+  assert.equal(errors.at(-1), '');
+  t.mock.timers.tick(30000);
+  assert.equal(requests.length, 4);
+});
+
+test('READY with only protected overlaps disables Add and shows zero eligible companies', () => {
+  const html = renderToStaticMarkup(
+    h(LeadLibrary, {
+      project: projectA,
+      user: manager,
+      initialCatalog: baseCatalog,
+      initialJob: makeJob({
+        fresh: 0,
+        overlaps: 1,
+        include_overlaps: true,
+        eligible: 0,
+        preview: [],
+        overlap: {
+          projects: [],
+          hidden: 0,
+          details: [
+            {
+              seq: 1,
+              company_id: 'C1',
+              name: 'Other',
+              restricted: true,
+              projects: [
+                {
+                  project: 'Beta',
+                  stages: ['WON'],
+                  won: true,
+                  active_sales: false,
+                  opted_out: false,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Add 0 companies<\/button>/);
+  assert.match(html, /No matching companies to preview/);
 });
 
 test('polling interval is 2 seconds and LeadLibrary never logs row contents to console', () => {
