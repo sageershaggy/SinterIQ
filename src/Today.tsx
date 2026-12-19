@@ -497,7 +497,6 @@ export default function Today({
           onClose={() => setDiscovering(false)}
           onImported={(message, startedJob) => {
             if (startedJob) analysisChanged();
-            setDiscovering(false);
             notify(message);
             reload();
           }}

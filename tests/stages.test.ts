@@ -1221,6 +1221,7 @@ test('11e. no AI or job path can qualify: source scan + qualification job behavi
     await f.admin('put', `/projects/${project.id}/leads/${l2.id}/assignment`, { account_id: bda.id });
 
     const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`, {
+      confirmation_token: (await bda.call('get', `/projects/${project.id}/qualification-jobs/estimate?count=3`)).body.confirmation_token,
       scope: 'ids',
       lead_ids: [l1.id, l2.id, l3.id],
     });

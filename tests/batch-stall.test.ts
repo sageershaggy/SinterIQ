@@ -114,7 +114,10 @@ test('a hanging lead does not stop the job', { timeout: 10_000 }, async () => {
     }
 
     const started = await send('post', base + '/qualification-jobs')
-      .send({ scope: 'ids', lead_ids: leadIds })
+      .send({
+        scope: 'ids', lead_ids: leadIds,
+        confirmation_token: (await send('get', base + '/qualification-jobs/estimate?count=' + leadIds.length)).body.confirmation_token,
+      })
       .expect(201);
     const jobId = (started.body as QualificationJobState).job!.id;
     assert.equal(await qualificationJobs.drain(projectId), 'finished');

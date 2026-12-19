@@ -11,6 +11,7 @@ export const projectNotificationKinds = [
   'training_draft',
   'leads_imported',
   'qualification_job',
+  'qualification_budget',
   'campaign_cap',
   'dna_refresh_paused',
   'mailbox_paused',

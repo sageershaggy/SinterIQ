@@ -61,6 +61,8 @@ export function installQualificationJobSchema(db: DB) {
     (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
       (info) => info.name === column,
     );
+  if (!has('qualification_jobs', 'pricing'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN pricing TEXT');
   if (!has('qualification_jobs', 'parent_trace_id'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN parent_trace_id TEXT');
   if (!has('qualification_job_items', 'attempts'))

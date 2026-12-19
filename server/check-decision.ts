@@ -1,6 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
-import { requireQualificationBudget, reserveSingleCheck } from './qualification-limits';
+import { requireQualificationBudget } from './qualification-limits';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
 import { canRunDna, type LeadDnaExecutionResult } from './dna';
@@ -142,7 +142,6 @@ export function installCheckDecision(
           throw new HttpError(409, 'Publish the current project training before qualifying leads.');
         }
         requireQualificationBudget(db, project.id);
-        reserveSingleCheck(db, req.user);
         const { crawl, ...dna } = await deps.runLeadDna!(project, lead, req.user, true);
         const qualified = await deps.qualifyLead!(project, lead.id, req.user.name, crawl);
         res.json({ ...qualified, dna });

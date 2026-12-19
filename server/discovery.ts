@@ -227,6 +227,7 @@ const importSchema = z
   .object({
     leads: z.array(selectedRowSchema).min(1).max(180),
     qualify: z.boolean().default(false),
+    confirmation_token: z.string().optional(),
   })
   .strict();
 
@@ -288,7 +289,8 @@ export function installDiscovery(
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;
     fetchPage: typeof fetchWebsite;
-    startQualificationJob: (project: Project, user: User, leadIds: number[]) => number;
+    confirmQualification: (project: Project, user: User, count: number, token?: string) => void;
+    startQualificationJob: (project: Project, user: User, leadIds: number[], token?: string, count?: number) => number;
     limit?: RequestHandler;
   },
 ) {
@@ -866,7 +868,11 @@ export function installDiscovery(
         notes: ['Imported from Google Places discovery'],
       });
 
-      if (input.qualify) checkBatchSize(db, user, imported.created_ids.length);
+      if (input.qualify) {
+        checkBatchSize(db, user, imported.created_ids.length);
+        if (imported.created_ids.length > 1)
+          deps.confirmQualification(project, user, input.leads.length, input.confirmation_token);
+      }
       const insertCitation = db.prepare(
         `INSERT INTO lead_research_citations
           (project_id, lead_id, field, value, evidence, source_url, source_kind, created_at, created_by)
@@ -890,7 +896,13 @@ export function installDiscovery(
     let qualifyWarning = '';
     if (input.qualify && outcome.created_ids.length > 0) {
       try {
-        jobId = startQualificationJob(project, user, outcome.created_ids);
+        jobId = startQualificationJob(
+          project,
+          user,
+          outcome.created_ids,
+          input.confirmation_token,
+          outcome.created_ids.length > 1 ? input.leads.length : undefined,
+        );
       } catch (err) {
         jobId = null;
         qualifyWarning =

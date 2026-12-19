@@ -71,13 +71,13 @@ test('Companies selection and both file import screens open the same selected-co
 
 test('Discovery and Signals keep their combined actions behind confirmation', () => {
   for (const [name, title, call] of [
-    ['LeadDiscovery', 'Import and qualify', 'importSelected(true)'],
-    ['Signals', 'Accept and qualify', "runBulk('accept_and_qualify')"],
+    ['LeadDiscovery', 'Import and qualify', 'importSelected(true, token)'],
+    ['Signals', 'Accept and qualify', "runBulk('accept_and_qualify', token)"],
   ]) {
     const code = source(name);
     assert.ok(code.includes('onClick={() => setConfirming(true)}'));
     assert.ok(code.includes('title="' + title + '"'));
-    assert.ok(code.includes('onConfirm={() => ' + call + '}'));
+    assert.ok(code.includes('onConfirm={(token) => ' + call + '}'));
     assert.equal(code.split(call).length, 2);
     pendingDialog(
       render(
@@ -124,4 +124,14 @@ test('Sales and read-only viewers cannot confirm even an already-open selection'
       '',
     );
   }
+});
+
+test('Signals uses the eligible company count for the limit and Today keeps Discovery warnings visible', () => {
+  assert.match(source('Signals'), /signalIds=\{\[\.\.\.selectedIds\]\}/);
+  assert.match(source('QualificationConfirm'), /companies = estimate\?\.count/);
+  assert.match(source('QualificationConfirm'), /companies > cap/);
+  assert.match(source('LeadDiscovery'), /onImported\(\[\.\.\.parts, res\.qualify_warning\]/);
+  const today = source('Today').split('<LeadDiscovery')[1].split('/>')[0];
+  assert.match(today, /notify\(message\)/);
+  assert.doesNotMatch(today.split('onImported=')[1], /setDiscovering\(false\)/);
 });

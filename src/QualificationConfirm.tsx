@@ -6,7 +6,7 @@ import {
   type QualificationJobState,
 } from '../shared/qualification-jobs';
 import { analysisChanged } from './analysisActivity';
-import { api, json } from './api';
+import { api, ApiError, json } from './api';
 import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { useViewAs } from './viewAsContext';
 import './QualificationJob.css';
@@ -16,7 +16,7 @@ export function QualificationCost({
   estimate,
 }: {
   count: number;
-  estimate: QualificationEstimate;
+  estimate: Omit<QualificationEstimate, 'count' | 'confirmation_token'>;
 }) {
   const { model, tokens, cost_usd, remaining_usd } = estimate;
   return (
@@ -49,10 +49,7 @@ export function QualificationCost({
         remaining_usd !== null &&
         cost_usd !== null &&
         cost_usd > remaining_usd && (
-          <p>
-            The estimate exceeds the remaining budget. Checks stop after the company that reaches
-            the limit.
-          </p>
+          <p>The estimate exceeds the remaining budget. Checks stop when the budget runs out.</p>
         )
       )}
     </div>
@@ -69,6 +66,7 @@ export function QualificationConfirm({
   onClose,
   onConfirm,
   projectWide = false,
+  signalIds,
 }: {
   projectId: number;
   count: number;
@@ -76,18 +74,21 @@ export function QualificationConfirm({
   label: string;
   children?: ReactNode;
   onClose: () => void;
-  onConfirm: () => void | Promise<void>;
+  onConfirm: (token: string) => void | Promise<void>;
+  signalIds?: number[];
   projectWide?: boolean;
 }) {
   const { readOnly, effectiveUser } = useViewAs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
   const [quote, setQuote] = useState<{ url: string; data: QualificationEstimate }>();
-  const url = '/projects/' + projectId + '/qualification-jobs/estimate?count=' + count;
+  const query = signalIds ? 'signal_ids=' + signalIds.join(',') : 'count=' + count;
+  const url = '/projects/' + projectId + '/qualification-jobs/estimate?' + query;
   const estimate = quote?.url === url ? quote.data : undefined;
+  useEffect(() => setError(''), [url]);
   useEffect(() => {
     let current = true;
-    setError('');
     setQuote(undefined);
     if (count)
       api<QualificationEstimate>(url)
@@ -100,20 +101,22 @@ export function QualificationConfirm({
     return () => {
       current = false;
     };
-  }, [url, count]);
+  }, [url, count, refresh]);
 
   if (readOnly || effectiveUser.role === 'sales') return null;
   const cap = estimate?.batch_limit ?? (projectWide ? null : maxJobLeadIds);
-  const over = cap !== null && count > cap;
-  const disabled = busy || !count || !estimate || estimate.remaining_usd === 0 || over;
+  const companies = estimate?.count ?? count;
+  const over = cap !== null && companies > cap;
+  const disabled = busy || !companies || !estimate || estimate.remaining_usd === 0 || over;
   async function submit() {
-    if (disabled) return;
+    if (disabled || !estimate) return;
     setBusy(true);
     setError('');
     try {
-      await onConfirm();
+      await onConfirm(estimate.confirmation_token);
       onClose();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setRefresh((n) => n + 1);
       setError((e as Error).message);
       setBusy(false);
     }
@@ -125,7 +128,7 @@ export function QualificationConfirm({
           {children}
         </fieldset>
         {estimate ? (
-          <QualificationCost count={count} estimate={estimate} />
+          <QualificationCost count={companies} estimate={estimate} />
         ) : (
           count > 0 && !error && <Spinner text="Estimating cost…" />
         )}
@@ -169,12 +172,12 @@ export function SelectedQualification({
       projectId={projectId}
       count={ids.length}
       onClose={onClose}
-      onConfirm={async () => {
+      onConfirm={async (confirmation_token) => {
         const { job } = await api<QualificationJobState>(
           '/projects/' + projectId + '/qualification-jobs',
           {
             method: 'POST',
-            body: json({ scope: 'ids', lead_ids: ids }),
+            body: json({ scope: 'ids', lead_ids: ids, confirmation_token }),
           },
         );
         analysisChanged();

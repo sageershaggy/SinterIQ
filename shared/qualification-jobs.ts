@@ -34,6 +34,8 @@ export interface QualificationLimits {
 }
 
 export interface QualificationEstimate {
+  count: number;
+  confirmation_token: string;
   model: string;
   tokens: number;
   cost_usd: number | null;

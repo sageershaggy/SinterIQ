@@ -36,6 +36,7 @@ function href(item: NotificationItem) {
     const target = leadTarget(item.kind);
     return leadLink(item.project_id, item.lead_id, target.tab, false, target.section);
   }
+  if (item.kind === 'qualification_budget') return '#settings?section=ai-cost';
   const view = item.kind.startsWith('training')
     ? 'training'
     : item.kind === 'leads_imported' || item.kind === 'qualification_job'

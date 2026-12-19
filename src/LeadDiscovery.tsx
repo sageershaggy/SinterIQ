@@ -246,7 +246,7 @@ export function LeadDiscovery({
     });
   }
 
-  async function importSelected(qualify: boolean) {
+  async function importSelected(qualify: boolean, confirmation_token?: string) {
     const chosen = allCandidates.filter(
       (c) => c.existing_lead_id === null && selected.has(c.place_id),
     );
@@ -273,6 +273,7 @@ export function LeadDiscovery({
               google_maps_url: c.google_maps_url,
             })),
             qualify,
+            confirmation_token,
           }),
         },
       );
@@ -288,7 +289,7 @@ export function LeadDiscovery({
       if (res.job_id) parts.push(`Started qualification job #${res.job_id}.`);
       if (res.qualify_warning) {
         setWarning(res.qualify_warning);
-        onImported(parts.join(' '), false);
+        onImported([...parts, res.qualify_warning].join(' '), false);
       } else {
         onImported(parts.join(' '), Boolean(res.job_id));
         onClose();
@@ -316,7 +317,7 @@ export function LeadDiscovery({
           count={selectedCount}
           label="Import and start checks"
           onClose={() => setConfirming(false)}
-          onConfirm={() => importSelected(true)}
+          onConfirm={(token) => importSelected(true, token)}
         >
           <p>Import the selection and check the new companies. The estimate includes every selection. Duplicates are skipped.</p>
         </QualificationConfirm>

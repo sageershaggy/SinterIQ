@@ -334,7 +334,7 @@ export const actionHelp = {
   'settings.dna_question_save': 'Save edits to this Company DNA question and guidance.',
   'settings.dna_refresh_save': 'Save the refresh schedule, daily website check limit and monthly AI token limit.',
   'settings.qualification_batch': 'Set how many companies a BDA can check in one job. Only Managers can check a whole project.',
-  'settings.qualification_hour': 'Limit single-company checks per BDA across all projects in the last 60 minutes.',
+  'settings.qualification_hour': 'Limit company checks, including batches, per BDA across all projects in the last 60 minutes.',
   'settings.qualification_budget': 'Limit monthly workspace spending on priced AI qualification. Leave blank to turn off the limit.',
   'settings.qualification_limits_save': 'Apply the BDA and spending limits across all projects.',
   'settings.qualify_save': 'Save the suggested qualifying score threshold.',

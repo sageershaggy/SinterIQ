@@ -615,6 +615,48 @@ export function updateSignalCompany(
   })();
 }
 
+function prepareSignal(db: DB, project: Project, signalId: number) {
+  const row = db
+    .prepare(
+      `SELECT ${signalColumns}, s.text, s.company_edited FROM signals s LEFT JOIN accounts a ON a.id=s.assigned_to
+       WHERE s.project_id=? AND s.id=?`,
+    )
+    .get(project.id, signalId) as
+    (SignalRow & { text: string; company_edited: number }) | undefined;
+  if (!row) throw new HttpError(404, 'Signal not found.');
+  const { text: post, company_edited: companyEdited, ...rawSignal } = row;
+  const details = hydrateSignal(rawSignal);
+  if (details.status === 'DISMISSED')
+    throw new HttpError(409, 'This signal has already been dismissed.');
+  if (details.status === 'ACCEPTED' && details.lead_id !== null)
+    return { accepted: { signal: details, lead_id: details.lead_id, created: false } };
+
+  let company: { name: string; website: string };
+  if (companyEdited === 1) {
+    const cleanName = stripPersonal(details.company_name).slice(0, 160);
+    const parsedSite = webUrl.safeParse(details.company_website);
+    const cleanWebsite =
+      parsedSite.success &&
+      parsedSite.data &&
+      !isLinkedInProfileUrl(parsedSite.data) &&
+      stripPersonal(parsedSite.data) === parsedSite.data
+        ? parsedSite.data
+        : '';
+    if (cleanWebsite) assertPublicWebsite(cleanWebsite);
+    company = { name: cleanName, website: cleanWebsite };
+  } else {
+    const identity = groundedCompany(details, details.title, post);
+    company = { name: identity.company_name, website: identity.company_website };
+  }
+
+  if (company.website) assertPublicWebsite(company.website);
+
+  const existing = findDuplicate(db, project.id, company);
+  if (!existing && !company.name)
+    throw new HttpError(409, 'This signal does not identify a company to add as a lead.');
+  return { company, existing };
+}
+
 export function acceptSignal(
   db: DB,
   project: Project,
@@ -623,43 +665,9 @@ export function acceptSignal(
   actorId?: number,
 ) {
   return db.transaction(() => {
-    const row = db
-      .prepare(
-        `SELECT ${signalColumns}, s.text, s.company_edited FROM signals s LEFT JOIN accounts a ON a.id=s.assigned_to
-         WHERE s.project_id=? AND s.id=?`,
-      )
-      .get(project.id, signalId) as (SignalRow & { text: string; company_edited: number }) | undefined;
-    if (!row) throw new HttpError(404, 'Signal not found.');
-    const { text: post, company_edited: companyEdited, ...rawSignal } = row;
-    const details = hydrateSignal(rawSignal);
-    if (details.status === 'DISMISSED')
-      throw new HttpError(409, 'This signal has already been dismissed.');
-    if (details.status === 'ACCEPTED' && details.lead_id !== null)
-      return { signal: details, lead_id: details.lead_id, created: false };
-
-    let company: { name: string; website: string };
-    if (companyEdited === 1) {
-      const cleanName = stripPersonal(details.company_name).slice(0, 160);
-      const parsedSite = webUrl.safeParse(details.company_website);
-      const cleanWebsite =
-        parsedSite.success &&
-        parsedSite.data &&
-        !isLinkedInProfileUrl(parsedSite.data) &&
-        stripPersonal(parsedSite.data) === parsedSite.data
-          ? parsedSite.data
-          : '';
-      if (cleanWebsite) assertPublicWebsite(cleanWebsite);
-      company = { name: cleanName, website: cleanWebsite };
-    } else {
-      const identity = groundedCompany(details, details.title, post);
-      company = { name: identity.company_name, website: identity.company_website };
-    }
-
-    if (company.website) assertPublicWebsite(company.website);
-
-    const existing = findDuplicate(db, project.id, company);
-    if (!existing && !company.name)
-      throw new HttpError(409, 'This signal does not identify a company to add as a lead.');
+    const prepared = prepareSignal(db, project, signalId);
+    if (prepared.accepted) return prepared.accepted;
+    const { company, existing } = prepared;
     const fromExtension = Boolean(
       db
         .prepare(
@@ -701,15 +709,48 @@ const bulkSignalsInput = z
   .object({
     ids: z.array(z.number().int().positive()).min(1).max(50),
     action: z.enum(['accept', 'accept_and_qualify', 'dismiss']),
+    confirmation_token: z.string().optional(),
   })
   .strict();
+
+// Match acceptance in selection order. Only a newly created company introduces new keys.
+export function signalQualificationCount(db: DB, project: Project, ids: number[]) {
+  const active = db.prepare(
+    'SELECT 1 FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL',
+  );
+  const existingIds = new Set<number>();
+  const names = new Set<string>();
+  const sites = new Set<string>();
+  let created = 0;
+  for (const id of new Set(bulkSignalsInput.shape.ids.parse(ids))) {
+    try {
+      const { company, existing } = prepareSignal(db, project, id);
+      if (!company) continue;
+      if (existing) {
+        if (active.get(project.id, existing.id)) existingIds.add(existing.id);
+        continue;
+      }
+      const parsed = leadSchema.parse(company);
+      const name = nameKey(parsed.name);
+      const site = websiteKey(parsed.website);
+      if (names.has(name) || sites.has(site)) continue;
+      if (name) names.add(name);
+      if (site) sites.add(site);
+      created++;
+    } catch (error) {
+      if (!(error instanceof HttpError || error instanceof z.ZodError)) throw error;
+    }
+  }
+  return existingIds.size + created;
+}
 
 export function bulkSignalsAction(
   db: DB,
   project: Project,
   user: User,
   body: unknown,
-  startQualificationJob: (leadIds: number[]) => number,
+  confirmQualification: (project: Project, user: User, count: number, token?: string) => void,
+  startQualificationJob: (leadIds: number[], token?: string) => number,
 ) {
   const { name: actor, id: actorId } = user;
   const input = bulkSignalsInput.parse(body);
@@ -755,7 +796,13 @@ export function bulkSignalsAction(
         }
         try {
           const accepted = acceptSignal(db, project, id, actor, actorId);
-          leadIdsSet.add(accepted.lead_id);
+          if (
+            input.action !== 'accept_and_qualify' ||
+            db
+              .prepare('SELECT 1 FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL')
+              .get(project.id, accepted.lead_id)
+          )
+            leadIdsSet.add(accepted.lead_id);
           succeeded++;
         } catch (err) {
           skipped.push({
@@ -765,7 +812,10 @@ export function bulkSignalsAction(
         }
       }
     }
-    if (input.action === 'accept_and_qualify') checkBatchSize(db, user, leadIdsSet.size);
+    if (input.action === 'accept_and_qualify') {
+      checkBatchSize(db, user, leadIdsSet.size);
+      confirmQualification(project, user, leadIdsSet.size, input.confirmation_token);
+    }
   })();
 
   const leadIds = [...leadIdsSet];
@@ -773,7 +823,7 @@ export function bulkSignalsAction(
   let qualifyWarning = '';
   if (input.action === 'accept_and_qualify' && leadIds.length > 0) {
     try {
-      jobId = startQualificationJob(leadIds);
+      jobId = startQualificationJob(leadIds, input.confirmation_token);
     } catch (err) {
       jobId = null;
       qualifyWarning =

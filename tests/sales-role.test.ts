@@ -1511,6 +1511,7 @@ test('16. qualification job stops after the lead in progress when its starter ch
     });
 
     const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`, {
+      confirmation_token: (await bda.call('get', `/projects/${project.id}/qualification-jobs/estimate?count=2`)).body.confirmation_token,
       scope: 'ids',
       lead_ids: [l1.id, l2.id],
     });

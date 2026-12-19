@@ -135,6 +135,8 @@ export interface GenerateOptions {
    * asked again without it.
    */
   temperature?: number;
+  /** Re-admit a qualification call before a compatibility retry. */
+  beforeRetry?: () => void;
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
   onUsage?: (usage: { input_tokens: number; output_tokens: number }) => void;
 }
@@ -164,7 +166,11 @@ export const generate: Generate = async (config, system, input, options = {}) =>
     if (config.provider === 'gemini') {
       const ai = new GoogleGenAI({
         apiKey: config.api_key,
-        httpOptions: { timeout: 90000 },
+        // The SDK has no admission hook for automatic retries.
+        httpOptions: {
+          timeout: 90000,
+          ...(options.beforeRetry && { retryOptions: { attempts: 1 } }),
+        },
       });
       const response = await traceGemini(()=>ai.models.generateContent({
         model: config.model,
@@ -227,6 +233,7 @@ export const generate: Generate = async (config, system, input, options = {}) =>
         else if (jsonMode && /response_format|json_object|unknown parameter/i.test(response.text))
           jsonMode = false;
         else break;
+        options.beforeRetry?.();
         response = await post();
       }
       if (response.status < 200 || response.status >= 300)

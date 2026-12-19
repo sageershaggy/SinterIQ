@@ -179,7 +179,7 @@ function LimitsForm({
             />
           </div>
           <div>
-            <label htmlFor="qualification-hour">Single checks per BDA per rolling hour</label>
+            <label htmlFor="qualification-hour">Company checks per BDA per rolling hour</label>
             <InfoTip id="settings.qualification_hour" label="About the hourly limit" />
             <input
               id="qualification-hour"

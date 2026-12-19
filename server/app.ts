@@ -66,9 +66,10 @@ import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import {
   installQualificationLimits,
-  qualificationStopReason,
   requireQualificationBudget,
-  reserveSingleCheck,
+  budgetedQualification,
+  requireActiveProject,
+  reserveCompanyCheck,
 } from './qualification-limits';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
@@ -431,7 +432,8 @@ export function createApp(options: {
   const production = options.production || false;
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
-  const callAi = guardGeneration(db, traceGeneration(options.generate || generate));
+  const tracedAi = traceGeneration(options.generate || generate);
+  const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
   const readDocument = options.extractDocument || extractDocument;
@@ -2606,7 +2608,8 @@ export function createApp(options: {
     leadId: number,
     actor: string,
     dnaCrawl?: LeadDnaExecutionResult['crawl'],
-    singleUser?: User,
+    starter?: User,
+    pricing?: string,
   ) {
     const dnaCollected = dnaCrawl !== undefined;
     const before = getInternalLead(db, project, leadId);
@@ -2621,10 +2624,9 @@ export function createApp(options: {
       const config = aiConfigForTask(db, secrets, 'qualification');
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
-      if (singleUser) reserveSingleCheck(db, singleUser);
-      const usage = qualificationUsage(db, callAi, config, project.id, before.id, actor, () => {
-        qualificationStopReason(db, project.id);
-      });
+      const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
+      const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
+      if (starter) reserveCompanyCheck(db, starter);
       try {
         return await runCheck(config, usage);
       } catch (error) {
@@ -2663,6 +2665,7 @@ export function createApp(options: {
       const reviewId = () => latestReview.get(project.id, before.id, before.latest_run_id);
       const initialReview = reviewId();
       function assertVersion(current: Lead, expected = before) {
+        requireActiveProject(db, project.id);
         if (
           current.revision !== expected.revision ||
           current.latest_run_id !== expected.latest_run_id ||
@@ -3078,7 +3081,6 @@ export function createApp(options: {
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
       requireQualificationBudget(db, project.id);
-      reserveSingleCheck(db, req.user);
       const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
       const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
       return res.json({ ...qualified, dna });
@@ -3089,8 +3091,9 @@ export function createApp(options: {
   const qualificationJobs = createQualificationJobs({
     db,
     getProject,
-    qualifyLead,
-    model: () => aiConfigForTask(db, secrets, 'qualification').model,
+    qualifyLead: (project, id, actor, starter, pricing) =>
+      qualifyLead(project, id, actor, undefined, starter, pricing),
+    config: () => aiConfigForTask(db, secrets, 'qualification'),
     aiReady: () => Boolean(aiConfigForTask(db, secrets, 'qualification').api_key || options.generate),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
@@ -3133,12 +3136,14 @@ export function createApp(options: {
     searchPlaces: googlePlacesSearch,
     searchTavily: rawTavilySearch,
     fetchPage: options.fetchPage ?? readWebsite,
-    startQualificationJob: (project, user, leadIds) =>
+    confirmQualification: qualificationJobs.confirm,
+    startQualificationJob: (project, user, leadIds, token, count) =>
       qualificationJobs.start(project, user, {
         scope: 'ids',
         lead_ids: leadIds,
+        confirmation_token: token,
         include_qualified: false,
-      }),
+      }, count),
     limit: upworkPullLimit,
   });
   app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
@@ -3149,10 +3154,12 @@ export function createApp(options: {
         project,
         req.user,
         req.body,
-        (leadIds) =>
+        qualificationJobs.confirm,
+        (leadIds, token) =>
           qualificationJobs.start(project, req.user, {
             scope: 'ids',
             lead_ids: leadIds,
+            confirmation_token: token,
             include_qualified: false,
           }),
       ),

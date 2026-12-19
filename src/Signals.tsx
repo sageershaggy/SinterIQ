@@ -198,13 +198,13 @@ export default function Signals({
     });
   }
 
-  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss') {
+  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss', confirmation_token?: string) {
     const ids = [...selectedIds];
     if (!ids.length) return;
     void act(async () => {
       const res = await api<BulkActionResponse>(`${base}/bulk`, {
         method: 'POST',
-        body: json({ ids, action }),
+        body: json({ ids, action, confirmation_token }),
       });
       setSelectedIds(new Set());
       const parts: string[] = [];
@@ -278,11 +278,12 @@ export default function Signals({
           projectId={project.id}
           title="Accept and qualify"
           count={selectedIds.size}
+          signalIds={[...selectedIds]}
           label="Accept and start checks"
           onClose={() => setConfirming(false)}
-          onConfirm={() => runBulk('accept_and_qualify')}
+          onConfirm={(token) => runBulk('accept_and_qualify', token)}
         >
-          <p>Accept the selected signals and check the linked companies. The estimate assumes one company per signal. Multiple signals for one company count as one check.</p>
+          <p>Accept the selected signals and check the linked companies. Multiple signals for one company count as one check.</p>
         </QualificationConfirm>
       )}
       <PageHeader

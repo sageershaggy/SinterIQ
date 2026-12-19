@@ -113,6 +113,28 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN task TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_month_task ON ai_usage_events(month, task)');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL');
+  // Keep workspace charges independent of deletable projects, companies and runs.
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS qualification_charges (
+        month TEXT NOT NULL, cost_micros INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS qualification_charges_month ON qualification_charges(month);
+      CREATE TABLE IF NOT EXISTS qualification_reservations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, cost_micros INTEGER NOT NULL
+      );
+    `);
+    if (!db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('qualification_charges_v1','1')").run().changes)
+      return;
+    db.exec(`INSERT INTO qualification_charges
+      SELECT month,cost_micros FROM ai_usage_events
+      WHERE feature='qualification' AND cost_micros IS NOT NULL`);
+    const adopt = db.prepare(`INSERT INTO qualification_charges
+      SELECT substr(created_at,1,7),round(input_tokens * ? + output_tokens * ?)
+      FROM qualification_runs WHERE model=? AND input_tokens>=0 AND output_tokens>=0`);
+    for (const [model, rate] of Object.entries(getAiPriceTable(db)))
+      adopt.run(rate.in_per_m, rate.out_per_m, model);
+  }).immediate();
 }
 
 function microsToUsd(micros: number): number {
@@ -176,24 +198,10 @@ export function computeCostMicros(
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
 }
 
-/**
- * The qualification slice of costByFeature, read between companies in a job.
- * Sum stored events and round each successful run just as computeCostMicros does.
- * One indexed sum per priced model avoids loading a month of runs for every check.
- */
 export function qualificationSpendMicros(db: DB, month: string) {
-  let total = db.prepare(
-    "SELECT COALESCE(SUM(cost_micros),0) FROM ai_usage_events WHERE month=? AND feature='qualification'",
+  return db.prepare(
+    'SELECT COALESCE(SUM(cost_micros),0) FROM qualification_charges WHERE month=?',
   ).pluck().get(month) as number;
-  const pricedRuns = db.prepare(
-    `SELECT COALESCE(SUM(round(input_tokens * ? + output_tokens * ?)), 0)
-       FROM qualification_runs WHERE substr(created_at,1,7)=? AND model=?
-       AND input_tokens>=0 AND output_tokens>=0`,
-  ).pluck();
-  for (const [model, rate] of Object.entries(getAiPriceTable(db))) {
-    total += pricedRuns.get(rate.in_per_m, rate.out_per_m, month, model) as number;
-  }
-  return total;
 }
 
 function normalizeTokenCount(value: number | null | undefined): number | null {
@@ -209,6 +217,16 @@ function normalizeTokenCount(value: number | null | undefined): number | null {
  * video scripts and manual video costs.
  */
 export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
+  if (event.feature !== 'qualification') return insertUsage(db, event);
+  return db.transaction(() => {
+    const id = insertUsage(db, event);
+    db.prepare(`INSERT INTO qualification_charges SELECT month,cost_micros
+      FROM ai_usage_events WHERE id=? AND cost_micros IS NOT NULL`).run(id);
+    return id;
+  }).immediate();
+}
+
+function insertUsage(db: DB, event: RecordAiUsageInput): number {
   const createdAt = event.createdAt || now();
   const month =
     event.month ||
@@ -309,7 +327,6 @@ export function qualificationUsage(
   projectId: number,
   leadId: number,
   actor: string,
-  onSettled?: () => void,
 ) {
   assertUsageModel(db, config.model, config.api_key);
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
@@ -318,7 +335,8 @@ export function qualificationUsage(
   function recordSeparate(usage: typeof tokens) {
     if (!db.open || usage.input_tokens === null) return;
     const lead = db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, leadId);
-    recordAiUsage(db, {
+    // The provider call was already charged. This row is for the usage report only.
+    insertUsage(db, {
       feature: 'qualification',
       task: 'qualification',
       actor,
@@ -329,7 +347,6 @@ export function qualificationUsage(
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     });
-    onSettled?.();
   }
 
   const generate: Generate = (_, system, input, options) =>
@@ -353,8 +370,7 @@ export function qualificationUsage(
     settle(saved: boolean) {
       if (settled) return;
       settled = true;
-      if (saved) onSettled?.();
-      else recordSeparate(tokens);
+      if (!saved) recordSeparate(tokens);
     },
   };
 }
