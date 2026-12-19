@@ -1,4 +1,5 @@
 import zlib from 'node:zlib';
+import { contactCitationSql } from './gate';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
 import {
@@ -81,7 +82,10 @@ export function canonicalSourceUrl(rawUrl: string): string {
   }
 }
 
+type LeadContactValues = Pick<Lead, 'contact_email' | 'contact_phone' | 'company_email' | 'company_phone' | 'company_linkedin' | 'address'>;
+
 export interface ContactRedactList {
+  literals?: string[];
   emails?: string[];
   phones?: string[];
 }
@@ -89,12 +93,14 @@ export interface ContactRedactList {
 export function contactRedactListForLead(
   db: DB,
   projectId: number,
-  lead: Partial<Pick<Lead, 'id' | 'contact_email' | 'contact_phone'>>,
+  lead: Partial<LeadContactValues & { id: number }>,
 ): ContactRedactList {
   const emails: string[] = [];
   const phones: string[] = [];
   if (lead.contact_email?.trim()) emails.push(lead.contact_email.trim());
   if (lead.contact_phone?.trim()) phones.push(lead.contact_phone.trim());
+  if (lead.company_email?.trim()) emails.push(lead.company_email.trim());
+  if (lead.company_phone?.trim()) phones.push(lead.company_phone.trim());
   if (lead.id) {
     const extra = db
       .prepare(
@@ -106,7 +112,7 @@ export function contactRedactListForLead(
       if (c.phone?.trim()) phones.push(c.phone.trim());
     }
   }
-  return { emails, phones };
+  return { emails, phones, literals: [lead.company_linkedin || '', lead.address || ''] };
 }
 
 /**
@@ -127,9 +133,9 @@ export function scrubContactDetails(
     ...(lead?.phones ?? []),
   ];
 
-  for (const email of emails) {
-    if (!email) continue;
-    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const value of [...emails, ...(lead?.literals ?? [])]) {
+    if (!value) continue;
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(escaped, 'gi'), '[redacted]');
   }
   for (const phone of phones) {
@@ -633,7 +639,7 @@ export async function discoverCompanyPages(
 
 export function sourceMetadataRedactor(db: DB, project: number, id: number) {
   const lead = db
-    .prepare('SELECT id, contact_email, contact_phone FROM leads WHERE project_id=? AND id=?')
+    .prepare('SELECT id, contact_email, contact_phone, company_email, company_phone, company_linkedin, address FROM leads WHERE project_id=? AND id=?')
     .get(project, id) as Lead | undefined;
   const contacts = contactRedactListForLead(db, project, lead ?? { id });
   return <T extends { title: string; url: string }>(source: T): T => ({
@@ -662,7 +668,7 @@ export function reconcileDnaNotes(db: DB, project: number, id: number) {
   }[];
   if (!copies.length) return;
   const lead = db
-    .prepare('SELECT id,contact_email,contact_phone FROM leads WHERE project_id=? AND id=?')
+    .prepare('SELECT id, contact_email, contact_phone, company_email, company_phone, company_linkedin, address FROM leads WHERE project_id=? AND id=?')
     .get(project, id) as Lead;
   const redact = contactRedactListForLead(db, project, lead);
   const max = getDnaLimits(db).maxSourceChars;
@@ -882,7 +888,7 @@ export async function collectSources(
       .prepare(
         `SELECT id, field, value, evidence, source_url, created_at
          FROM lead_research_citations
-         WHERE project_id = ? AND lead_id = ? AND field NOT LIKE 'contact_%'
+         WHERE project_id = ? AND lead_id = ? AND NOT ${contactCitationSql}
          ORDER BY id ASC`,
       )
       .all(projectId, leadId) as Array<{
@@ -1094,9 +1100,9 @@ export function captureDnaSource(
   }
 
   const lead = db
-    .prepare('SELECT id, contact_email, contact_phone FROM leads WHERE id = ? AND project_id = ?')
+    .prepare('SELECT id, contact_email, contact_phone, company_email, company_phone, company_linkedin, address FROM leads WHERE id = ? AND project_id = ?')
     .get(leadId, projectId) as
-    | { id: number; contact_email: string; contact_phone: string }
+    | (LeadContactValues & { id: number })
     | undefined;
   if (!lead) throw new HttpError(404, 'Lead not found in this project.');
 

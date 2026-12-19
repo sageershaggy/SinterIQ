@@ -156,7 +156,8 @@ import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
-import { stageOpen } from './gate';
+import { contactCitationSql, privateContactFields, stageOpen } from './gate';
+import { companyContactFields, companyContactLabels } from '../shared/company-contact';
 import { settledStages, type Stage } from '../shared/stages';
 import {
   acceptSignal,
@@ -314,6 +315,7 @@ function assertRevision(actual: number, expected: unknown) {
 const fieldLabels: Record<string, string> = {
   contact_email: 'Contact email',
   contact_phone: 'Contact phone',
+  ...companyContactLabels,
   assigned_to: 'Assigned person',
   project_ids: 'Projects',
   lead_ids: 'Companies',
@@ -2140,6 +2142,9 @@ export function createApp(options: {
           'city',
           'country',
           'company_phone',
+          'company_email',
+          'company_linkedin',
+          'address',
           'full_name',
           'designation',
           'role_category',
@@ -2212,7 +2217,7 @@ export function createApp(options: {
 
         const primaryName = (row.contact_name || '').trim();
         const primaryEmail = (row.contact_email || '').trim();
-        if (primaryName || primaryEmail) {
+        if (primaryName || primaryEmail || row.contact_phone) {
           const pKey = primaryEmail.toLowerCase() || normKey(primaryName);
           const matchByName = combined.find(
             (c) =>
@@ -2256,7 +2261,10 @@ export function createApp(options: {
             titleCase(row.industry),
             titleCase(row.city),
             titleCase(row.country),
-            serialized.contact_phone,
+            serialized.company_phone,
+            serialized.company_email,
+            serialized.company_linkedin,
+            serialized.address,
             titleCase(person.name),
             titleCase(person.role),
             person.role_category,
@@ -2329,6 +2337,7 @@ export function createApp(options: {
         'researched_contact_phones',
         'researched_contact_profiles',
         'research_summary',
+        ...companyContactFields,
       ] as unknown[],
       ...rows.map((row) => {
         const run = row.latest_run_id
@@ -2401,6 +2410,7 @@ export function createApp(options: {
           ...contactColumns(db, project.id, row.id, Boolean(serialized.contact_locked)),
           // What the research pass itself concluded, as the lead page shows it.
           result?.summary || '',
+          ...companyContactFields.map((field) => serialized[field]),
         ];
       }),
     ]
@@ -2500,13 +2510,12 @@ export function createApp(options: {
         .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
       if (duplicate)
         throw new HttpError(409, 'A lead with that name or website already exists in this project.');
-      // On a locked company the edit form receives '' for hidden email/phone; keep stored values
-      // on empty input while still allowing a non-empty replacement. Erasing stays DELETE /contact.
+      // Older forms omit company contacts. A locked form posts blanks for hidden fields.
+      // Keep the effective values in input so an unrelated edit creates no contact history.
       const locked = !stageOpen(currentStage(db, project.id, lead.id));
-      const contactEmail =
-        locked && input.contact_email === '' ? lead.contact_email : input.contact_email;
-      const contactPhone =
-        locked && input.contact_phone === '' ? lead.contact_phone : input.contact_phone;
+      for (const field of privateContactFields) {
+        if (!Object.hasOwn(body, field) || (locked && !input[field])) input[field] = lead[field];
+      }
       /*
        * A lead someone already decided keeps its decision when its details are corrected. The
        * revision still moves, so a second session editing the same lead is caught; what follows it
@@ -2519,7 +2528,7 @@ export function createApp(options: {
        */
       const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
       db.prepare(
-        'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,notes=?,revision=revision+1,' +
+        'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,company_email=?,company_phone=?,company_linkedin=?,address=?,notes=?,revision=revision+1,' +
           (keepsVerdict
             ? 'qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END,'
             : 'reviewed=0,') +
@@ -2535,8 +2544,12 @@ export function createApp(options: {
         input.employee_count,
         input.contact_name,
         input.contact_role,
-        contactEmail,
-        contactPhone,
+        input.contact_email,
+        input.contact_phone,
+        input.company_email,
+        input.company_phone,
+        input.company_linkedin,
+        input.address,
         input.notes,
         now(),
         lead.id,
@@ -3671,13 +3684,15 @@ export function createApp(options: {
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
+          company_email='',company_phone='',company_linkedin='',address='',
           updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, lead.id, project.id);
       eraseInspection(db,project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.
       db.prepare(
-        "DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=? AND field LIKE 'contact_%'",
+        `DELETE FROM lead_research_citations WHERE project_id=? AND lead_id=?
+         AND ${contactCitationSql}`,
       ).run(project.id, lead.id);
       db.prepare(
         `UPDATE campaign_submissions

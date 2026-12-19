@@ -74,6 +74,7 @@ import {
   type FlowAction,
 } from '../shared/flow';
 import { CompanyTabBar } from './CompanyTabsView';
+import { CompanyContactInputs } from './CompanyContact';
 import { CompanyProfile } from './CompanyProfile';
 import { CompanyOutreach } from './CompanyOutreach';
 import { CompanyQualification } from './CompanyQualification';
@@ -1695,6 +1696,7 @@ function LeadForm({
             />
           </label>
         </div>
+        <CompanyContactInputs lead={lead} />
         <fieldset className="form-fieldset">
           <legend>Contact person</legend>
           <div className="form-grid">
@@ -2280,7 +2282,7 @@ function LeadDetail({
                       readOnly={readOnly}
                       readOnlyTip={readOnlyTip}
                       refreshKey={refresh + pageRefresh}
-                      onEditWebsite={
+                      onEditDetails={
                         isSales || busy || researching ? undefined : () => setEditing(true)
                       }
                       checkPanelRef={checkPanelRef}

@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { now, type DB } from './database';
-import { stageOpen } from './gate';
+import { isPrivateContactField, stageOpen } from './gate';
 import { currentStage } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, positiveId } from './validation';
@@ -203,7 +203,7 @@ export function installResearchLog(
         return open;
       };
       const isHiddenContactField = (field: string, leadId: number) =>
-        (field === 'contact_email' || field === 'contact_phone') && !isLeadOpen(leadId);
+        isPrivateContactField(field) && !isLeadOpen(leadId);
 
       for (const run of runs) {
         const applied = parseList(run.applied_json);

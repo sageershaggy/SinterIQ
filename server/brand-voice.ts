@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { contactCitationSql } from './gate';
 import type { DB } from './database';
 import { currentQualificationContext } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
@@ -130,7 +131,7 @@ export function verifiedFactsForLead(db: DB, project: Project, lead: Lead): stri
     .prepare(
       `SELECT value, evidence FROM lead_research_citations
        WHERE project_id=? AND lead_id=?
-         AND field NOT IN ('contact_name','contact_email','contact_phone')`,
+         AND NOT ${contactCitationSql}`,
     )
     .all(project.id, lead.id) as Array<{ value: string; evidence: string }>;
   for (const c of citations) {

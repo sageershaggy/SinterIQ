@@ -485,7 +485,7 @@ export function ImportModal({
             <div className="csv-example">
               <strong>CSV column headers</strong>
               <code>
-                name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes
+                name,website,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,company_email,company_phone,company_linkedin,address,notes
               </code>
               <small>
                 Apollo &amp; directory columns are recognised automatically: Company Name, First

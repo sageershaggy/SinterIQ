@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkEmail, checkPhone } from '../shared/contact-check';
 import { callOutcomes } from '../shared/calls';
 
 export class HttpError extends Error {
@@ -107,6 +108,15 @@ export const phoneNumber = text(40).refine(
   (value) => !value || /^[+(]?\d[\d\s()./+-]{4,}$/.test(value),
   'Enter a valid phone number.',
 );
+const companyLinkedin = webUrl.pipe(
+  z.string().refine((value) => {
+    if (!value) return true;
+    if (!/^https?:\/\/[^\s\\]+$/i.test(value)) return false;
+    const { hostname } = new URL(value);
+    return hostname === 'linkedin.com' || hostname.endsWith('.linkedin.com');
+  }, 'Enter a linkedin.com URL.'),
+);
+
 export const leadSchema = z
   .object({
     name: requiredText(200),
@@ -119,6 +129,17 @@ export const leadSchema = z
     contact_role: text(200).default(''),
     contact_email: emailAddress.default(''),
     contact_phone: phoneNumber.default(''),
+    company_email: text(200)
+      .refine(
+        (value) => !value || (z.regexes.email.test(value) && checkEmail(value).ok),
+        'Enter a valid company email address.',
+      )
+      .default(''),
+    company_phone: phoneNumber
+      .refine((value) => checkPhone(value).ok, 'Enter a valid company phone number.')
+      .default(''),
+    company_linkedin: companyLinkedin.default(''),
+    address: text(300).regex(/^[^<>\x00-\x1f\x7f]*$/, 'Enter a plain text address.').default(''),
     notes: text(10000).default(''),
   })
   .strict();

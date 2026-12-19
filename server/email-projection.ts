@@ -28,12 +28,18 @@ export function providerPrivacy(db: DB, lead: Lead) {
     .all(lead.project_id, lead.id) as string[];
   return {
     names: [...names, ...senders],
-    phones: [lead.contact_phone, ...phones],
+    phones: [lead.contact_phone, lead.company_phone, ...phones],
+    literals: [lead.company_linkedin, lead.address],
     notes: lead.notes || '',
   };
 }
 
-export type ProviderPrivacy = ReturnType<typeof providerPrivacy>;
+export interface ProviderPrivacy {
+  names: string[];
+  phones: string[];
+  notes: string;
+  literals?: string[];
+}
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
 function decimalDigit(char: string) {
@@ -160,8 +166,10 @@ export function providerScreen(privacy?: ProviderPrivacy) {
     if (digits.length >= 5)
       patterns.push(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
-  const notes = normalize(privacy?.notes || '').trim();
-  if (notes) patterns.push(new RegExp(notes.split(/\s+/).map(escape).join('\\s+'), 'giu'));
+  for (const value of [privacy?.notes, ...(privacy?.literals ?? [])]) {
+    const literal = normalize(value || '').trim();
+    if (literal) patterns.push(new RegExp(literal.split(/\s+/).map(escape).join('\\s+'), 'giu'));
+  }
   if (namePattern) patterns.push(namePattern);
   if (fullNamePattern) patterns.push(fullNamePattern);
 

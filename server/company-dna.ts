@@ -98,25 +98,15 @@ export function buildDna(
   const stage = lead.stage ?? currentStage(db, project.id, lead.id);
   const ready = stageOpen(stage);
 
-  // Read unredacted contact email/phone strictly to build the scrubbing list so locked values
-  // cannot slip through quoted evidence, signals, or run summaries. Never returned.
+  // Read hidden values only to scrub quoted evidence, signals and summaries.
   const rawContact = db
     .prepare(
-      'SELECT contact_name, contact_role, contact_email, contact_phone FROM leads WHERE id=? AND project_id=?',
+      `SELECT id, contact_name, contact_role, contact_email, contact_phone,
+              company_email, company_phone, company_linkedin, address
+       FROM leads WHERE id=? AND project_id=?`,
     )
-    .get(lead.id, project.id) as
-    | {
-        contact_name: string;
-        contact_role: string;
-        contact_email: string;
-        contact_phone: string;
-      }
-    | undefined;
-  const redact = contactRedactListForLead(db, project.id, {
-    id: lead.id,
-    contact_email: rawContact?.contact_email ?? lead.contact_email,
-    contact_phone: rawContact?.contact_phone ?? lead.contact_phone,
-  });
+    .get(lead.id, project.id) as Lead | undefined;
+  const redact = contactRedactListForLead(db, project.id, rawContact ?? lead);
 
   const pushFact = (
     target: DnaFact[],
@@ -468,6 +458,7 @@ export function buildDna(
     const recentChanges = history
       .filter(
         (row) =>
+          (row.previous_value || row.new_value) &&
           (row.origin === 'research' || row.origin === 'person') && row.changed_at >= cutoffIso,
       )
       .slice(0, 10);

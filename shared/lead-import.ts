@@ -1,3 +1,4 @@
+import type { CompanyContact } from './company-contact';
 /**
  * The import dialog's contract with the server (server/lead-import.ts). A file is read and
  * checked without saving anything, its rows can be quick-screened against the published
@@ -30,7 +31,7 @@ export interface ImportedContact {
 }
 
 /** One company as the importer validated it: the fields the lead form saves, and the list data. */
-export interface ImportLead {
+export interface ImportLead extends Partial<CompanyContact> {
   name: string;
   website: string;
   country: string;

@@ -1,8 +1,10 @@
+import { companyContactFields } from './company-contact';
+
 /**
  * Where each company detail on a lead came from (server/field-history.ts).
  *
- * Every write of one of these fields records the value it replaced, the new value and who set it:
- * the list import, a person (the lead form), or research (the company's own website). That is
+ * Each change records its origin. For non-contact fields it also records the previous and new
+ * values from the list import, the lead form or research on the company's website. That is
  * what lets research replace an imported value while a typed one stays, and what keeps the
  * original imported value retrievable after research has replaced it on the card.
  */
@@ -11,8 +13,8 @@
 export type FieldOrigin = 'import' | 'person' | 'research';
 
 /**
- * The company details whose changes are kept, including the provenance of domain-derived names. Contact details are left out on purpose: they are
- * personal data, and erasing a contact must not leave the old value behind in a history table.
+ * Company contact changes record provenance only. Both values stay empty so that erasure
+ * never leaves a contact behind in history. Person contact fields are not tracked.
  */
 export const trackedFields = [
   'name',
@@ -21,6 +23,7 @@ export const trackedFields = [
   'city',
   'industry',
   'employee_count',
+  ...companyContactFields,
 ] as const;
 export type TrackedField = (typeof trackedFields)[number];
 

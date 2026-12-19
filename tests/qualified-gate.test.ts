@@ -1231,7 +1231,7 @@ test('20. AI qualification keeps contact hidden until a person marks the company
 // No bypass (Test 21)
 // ---------------------------------------------------------------------------
 
-test('21. router walk: no GET route under /api/projects/:projectId returns a locked lead email', async () => {
+test('21. router walk: no GET route under /api/projects/:projectId returns locked contact details', async () => {
   const f = await createFixture();
   try {
     const primaryEmail = 'locked-router-primary@secret-gate.example';
@@ -1242,6 +1242,15 @@ test('21. router walk: no GET route under /api/projects/:projectId returns a loc
       phone: '+49 89 777111',
       qualifyRow: true, // AI-qualified high fit, still locked stage ASSIGNED (tests analytics/conversion too)
     });
+    const companyDetails = [
+      'office@secret-gate.example',
+      '+49 89 771923',
+      'https://www.linkedin.com/company/secret-gate',
+      '927 Secret Gate Lane',
+    ];
+    f.db.prepare(
+      'UPDATE leads SET company_email=?,company_phone=?,company_linkedin=?,address=? WHERE project_id=? AND id=?',
+    ).run(...companyDetails, f.project.id, lead.id);
     const contactId = Number(
       f.db
         .prepare(
@@ -1361,6 +1370,9 @@ test('21. router walk: no GET route under /api/projects/:projectId returns a loc
             ? res.body.toString('utf8')
             : JSON.stringify(res.body ?? '');
       const bodyText = rawBody.toLowerCase();
+      for (const value of companyDetails) {
+        assert.ok(!bodyText.includes(value.toLowerCase()), `Locked company detail leaked by GET ${url}`);
+      }
       assert.ok(
         !bodyText.includes(primaryEmail),
         `Locked primary email leaked by GET ${url} (status ${res.status}): ${rawBody.slice(0, 300)}`,

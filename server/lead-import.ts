@@ -23,6 +23,11 @@ import {
   storedListData,
   type ImportReadOptions,
 } from './import';
+import {
+  companyContactFields,
+  companyContactLabels,
+  type CompanyContactField,
+} from '../shared/company-contact';
 import { checkEmail, checkPhone } from '../shared/contact-check';
 import { buildContactFieldSources, classifyRole, parseContactFieldSources } from '../shared/research';
 import { matchApolloForLead } from './apollo-index';
@@ -58,6 +63,7 @@ const fieldLabels: Record<string, string> = {
   contact_role: 'Job title',
   contact_email: 'Contact email',
   contact_phone: 'Contact phone',
+  ...companyContactLabels,
   notes: 'Notes',
   list_data: 'The other columns',
 };
@@ -153,6 +159,9 @@ export function groupRepeatedContacts(
     const extra = leads[i];
 
     // Fill blank company details on the primary row if a later row carries them.
+    for (const field of companyContactFields) {
+      if (!primary[field] && extra[field]) primary[field] = extra[field];
+    }
     if (!primary.website && extra.website) primary.website = extra.website;
     if (!primary.country && extra.country) primary.country = extra.country;
     if (!primary.city && extra.city) primary.city = extra.city;
@@ -551,7 +560,7 @@ export function insertLead(
   const id = Number(
     db
       .prepare(
-        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,notes,list_data,created_by,created_via,intake_channel,intake_detail,lane,channel,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO leads (project_id,name,name_key,website,website_key,country,city,industry,employee_count,contact_name,contact_role,contact_email,contact_phone,company_email,company_phone,company_linkedin,address,notes,list_data,created_by,created_via,intake_channel,intake_detail,lane,channel,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         projectId,
@@ -567,6 +576,10 @@ export function insertLead(
         lead.contact_role,
         lead.contact_email,
         lead.contact_phone,
+        lead.company_email ?? '',
+        lead.company_phone ?? '',
+        lead.company_linkedin ?? '',
+        lead.address ?? '',
         lead.notes,
         JSON.stringify(lead.list_data ?? {}),
         provenance.actorId ?? null,
@@ -628,7 +641,7 @@ export function importLeads(
     let updated = 0;
     let contactsAdded = 0;
     const createdIds: number[] = [];
-    const createdSet = new Set<number>();
+    const createdRows = new Map<number, ImportLead>();
     const assignedIds: number[] = [];
     const assignedSet = new Set<number>();
     const evenTargetIds: number[] = [];
@@ -664,7 +677,7 @@ export function importLeads(
       });
       if (!result.duplicate) {
         createdIds.push(result.id);
-        createdSet.add(result.id);
+        createdRows.set(result.id, { ...lead });
         assignNow(result.id);
         queueForEven(result.id);
         // Save decision-makers to lead_contacts when the row carries a LinkedIn URL or grouped extra contacts.
@@ -684,7 +697,27 @@ export function importLeads(
       }
       // If a later row in the SAME upload matches a company created earlier in this batch (e.g.
       // multi-contact Apollo CSV uploaded directly via /leads/import), store its decision-maker.
-      if (createdSet.has(result.duplicate.id)) {
+      const firstRow = createdRows.get(result.duplicate.id);
+      if (firstRow) {
+        // Direct uploads can carry the switchboard or address only on a later person's row.
+        const fill = companyContactFields.filter((key) => !firstRow[key] && lead[key]);
+        if (fill.length) {
+          const assignments = fill.map((key) => key + '=?').join(',');
+          db.prepare(`UPDATE leads SET ${assignments} WHERE project_id=? AND id=?`).run(
+            ...fill.map((key) => lead[key]),
+            project.id,
+            result.duplicate.id,
+          );
+          recordFieldChanges(db, {
+            projectId: project.id,
+            leadId: result.duplicate.id,
+            before: firstRow,
+            after: Object.fromEntries(fill.map((key) => [key, lead[key]])),
+            origin: 'import',
+            actor: options.actor,
+          });
+          for (const key of fill) firstRow[key] = lead[key];
+        }
         const addedHere = upsertImportedContacts(
           db,
           project.id,
@@ -745,7 +778,7 @@ export function importLeads(
       const stored = storedListData(current.list_data);
       // A value research verified on the company's website, or one a person typed, outranks the
       // list: the same file imported again must not put the old imported value back.
-      const fromList = (field: 'website' | 'country' | 'industry') =>
+      const fromList = (field: 'website' | 'country' | 'industry' | CompanyContactField) =>
         lead[field] &&
         (!current[field] || importMayReplace(db, project.id, current.id, field, current[field]))
           ? lead[field]
@@ -759,6 +792,10 @@ export function importLeads(
             : fromList('website'),
         country: fromList('country'),
         industry: fromList('industry'),
+        company_email: fromList('company_email'),
+        company_phone: fromList('company_phone'),
+        company_linkedin: fromList('company_linkedin'),
+        address: fromList('address'),
         // Notes have no field provenance. Only fill a blank, preserving any team edits.
         notes: current.notes.trim() ? current.notes : lead.notes || current.notes,
         // The list's columns merge: a new value replaces the same column, the others stay.
@@ -768,6 +805,7 @@ export function importLeads(
         merged.website !== current.website ||
         merged.country !== current.country ||
         merged.industry !== current.industry ||
+        companyContactFields.some((field) => merged[field] !== current[field]) ||
         merged.notes !== current.notes ||
         merged.list_data !== JSON.stringify(stored);
       if (!changedFields) {
@@ -777,12 +815,16 @@ export function importLeads(
         continue;
       }
       db.prepare(
-        'UPDATE leads SET website=?,website_key=?,country=?,industry=?,notes=?,list_data=?,revision=revision+1,reviewed=0,updated_at=? WHERE id=? AND project_id=?',
+        'UPDATE leads SET website=?,website_key=?,country=?,industry=?,company_email=?,company_phone=?,company_linkedin=?,address=?,notes=?,list_data=?,revision=revision+1,reviewed=0,updated_at=? WHERE id=? AND project_id=?',
       ).run(
         merged.website,
         websiteKey(merged.website),
         merged.country,
         merged.industry,
+        merged.company_email,
+        merged.company_phone,
+        merged.company_linkedin,
+        merged.address,
         merged.notes,
         merged.list_data,
         now(),
@@ -793,7 +835,7 @@ export function importLeads(
         projectId: project.id,
         leadId: current.id,
         before: current,
-        after: { website: merged.website, country: merged.country, industry: merged.industry },
+        after: merged,
         origin: 'import',
         actor: options.actor,
       });

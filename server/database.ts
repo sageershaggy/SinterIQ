@@ -228,6 +228,11 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     ['leads', 'employee_count', "TEXT NOT NULL DEFAULT ''"],
     ['leads', 'contact_email', "TEXT NOT NULL DEFAULT ''"],
     ['leads', 'contact_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['leads', 'company_email', "TEXT NOT NULL DEFAULT ''"],
+    ['leads', 'company_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['leads', 'company_linkedin', "TEXT NOT NULL DEFAULT ''"],
+    ['leads', 'address', "TEXT NOT NULL DEFAULT ''"],
+    ['leads', 'contact_status', "TEXT NOT NULL DEFAULT '' CHECK(contact_status IN ('','FINDING','NOT_FOUND','NEEDS_AI'))"],
     ['leads', 'assigned_to', 'INTEGER REFERENCES accounts(id)'],
     ['leads', 'assigned_at', 'TEXT'],
   ] as const)

@@ -153,6 +153,10 @@ export async function research(
       contact_email: '',
       contact_role: '',
       contact_phone: '',
+      company_email: '',
+      company_phone: '',
+      company_linkedin: '',
+      address: '',
       contact_name: '',
     };
     for (const field of ['industry', 'country', 'employee_count'] as const)
