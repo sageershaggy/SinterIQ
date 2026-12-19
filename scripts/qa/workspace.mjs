@@ -44,6 +44,7 @@ function transports() {
       };
     },
     generate: async (_config, _system, input, opts) => {
+      if (web.plan && Array.isArray(input.slots)) return web.plan(input.slots, opts);
       if (web.evaluate) {
         if (input.approved_training) return web.evaluate(input, opts);
         if (_system.includes('extract company facts')) return { fields: [], notes: [] };
